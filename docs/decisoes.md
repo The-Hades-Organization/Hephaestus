@@ -165,3 +165,13 @@ aos 10 s, e `restart` e `deploy` ainda deixavam a porta do app recusando conexã
 - **Operação.** Limite o tamanho do journal com `SystemMaxUse=` em `/etc/systemd/journald.conf` (por
   exemplo `SystemMaxUse=200M`) e `systemctl restart systemd-journald`; depois `journalctl --vacuum-size=200M`
   para enxugar o que já existe. Journal menor deixa toda leitura mais rápida.
+
+## 15. Teste ponta a ponta no GitHub
+- **Runner com systemd e root** (`ubuntu-24.04`): o e2e instala o binário, a unit do pacote, Postgres 16 e
+  Caddy de verdade, no lugar do ensaio manual na VPS. Detalhes em `docs/e2e.md`.
+- **Binário gnu nativo** em vez de musl: compila sem `musl-tools` e o ganho de linkagem estática não
+  importa num runner descartável.
+- **Releases de teste são três binários** do mesmo fonte, com versão e espera compiladas (`E2E_VERSAO`,
+  `E2E_ESPERA_SEGUNDOS`): o corpo HTTP prova qual release está no ar, e a variante lenta prova que
+  deploy e restart só voltam com a porta aberta.
+- **Sem retry no curl** dos passos de restart e deploy: a asserção é "200 na primeira tentativa".

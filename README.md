@@ -13,6 +13,7 @@ hephaestus version
 
 - Arquitetura: [docs/arquitetura.md](docs/arquitetura.md)
 - Decisões: [docs/decisoes.md](docs/decisoes.md)
+- Teste ponta a ponta: [docs/e2e.md](docs/e2e.md)
 - Unit do daemon: [packaging/hephaestus.service](packaging/hephaestus.service)
 
 Desenvolvimento: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e

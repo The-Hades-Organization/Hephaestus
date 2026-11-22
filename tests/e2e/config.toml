@@ -1,0 +1,14 @@
+# Config do daemon no e2e: root pelo socket, Caddy e Postgres locais, sem painel.
+socket_allowed_uids = [0]
+http_port = 8787
+panel_secure_cookie = false
+
+[deploy]
+caddy_admin_url = "http://127.0.0.1:2019"
+caddy_server = "srv0"
+
+[postgres]
+enabled = true
+
+[logs]
+read_timeout_secs = 10
