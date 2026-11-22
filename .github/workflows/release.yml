@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/release.yml]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instala o toolchain do rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Instala o musl-gcc (o runner de cada alvo é nativo, sem cross)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }} -p hephaestus
+      - name: Empacota o binário com o SHA256SUMS
+        run: |
+          mkdir dist
+          cp "target/${{ matrix.target }}/release/hephaestus" "dist/hephaestus-${{ matrix.target }}"
+          (cd dist && sha256sum "hephaestus-${{ matrix.target }}" > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hephaestus-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
+
+  github-release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confere a tag com a versão do workspace
+        run: |
+          tag="${TAG#v}"
+          crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
+          echo "tag=$tag workspace=$crate"
+          test "$tag" = "$crate"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: hephaestus-*
+          path: artefatos
+      - name: Junta os binários e refaz o SHA256SUMS
+        run: |
+          mkdir dist
+          cp artefatos/*/hephaestus-* dist/
+          test "$(ls dist | wc -l)" -eq 2
+          (cd dist && sha256sum hephaestus-* > SHA256SUMS)
+          ls -l dist
+      - name: Cria a release ou atualiza os arquivos
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
+          fi

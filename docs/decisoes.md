@@ -56,9 +56,14 @@ substitui `passwd` e `shadow` por renomeação, além de `/srv/apps`, estado e r
 endereço. `ProtectControlGroups` fica desligado porque o daemon lê a cgroup das units.
 
 ## 9. CI
-`.github/workflows/ci.yml` em PR para `main`: `fmt --check`, `clippy -D warnings`, `test` e build release
-para os dois alvos musl. O build musl usa `cargo-zigbuild`; essa parte só roda no GitHub e não foi
-verificada localmente.
+`ci.yml` roda em PR e em push na `main` (sem o push, o `rust-cache` nunca tem cache da `main` e toda PR
+compila do zero), com `concurrency` cancelando a rodada anterior da mesma ref. Um job: `fmt --check`,
+`clippy -D warnings` e `test`, os dois com `--locked`.
+
+`release.yml` roda em tag `v*` e em `workflow_dispatch`, que gera os binários de qualquer branch sob
+demanda. Cada alvo musl compila no runner da sua arquitetura (`ubuntu-latest` e `ubuntu-24.04-arm`) com
+`musl-tools`, sem cross-compile, e publica o artefato `hephaestus-<alvo>` com `SHA256SUMS`. Na tag, um
+job confere tag = versão do workspace e cria a GitHub release com os binários.
 
 ## 10. Docs
 `arquitetura.md` descreve o que existe; este arquivo registra por que.

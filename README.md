@@ -15,5 +15,9 @@ hephaestus version
 - Decisões: [docs/decisoes.md](docs/decisoes.md)
 - Unit do daemon: [packaging/hephaestus.service](packaging/hephaestus.service)
 
-Desenvolvimento: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` e
-`cargo test --workspace`.
+Desenvolvimento: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e
+`cargo test --workspace --locked`.
+
+Binários: o workflow `release.yml` gera `hephaestus-x86_64-unknown-linux-musl` e
+`hephaestus-aarch64-unknown-linux-musl` (com `SHA256SUMS`) em qualquer branch:
+`gh workflow run release.yml --ref <branch>`. Numa tag `v*` ele também cria a GitHub release.
