@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use hephaestus_core::CoreError;
-use hephaestus_core::systemd::{CgroupReader, ResourceUsage, ServiceManager, UnitStatus};
+use hephaestus_core::systemd::{
+    CgroupReader, ResourceUsage, ServiceManager, UnitDetails, UnitStatus,
+};
 use tokio::runtime::Handle;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
@@ -17,6 +19,7 @@ const DESTINATION: &str = "org.freedesktop.systemd1";
 const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
 const MANAGER_INTERFACE: &str = "org.freedesktop.systemd1.Manager";
 const UNIT_INTERFACE: &str = "org.freedesktop.systemd1.Unit";
+const SERVICE_INTERFACE: &str = "org.freedesktop.systemd1.Service";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const REPLACE_MODE: &str = "replace";
 const UNIT_FILE_MODE: u32 = 0o644;
@@ -97,6 +100,51 @@ fn property_text(properties: &HashMap<String, OwnedValue>, key: &str) -> Result<
     String::try_from(value).map_err(|error| CoreError::Unavailable(error.to_string()))
 }
 
+fn property_number<T: TryFrom<OwnedValue>>(
+    properties: &HashMap<String, OwnedValue>,
+    key: &str,
+) -> Option<T> {
+    properties
+        .get(key)?
+        .try_clone()
+        .ok()
+        .and_then(|value| T::try_from(value).ok())
+}
+
+impl DbusServiceManager {
+    /// Todas as propriedades de uma interface da unit (`LoadUnit` + `GetAll`).
+    fn unit_properties(
+        &self,
+        unit: &str,
+        interface: &'static str,
+    ) -> Result<HashMap<String, OwnedValue>, CoreError> {
+        check_unit_name(unit)?;
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            let reply = connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "LoadUnit",
+                    &(unit,),
+                )
+                .await?;
+            let path: OwnedObjectPath = reply.body().deserialize()?;
+            let reply = connection
+                .call_method(
+                    Some(DESTINATION),
+                    path.as_str(),
+                    Some(PROPERTIES_INTERFACE),
+                    "GetAll",
+                    &(interface,),
+                )
+                .await?;
+            reply.body().deserialize()
+        })
+    }
+}
+
 impl ServiceManager for DbusServiceManager {
     fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError> {
         check_unit_name(unit)?;
@@ -148,29 +196,7 @@ impl ServiceManager for DbusServiceManager {
 
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
         check_unit_name(unit)?;
-        let properties: HashMap<String, OwnedValue> = self.block_on(async {
-            let connection = zbus::Connection::system().await?;
-            let reply = connection
-                .call_method(
-                    Some(DESTINATION),
-                    MANAGER_PATH,
-                    Some(MANAGER_INTERFACE),
-                    "LoadUnit",
-                    &(unit,),
-                )
-                .await?;
-            let path: OwnedObjectPath = reply.body().deserialize()?;
-            let reply = connection
-                .call_method(
-                    Some(DESTINATION),
-                    path.as_str(),
-                    Some(PROPERTIES_INTERFACE),
-                    "GetAll",
-                    &(UNIT_INTERFACE,),
-                )
-                .await?;
-            reply.body().deserialize()
-        })?;
+        let properties = self.unit_properties(unit, UNIT_INTERFACE)?;
         Ok(UnitStatus {
             load_state: property_text(&properties, "LoadState")?,
             active_state: property_text(&properties, "ActiveState")?,
@@ -180,6 +206,30 @@ impl ServiceManager for DbusServiceManager {
 
     fn usage(&self, unit: &str) -> ResourceUsage {
         self.cgroups.usage(unit)
+    }
+
+    fn details(&self, unit: &str) -> UnitDetails {
+        let unit_props = self.unit_properties(unit, UNIT_INTERFACE);
+        let service_props = self.unit_properties(unit, SERVICE_INTERFACE);
+        if let (Err(error), Err(_)) = (&unit_props, &service_props) {
+            tracing::debug!(%unit, %error, "detalhes da unit indisponíveis");
+        }
+        UnitDetails {
+            restarts: service_props
+                .as_ref()
+                .ok()
+                .and_then(|props| property_number(props, "NRestarts")),
+            exit_code: service_props
+                .as_ref()
+                .ok()
+                .and_then(|props| property_number(props, "ExecMainStatus")),
+            active_since_ms: unit_props
+                .as_ref()
+                .ok()
+                .and_then(|props| property_number::<u64>(props, "ActiveEnterTimestamp"))
+                .filter(|micros| *micros > 0)
+                .and_then(|micros| i64::try_from(micros / 1_000).ok()),
+        }
     }
 }
 

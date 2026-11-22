@@ -44,6 +44,18 @@ pub struct ResourceUsage {
     pub cpu_usage_usec: Option<u64>,
 }
 
+/// Detalhes opcionais de uma unit: o que o painel mostra além do estado. Cada campo ausente é
+/// "indisponível", nunca zero.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UnitDetails {
+    /// `NRestarts` do systemd.
+    pub restarts: Option<u32>,
+    /// `ExecMainStatus`: código de saída do processo principal.
+    pub exit_code: Option<i32>,
+    /// `ActiveEnterTimestamp`, em milissegundos desde a época; ausente se a unit nunca ficou ativa.
+    pub active_since_ms: Option<i64>,
+}
+
 /// Contrato com o supervisor. Chamadas são síncronas e com timeout dentro do driver.
 pub trait ServiceManager: Send + Sync {
     /// Grava a unit (atomicamente) e pede `daemon-reload`.
@@ -53,6 +65,10 @@ pub trait ServiceManager: Send + Sync {
     fn restart(&self, unit: &str) -> Result<(), CoreError>;
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError>;
     fn usage(&self, unit: &str) -> ResourceUsage;
+    /// Reinícios, código de saída e "ativa desde". Implementação padrão: nada disponível.
+    fn details(&self, _unit: &str) -> UnitDetails {
+        UnitDetails::default()
+    }
 }
 
 /// Texto da unit de um app. Todos os valores interpolados vêm de tipos validados; os caminhos vêm da

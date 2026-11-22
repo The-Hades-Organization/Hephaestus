@@ -19,6 +19,12 @@ impl AppState {
         }
     }
 
+    /// O mesmo `Manager`, para o painel web: ele autentica por sessão, mas a decisão de acesso e a
+    /// auditoria continuam sendo do `Manager`.
+    pub fn manager(&self) -> Arc<Manager> {
+        Arc::clone(&self.manager)
+    }
+
     /// O `Manager` é síncrono (SQLite, systemd): roda fora do laço de eventos, carregando o span da
     /// requisição para que os logs de dentro levem o identificador dela.
     pub async fn blocking<T, F>(&self, work: F) -> Result<T, ApiError>

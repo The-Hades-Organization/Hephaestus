@@ -1,0 +1,82 @@
+# Painel web
+
+O painel é o crate `crates/painel`: axum, templates askama e htmx, tudo embutido no binário do
+daemon (CSS, htmx, a extensão SSE e as fontes Marcellus, Figtree e Geist Mono). Ele não tem processo próprio. O daemon
+monta o roteador no listener HTTP de loopback quando há ao menos um usuário configurado; sem
+usuário, as rotas do painel dão 404.
+
+## Configuração
+
+No arquivo de configuração do daemon:
+
+```toml
+panel_secure_cookie = true      # false só atrás de HTTP puro em loopback
+panel_session_ttl_secs = 28800  # 8 horas
+panel_demo = false              # true serve dados fictícios, só leitura (veja Modo demonstração)
+
+[[panel_users]]
+name = "ana"                    # vira o ator panel:ana
+password_hash = "$argon2id$..." # hash PHC, nunca a senha
+```
+
+Gerar o hash: `argon2` da linha de comando (`echo -n 'senha' | argon2 "$(openssl rand -hex 8)" -id -e`)
+ou qualquer ferramenta que emita uma string PHC argon2id. Um hash inválido ou um nome que não serve
+como ator derruba a subida do daemon.
+
+## Acesso e sessão
+
+- O ator na auditoria é `panel:<usuário>`. Os papéis e as permissões são os do ator no Themis, como
+  para o CLI e o MCP; o painel não tem permissão própria.
+- Na subida, todo usuário do painel que não tem papel nenhum recebe `admin`, pela Governance do Themis
+  (`AssignRole`, ator `system`, auditado). Quem já tem papel não muda; a atribuição roda uma vez por
+  usuário. Para tirar poder de alguém, troque o papel pelo CLI: o daemon não devolve `admin` a quem
+  tem outro papel.
+- A sessão é um cookie `HttpOnly`, `SameSite=Strict`, com `Secure` configurável e expiração.
+  As sessões ficam em memória: reiniciar o daemon desloga todo mundo.
+- Toda requisição que muda estado exige o cabeçalho `x-csrf-token` com o token da sessão (o htmx o
+  envia em todas as chamadas). O login não leva token CSRF; o `SameSite=Strict` cobre.
+- Login e logout são auditados. Cinco falhas em 60 s para o mesmo nome bloqueiam novas tentativas
+  (429 com `Retry-After`); a chave é o nome digitado, não o IP, porque o painel só atende loopback
+  atrás de proxy.
+- App que o usuário não pode ler responde 404, igual a app inexistente, em todas as telas.
+
+## Telas
+
+| Rota | O que mostra |
+| --- | --- |
+| `/` | Frota: lista, painel de foco do app com problema, friso da auditoria |
+| `/apps/{nome}` | Estado, ações start/stop/restart, domínio |
+| `/apps/{nome}/logs` | Logs ao vivo por SSE |
+| `/apps/{nome}/metricas?range=1h\|24h\|7d` | Gráficos SVG de memória, CPU e health |
+| `/apps/{nome}/releases` | Releases e rollback |
+| `/apps/{nome}/env` | Variáveis (valores sempre redigidos) |
+| `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |
+
+O filtro da auditoria age sobre a página carregada (50 registros). Filtrar no servidor exige mudar a
+paginação do núcleo.
+
+## Operações de outras unidades
+
+Env, logs, releases, rollback e domínio são das unidades `cli` e `deploy`. O painel as consome pelo
+trait `AppOps` (`crates/painel/src/ops.rs`), que tem corpo padrão "indisponível nesta versão". Sem
+implementação ligada (`PanelState::with_ops`), as telas mostram esse estado e as ações respondem 501.
+O daemon liga `ManagerOps` (`crates/painel/src/manager_ops.rs`): releases (`app.read`), rollback
+(`app.deploy`) e domínio (`app.manage`) chamam o `Manager`, que decide o acesso e audita com o ator
+`panel:<usuário>`. Env e logs seguem "indisponível nesta versão" até a unidade `cli` entrar.
+
+## Modo demonstração
+
+`panel_demo = true` serve as apps, a auditoria e as métricas do esboço a partir de dados fictícios em
+memória, com a marca "dados de exemplo" no cabeçalho. É só leitura: as ações respondem "indisponível
+no modo demonstração". Serve para mostrar o painel sem apps de verdade; deixe desligado em produção.
+
+## CSS
+
+`crates/painel/assets/painel.css` é escrito à mão e versionado: parte do CSS de `design/frota-desktop.html` e
+`design/frota-celular.html` (tokens, classes, medidas) e os une por media query (celular abaixo de 720 px). Não há
+Tailwind nem etapa de build; o arquivo entra no binário por `include_bytes!`.
+
+## Páginas de erro
+
+Erro numa página inteira (403, 404, 500...) usa o layout do painel. Com sessão válida o cabeçalho é o logado (aba ativa,
+Sair); sem sessão, o anônimo. Pedidos do htmx recebem só o texto da mensagem.

@@ -1,0 +1,131 @@
+//! O roteador do painel. Sem `fallback` próprio: o do daemon já existe e dois fallbacks no merge
+//! entram em pânico. Rotas sem sessão: login e assets; o resto exige `Session`.
+
+use std::time::Duration;
+
+use axum::Router;
+use axum::extract::{DefaultBodyLimit, Request};
+use axum::http::StatusCode;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+
+use crate::auth::{cookie_token, csrf_guard, login, login_form, logout};
+use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
+use crate::state::PanelState;
+use crate::{ops_screens, screens};
+
+const MAX_BODY_BYTES: usize = 16 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub fn router(state: PanelState) -> Router {
+    let authenticated = Router::new()
+        .route("/", get(screens::fleet))
+        .route("/apps/{name}", get(screens::app))
+        .route("/apps/{name}/metricas", get(screens::metrics))
+        .route("/apps/{name}/logs", get(ops_screens::logs_page))
+        .route("/apps/{name}/logs/stream", get(ops_screens::logs_stream))
+        .route("/apps/{name}/releases", get(ops_screens::releases))
+        .route("/apps/{name}/rollback", post(ops_screens::rollback))
+        .route("/apps/{name}/domain", post(ops_screens::domain))
+        .route(
+            "/apps/{name}/env",
+            get(ops_screens::env).post(ops_screens::env_edit),
+        )
+        .route("/apps/{name}/{action}", post(screens::control))
+        .route("/auditoria", get(screens::audit))
+        .route("/auditoria/exportar", get(screens::audit_export))
+        .route("/auditoria/{id}", get(screens::audit_entry))
+        .route("/logout", post(logout))
+        .layer(middleware::from_fn_with_state(state.clone(), csrf_guard));
+    Router::new()
+        .route("/login", get(login_form).post(login))
+        .route("/assets/htmx.min.js", get(htmx))
+        .route("/assets/painel.css", get(css))
+        .route("/assets/fonts/{file}", get(font))
+        .merge(authenticated)
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn(timeout))
+        .layer(middleware::from_fn(htmx_errors))
+        .layer(middleware::from_fn_with_state(state.clone(), logged_errors))
+        .with_state(state)
+}
+
+/// Erro em página inteira com usuário logado: refaz a página com o layout logado (aba ativa e Sair).
+/// O pedido do htmx fica de fora (recebe só o texto, em `htmx_errors`).
+async fn logged_errors(
+    axum::extract::State(state): axum::extract::State<PanelState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let htmx = request.headers().contains_key("hx-request");
+    let csrf = cookie_token(request.headers())
+        .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()))
+        .map(|info| info.csrf);
+    let tab = if request.uri().path().starts_with("/auditoria") {
+        ActiveTab::Audit
+    } else {
+        ActiveTab::Fleet
+    };
+    let response = next.run(request).await;
+    match (response.extensions().get::<ErrorKind>().copied(), csrf) {
+        (Some(ErrorKind(error)), Some(csrf)) if !htmx => error.page(state.chrome(&csrf), tab),
+        _ => response,
+    }
+}
+
+/// Pedido do htmx recebe só o texto da mensagem: ele a coloca na região `#msg`, e a página inteira ali não serve.
+async fn htmx_errors(request: Request, next: Next) -> Response {
+    let htmx = request.headers().contains_key("hx-request");
+    let response = next.run(request).await;
+    match response.extensions().get::<ErrorText>().copied() {
+        Some(ErrorText(text)) if htmx => (response.status(), text).into_response(),
+        _ => response,
+    }
+}
+
+async fn timeout(request: Request, next: Next) -> Response {
+    // O timeout cobre até a resposta existir; o corpo do SSE de logs corre depois dele e tem o
+    // próprio prazo máximo.
+    match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => PanelError::Unavailable.into_response(),
+    }
+}
+
+fn asset(content_type: &'static str, body: &'static [u8]) -> Response {
+    (
+        [
+            (CONTENT_TYPE, content_type),
+            (CACHE_CONTROL, "public, max-age=3600"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn htmx() -> Response {
+    asset(
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/htmx.min.js"),
+    )
+}
+
+async fn css() -> Response {
+    asset(
+        "text/css; charset=utf-8",
+        include_bytes!("../assets/painel.css"),
+    )
+}
+
+/// Só as três fontes embutidas; qualquer outro nome é 404 (nada de caminho vindo do cliente).
+async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let body: &'static [u8] = match file.as_str() {
+        "Marcellus-400.woff2" => include_bytes!("../assets/fonts/Marcellus-400.woff2"),
+        "Figtree-Variable.woff2" => include_bytes!("../assets/fonts/Figtree-Variable.woff2"),
+        "GeistMono-Variable.woff2" => include_bytes!("../assets/fonts/GeistMono-Variable.woff2"),
+        _ => return (StatusCode::NOT_FOUND, PanelError::NotFound.message()).into_response(),
+    };
+    asset("font/woff2", body)
+}

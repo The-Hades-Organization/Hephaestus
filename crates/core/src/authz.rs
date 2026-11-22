@@ -349,6 +349,36 @@ impl Authz {
         }
     }
 
+    /// Dá `role` a `subject` pela `Governance`, com o ator `system` (auditado), só se ele ainda não
+    /// tem papel nenhum. Devolve `true` quando atribuiu. Serve ao daemon para os usuários do painel
+    /// criados no arquivo de configuração, que nascem sem papel.
+    pub fn ensure_first_role(&self, subject: &str, role: &str) -> Result<bool, CoreError> {
+        let _guard = self.lock_changes();
+        let mutation = self.role_mutation(subject, role, true)?;
+        if !self
+            .roles_of(&Actor::parse(subject)?.to_string())?
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        let system = Subject::user(Actor::System.to_string());
+        let current = self.load_grants()?;
+        Governance::new()
+            .with(CatalogConformance)
+            .audited(Arc::clone(&self.auditor))
+            .apply_with(
+                &self.engine,
+                &system,
+                &current,
+                &mutation,
+                None,
+                &Attributes::new(),
+            )
+            .map_err(|violations| rejected(&violations))?;
+        self.persist(&mutation)?;
+        Ok(true)
+    }
+
     fn govern(
         &self,
         access: &Access,
@@ -947,5 +977,36 @@ mod tests {
         let report = verify(&authz.db).unwrap();
         assert!(report.ok, "{report:?}");
         assert!(report.checked as usize > seed_grants().len());
+    }
+
+    #[test]
+    fn first_role_goes_to_a_user_without_one_once_and_is_audited_as_system() {
+        let authz = setup();
+        let before = verify(&authz.db).unwrap().checked;
+        assert!(authz.ensure_first_role("panel:ana", ROLE_ADMIN).unwrap());
+        assert!(!authz.ensure_first_role("panel:ana", ROLE_ADMIN).unwrap());
+        assert_eq!(authz.roles_of("panel:ana").unwrap(), vec![ROLE_ADMIN]);
+        assert!(can(
+            &authz,
+            "panel:ana",
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+        let report = verify(&authz.db).unwrap();
+        assert!(report.ok && report.checked > before, "{report:?}");
+        let page = crate::audit::page(&authz.db, None, 5).unwrap();
+        assert!(
+            page.entries.iter().any(|e| e.actor == "system"),
+            "{:?}",
+            page.entries
+        );
+    }
+
+    #[test]
+    fn first_role_leaves_a_user_who_already_has_one_alone() {
+        let authz = setup();
+        assign(&authz, "panel:leo", ROLE_READER);
+        assert!(!authz.ensure_first_role("panel:leo", ROLE_ADMIN).unwrap());
+        assert_eq!(authz.roles_of("panel:leo").unwrap(), vec![ROLE_READER]);
     }
 }

@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block nav_audit %} aria-current="page"{% endblock %}
+{% block title %}Registro {{ entry.id }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>Registro {{ entry.id }}</h1>
+<p class="links"><a href="/auditoria">Voltar para a auditoria</a></p>
+<dl class="facts">
+<dt>Quando</dt><dd>{{ entry.at }}</dd>
+<dt>Quem</dt><dd>{{ entry.actor }}</dd>
+<dt>Ação</dt><dd>{{ entry.action }}</dd>
+<dt>Objeto</dt><dd>{{ entry.object }}</dd>
+<dt>Resultado</dt><dd>{{ entry.outcome }}</dd>
+{% if let Some(v) = entry.interface %}<dt>Interface</dt><dd>{{ v }}</dd>{% endif %}
+{% if let Some(v) = entry.operation %}<dt>Operação</dt><dd>{{ v }}</dd>{% endif %}
+{% if let Some(v) = entry.request_id %}<dt>Pedido</dt><dd>{{ v }}</dd>{% endif %}
+{% if let Some(v) = entry.result %}<dt>Retorno</dt><dd>{{ v }}</dd>{% endif %}
+{% if let Some(v) = entry.duration_ms %}<dt>Duração</dt><dd>{{ v }} ms</dd>{% endif %}
+</dl>
+{% endblock %}

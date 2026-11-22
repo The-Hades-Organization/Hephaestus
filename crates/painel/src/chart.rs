@@ -1,0 +1,253 @@
+//! Gráficos das métricas, desenhados em SVG no servidor. A saída só contém números formatados e
+//! classes fixas (nada vindo de entrada externa), então é seguro inseri-la sem escape no template.
+//! Cores ficam no CSS, pelas classes `chart-*`.
+
+use std::fmt::Write as _;
+
+use hephaestus_api::{HealthResult, MetricsSeries};
+
+const WIDTH: f64 = 600.0;
+const HEIGHT: f64 = 120.0;
+const PAD: f64 = 4.0;
+const STRIP_HEIGHT: f64 = 10.0;
+
+pub struct Charts {
+    pub memory: String,
+    pub cpu: String,
+    pub health: String,
+    pub empty: bool,
+}
+
+pub fn render(series: &MetricsSeries, memory_max_mb: u64) -> Charts {
+    let count = series.points.len();
+    if count == 0 {
+        return Charts {
+            memory: String::new(),
+            cpu: String::new(),
+            health: String::new(),
+            empty: true,
+        };
+    }
+    let memory: Vec<Option<f64>> = series
+        .points
+        .iter()
+        .map(|point| {
+            point
+                .memory_bytes
+                .map(|bytes| bytes as f64 / (1024.0 * 1024.0))
+        })
+        .collect();
+    let cpu: Vec<Option<f64>> = series
+        .points
+        .iter()
+        .map(|point| point.cpu_percent)
+        .collect();
+    let limit = memory_max_mb as f64;
+    let memory_top = memory
+        .iter()
+        .flatten()
+        .copied()
+        .fold(limit, f64::max)
+        .max(1.0);
+    let cpu_top = cpu.iter().flatten().copied().fold(100.0, f64::max);
+    Charts {
+        memory: memory_area(&memory, memory_top, limit),
+        cpu: line_chart(&cpu, cpu_top, "chart-cpu"),
+        health: health_strip(series),
+        empty: false,
+    }
+}
+
+fn x_at(index: usize, count: usize) -> f64 {
+    if count <= 1 {
+        return WIDTH / 2.0;
+    }
+    PAD + (WIDTH - 2.0 * PAD) * index as f64 / (count - 1) as f64
+}
+
+fn y_at(value: f64, top: f64) -> f64 {
+    let clamped = value.clamp(0.0, top);
+    HEIGHT - PAD - (HEIGHT - 2.0 * PAD) * clamped / top
+}
+
+/// Trechos contínuos: um ponto ausente interrompe o traço em vez de ser desenhado como zero.
+fn segments(values: &[Option<f64>], top: f64) -> Vec<Vec<(f64, f64)>> {
+    let mut all = Vec::new();
+    let mut current = Vec::new();
+    for (index, value) in values.iter().enumerate() {
+        match value {
+            Some(value) => current.push((x_at(index, values.len()), y_at(*value, top))),
+            None if !current.is_empty() => all.push(std::mem::take(&mut current)),
+            None => {}
+        }
+    }
+    if !current.is_empty() {
+        all.push(current);
+    }
+    all
+}
+
+fn open(class: &str) -> String {
+    format!(
+        "<svg class=\"{class}\" viewBox=\"0 0 {WIDTH} {HEIGHT}\" preserveAspectRatio=\"none\" \
+         role=\"img\" aria-hidden=\"true\" focusable=\"false\">"
+    )
+}
+
+fn line_path(segment: &[(f64, f64)]) -> String {
+    let mut path = String::new();
+    for (index, (x, y)) in segment.iter().enumerate() {
+        let command = if index == 0 { 'M' } else { 'L' };
+        let _ = write!(path, "{command}{x:.1} {y:.1}");
+    }
+    path
+}
+
+fn line_chart(values: &[Option<f64>], top: f64, class: &str) -> String {
+    let mut svg = open("chart");
+    for segment in segments(values, top) {
+        let path = line_path(&segment);
+        let _ = write!(svg, "<path class=\"{class}\" d=\"{path}\"/>");
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+fn memory_area(values: &[Option<f64>], top: f64, limit: f64) -> String {
+    let mut svg = open("chart");
+    let floor = HEIGHT - PAD;
+    for segment in segments(values, top) {
+        let path = line_path(&segment);
+        if let (Some(first), Some(last)) = (segment.first(), segment.last()) {
+            let _ = write!(
+                svg,
+                "<path class=\"chart-area\" d=\"{path}L{:.1} {floor:.1}L{:.1} {floor:.1}Z\"/>",
+                last.0, first.0
+            );
+        }
+        let _ = write!(svg, "<path class=\"chart-mem\" d=\"{path}\"/>");
+    }
+    if limit > 0.0 {
+        let y = y_at(limit, top);
+        let _ = write!(
+            svg,
+            "<line class=\"chart-limit\" x1=\"{PAD}\" x2=\"{:.1}\" y1=\"{y:.1}\" y2=\"{y:.1}\"/>",
+            WIDTH - PAD
+        );
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+fn health_class(result: HealthResult) -> &'static str {
+    match result {
+        HealthResult::Healthy => "chart-ok",
+        HealthResult::Unhealthy => "chart-bad",
+        _ => "chart-idle",
+    }
+}
+
+fn health_strip(series: &MetricsSeries) -> String {
+    let count = series.points.len();
+    let cell = (WIDTH - 2.0 * PAD) / count as f64;
+    let mut svg = format!(
+        "<svg class=\"chart-strip\" viewBox=\"0 0 {WIDTH} {STRIP_HEIGHT}\" \
+         preserveAspectRatio=\"none\" role=\"img\" aria-hidden=\"true\" focusable=\"false\">"
+    );
+    for (index, point) in series.points.iter().enumerate() {
+        let x = PAD + cell * index as f64;
+        let class = health_class(point.health);
+        let _ = write!(
+            svg,
+            "<rect class=\"{class}\" x=\"{x:.2}\" y=\"0\" width=\"{:.2}\" height=\"{STRIP_HEIGHT}\"/>",
+            cell.max(0.5)
+        );
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+#[cfg(test)]
+mod tests {
+    use hephaestus_api::{MetricPoint, MetricsRange};
+
+    use super::*;
+
+    fn point(cpu: Option<f64>, memory_mb: Option<u64>, health: HealthResult) -> MetricPoint {
+        MetricPoint {
+            at: "2026-01-01T00:00:00Z".to_string(),
+            cpu_percent: cpu,
+            memory_bytes: memory_mb.map(|mb| mb * 1024 * 1024),
+            health,
+        }
+    }
+
+    fn series(points: Vec<MetricPoint>) -> MetricsSeries {
+        MetricsSeries {
+            app: "loja".to_string(),
+            range: MetricsRange::Hour,
+            step_secs: 60,
+            points,
+        }
+    }
+
+    #[test]
+    fn empty_series_is_flagged_and_draws_nothing() {
+        let charts = render(&series(vec![]), 256);
+        assert!(charts.empty);
+        assert!(charts.memory.is_empty() && charts.cpu.is_empty() && charts.health.is_empty());
+    }
+
+    #[test]
+    fn memory_chart_has_area_line_and_limit() {
+        let points = vec![
+            point(Some(1.0), Some(100), HealthResult::Healthy),
+            point(Some(2.0), Some(200), HealthResult::Healthy),
+        ];
+        let charts = render(&series(points), 256);
+        assert!(!charts.empty);
+        assert!(charts.memory.contains("chart-area"));
+        assert!(charts.memory.contains("chart-mem"));
+        assert!(charts.memory.contains("chart-limit"));
+        assert!(charts.memory.starts_with("<svg") && charts.memory.ends_with("</svg>"));
+    }
+
+    #[test]
+    fn missing_samples_break_the_line_instead_of_drawing_zero() {
+        let points = vec![
+            point(Some(10.0), None, HealthResult::Healthy),
+            point(None, None, HealthResult::NotRunning),
+            point(Some(20.0), None, HealthResult::Healthy),
+        ];
+        let charts = render(&series(points), 256);
+        assert_eq!(charts.cpu.matches("<path").count(), 2);
+    }
+
+    #[test]
+    fn scale_grows_past_the_limit_so_the_line_stays_inside_the_box() {
+        let points = vec![point(None, Some(512), HealthResult::Healthy)];
+        let charts = render(&series(points), 256);
+        let top = y_at(512.0, 512.0);
+        assert!((top - PAD).abs() < 1e-9);
+        assert!(charts.memory.contains("chart-limit"));
+    }
+
+    #[test]
+    fn health_strip_has_one_cell_per_point_with_its_class() {
+        let points = vec![
+            point(None, None, HealthResult::Healthy),
+            point(None, None, HealthResult::Unhealthy),
+            point(None, None, HealthResult::NotRunning),
+        ];
+        let charts = render(&series(points), 256);
+        assert_eq!(charts.health.matches("<rect").count(), 3);
+        assert!(charts.health.contains("chart-ok"));
+        assert!(charts.health.contains("chart-bad"));
+        assert!(charts.health.contains("chart-idle"));
+    }
+
+    #[test]
+    fn single_point_is_centered() {
+        assert!((x_at(0, 1) - WIDTH / 2.0).abs() < 1e-9);
+    }
+}

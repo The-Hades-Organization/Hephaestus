@@ -1,0 +1,64 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Frota · Hephaestus{% endblock %}
+{% block body_class %}{% if trail.is_some() %} class="com-friso"{% endif %}{% endblock %}
+{% block content %}
+{% if unreachable %}
+<p class="banner" role="alert">O systemd não respondeu. A lista abaixo pode estar incompleta; tente de novo em instantes.</p>
+{% endif %}
+<div class="cols">
+<div>
+<h1>Frota <span class="m">{{ running }} de {{ total }} ativas</span></h1>
+{% if apps.is_empty() %}
+<p class="sub">Nenhum app ainda</p>
+<div class="vazio">Esta frota está vazia. Os apps que você criar aparecem aqui, com estado, release e memória.</div>
+{% else %}
+<p class="sub">{{ total }} apps · {{ running }} ativas{% for problem in problems %} · {% if problem.strong %}<b>{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>
+<div class="lista" role="list">
+{% for app in apps %}
+<div class="app{% if app.problem %} prob{% endif %}" role="listitem">
+<a href="/apps/{{ app.name }}">{{ app.name }}</a>
+<span class="s"><span class="r">{{ app.release }}</span><span class="mem">{% if app.bar_px > 0 %}<span class="bar" style="width:{{ app.bar_px }}px"></span>{% endif %}{{ app.detail }}</span><span class="r">{{ app.since }}</span></span>
+<span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>
+</div>
+{% endfor %}
+</div>
+{% endif %}
+</div>
+{% if let Some(focus) = focus %}
+<section class="foco" aria-labelledby="foco-titulo">
+<h2 id="foco-titulo">{% if focus.failed %}<i class="d" aria-hidden="true"></i>{% endif %}{{ focus.title }}</h2>
+<p class="d">{{ focus.summary }}</p>
+<p class="m">{{ focus.summary_short }}</p>
+<dl><dt>Release</dt><dd>{{ focus.release }}</dd><dt>Última saída</dt><dd>{{ focus.exit_code }}</dd><dt>Reinícios</dt><dd>{{ focus.restarts }}</dd><dt>Porta</dt><dd>{{ focus.port }}</dd></dl>
+<div class="bts">
+<button class="btn btn-pri" hx-post="/apps/{{ focus.name }}/restart" hx-confirm="Reiniciar {{ focus.name }}?">Reiniciar</button>
+<a class="btn" href="/apps/{{ focus.name }}/logs">Ver logs</a>
+<a class="btn" href="/apps/{{ focus.name }}/releases">Releases</a>
+</div>
+</section>
+{% else if apps.is_empty() %}
+<section class="foco" aria-labelledby="foco-titulo">
+<h2 id="foco-titulo">Crie o primeiro app</h2>
+<p class="d">Pelo terminal do servidor. O painel acompanha o resto: estado, memória, releases e a trilha de auditoria.</p>
+<p class="m">Pelo terminal do servidor. O painel acompanha o resto.</p>
+<dl><dt>Comando</dt><dd><code>hephaestus apps create meu-app</code></dd><dt>Depois</dt><dd>publique uma release e volte aqui</dd></dl>
+<div class="bts"><a class="btn btn-pri" href="/auditoria">Ver a auditoria</a></div>
+</section>
+{% endif %}
+</div>
+{% endblock %}
+{% block footer %}
+{% if let Some(trail) = trail %}
+<section class="friso" aria-labelledby="friso-titulo">
+<h3 id="friso-titulo">Trilha de auditoria <span>{{ trail.caption }}</span></h3>
+{% if let Some(last) = trail.entries.last() %}<p class="m"><b><a href="/auditoria/{{ last.id }}">#{{ last.id }}</a> · {{ last.text }}</b><span>{% if trail.broken %}cadeia quebrada{% else %}cadeia íntegra{% endif %}</span></p>{% endif %}
+<div class="meandro{% if trail.broken %} meandro-quebrado{% endif %}" style="--corte:{{ trail.cut_pct }}%" aria-hidden="true"></div>
+<div class="ev">
+{% for entry in trail.entries %}
+<div{% if entry.failed %} class="f"{% endif %}><b><a href="/auditoria/{{ entry.id }}">#{{ entry.id }}</a> · {{ entry.at }}</b>{{ entry.text }}</div>
+{% endfor %}
+</div>
+</section>
+{% endif %}
+{% endblock %}

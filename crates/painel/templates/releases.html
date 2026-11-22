@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Releases de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+{% if let Some(releases) = releases %}
+{% if releases.is_empty() %}<p class="notice" role="status">Nenhuma release instalada.</p>{% else %}
+<table><thead><tr><th>Versão</th><th>Criada</th><th>Por</th><th><span class="sr-only">Ação</span></th></tr></thead><tbody>
+{% for release in releases %}
+<tr><td><b>{{ release.version }}</b>{% if release.current %} <span class="pill"><i></i>atual</span>{% endif %}</td><td>{{ release.created_at }}</td><td>{% if let Some(by) = release.published_by %}{{ by }}{% endif %}</td><td>
+{% if !release.current %}<form hx-post="/apps/{{ name }}/rollback"><input type="hidden" name="release" value="{{ release.version }}"><button class="btn" type="submit" hx-confirm="Voltar {{ name }} para {{ release.version }}?">Voltar para esta</button></form>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+{% else %}
+{% include "unavailable.html" %}
+{% endif %}
+{% endblock %}

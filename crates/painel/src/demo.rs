@@ -1,0 +1,301 @@
+//! Modo demonstração (`panel_demo = true`): as apps, a auditoria e as métricas do esboço, em memória.
+//! Só leitura: nada disto toca o `Manager`, o systemd nem o banco.
+
+use hephaestus_api::{
+    AppView, AuditEntryView, DesiredState, HealthResult, MetricPoint, MetricsRange, MetricsSeries,
+    ObservedState, VerifyReport,
+};
+use time::format_description::well_known::Rfc3339;
+use time::{Duration, OffsetDateTime, Time};
+
+/// Resposta de toda ação no modo demonstração.
+pub const UNAVAILABLE: &str = "Indisponível no modo demonstração.";
+
+fn iso(at: OffsetDateTime) -> String {
+    at.format(&Rfc3339).unwrap_or_default()
+}
+
+fn today_at(now: OffsetDateTime, hour: u8, minute: u8) -> OffsetDateTime {
+    now.replace_time(Time::from_hms(hour, minute, 0).unwrap_or(Time::MIDNIGHT))
+}
+
+struct Seed {
+    name: &'static str,
+    port: u16,
+    release: &'static str,
+    state: ObservedState,
+    mem_mb: u64,
+    since: Since,
+    restarts: u32,
+    exit: i32,
+}
+
+enum Since {
+    DaysAgo(i64),
+    At(u8, u8),
+}
+
+const SEEDS: [Seed; 6] = [
+    Seed {
+        name: "notebook-api",
+        port: 8081,
+        release: "r17",
+        state: ObservedState::Running,
+        mem_mb: 12,
+        since: Since::DaysAgo(3),
+        restarts: 0,
+        exit: 0,
+    },
+    Seed {
+        name: "rust-server",
+        port: 8082,
+        release: "r9",
+        state: ObservedState::Running,
+        mem_mb: 3,
+        since: Since::DaysAgo(3),
+        restarts: 0,
+        exit: 0,
+    },
+    Seed {
+        name: "api-rust",
+        port: 8083,
+        release: "r22",
+        state: ObservedState::Failed,
+        mem_mb: 0,
+        since: Since::At(14, 2),
+        restarts: 5,
+        exit: 101,
+    },
+    Seed {
+        name: "docs",
+        port: 8084,
+        release: "r4",
+        state: ObservedState::Running,
+        mem_mb: 8,
+        since: Since::DaysAgo(9),
+        restarts: 0,
+        exit: 0,
+    },
+    Seed {
+        name: "faturas",
+        port: 8085,
+        release: "r11",
+        state: ObservedState::Running,
+        mem_mb: 21,
+        since: Since::At(13, 40),
+        restarts: 0,
+        exit: 0,
+    },
+    Seed {
+        name: "bot-avisos",
+        port: 8086,
+        release: "r6",
+        state: ObservedState::Transitioning,
+        mem_mb: 6,
+        since: Since::At(14, 6),
+        restarts: 1,
+        exit: 0,
+    },
+];
+
+pub fn apps() -> Vec<AppView> {
+    let now = OffsetDateTime::now_utc();
+    SEEDS
+        .iter()
+        .map(|seed| {
+            let since = match seed.since {
+                Since::DaysAgo(days) => now - Duration::days(days) - Duration::hours(2),
+                Since::At(hour, minute) => today_at(now, hour, minute),
+            };
+            AppView {
+                name: seed.name.to_string(),
+                port: seed.port,
+                linux_user: format!("hph-{}", seed.name),
+                memory_max_mb: 256,
+                cpu_quota_percent: 100,
+                domain: None,
+                desired_state: DesiredState::Running,
+                observed_state: seed.state,
+                current_release: Some(seed.release.to_string()),
+                created_at: iso(now - Duration::days(30)),
+                memory_bytes: (seed.mem_mb > 0).then_some(seed.mem_mb * 1024 * 1024),
+                cpu_usage_usec: None,
+                restarts: Some(seed.restarts),
+                exit_code: Some(seed.exit),
+                active_since: Some(iso(since)),
+            }
+        })
+        .collect()
+}
+
+pub fn app(name: &str) -> Option<AppView> {
+    apps().into_iter().find(|app| app.name == name)
+}
+
+/// id, hora, minuto, ator, ação, objeto, resultado, operação.
+type DemoRow = (
+    i64,
+    u8,
+    u8,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+/// Os registros #000410 a #000415 do esboço, do mais novo para o mais antigo.
+pub fn audit() -> Vec<AuditEntryView> {
+    let now = OffsetDateTime::now_utc();
+    let rows: [DemoRow; 6] = [
+        (
+            415,
+            14,
+            7,
+            "mcp:agente-claude",
+            "logs",
+            "api-rust",
+            "allowed",
+            "app.logs",
+        ),
+        (
+            414,
+            14,
+            5,
+            "panel:ana",
+            "restart",
+            "api-rust",
+            "rejected",
+            "app.restart",
+        ),
+        (
+            413,
+            14,
+            2,
+            "system",
+            "unit_failed",
+            "api-rust",
+            "applied",
+            "app.state",
+        ),
+        (
+            412,
+            13,
+            40,
+            "cli:root",
+            "deploy",
+            "faturas r11",
+            "applied",
+            "app.deploy",
+        ),
+        (
+            411,
+            13,
+            12,
+            "cli:root",
+            "env",
+            "faturas, 2 chaves",
+            "applied",
+            "app.env",
+        ),
+        (
+            410,
+            12,
+            58,
+            "panel:ana",
+            "grant",
+            "operador para ci",
+            "applied",
+            "grant.change",
+        ),
+    ];
+    rows.iter()
+        .map(
+            |&(id, hour, minute, actor, action, object, outcome, operation)| AuditEntryView {
+                id,
+                at: iso(today_at(now, hour, minute)),
+                actor: actor.to_string(),
+                action: action.to_string(),
+                object: object.to_string(),
+                outcome: outcome.to_string(),
+                interface: actor.split(':').next().map(str::to_string),
+                operation: Some(operation.to_string()),
+                request_id: Some(format!("demo-{id:06}")),
+                result: Some(
+                    if matches!(id, 413 | 414) {
+                        "failed"
+                    } else {
+                        "ok"
+                    }
+                    .to_string(),
+                ),
+                duration_ms: Some(12),
+                params: None,
+                hash: format!("{id:064x}"),
+            },
+        )
+        .collect()
+}
+
+pub fn chain() -> VerifyReport {
+    VerifyReport {
+        ok: true,
+        checked: 415,
+        first_bad_id: None,
+        reason: None,
+    }
+}
+
+/// Uma série suave de 60 pontos; a app `api-rust` termina parada.
+pub fn series(name: &str, range: MetricsRange) -> MetricsSeries {
+    let now = OffsetDateTime::now_utc();
+    let step = range.duration_secs() / 60;
+    let base: u64 = SEEDS
+        .iter()
+        .find(|seed| seed.name == name)
+        .map_or(10, |seed| seed.mem_mb.max(4));
+    let failed = name == "api-rust";
+    let points = (0..60_u64)
+        .map(|index| {
+            let wave = (index * 7 % 11) as f64;
+            let stopped = failed && index >= 52;
+            let seconds = i64::try_from((59 - index) * step).unwrap_or(0);
+            MetricPoint {
+                at: iso(now - Duration::seconds(seconds)),
+                cpu_percent: (!stopped).then_some(2.0 + wave * 0.9),
+                memory_bytes: (!stopped).then_some((base * 1024 * 1024) + (index % 9) * 200_000),
+                health: if stopped {
+                    HealthResult::NotRunning
+                } else {
+                    HealthResult::Healthy
+                },
+            }
+        })
+        .collect();
+    MetricsSeries {
+        app: name.to_string(),
+        range,
+        step_secs: step,
+        points,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_demo_fleet_matches_the_sketch() {
+        let apps = apps();
+        assert_eq!(apps.len(), 6);
+        let failed: Vec<_> = apps
+            .iter()
+            .filter(|app| app.observed_state == ObservedState::Failed)
+            .map(|app| app.name.as_str())
+            .collect();
+        assert_eq!(failed, ["api-rust"]);
+        assert_eq!(audit().first().map(|entry| entry.id), Some(415));
+        assert!(app("nao-existe").is_none());
+        assert_eq!(series("docs", MetricsRange::Hour).points.len(), 60);
+    }
+}

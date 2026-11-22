@@ -11,6 +11,7 @@ pub mod middleware;
 pub mod provision;
 pub mod router;
 pub mod routes;
+pub mod sampler;
 pub mod scheduler;
 pub mod server;
 pub mod state;
@@ -25,6 +26,7 @@ use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::manager::{Manager, ManagerDeps};
 use hephaestus_core::postgres::service::PostgresService;
 use hephaestus_core::store::Db;
+use hephaestus_core::systemd::ServiceManager;
 use hephaestus_core::{CoreError, system_clock};
 use tokio::sync::watch;
 
@@ -103,6 +105,40 @@ fn open_state(config: &Config) -> Result<Db, DaemonError> {
     Ok(db)
 }
 
+fn panel_router(
+    config: &Config,
+    manager: Arc<Manager>,
+) -> Result<Option<axum::Router>, DaemonError> {
+    if config.panel_users.is_empty() {
+        return Ok(None);
+    }
+    let users = config
+        .panel_users
+        .iter()
+        .map(|user| hephaestus_painel::PanelUser {
+            name: user.name.clone(),
+            password_hash: user.password_hash.clone(),
+        })
+        .collect();
+    let names: Vec<String> = config.panel_users.iter().map(|u| u.name.clone()).collect();
+    for name in manager.ensure_panel_roles(&names)? {
+        tracing::info!(user = %name, "usuário do painel sem papel recebeu admin");
+    }
+    let ops = Arc::new(hephaestus_painel::ManagerOps::new(Arc::clone(&manager)));
+    let state = hephaestus_painel::PanelState::with_ops(
+        manager,
+        ops,
+        hephaestus_painel::PanelConfig {
+            users,
+            secure_cookie: config.panel_secure_cookie,
+            session_ttl: config.panel_session_ttl(),
+            demo: config.panel_demo,
+            ..hephaestus_painel::PanelConfig::default()
+        },
+    )?;
+    Ok(Some(hephaestus_painel::router(state)))
+}
+
 async fn serve(config: Config) -> Result<(), DaemonError> {
     let services = DbusServiceManager::new(
         tokio::runtime::Handle::current(),
@@ -110,11 +146,14 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         config.cgroup_root.clone(),
         config.systemd_timeout(),
     );
+    let db = open_state(&config)?;
+    let clock = system_clock();
+    let services: Arc<dyn ServiceManager> = Arc::new(services);
     let mut manager = Manager::new(ManagerDeps {
-        db: open_state(&config)?,
-        clock: system_clock(),
+        db: db.clone(),
+        clock: Arc::clone(&clock),
         apps_root: AppsRoot::open(&config.apps_root)?,
-        services: Arc::new(services),
+        services: Arc::clone(&services),
         users: Arc::new(UseraddProvisioner::new(config.passwd_file.clone())),
         reserved_ports: vec![config.http_port],
     })?
@@ -138,11 +177,17 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         })),
         limits,
     );
+    let panel = panel_router(&config, state.manager())?;
     let http_router = router::build(
         state,
         Authenticator::Http(Arc::new(TokenTable::from_config(&config.tokens))),
         limits,
     );
+    // O painel entra só no HTTP em loopback e só com usuário configurado; sem ele, 404.
+    let http_router = match panel {
+        Some(panel) => http_router.merge(panel),
+        None => http_router,
+    };
 
     let http = server::bind_http(config.http_port)?;
     let unix = server::bind_unix(&config.socket_path)?;
@@ -156,6 +201,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     let (stop, stopped) = watch::channel(false);
     let mut http_task = tokio::spawn(server::serve_http(http, http_router, stopped.clone()));
     let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped.clone()));
+    let sampler_task = tokio::spawn(sampler::run(db, services, clock, stopped.clone()));
     let mut scheduler_task =
         postgres_enabled.then(|| tokio::spawn(scheduler::run(scheduler_state, stopped)));
     wait_for_signal().await?;
@@ -181,6 +227,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
             task.abort();
         }
     }
+    sampler_task.abort();
     if let Err(error) = std::fs::remove_file(&config.socket_path) {
         tracing::debug!(error = %error, "socket já removido");
     }

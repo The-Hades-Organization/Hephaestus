@@ -1,0 +1,196 @@
+//! Montagem pura da série: baldes por janela, CPU pela diferença entre amostras e o pior health
+//! de cada balde.
+
+use hephaestus_api::{HealthResult, MetricPoint, MetricsRange, MetricsSeries};
+
+use super::Sample;
+use crate::iso_utc;
+
+const MS_PER_SEC: i64 = 1_000;
+const USEC_PER_MS: f64 = 1_000.0;
+
+/// Largura de cada balde: 1 h em pontos de 1 min, 24 h em 10 min, 7 d em 1 h.
+pub const fn step_secs(range: MetricsRange) -> u64 {
+    match range {
+        MetricsRange::Hour => 60,
+        MetricsRange::Day => 600,
+        MetricsRange::Week => 3_600,
+        // `MetricsRange` é `non_exhaustive`: janela nova sem resolução própria usa a mais grossa.
+        _ => 3_600,
+    }
+}
+
+/// Porcentagem de um núcleo entre duas amostras. `None` se o contador voltou atrás (reinício da
+/// unit) ou se o relógio não andou.
+pub fn cpu_percent(previous: &Sample, current: &Sample) -> Option<f64> {
+    let (before, after) = (previous.cpu_usage_usec?, current.cpu_usage_usec?);
+    let wall_ms = current.at_ms.checked_sub(previous.at_ms)?;
+    if wall_ms <= 0 || after < before {
+        return None;
+    }
+    // Precisão de f64 sobra para microssegundos de CPU numa janela de um minuto.
+    #[allow(clippy::cast_precision_loss)]
+    let (used_usec, wall_usec) = ((after - before) as f64, wall_ms as f64 * USEC_PER_MS);
+    Some(used_usec / wall_usec * 100.0)
+}
+
+fn worse(a: HealthResult, b: HealthResult) -> HealthResult {
+    let rank = |h: HealthResult| match h {
+        HealthResult::Healthy => 0,
+        HealthResult::NotRunning => 1,
+        _ => 2,
+    };
+    if rank(b) > rank(a) { b } else { a }
+}
+
+#[derive(Default)]
+struct Bucket {
+    cpu: Vec<f64>,
+    memory: Vec<u64>,
+    health: Option<HealthResult>,
+}
+
+pub fn build_series(
+    app: &str,
+    range: MetricsRange,
+    now_ms: i64,
+    samples: &[Sample],
+) -> MetricsSeries {
+    let step = step_secs(range);
+    let step_ms = i64::try_from(step).unwrap_or(i64::MAX) * MS_PER_SEC;
+    let window_ms = i64::try_from(range.duration_secs()).unwrap_or(i64::MAX) * MS_PER_SEC;
+    let start = now_ms.saturating_sub(window_ms);
+    let first_bucket = start.div_euclid(step_ms);
+
+    let mut buckets: std::collections::BTreeMap<i64, Bucket> = std::collections::BTreeMap::new();
+    for (index, sample) in samples.iter().enumerate() {
+        if sample.at_ms < start || sample.at_ms > now_ms {
+            continue;
+        }
+        let bucket = buckets.entry(sample.at_ms.div_euclid(step_ms)).or_default();
+        if let Some(percent) = index
+            .checked_sub(1)
+            .and_then(|i| samples.get(i))
+            .and_then(|previous| cpu_percent(previous, sample))
+        {
+            bucket.cpu.push(percent);
+        }
+        if let Some(bytes) = sample.memory_bytes {
+            bucket.memory.push(bytes);
+        }
+        bucket.health = Some(
+            bucket
+                .health
+                .map_or(sample.health, |h| worse(h, sample.health)),
+        );
+    }
+
+    let points = buckets
+        .into_iter()
+        .filter(|(index, _)| *index >= first_bucket)
+        .filter_map(|(index, bucket)| {
+            let health = bucket.health?;
+            Some(MetricPoint {
+                at: iso_utc(index * step_ms),
+                cpu_percent: mean(&bucket.cpu),
+                memory_bytes: bucket.memory.iter().copied().max(),
+                health,
+            })
+        })
+        .collect();
+    MetricsSeries {
+        app: app.to_string(),
+        range,
+        step_secs: step,
+        points,
+    }
+}
+
+fn mean(values: &[f64]) -> Option<f64> {
+    if values.is_empty() {
+        return None;
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let count = values.len() as f64;
+    Some(values.iter().sum::<f64>() / count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(minute: i64, cpu: Option<u64>, mem: Option<u64>, health: HealthResult) -> Sample {
+        Sample {
+            at_ms: minute * 60_000,
+            cpu_usage_usec: cpu,
+            memory_bytes: mem,
+            health,
+        }
+    }
+
+    #[test]
+    fn cpu_percent_is_the_counter_delta_over_wall_time() {
+        let a = at(0, Some(0), None, HealthResult::Healthy);
+        // 30 s de CPU em 60 s de relógio: meio núcleo.
+        let b = at(1, Some(30_000_000), None, HealthResult::Healthy);
+        let percent = cpu_percent(&a, &b).unwrap();
+        assert!((percent - 50.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn counter_reset_leaves_a_gap_instead_of_a_spike() {
+        let a = at(0, Some(9_000_000), None, HealthResult::Healthy);
+        let b = at(1, Some(100), None, HealthResult::Healthy);
+        assert_eq!(cpu_percent(&a, &b), None);
+    }
+
+    #[test]
+    fn missing_counter_gives_no_cpu() {
+        let a = at(0, None, None, HealthResult::Healthy);
+        let b = at(1, Some(100), None, HealthResult::Healthy);
+        assert_eq!(cpu_percent(&a, &b), None);
+    }
+
+    #[test]
+    fn empty_input_gives_an_empty_series() {
+        let series = build_series("api", MetricsRange::Hour, 3_600_000, &[]);
+        assert!(series.points.is_empty());
+        assert_eq!(series.step_secs, 60);
+    }
+
+    #[test]
+    fn samples_outside_the_window_are_left_out() {
+        let now = 200 * 60_000;
+        let old = at(10, None, Some(1), HealthResult::Healthy);
+        let fresh = at(199, None, Some(2), HealthResult::Healthy);
+        let series = build_series("api", MetricsRange::Hour, now, &[old, fresh]);
+        assert_eq!(series.points.len(), 1);
+        assert_eq!(series.points[0].memory_bytes, Some(2));
+    }
+
+    #[test]
+    fn a_bucket_keeps_the_worst_health_and_the_peak_memory() {
+        let now = 24 * 3_600_000;
+        let samples = [
+            at(1_380, Some(0), Some(10), HealthResult::Healthy),
+            at(1_381, Some(0), Some(30), HealthResult::Unhealthy),
+            at(1_382, Some(0), Some(20), HealthResult::Healthy),
+        ];
+        let series = build_series("api", MetricsRange::Day, now, &samples);
+        assert_eq!(series.points.len(), 1);
+        assert_eq!(series.points[0].health, HealthResult::Unhealthy);
+        assert_eq!(series.points[0].memory_bytes, Some(30));
+    }
+
+    #[test]
+    fn not_running_outranks_healthy_but_not_unhealthy() {
+        assert_eq!(
+            worse(HealthResult::Healthy, HealthResult::NotRunning),
+            HealthResult::NotRunning
+        );
+        assert_eq!(
+            worse(HealthResult::Unhealthy, HealthResult::NotRunning),
+            HealthResult::Unhealthy
+        );
+    }
+}

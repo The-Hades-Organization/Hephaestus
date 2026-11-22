@@ -20,7 +20,7 @@ logs, voltar para a release anterior. A auditoria precisa estar à vista, não e
 Estados que a tela precisa mostrar: tudo de pé; uma app parada (com reinícios e código de saída); uma app reiniciando;
 nenhuma app ainda (primeiro uso); daemon inalcançável; cadeia de auditoria quebrada (verificação com falha).
 
-Restrições: HTML no servidor (askama + htmx), Tailwind standalone, sem JavaScript de aplicação além do htmx; fontes
+Restrições: HTML no servidor (askama + htmx), sem JavaScript de aplicação além do htmx; fontes
 servidas pelo próprio binário (sem Google Fonts em produção); funciona em 360 px de largura.
 
 ## Direction contract
@@ -32,7 +32,7 @@ painel escuro de cartões com status verde que a categoria entrega.
 OWN-WORLD: Cabeçalho terracota #C25B32 com filete de verniz #17110E de 6 px; chão de argila #ECD3BA; verniz negro para
 texto, pílulas de estado e o friso; barro #7A4A2C para texto secundário; verde #2F6B4F/#6FBF8F só como ponto de "ativa";
 erro #9E1F14, sempre com ícone e palavra. Pílulas e botões totalmente arredondados; listas com régua fina #CFAF90, sem
-cartões. Commissioner 400/600/800, títulos em caixa alta espaçada só na marca.
+cartões. Marcellus (títulos, marca, números de destaque; peso único, hierarquia por tamanho e caixa alta), Figtree no corpo, Geist Mono no código, como no Hades.
 
 STORY: Ver o estado da frota, entender a falha pelo painel de foco, agir (reiniciar, logs, voltar release), e confiar
 porque cada ação aparece no friso logo depois.

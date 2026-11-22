@@ -1,0 +1,196 @@
+//! Amostrador de métricas: a cada minuto lê CPU, memória e saúde de cada app e grava no SQLite.
+//!
+//! Roda fora do laço de eventos (`spawn_blocking`): systemd e SQLite são síncronos. Uma falha ao
+//! ler um app vira log e a rodada segue com o próximo; nunca derruba o daemon.
+
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::sync::Arc;
+use std::time::Duration;
+
+use hephaestus_api::{HealthResult, ObservedState};
+use hephaestus_core::Clock;
+use hephaestus_core::metrics::{SAMPLE_INTERVAL_SECS, Sample};
+use hephaestus_core::store::Db;
+use hephaestus_core::systemd::{ServiceManager, observed_from, unit_name};
+use tokio::sync::watch;
+
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const PRUNE_EVERY_ROUNDS: u64 = 60;
+
+/// Uma rodada: uma amostra por app. Devolve quantas foram gravadas.
+pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usize {
+    let apps = match db.list_apps() {
+        Ok(apps) => apps,
+        Err(error) => {
+            tracing::warn!(error = %error, "amostrador: não consegui listar os apps");
+            return 0;
+        }
+    };
+    let mut written = 0;
+    for app in apps {
+        let unit = unit_name(&app.name);
+        let running = services
+            .status(&unit)
+            .is_ok_and(|status| observed_from(&status) == ObservedState::Running);
+        let sample = if running {
+            let usage = services.usage(&unit);
+            Sample {
+                at_ms: now_ms,
+                cpu_usage_usec: usage.cpu_usage_usec,
+                memory_bytes: usage.memory_bytes,
+                health: probe(app.port),
+            }
+        } else {
+            Sample {
+                at_ms: now_ms,
+                cpu_usage_usec: None,
+                memory_bytes: None,
+                health: HealthResult::NotRunning,
+            }
+        };
+        match db.insert_sample(&app.name, &sample) {
+            Ok(()) => written += 1,
+            Err(error) => {
+                tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei a amostra");
+            }
+        }
+    }
+    written
+}
+
+fn probe(port: u16) -> HealthResult {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
+        Ok(_) => HealthResult::Healthy,
+        Err(_) => HealthResult::Unhealthy,
+    }
+}
+
+/// Laço do amostrador; termina quando `stopped` vira `true`.
+pub async fn run(
+    db: Db,
+    services: Arc<dyn ServiceManager>,
+    clock: Clock,
+    mut stopped: watch::Receiver<bool>,
+) {
+    let mut ticker = tokio::time::interval(Duration::from_secs(SAMPLE_INTERVAL_SECS));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut round: u64 = 0;
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {}
+            _ = stopped.changed() => return,
+        }
+        let now_ms = i64::try_from(clock()).unwrap_or(i64::MAX);
+        let (db_round, services_round) = (db.clone(), Arc::clone(&services));
+        let joined = tokio::task::spawn_blocking(move || {
+            sample_round(&db_round, services_round.as_ref(), now_ms)
+        })
+        .await;
+        if let Err(error) = joined {
+            tracing::error!(error = %error, "amostrador: a rodada terminou sem resultado");
+        }
+        round += 1;
+        if round.is_multiple_of(PRUNE_EVERY_ROUNDS) {
+            let db_prune = db.clone();
+            let pruned = tokio::task::spawn_blocking(move || db_prune.prune_samples(now_ms)).await;
+            match pruned {
+                Ok(Ok(count)) => tracing::debug!(count, "amostrador: amostras antigas apagadas"),
+                Ok(Err(error)) => tracing::warn!(error = %error, "amostrador: poda falhou"),
+                Err(error) => tracing::error!(error = %error, "amostrador: poda sem resultado"),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use hephaestus_core::app::{AppName, DesiredState, Limits, LinuxUser, NewApp};
+    use hephaestus_core::error::CoreError;
+    use hephaestus_core::systemd::{ResourceUsage, UnitStatus};
+
+    use super::*;
+
+    struct Fake {
+        active: bool,
+    }
+
+    impl ServiceManager for Fake {
+        fn install_unit(&self, _: &str, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn start(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn stop(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn restart(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn status(&self, _: &str) -> Result<UnitStatus, CoreError> {
+            Ok(UnitStatus {
+                load_state: "loaded".into(),
+                active_state: if self.active { "active" } else { "inactive" }.into(),
+                sub_state: String::new(),
+            })
+        }
+        fn usage(&self, _: &str) -> ResourceUsage {
+            ResourceUsage {
+                memory_bytes: Some(1_000),
+                cpu_usage_usec: Some(5_000),
+            }
+        }
+    }
+
+    fn db_with_app(port: u16) -> (Db, AppName) {
+        let clock: Clock = Arc::new(|| 0);
+        let db = Db::open_in_memory(&clock).unwrap();
+        let name = AppName::parse("loja").unwrap();
+        let app = NewApp {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+        };
+        db.insert_app(&app, DesiredState::Running, 0).unwrap();
+        (db, name)
+    }
+
+    #[test]
+    fn stopped_unit_is_recorded_as_not_running_without_usage() {
+        let (db, name) = db_with_app(40_000);
+        assert_eq!(sample_round(&db, &Fake { active: false }, 1_000), 1);
+        let samples = db.samples_since(&name, 0).unwrap();
+        assert_eq!(samples.len(), 1);
+        assert_eq!(samples[0].health, HealthResult::NotRunning);
+        assert_eq!(samples[0].memory_bytes, None);
+    }
+
+    #[test]
+    fn running_unit_with_listener_is_healthy_and_keeps_usage() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (db, name) = db_with_app(port);
+        sample_round(&db, &Fake { active: true }, 2_000);
+        let samples = db.samples_since(&name, 0).unwrap();
+        assert_eq!(samples[0].health, HealthResult::Healthy);
+        assert_eq!(samples[0].memory_bytes, Some(1_000));
+        assert_eq!(samples[0].cpu_usage_usec, Some(5_000));
+    }
+
+    #[test]
+    fn running_unit_without_listener_is_unhealthy() {
+        let port = {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let (db, name) = db_with_app(port);
+        sample_round(&db, &Fake { active: true }, 3_000);
+        let samples = db.samples_since(&name, 0).unwrap();
+        assert_eq!(samples[0].health, HealthResult::Unhealthy);
+    }
+}

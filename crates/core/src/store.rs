@@ -93,6 +93,22 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE meta; DROP TABLE role_assignments; DROP TABLE grants; perde todas as permissões \
                e atribuições de papel (o bootstrap recria as iniciais).",
     },
+    Migration {
+        version: 4,
+        name: "metricas",
+        up: "
+            CREATE TABLE metric_samples (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                at_ms INTEGER NOT NULL,
+                cpu_usage_usec INTEGER,
+                memory_bytes INTEGER,
+                health TEXT NOT NULL CHECK (health IN ('healthy', 'unhealthy', 'not_running')),
+                PRIMARY KEY (app, at_ms)
+            ) STRICT, WITHOUT ROWID;
+            CREATE INDEX metric_samples_by_time ON metric_samples (at_ms);
+        ",
+        down: "DROP TABLE metric_samples; perde o histórico de métricas (as amostras voltam a ser coletadas).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

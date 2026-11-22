@@ -10,6 +10,7 @@ mod authz;
 mod deploy;
 mod error;
 pub mod mcp;
+mod metrics;
 mod postgres;
 
 pub use apps::{
@@ -25,6 +26,7 @@ pub use deploy::{
     ReleaseList, ReleaseView, RollbackRequest,
 };
 pub use error::{ErrorBody, ErrorCode};
+pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};
 
 /// Prefixo de todas as rotas desta versão.

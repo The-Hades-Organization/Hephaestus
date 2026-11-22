@@ -8,8 +8,8 @@ web
 
 ## Stack
 
-Painel renderizado em Rust no próprio binário `hephaestus`: axum + askama (HTML no servidor) + htmx, com Tailwind pelo
-executável standalone (sem Node). Tudo embutido no binário; nada de SPA nem de build JavaScript.
+Painel renderizado em Rust no próprio binário `hephaestus`: axum + askama (HTML no servidor) + htmx, com uma folha de CSS
+escrita à mão (sem etapa de build). Tudo embutido no binário; nada de SPA nem de build JavaScript.
 
 ## Users
 

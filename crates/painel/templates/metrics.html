@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Métricas de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+<nav aria-label="Janela" class="ranges">
+<a href="?range=1h"{% if range == "1h" %} aria-current="page"{% endif %}>1 h</a>
+<a href="?range=24h"{% if range == "24h" %} aria-current="page"{% endif %}>24 h</a>
+<a href="?range=7d"{% if range == "7d" %} aria-current="page"{% endif %}>7 d</a>
+</nav>
+{% if charts.empty %}
+<p role="status">Ainda não há amostras nesta janela. O daemon coleta uma por minuto.</p>
+{% else %}
+<section aria-labelledby="mem"><h2 id="mem">Memória</h2>{{ charts.memory|safe }}<p class="legend">A linha tracejada é o limite do app.</p></section>
+<section aria-labelledby="cpu"><h2 id="cpu">CPU</h2>{{ charts.cpu|safe }}<p class="legend">Porcentagem de um núcleo.</p></section>
+<section aria-labelledby="health"><h2 id="health">Health</h2>{{ charts.health|safe }}<p class="legend">Verde: respondeu. Vermelho: não respondeu. Cinza: parado.</p></section>
+{% endif %}
+{% endblock %}

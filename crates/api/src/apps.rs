@@ -56,6 +56,15 @@ pub struct AppView {
     /// Tempo de CPU acumulado da cgroup, em microssegundos.
     #[serde(default)]
     pub cpu_usage_usec: Option<u64>,
+    /// Reinícios da unit (`NRestarts`). Ausente: o systemd não informou.
+    #[serde(default)]
+    pub restarts: Option<u32>,
+    /// Código de saída do processo principal (`ExecMainStatus`).
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    /// Desde quando a unit está ativa, ISO 8601 em UTC.
+    #[serde(default)]
+    pub active_since: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

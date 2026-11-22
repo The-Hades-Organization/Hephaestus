@@ -1,0 +1,7 @@
+<nav class="tabs" aria-label="Seções de {{ name }}">
+<a href="/apps/{{ name }}"{% if tab == "visao" %} aria-current="page"{% endif %}>Visão</a>
+<a href="/apps/{{ name }}/logs"{% if tab == "logs" %} aria-current="page"{% endif %}>Logs</a>
+<a href="/apps/{{ name }}/metricas"{% if tab == "metricas" %} aria-current="page"{% endif %}>Métricas</a>
+<a href="/apps/{{ name }}/releases"{% if tab == "releases" %} aria-current="page"{% endif %}>Releases</a>
+<a href="/apps/{{ name }}/env"{% if tab == "env" %} aria-current="page"{% endif %}>Ambiente</a>
+</nav>

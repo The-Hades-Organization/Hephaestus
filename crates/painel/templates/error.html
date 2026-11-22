@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block title %}{{ title }} · Hephaestus{% endblock %}
+{% block nav_frota %}{% if tab == ActiveTab::Fleet %} aria-current="page"{% endif %}{% endblock %}
+{% block nav_audit %}{% if tab == ActiveTab::Audit %} aria-current="page"{% endif %}{% endblock %}
+{% block main_attrs %} class="centro"{% endblock %}
+{% block content %}
+<section class="cartao" aria-labelledby="erro-titulo">
+<p class="codigo" aria-hidden="true">{{ status }}</p>
+<h1 id="erro-titulo">{{ title }}</h1>
+<p>{{ message }} {{ hint }}</p>
+<p><a class="btn btn-pri" href="/">Voltar para a Frota</a></p>
+</section>
+{% endblock %}

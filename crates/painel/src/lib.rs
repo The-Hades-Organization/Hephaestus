@@ -1,0 +1,19 @@
+//! Painel web do Hephaestus: HTML no servidor (askama + htmx), embutido no binário.
+
+pub mod auth;
+pub mod chart;
+pub mod demo;
+pub mod error;
+pub mod host;
+pub mod manager_ops;
+pub mod ops;
+pub mod ops_screens;
+pub mod router;
+pub mod screens;
+pub mod session;
+pub mod state;
+
+pub use manager_ops::ManagerOps;
+pub use ops::{AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, Unavailable};
+pub use router::router;
+pub use state::{PanelConfig, PanelState, PanelUser};

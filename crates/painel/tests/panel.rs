@@ -1,0 +1,644 @@
+//! O painel inteiro por `tower::oneshot`: login, logout, CSRF, limite de tentativas, sessão
+//! expirada, autorização (leitor, sem papel), 404 escondido e as telas. Sem rede nem systemd: o
+//! `Manager` roda sobre SQLite em memória com um supervisor falso.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use argon2::Argon2;
+use argon2::password_hash::{PasswordHasher, Salt};
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
+use axum::http::{Method, Request, StatusCode};
+use hephaestus_api::{ControlAction, GrantChange};
+use hephaestus_core::actor::{Actor, Caller};
+use hephaestus_core::app::LinuxUser;
+use hephaestus_core::host::UserProvisioner;
+use hephaestus_core::layout::AppsRoot;
+use hephaestus_core::manager::{Manager, ManagerDeps};
+use hephaestus_core::store::Db;
+use hephaestus_core::systemd::{ResourceUsage, ServiceManager, UnitStatus};
+use hephaestus_core::{Clock, CoreError};
+use hephaestus_painel::{ManagerOps, PanelConfig, PanelState, PanelUser};
+use tower::ServiceExt;
+
+const PASSWORD: &str = "senha-de-teste-1";
+const SALT: &str = "c2FsdHNhbHRzYWx0cw";
+
+#[derive(Default)]
+struct FakeServices {
+    active: Mutex<HashMap<String, bool>>,
+}
+
+impl ServiceManager for FakeServices {
+    fn install_unit(&self, _unit: &str, _contents: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn start(&self, unit: &str) -> Result<(), CoreError> {
+        self.active.lock().unwrap().insert(unit.to_string(), true);
+        Ok(())
+    }
+    fn stop(&self, unit: &str) -> Result<(), CoreError> {
+        self.active.lock().unwrap().insert(unit.to_string(), false);
+        Ok(())
+    }
+    fn restart(&self, unit: &str) -> Result<(), CoreError> {
+        self.start(unit)
+    }
+    fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
+        let active = self.active.lock().unwrap().get(unit).copied() == Some(true);
+        Ok(UnitStatus {
+            load_state: "loaded".into(),
+            active_state: if active { "active" } else { "inactive" }.into(),
+            sub_state: String::new(),
+        })
+    }
+    fn usage(&self, _unit: &str) -> ResourceUsage {
+        ResourceUsage::default()
+    }
+}
+
+struct FakeUsers;
+
+impl UserProvisioner for FakeUsers {
+    fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+struct Harness {
+    app: Router,
+    manager: Arc<Manager>,
+    dir: PathBuf,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn hash() -> String {
+    let salt = Salt::from_b64(SALT).unwrap();
+    Argon2::default()
+        .hash_password(PASSWORD.as_bytes(), salt)
+        .unwrap()
+        .to_string()
+}
+
+fn root() -> Caller {
+    Caller {
+        actor: Actor::cli("root").unwrap(),
+        request_id: "teste".into(),
+    }
+}
+
+fn harness(ttl: Duration) -> Harness {
+    harness_with(ttl, false)
+}
+
+fn harness_with(ttl: Duration, demo: bool) -> Harness {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "hph-painel-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let clock: Clock = Arc::new(|| 1_700_000_000_000);
+    let manager = Arc::new(
+        Manager::new(ManagerDeps {
+            db: Db::open_in_memory(&clock).unwrap(),
+            clock,
+            apps_root: AppsRoot::open(&dir.join("apps")).unwrap(),
+            services: Arc::new(FakeServices::default()),
+            users: Arc::new(FakeUsers),
+            reserved_ports: vec![8787],
+        })
+        .unwrap(),
+    );
+    for (subject, role) in [("panel:ana", "operador"), ("panel:leo", "leitor")] {
+        manager
+            .change_grants(
+                &root(),
+                &GrantChange::AssignRole {
+                    subject: subject.into(),
+                    role: role.into(),
+                },
+            )
+            .unwrap();
+    }
+    let users = ["ana", "leo", "sem-papel"]
+        .map(|name| PanelUser {
+            name: name.into(),
+            password_hash: hash(),
+        })
+        .to_vec();
+    let config = PanelConfig {
+        users,
+        secure_cookie: true,
+        session_ttl: ttl,
+        max_sessions: 8,
+        demo,
+    };
+    let ops = Arc::new(ManagerOps::new(Arc::clone(&manager)));
+    let state = PanelState::with_ops(Arc::clone(&manager), ops, config).unwrap();
+    Harness {
+        app: hephaestus_painel::router(state),
+        manager,
+        dir,
+    }
+}
+
+fn default_harness() -> Harness {
+    harness(Duration::from_secs(3_600))
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: String,
+}
+
+async fn send(h: &Harness, request: Request<Body>) -> Reply {
+    let response = h.app.clone().oneshot(request).await.unwrap();
+    let (parts, body) = response.into_parts();
+    let bytes = to_bytes(body, 1024 * 1024).await.unwrap();
+    Reply {
+        status: parts.status,
+        headers: parts.headers,
+        body: String::from_utf8_lossy(&bytes).into_owned(),
+    }
+}
+
+async fn login(h: &Harness, user: &str, password: &str) -> Reply {
+    let body = format!("user={user}&password={password}");
+    send(
+        h,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/login")
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap(),
+    )
+    .await
+}
+
+/// Entra e devolve o valor do cookie (`nome=valor`).
+async fn session(h: &Harness, user: &str) -> String {
+    let reply = login(h, user, PASSWORD).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
+    let cookie = reply.headers.get(SET_COOKIE).unwrap().to_str().unwrap();
+    cookie.split(';').next().unwrap().to_string()
+}
+
+async fn get(h: &Harness, cookie: Option<&str>, uri: &str) -> Reply {
+    let mut builder = Request::builder().method(Method::GET).uri(uri);
+    if let Some(cookie) = cookie {
+        builder = builder.header(COOKIE, cookie);
+    }
+    send(h, builder.body(Body::empty()).unwrap()).await
+}
+
+async fn post(h: &Harness, cookie: &str, csrf: Option<&str>, uri: &str) -> Reply {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(COOKIE, cookie);
+    if let Some(csrf) = csrf {
+        builder = builder.header("x-csrf-token", csrf);
+    }
+    send(h, builder.body(Body::empty()).unwrap()).await
+}
+
+/// O token CSRF vem no `hx-headers` do corpo de qualquer página autenticada.
+async fn csrf_of(h: &Harness, cookie: &str) -> String {
+    let page = get(h, Some(cookie), "/").await;
+    assert_eq!(page.status, StatusCode::OK);
+    let marker = "x-csrf-token&quot;: &quot;";
+    let alt = "x-csrf-token\": \"";
+    let (start, len) = page
+        .body
+        .find(marker)
+        .map(|i| (i, marker.len()))
+        .or_else(|| page.body.find(alt).map(|i| (i, alt.len())))
+        .expect("token CSRF na página");
+    let rest = &page.body[start + len..];
+    let end = rest.find(['&', '"']).unwrap();
+    rest[..end].to_string()
+}
+
+fn create_app(h: &Harness, name: &str, port: u16) {
+    let spec = hephaestus_api::CreateAppRequest {
+        name: name.into(),
+        port,
+        memory_max_mb: 64,
+        cpu_quota_percent: 50,
+        domain: None,
+        linux_user: None,
+    };
+    h.manager.create_app(&root(), &spec).unwrap();
+}
+
+#[tokio::test]
+async fn login_sets_a_hardened_cookie_and_redirects_home() {
+    let h = default_harness();
+    let reply = login(&h, "ana", PASSWORD).await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.headers.get(LOCATION).unwrap(), "/");
+    let cookie = reply.headers.get(SET_COOKIE).unwrap().to_str().unwrap();
+    for part in ["HttpOnly", "SameSite=Strict", "Secure", "Max-Age=3600"] {
+        assert!(cookie.contains(part), "{cookie}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrong_password_and_unknown_user_fail_the_same_way_without_a_cookie() {
+    let h = default_harness();
+    let wrong = login(&h, "ana", "errada").await;
+    let unknown = login(&h, "ninguem", "errada").await;
+    for reply in [&wrong, &unknown] {
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(reply.headers.get(SET_COOKIE).is_none());
+    }
+    assert_eq!(wrong.body, unknown.body);
+}
+
+#[tokio::test(start_paused = true)]
+async fn too_many_failures_block_login_even_with_the_right_password() {
+    let h = default_harness();
+    for _ in 0..5 {
+        assert_eq!(
+            login(&h, "ana", "errada").await.status,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    let blocked = login(&h, "ana", PASSWORD).await;
+    assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(blocked.headers.get(RETRY_AFTER).is_some());
+}
+
+#[tokio::test]
+async fn pages_without_a_session_redirect_to_login() {
+    let h = default_harness();
+    for uri in ["/", "/apps/loja", "/auditoria", "/apps/loja/metricas"] {
+        let reply = get(&h, None, uri).await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER, "{uri}");
+        assert_eq!(reply.headers.get(LOCATION).unwrap(), "/login");
+    }
+}
+
+#[tokio::test]
+async fn an_expired_session_goes_back_to_login() {
+    let h = harness(Duration::from_millis(60));
+    let cookie = session(&h, "ana").await;
+    assert_eq!(get(&h, Some(&cookie), "/").await.status, StatusCode::OK);
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let reply = get(&h, Some(&cookie), "/").await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert_eq!(reply.headers.get(LOCATION).unwrap(), "/login");
+}
+
+#[tokio::test]
+async fn logout_ends_the_session_and_clears_the_cookie() {
+    let h = default_harness();
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let reply = post(&h, &cookie, Some(&csrf), "/logout").await;
+    assert_eq!(reply.status, StatusCode::SEE_OTHER);
+    assert!(
+        reply
+            .headers
+            .get(SET_COOKIE)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    assert_eq!(
+        get(&h, Some(&cookie), "/").await.status,
+        StatusCode::SEE_OTHER
+    );
+}
+
+#[tokio::test]
+async fn state_changing_requests_need_the_csrf_token() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    assert_eq!(
+        post(&h, &cookie, None, "/apps/loja/restart").await.status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        post(&h, &cookie, Some("token-errado"), "/apps/loja/restart")
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+    let ok = post(&h, &cookie, Some(&csrf), "/apps/loja/restart").await;
+    assert_eq!(ok.status, StatusCode::SEE_OTHER);
+    assert_eq!(ok.headers.get("hx-redirect").unwrap(), "/apps/loja");
+}
+
+#[tokio::test]
+async fn control_runs_through_the_manager_and_unknown_actions_are_404() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    assert_eq!(
+        post(&h, &cookie, Some(&csrf), "/apps/loja/start")
+            .await
+            .status,
+        StatusCode::SEE_OTHER
+    );
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(page.body.contains("Ativa"), "{}", page.body);
+    assert_eq!(
+        post(&h, &cookie, Some(&csrf), "/apps/loja/apagar")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // A ação ficou na trilha com o ator do painel.
+    let audit = get(&h, Some(&cookie), "/auditoria").await;
+    assert!(audit.body.contains("panel:ana"));
+    let _ = ControlAction::Start;
+}
+
+#[tokio::test]
+async fn a_reader_can_look_but_not_act() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "leo").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    assert_eq!(
+        get(&h, Some(&cookie), "/apps/loja").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        post(&h, &cookie, Some(&csrf), "/apps/loja/stop")
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn an_app_hidden_from_the_user_looks_like_one_that_does_not_exist() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "sem-papel").await;
+    let hidden = get(&h, Some(&cookie), "/apps/loja").await;
+    let missing = get(&h, Some(&cookie), "/apps/nao-existe").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.status, missing.status);
+    assert_eq!(hidden.body, missing.body);
+    let metrics = get(&h, Some(&cookie), "/apps/loja/metricas").await;
+    assert_eq!(metrics.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn fleet_lists_apps_and_shows_the_empty_state() {
+    let h = default_harness();
+    let cookie = session(&h, "ana").await;
+    let empty = get(&h, Some(&cookie), "/").await;
+    assert!(empty.body.contains("Nenhum app ainda"));
+    create_app(&h, "loja", 3001);
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("loja"));
+}
+
+#[tokio::test]
+async fn metrics_page_shows_the_empty_state_and_rejects_a_bad_range() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/metricas?range=24h").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Ainda não há amostras"));
+    let bad = get(&h, Some(&cookie), "/apps/loja/metricas?range=1y").await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn audit_shows_the_chain_seal_detail_and_exports() {
+    let h = default_harness();
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/auditoria").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("panel:ana"));
+    let csv = get(&h, Some(&cookie), "/auditoria/exportar?format=csv").await;
+    assert_eq!(csv.status, StatusCode::OK);
+    assert!(csv.body.starts_with("id,quando,quem"));
+    assert_eq!(
+        get(&h, Some(&cookie), "/auditoria/exportar?format=xml")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&h, Some(&cookie), "/auditoria/999999").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn assets_are_public_and_the_font_route_only_serves_embedded_files() {
+    let h = default_harness();
+    assert_eq!(
+        get(&h, None, "/assets/painel.css").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&h, None, "/assets/htmx.min.js").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&h, None, "/assets/fonts/Marcellus-400.woff2")
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&h, None, "/assets/fonts/..%2F..%2Fetc%2Fpasswd")
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+async fn post_form(h: &Harness, cookie: &str, csrf: &str, uri: &str, body: &'static str) -> Reply {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(COOKIE, cookie)
+        .header("x-csrf-token", csrf)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    send(h, request).await
+}
+
+#[tokio::test]
+async fn screens_of_missing_units_say_unavailable_in_this_version() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    for path in ["/apps/loja/env", "/apps/loja/logs"] {
+        let page = get(&h, Some(&cookie), path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(page.body.contains("Indisponível nesta versão"), "{path}");
+    }
+    let stream = get(&h, Some(&cookie), "/apps/loja/logs/stream").await;
+    assert_eq!(stream.status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
+async fn releases_screen_reads_through_the_manager() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/releases").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Nenhuma release instalada"));
+}
+
+#[tokio::test]
+async fn rollback_and_domain_need_the_manager_permission_and_the_unit() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(&h, &reader, &reader_csrf, "/apps/loja/rollback", "release=").await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/apps/loja/domain",
+        "domain=a.exemplo.com",
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    // Sem deploy configurado no Manager do teste: a tela diz que a unidade não está nesta versão.
+    let rollback = post_form(&h, &cookie, &csrf, "/apps/loja/rollback", "release=").await;
+    assert_eq!(rollback.status, StatusCode::NOT_IMPLEMENTED);
+    let domain = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/domain",
+        "domain=a.exemplo.com",
+    )
+    .await;
+    assert_eq!(domain.status, StatusCode::NOT_IMPLEMENTED);
+    let hidden = post_form(&h, &cookie, &csrf, "/apps/nada/rollback", "release=").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ops_screens_hide_an_app_the_user_cannot_read() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "sem-papel").await;
+    for path in ["/apps/loja/env", "/apps/loja/releases", "/apps/loja/logs"] {
+        assert_eq!(
+            get(&h, Some(&cookie), path).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn ops_forms_validate_input_and_need_the_csrf_token() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let env = "/apps/loja/env";
+    let no_token = post(&h, &cookie, None, env).await;
+    assert_eq!(no_token.status, StatusCode::FORBIDDEN);
+    let bad_name = post_form(&h, &cookie, &csrf, env, "op=set&name=A+B&value=1").await;
+    assert_eq!(bad_name.status, StatusCode::BAD_REQUEST);
+    let unit_missing = post_form(&h, &cookie, &csrf, env, "op=set&name=PORT&value=1").await;
+    assert_eq!(unit_missing.status, StatusCode::NOT_IMPLEMENTED);
+    let bad_domain = post_form(&h, &cookie, &csrf, "/apps/loja/domain", "domain=a.com%2Fx").await;
+    assert_eq!(bad_domain.status, StatusCode::BAD_REQUEST);
+    let bad_release = post_form(&h, &cookie, &csrf, "/apps/loja/rollback", "release=..%2Fx").await;
+    assert_eq!(bad_release.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn fleet_shows_the_focus_and_the_audit_trail() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("Trilha de auditoria"), "{}", fleet.body);
+}
+
+/// Sobe o painel numa porta local para conferir o visual no navegador:
+/// `PAINEL_SERVE=127.0.0.1:8799 cargo test -p hephaestus-painel --test panel serve_for_screenshots -- --ignored`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "manual: serve o painel para screenshots"]
+async fn serve_for_screenshots() {
+    let addr = std::env::var("PAINEL_SERVE").unwrap_or_else(|_| "127.0.0.1:8799".into());
+    let h = harness_with(
+        Duration::from_secs(3_600),
+        std::env::var("PAINEL_DEMO").is_ok_and(|v| v == "1"),
+    );
+    if std::env::var("PAINEL_EMPTY").is_err() {
+        for (name, port) in [("loja", 9101), ("blog", 9102), ("api-pagamentos", 9103)] {
+            create_app(&h, name, port);
+        }
+    }
+    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    axum::serve(listener, h.app.clone()).await.unwrap();
+}
+
+#[tokio::test]
+async fn forbidden_page_is_html_in_the_panel_layout() {
+    let h = default_harness();
+    let cookie = session(&h, "sem-papel").await;
+    let page = get(&h, Some(&cookie), "/auditoria").await;
+    assert_eq!(page.status, StatusCode::FORBIDDEN);
+    assert!(page.body.contains("class=\"cab\""), "{}", page.body);
+    assert!(page.body.contains("403"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn demo_mode_serves_sample_data_read_only() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("dados de exemplo"), "{}", fleet.body);
+    assert!(fleet.body.contains("api-rust"), "{}", fleet.body);
+    let act = post(&h, &cookie, Some(&csrf), "/apps/api-rust/restart").await;
+    assert!(
+        act.body.contains("modo demonstração"),
+        "{} {}",
+        act.status,
+        act.body
+    );
+}
+
+#[tokio::test]
+async fn header_shows_the_host_and_no_demo_mark_by_default() {
+    let h = default_harness();
+    let cookie = session(&h, "ana").await;
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("RAM "), "{}", fleet.body);
+    assert!(!fleet.body.contains("dados de exemplo"));
+}

@@ -1,0 +1,37 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}{{ app.name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ app.name }} <span class="pill {{ pill_class }}"><i></i>{{ state_label }}</span></h1>
+{% include "app_tabs.html" %}
+{% if app.observed_state == ObservedState::Failed %}
+<p class="banner" role="alert">A unidade falhou (saída {{ exit_code }}, {{ restarts }} reinícios). Veja os <a href="/apps/{{ name }}/logs">logs</a> antes de reiniciar.</p>
+{% else if app.observed_state == ObservedState::Transitioning %}
+<p class="notice" role="status">Reiniciando. Recarregue em alguns segundos.</p>
+{% else if app.observed_state == ObservedState::Stopped %}
+<p class="notice" role="status">Parado. Iniciar sobe a release atual.</p>
+{% endif %}
+<dl class="facts">
+<dt>Estado</dt><dd>{{ state_label }}</dd>
+<dt>Reinícios</dt><dd>{{ restarts }}</dd>
+<dt>Código de saída</dt><dd>{{ exit_code }}</dd>
+<dt>Ativo desde</dt><dd>{{ active_since }}</dd>
+<dt>Porta</dt><dd>{{ app.port }}</dd>
+<dt>Usuário Linux</dt><dd>{{ app.linux_user }}</dd>
+<dt>Memória</dt><dd>{{ memory }} (limite {{ app.memory_max_mb }} MB)</dd>
+<dt>CPU (cota)</dt><dd>{{ app.cpu_quota_percent }}%</dd>
+<dt>Release</dt><dd>{% if let Some(release) = app.current_release %}{{ release }}{% else %}nenhuma{% endif %}</dd>
+</dl>
+<div class="actions">
+{% if can_start %}<button class="btn btn-pri" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
+{% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
+<button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
+</div>
+<h2>Domínio</h2>
+<form hx-post="/apps/{{ name }}/domain">
+
+<label>Domínio <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
+<button class="btn" type="submit">Salvar</button>
+</form>
+<p class="legend">Campo vazio remove o domínio.</p>
+{% endblock %}

@@ -27,6 +27,7 @@ pub const DEFAULT_CONFIG_PATH: &str = "/etc/hephaestus/config.toml";
 const CONFIG_READ_CAP: u64 = 256 * 1024;
 const HTTP_PORT_MIN: u16 = 1024;
 const TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
+const PANEL_TTL_SECS_RANGE: std::ops::RangeInclusive<u64> = 60..=7 * 24 * 3_600;
 const BODY_BYTES_RANGE: std::ops::RangeInclusive<usize> = 1024..=1024 * 1024;
 /// Caracteres que o systemd interpreta numa unit: a raiz dos apps é interpolada nelas.
 const UNIT_UNSAFE_CHARS: [char; 4] = ['%', '$', '"', '\\'];
@@ -53,6 +54,15 @@ pub struct TokenConfig {
     pub sha256: String,
 }
 
+/// Usuário do painel web. A senha fica como hash PHC argon2 (`$argon2id$...`), nunca em claro.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelUserConfig {
+    /// Vira o ator `panel:<name>`; os papéis dele são os do ator, como os de qualquer outro.
+    pub name: String,
+    pub password_hash: String,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
@@ -70,6 +80,13 @@ pub struct Config {
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
+    /// Usuários do painel web. Lista vazia: o painel não é montado (as rotas dele dão 404).
+    pub panel_users: Vec<PanelUserConfig>,
+    /// Cookie de sessão com `Secure`. Só desligue atrás de HTTP puro em loopback.
+    pub panel_secure_cookie: bool,
+    pub panel_session_ttl_secs: u64,
+    /// Serve apps, auditoria e métricas fictícios (só leitura), marcados "dados de exemplo".
+    pub panel_demo: bool,
     pub deploy: DeployConfig,
     pub postgres: PostgresConfig,
 }
@@ -156,6 +173,10 @@ impl Default for Config {
             systemd_timeout_secs: 10,
             max_body_bytes: 64 * 1024,
             tokens: Vec::new(),
+            panel_users: Vec::new(),
+            panel_secure_cookie: true,
+            panel_session_ttl_secs: 8 * 3_600,
+            panel_demo: false,
             deploy: DeployConfig::default(),
             postgres: PostgresConfig::default(),
         }
@@ -176,6 +197,10 @@ impl Config {
             toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))?;
         config.validate()?;
         Ok(config)
+    }
+
+    pub const fn panel_session_ttl(&self) -> Duration {
+        Duration::from_secs(self.panel_session_ttl_secs)
     }
 
     pub fn request_timeout(&self) -> Duration {
@@ -207,6 +232,11 @@ impl Config {
                 "http_port deve ser {HTTP_PORT_MIN} ou mais"
             )));
         }
+        require_range(
+            "panel_session_ttl_secs",
+            self.panel_session_ttl_secs,
+            &PANEL_TTL_SECS_RANGE,
+        )?;
         require_range(
             "request_timeout_secs",
             self.request_timeout_secs,

@@ -1,0 +1,448 @@
+//! Telas e ações que dependem de [`AppOps`]: env, releases e rollback, domínio e logs ao vivo.
+//! Toda rota confere primeiro a leitura do app pelo `Manager` (app negada responde 404 igual a
+//! app inexistente); a operação em si é decidida de novo pela implementação do `AppOps`.
+
+use std::convert::Infallible;
+use std::time::Duration;
+
+use askama::Template;
+use axum::extract::{Form, Path, State};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use hephaestus_api::AppView;
+use hephaestus_core::actor::Caller;
+use serde::Deserialize;
+use tokio_stream::wrappers::ReceiverStream;
+
+use crate::auth::Session;
+use crate::demo;
+use crate::error::PanelError;
+use crate::ops::{self, AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow};
+use crate::state::{Chrome, PanelState};
+
+/// Linhas do histórico enviadas ao abrir a tela de logs.
+const LOG_BACKLOG_LINES: usize = 200;
+/// Linhas por consulta de continuação.
+const LOG_POLL_LINES: usize = 500;
+const LOG_POLL_INTERVAL: Duration = Duration::from_secs(2);
+/// A conexão se encerra sozinha; o navegador reconecta e a sessão é conferida de novo.
+const LOG_STREAM_MAX_AGE: Duration = Duration::from_secs(30 * 60);
+const LOG_STREAM_BUFFER: usize = 64;
+const MAX_ENV_VALUE_BYTES: usize = 8 * 1024;
+
+fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
+    page.render().map(Html).map_err(|error| {
+        tracing::error!(%error, "falha ao renderizar o template");
+        PanelError::Internal
+    })
+}
+
+fn map_ops(error: OpsError) -> PanelError {
+    match error {
+        OpsError::NotInstalled => PanelError::NotInstalled,
+        OpsError::Core(error) => PanelError::from(error),
+    }
+}
+
+/// Confere a leitura do app e roda a operação fora do laço de eventos. `Ok(None)` quando a
+/// unidade dona da operação não está nesta versão (a tela mostra o estado "indisponível").
+async fn with_app<T, F>(
+    state: &PanelState,
+    caller: Caller,
+    name: String,
+    work: F,
+) -> Result<(AppView, Option<T>), PanelError>
+where
+    T: Send + 'static,
+    F: FnOnce(&dyn AppOps, &Caller, &str) -> Result<T, OpsError> + Send + 'static,
+{
+    if state.demo {
+        // Demonstração: a app existe, mas as operações dela não.
+        return demo::app(&name)
+            .map(|view| (view, None))
+            .ok_or(PanelError::NotFound);
+    }
+    let ops = std::sync::Arc::clone(&state.ops);
+    let outcome = state
+        .blocking(move |manager| {
+            let view = manager.get_app(&caller, &name)?;
+            Ok((view, work(ops.as_ref(), &caller, &name)))
+        })
+        .await?;
+    match outcome {
+        (view, Ok(value)) => Ok((view, Some(value))),
+        (view, Err(OpsError::NotInstalled)) => Ok((view, None)),
+        (_, Err(error)) => Err(map_ops(error)),
+    }
+}
+
+/// Mutação: o `get_app` esconde app negada; a operação devolve 501 quando a unidade falta.
+async fn mutate<F>(
+    state: &PanelState,
+    session: &Session,
+    name: String,
+    work: F,
+) -> Result<(), PanelError>
+where
+    F: FnOnce(&dyn AppOps, &Caller, &str) -> Result<(), OpsError> + Send + 'static,
+{
+    if state.demo {
+        return Err(PanelError::Demo);
+    }
+    let caller = session.caller()?;
+    match with_app(state, caller, name, work).await? {
+        (_, Some(())) => Ok(()),
+        (_, None) => Err(PanelError::NotInstalled),
+    }
+}
+
+fn back_to(path: String) -> Response {
+    ([("hx-redirect", path.clone())], Redirect::to(&path)).into_response()
+}
+
+// ---- env ----
+
+#[derive(Template)]
+#[template(path = "env.html")]
+struct EnvPage {
+    chrome: Chrome,
+    name: String,
+    tab: &'static str,
+    /// `None`: a unidade de env não está nesta versão.
+    vars: Option<Vec<EnvRow>>,
+}
+
+pub async fn env(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let (view, vars) = with_app(&state, caller, name, |ops, caller, app| {
+        ops.env(caller, app)
+    })
+    .await?;
+    render(&EnvPage {
+        chrome: state.chrome(&session.info.csrf),
+        name: view.name,
+        tab: "env",
+        vars,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvForm {
+    name: String,
+    #[serde(default)]
+    value: String,
+    /// `set` ou `unset`.
+    op: String,
+    #[serde(default)]
+    restart: Option<String>,
+}
+
+fn parse_env_form(form: EnvForm) -> Result<(EnvEdit, bool), PanelError> {
+    if !ops::valid_env_name(&form.name) || form.value.len() > MAX_ENV_VALUE_BYTES {
+        return Err(PanelError::Invalid);
+    }
+    let edit = match form.op.as_str() {
+        "set" => EnvEdit::Set {
+            name: form.name,
+            value: form.value,
+        },
+        "unset" => EnvEdit::Unset { name: form.name },
+        _ => return Err(PanelError::Invalid),
+    };
+    Ok((edit, form.restart.is_some()))
+}
+
+pub async fn env_edit(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<EnvForm>,
+) -> Result<Response, PanelError> {
+    let (edit, restart) = parse_env_form(form)?;
+    let target = name.clone();
+    mutate(&state, &session, name, move |ops, caller, app| {
+        ops.edit_env(caller, app, edit, restart)
+    })
+    .await?;
+    Ok(back_to(format!("/apps/{target}/env")))
+}
+
+// ---- releases e rollback ----
+
+#[derive(Template)]
+#[template(path = "releases.html")]
+struct ReleasesPage {
+    chrome: Chrome,
+    name: String,
+    tab: &'static str,
+    releases: Option<Vec<ReleaseRow>>,
+}
+
+pub async fn releases(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let (view, releases) = with_app(&state, caller, name, |ops, caller, app| {
+        ops.releases(caller, app)
+    })
+    .await?;
+    render(&ReleasesPage {
+        chrome: state.chrome(&session.info.csrf),
+        name: view.name,
+        tab: "releases",
+        releases,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackForm {
+    #[serde(default)]
+    release: String,
+}
+
+/// Versão de release aceita: o que o instalador grava (`[A-Za-z0-9._+-]`, até 64).
+fn valid_release(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 64
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '+' | '-'))
+}
+
+pub async fn rollback(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<RollbackForm>,
+) -> Result<Response, PanelError> {
+    // Campo vazio volta para a anterior.
+    let release = (!form.release.is_empty()).then_some(form.release);
+    if release
+        .as_deref()
+        .is_some_and(|version| !valid_release(version))
+    {
+        return Err(PanelError::Invalid);
+    }
+    let target = name.clone();
+    mutate(&state, &session, name, move |ops, caller, app| {
+        ops.rollback(caller, app, release.as_deref())
+    })
+    .await?;
+    Ok(back_to(format!("/apps/{target}/releases")))
+}
+
+// ---- domínio ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DomainForm {
+    #[serde(default)]
+    domain: String,
+}
+
+/// Campo vazio remove o domínio.
+pub async fn domain(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<DomainForm>,
+) -> Result<Response, PanelError> {
+    let domain = form.domain.trim().to_lowercase();
+    let domain = (!domain.is_empty()).then_some(domain);
+    if domain
+        .as_deref()
+        .is_some_and(|value| !ops::valid_domain(value))
+    {
+        return Err(PanelError::Invalid);
+    }
+    let target = name.clone();
+    mutate(&state, &session, name, move |ops, caller, app| {
+        ops.set_domain(caller, app, domain.as_deref())
+    })
+    .await?;
+    Ok(back_to(format!("/apps/{target}")))
+}
+
+// ---- logs ao vivo ----
+
+#[derive(Template)]
+#[template(path = "logs.html")]
+struct LogsPage {
+    chrome: Chrome,
+    name: String,
+    tab: &'static str,
+    available: bool,
+}
+
+pub async fn logs_page(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let (view, probe) = with_app(&state, caller, name, |ops, caller, app| {
+        ops.logs(caller, app, 0, None).map(|_| ())
+    })
+    .await?;
+    render(&LogsPage {
+        chrome: state.chrome(&session.info.csrf),
+        name: view.name,
+        tab: "logs",
+        available: probe.is_some(),
+    })
+}
+
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Uma linha como fragmento HTML para o `hx-swap="beforeend"`. A mensagem vem do processo do app:
+/// sempre escapada, nunca confiada.
+fn log_fragment(row: &LogRow) -> String {
+    format!(
+        "<div class=\"log-line\"><time datetime=\"{at}\">{at}</time> <span>{message}</span></div>",
+        at = escape_html(&row.at),
+        message = escape_html(&row.message),
+    )
+}
+
+/// Parte de uma linha de log por quebra de linha do SSE: um `data:` por linha de texto não é
+/// preciso porque o fragmento não tem `\n`; a mensagem multilinha vira uma linha só.
+fn single_line(row: LogRow) -> LogRow {
+    LogRow {
+        message: row.message.replace(['\r', '\n'], " "),
+        ..row
+    }
+}
+
+/// `GET /apps/{name}/logs/stream`: SSE. O backlog sai antes de abrir o fluxo, então erro de acesso
+/// ou "indisponível" chega como status HTTP. A tarefa de continuação é dona do canal: termina
+/// quando o navegador desconecta, quando passa de `LOG_STREAM_MAX_AGE` ou quando a leitura falha.
+pub async fn logs_stream(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+) -> Result<Response, PanelError> {
+    let caller = session.caller()?;
+    let (_, backlog) = with_app(&state, caller.clone(), name.clone(), |ops, caller, app| {
+        ops.logs(caller, app, LOG_BACKLOG_LINES, None)
+    })
+    .await?;
+    let backlog = backlog.ok_or(PanelError::NotInstalled)?;
+
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(LOG_STREAM_BUFFER);
+    let mut cursor = backlog.last().map(|row| row.at.clone());
+    let first = backlog
+        .into_iter()
+        .map(single_line)
+        .map(|row| Event::default().event("log").data(log_fragment(&row)))
+        .collect::<Vec<_>>();
+    let poll_state = state.clone();
+    tokio::spawn(async move {
+        for event in first {
+            if tx.send(Ok(event)).await.is_err() {
+                return;
+            }
+        }
+        let deadline = tokio::time::Instant::now() + LOG_STREAM_MAX_AGE;
+        loop {
+            tokio::select! {
+                () = tx.closed() => return,
+                () = tokio::time::sleep(LOG_POLL_INTERVAL) => {}
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            let since = cursor.clone();
+            let rows = with_app(
+                &poll_state,
+                caller.clone(),
+                name.clone(),
+                move |ops, caller, app| ops.logs(caller, app, LOG_POLL_LINES, since.as_deref()),
+            )
+            .await;
+            let Ok((_, Some(rows))) = rows else {
+                tracing::warn!(app = %name, "leitura de logs encerrou o fluxo");
+                return;
+            };
+            for row in rows {
+                cursor = Some(row.at.clone());
+                let row = single_line(row);
+                let event = Event::default().event("log").data(log_fragment(&row));
+                if tx.send(Ok(event)).await.is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    Ok(Sse::new(ReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
+        .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_messages_are_escaped_before_reaching_the_page() {
+        let row = LogRow {
+            at: "2026-01-01T00:00:00Z".into(),
+            message: "<script>alert(1)</script> & \"x\"".into(),
+        };
+        let html = log_fragment(&row);
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("&amp;"));
+    }
+
+    #[test]
+    fn multiline_messages_become_one_line() {
+        let row = single_line(LogRow {
+            at: "t".into(),
+            message: "a\nb\r\nc".into(),
+        });
+        assert_eq!(row.message, "a b  c");
+    }
+
+    #[test]
+    fn env_form_rejects_bad_names_ops_and_huge_values() {
+        let form = |name: &str, op: &str, value: String| EnvForm {
+            name: name.into(),
+            value,
+            op: op.into(),
+            restart: None,
+        };
+        assert!(parse_env_form(form("PORT", "set", "1".into())).is_ok());
+        assert!(parse_env_form(form("A B", "set", String::new())).is_err());
+        assert!(parse_env_form(form("PORT", "drop", String::new())).is_err());
+        assert!(parse_env_form(form("PORT", "set", "x".repeat(MAX_ENV_VALUE_BYTES + 1))).is_err());
+    }
+
+    #[test]
+    fn release_versions_accept_only_installer_characters() {
+        assert!(valid_release("r21"));
+        assert!(valid_release("1.2.3+build-4"));
+        assert!(!valid_release("../x"));
+        assert!(!valid_release(""));
+    }
+}

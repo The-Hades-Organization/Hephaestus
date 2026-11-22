@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Hephaestus{% endblock %}</title>
+<link rel="stylesheet" href="/assets/painel.css">
+<meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true}]}'>
+<script src="/assets/htmx.min.js" defer></script>
+<script src="/assets/htmx-ext-sse.js" defer></script>
+</head>
+<body{% block body_attrs %}{% endblock %}>
+{% block header %}{% endblock %}
+{% block banner %}{% endblock %}
+<main{% block main_attrs %}{% endblock %}>
+{% block content %}{% endblock %}
+</main>
+{% block footer %}{% endblock %}
+</body>
+</html>

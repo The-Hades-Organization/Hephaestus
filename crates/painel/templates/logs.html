@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Logs de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+{% if available %}
+<div class="log-box" role="log" aria-live="off" aria-label="Logs de {{ name }}" tabindex="0" hx-ext="sse" hx-target="this" sse-connect="/apps/{{ name }}/logs/stream" sse-swap="log" hx-swap="beforeend"></div>
+<p class="legend">Ao vivo. A conexão renova sozinha a cada 30 minutos.</p>
+{% else %}
+{% include "unavailable.html" %}
+{% endif %}
+{% endblock %}

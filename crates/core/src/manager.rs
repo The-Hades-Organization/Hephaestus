@@ -11,7 +11,7 @@ use hephaestus_api::{
 };
 use themis::{Auditor, Explanation};
 
-use crate::actor::Caller;
+use crate::actor::{Actor, Caller};
 use crate::app::{App, AppName, NewApp};
 use crate::audit::{self, Operation, OperationReport, access_meta};
 use crate::authz::{
@@ -191,6 +191,7 @@ impl Manager {
             }
         };
         let usage = self.services.usage(&unit);
+        let details = self.services.details(&unit);
         // `.ok()` deliberado: raiz e nome já foram validados; se o layout não resolve, o app só
         // aparece sem versão atual.
         let current_release = self
@@ -212,6 +213,9 @@ impl Manager {
             created_at: iso_utc(app.created_at_ms),
             memory_bytes: usage.memory_bytes,
             cpu_usage_usec: usage.cpu_usage_usec,
+            restarts: details.restarts,
+            exit_code: details.exit_code,
+            active_since: details.active_since_ms.map(iso_utc),
         }
     }
 
@@ -229,6 +233,17 @@ impl Manager {
     pub fn get_app(&self, caller: &Caller, name: &str) -> Result<AppView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
         Ok(self.view(&self.load_app(&name)?))
+    }
+
+    /// Série de métricas de um app (`app.read`; sem visibilidade responde como inexistente).
+    pub fn app_metrics(
+        &self,
+        caller: &Caller,
+        name: &str,
+        range: hephaestus_api::MetricsRange,
+    ) -> Result<hephaestus_api::MetricsSeries, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
+        crate::metrics::series_for(&self.db, &name, range, now_ms(&self.clock)?)
     }
 
     pub fn create_app(
@@ -421,6 +436,19 @@ impl Manager {
         )?;
         let meta = access_meta(caller.actor.interface(), &caller.request_id);
         self.authz.change(caller, change, &meta)
+    }
+
+    /// Na subida: cada nome sem papel nenhum vira `admin`, pela `Governance`, com o ator `system`
+    /// (auditado). Devolve os nomes que receberam o papel agora.
+    pub fn ensure_panel_roles(&self, names: &[String]) -> Result<Vec<String>, CoreError> {
+        let mut assigned = Vec::new();
+        for name in names {
+            let subject = Actor::panel(name)?.to_string();
+            if self.authz.ensure_first_role(&subject, authz::ROLE_ADMIN)? {
+                assigned.push(name.clone());
+            }
+        }
+        Ok(assigned)
     }
 
     pub fn whoami(&self, caller: &Caller) -> Result<WhoAmI, CoreError> {
@@ -866,5 +894,59 @@ mod tests {
             .control_app(&root(), "loja", ControlAction::Start)
             .unwrap_err();
         assert!(matches!(error, CoreError::Internal(_)), "{error:?}");
+    }
+
+    #[test]
+    fn session_events_are_audited_and_chain_verifies() {
+        use crate::panel::SessionEvent;
+
+        let fx = fixture();
+        fx.manager
+            .record_session_event("ana", SessionEvent::Login, "r1")
+            .unwrap();
+        fx.manager
+            .record_session_event("ana; DROP", SessionEvent::LoginFailed, "r2")
+            .unwrap();
+        fx.manager
+            .record_session_event("ana", SessionEvent::Logout, "r3")
+            .unwrap();
+        let page = fx.manager.audit_page(&root(), None, 10).unwrap();
+        let mut seen: Vec<(String, String, String, String)> = page
+            .entries
+            .iter()
+            .filter(|entry| entry.actor.starts_with("panel:"))
+            .map(|entry| {
+                (
+                    entry.actor.clone(),
+                    entry.operation.clone().unwrap_or_default(),
+                    entry.outcome.clone(),
+                    entry.result.clone().unwrap_or_default(),
+                )
+            })
+            .collect();
+        seen.reverse();
+        let expected = [
+            ("panel:ana", "panel.login", "allowed", "ok"),
+            (
+                "panel:desconhecido",
+                "panel.login_failed",
+                "denied",
+                "unauthorized",
+            ),
+            ("panel:ana", "panel.logout", "allowed", "ok"),
+        ];
+        assert_eq!(seen.len(), expected.len(), "{seen:?}");
+        for (got, want) in seen.iter().zip(expected) {
+            assert_eq!(
+                (
+                    got.0.as_str(),
+                    got.1.as_str(),
+                    got.2.as_str(),
+                    got.3.as_str()
+                ),
+                want
+            );
+        }
+        assert!(fx.manager.audit_verify(&root()).unwrap().ok);
     }
 }

@@ -6,4 +6,5 @@ pub mod deploy;
 pub mod grants;
 pub mod health;
 pub mod mcp;
+pub mod metrics;
 pub mod postgres;
