@@ -1,0 +1,75 @@
+use hephaestus_api::ErrorCode;
+
+/// Erro do núcleo. O daemon traduz para [`ErrorCode`] e esconde o detalhe de `Internal`.
+#[derive(Debug, thiserror::Error)]
+pub enum CoreError {
+    #[error("entrada inválida: {0}")]
+    Invalid(String),
+    #[error("não encontrado")]
+    NotFound,
+    #[error("acesso negado")]
+    Forbidden,
+    #[error("conflito: {0}")]
+    Conflict(String),
+    #[error("systemd indisponível: {0}")]
+    Unavailable(String),
+    #[error("mudança de permissão recusada: {0}")]
+    GrantRejected(String),
+    /// Detalhe interno (driver do banco, caminho, E/S): só vai para o log.
+    #[error("erro interno: {0}")]
+    Internal(String),
+}
+
+impl CoreError {
+    pub fn code(&self) -> ErrorCode {
+        match self {
+            Self::Invalid(_) => ErrorCode::InvalidRequest,
+            Self::NotFound => ErrorCode::NotFound,
+            Self::Forbidden => ErrorCode::Forbidden,
+            Self::Conflict(_) => ErrorCode::Conflict,
+            Self::Unavailable(_) => ErrorCode::SystemdUnavailable,
+            Self::GrantRejected(_) => ErrorCode::GrantRejected,
+            Self::Internal(_) => ErrorCode::Internal,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::Invalid(message.into())
+    }
+}
+
+impl From<rusqlite::Error> for CoreError {
+    fn from(error: rusqlite::Error) -> Self {
+        if let rusqlite::Error::SqliteFailure(failure, _) = &error
+            && failure.code == rusqlite::ErrorCode::ConstraintViolation
+        {
+            return Self::Conflict("valor já em uso".to_string());
+        }
+        Self::Internal(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for CoreError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Internal(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for CoreError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Internal(error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_variant_has_a_stable_code() {
+        assert_eq!(CoreError::NotFound.code(), ErrorCode::NotFound);
+        assert_eq!(CoreError::Forbidden.code(), ErrorCode::Forbidden);
+        assert_eq!(CoreError::invalid("x").code(), ErrorCode::InvalidRequest);
+        assert_eq!(CoreError::Internal("x".into()).code(), ErrorCode::Internal);
+    }
+}

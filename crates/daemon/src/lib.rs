@@ -1,0 +1,180 @@
+//! Daemon do Hephaestus: monta o `Manager` do núcleo e o serve por socket unix e HTTP em loopback.
+//!
+//! O runtime é de uma thread só, com no máximo quatro threads de bloqueio para SQLite e systemd:
+//! o daemon fica em poucos MB de RSS em repouso.
+
+pub mod auth;
+pub mod config;
+pub mod error;
+pub mod extract;
+pub mod middleware;
+pub mod provision;
+pub mod router;
+pub mod routes;
+pub mod server;
+pub mod state;
+pub mod systemd_dbus;
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use hephaestus_core::layout::AppsRoot;
+use hephaestus_core::manager::{Manager, ManagerDeps};
+use hephaestus_core::store::Db;
+use hephaestus_core::{CoreError, system_clock};
+use tokio::sync::watch;
+
+use crate::auth::{Authenticator, TokenTable, UnixAuth};
+use crate::config::{Config, ConfigError};
+use crate::provision::UseraddProvisioner;
+use crate::router::Limits;
+use crate::state::AppState;
+use crate::systemd_dbus::DbusServiceManager;
+
+const BLOCKING_THREADS: usize = 4;
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+const STATE_DIR_MODE: u32 = 0o700;
+const STATE_FILE_MODE: u32 = 0o600;
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonError {
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("{0}")]
+    Io(String),
+    #[error("falha ao iniciar o núcleo: {0}")]
+    Core(#[from] CoreError),
+}
+
+/// Sobe o daemon e só volta quando ele termina (sinal) ou falha na subida.
+pub fn run(config_path: &Path) -> Result<(), DaemonError> {
+    let config = Config::load(config_path)?;
+    init_logging();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(BLOCKING_THREADS)
+        .build()
+        .map_err(|error| DaemonError::Io(format!("não consegui criar o runtime: {error}")))?;
+    runtime.block_on(serve(config))
+}
+
+fn init_logging() {
+    // `try_init`: um subscriber já instalado (testes) não é erro.
+    if tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::INFO)
+        .with_current_span(false)
+        .try_init()
+        .is_err()
+    {
+        tracing::debug!("subscriber de log já instalado");
+    }
+}
+
+fn open_state(config: &Config) -> Result<Db, DaemonError> {
+    if let Some(parent) = config.state_db.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| {
+            DaemonError::Io(format!("não consegui criar {}: {error}", parent.display()))
+        })?;
+        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(STATE_DIR_MODE)).map_err(
+            |error| {
+                DaemonError::Io(format!(
+                    "não consegui proteger {}: {error}",
+                    parent.display()
+                ))
+            },
+        )?;
+    }
+    let db = Db::open(&config.state_db, &system_clock())?;
+    std::fs::set_permissions(
+        &config.state_db,
+        std::fs::Permissions::from_mode(STATE_FILE_MODE),
+    )
+    .map_err(|error| {
+        DaemonError::Io(format!(
+            "não consegui proteger {}: {error}",
+            config.state_db.display()
+        ))
+    })?;
+    Ok(db)
+}
+
+async fn serve(config: Config) -> Result<(), DaemonError> {
+    let services = DbusServiceManager::new(
+        tokio::runtime::Handle::current(),
+        config.systemd_unit_dir.clone(),
+        config.cgroup_root.clone(),
+        config.systemd_timeout(),
+    );
+    let manager = Manager::new(ManagerDeps {
+        db: open_state(&config)?,
+        clock: system_clock(),
+        apps_root: AppsRoot::open(&config.apps_root)?,
+        services: Arc::new(services),
+        users: Arc::new(UseraddProvisioner::new(config.passwd_file.clone())),
+        reserved_ports: vec![config.http_port],
+    })?;
+    let state = AppState::new(manager);
+    let limits = Limits {
+        request_timeout: config.request_timeout(),
+        max_body_bytes: config.max_body_bytes,
+    };
+    let unix_router = router::build(
+        state.clone(),
+        Authenticator::Unix(Arc::new(UnixAuth {
+            allowed_uids: config.socket_allowed_uids.clone(),
+            passwd_file: config.passwd_file.clone(),
+        })),
+        limits,
+    );
+    let http_router = router::build(
+        state,
+        Authenticator::Http(Arc::new(TokenTable::from_config(&config.tokens))),
+        limits,
+    );
+
+    let http = server::bind_http(config.http_port)?;
+    let unix = server::bind_unix(&config.socket_path)?;
+    tracing::info!(
+        socket = %config.socket_path.display(),
+        http_port = config.http_port,
+        tokens = config.tokens.len(),
+        "daemon no ar"
+    );
+
+    let (stop, stopped) = watch::channel(false);
+    let mut http_task = tokio::spawn(server::serve_http(http, http_router, stopped.clone()));
+    let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped));
+    wait_for_signal().await?;
+    tracing::info!("desligando");
+    if stop.send(true).is_err() {
+        tracing::debug!("nenhum listener ouvindo o desligamento");
+    }
+    let drained = tokio::time::timeout(SHUTDOWN_GRACE, async {
+        tokio::join!(&mut http_task, &mut unix_task)
+    })
+    .await;
+    if drained.is_err() {
+        tracing::warn!("conexões abertas após o prazo de desligamento; encerrando");
+        http_task.abort();
+        unix_task.abort();
+    }
+    if let Err(error) = std::fs::remove_file(&config.socket_path) {
+        tracing::debug!(error = %error, "socket já removido");
+    }
+    Ok(())
+}
+
+async fn wait_for_signal() -> Result<(), DaemonError> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let io = |error: std::io::Error| DaemonError::Io(format!("não consegui ouvir sinais: {error}"));
+    let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(io)?;
+    tokio::select! {
+        _ = terminate.recv() => {}
+        _ = interrupt.recv() => {}
+    }
+    Ok(())
+}

@@ -1,0 +1,132 @@
+//! Erro da fronteira HTTP: código estável de enum mais mensagem. O detalhe de erro interno fica no
+//! log do servidor, nunca na resposta.
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use hephaestus_api::{ErrorBody, ErrorCode};
+use hephaestus_core::CoreError;
+
+#[derive(Debug)]
+pub struct ApiError {
+    code: ErrorCode,
+    message: String,
+}
+
+impl ApiError {
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new(ErrorCode::InvalidRequest, message)
+    }
+
+    pub fn unauthorized() -> Self {
+        Self::new(ErrorCode::Unauthorized, "credencial ausente ou inválida")
+    }
+
+    pub fn not_found() -> Self {
+        Self::new(ErrorCode::NotFound, "não encontrado")
+    }
+
+    pub fn internal() -> Self {
+        Self::new(ErrorCode::Internal, "erro interno")
+    }
+
+    pub const fn code(&self) -> ErrorCode {
+        self.code
+    }
+
+    fn status(&self) -> StatusCode {
+        match self.code {
+            ErrorCode::InvalidRequest => StatusCode::BAD_REQUEST,
+            ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
+            ErrorCode::Forbidden => StatusCode::FORBIDDEN,
+            ErrorCode::NotFound => StatusCode::NOT_FOUND,
+            ErrorCode::Conflict | ErrorCode::GrantRejected => StatusCode::CONFLICT,
+            ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            ErrorCode::Timeout => StatusCode::REQUEST_TIMEOUT,
+            ErrorCode::SystemdUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            // `ErrorCode` é `non_exhaustive`: um código novo sem status explícito é falha do servidor.
+            _ => StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
+impl From<CoreError> for ApiError {
+    fn from(error: CoreError) -> Self {
+        match &error {
+            CoreError::Internal(detail) => {
+                tracing::error!(detail = %detail, "erro interno");
+                Self::internal()
+            }
+            CoreError::Unavailable(detail) => {
+                tracing::warn!(detail = %detail, "systemd indisponível");
+                Self::new(error.code(), "systemd indisponível")
+            }
+            CoreError::Invalid(_) | CoreError::Conflict(_) | CoreError::GrantRejected(_) => {
+                Self::new(error.code(), error.to_string())
+            }
+            CoreError::NotFound | CoreError::Forbidden => {
+                Self::new(error.code(), error.to_string())
+            }
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.status();
+        let body = ErrorBody {
+            code: self.code,
+            message: self.message,
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_detail_never_reaches_the_body() {
+        let error = ApiError::from(CoreError::Internal("tabela apps: /var/lib/x".into()));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert!(!error.message.contains("apps"));
+        assert!(!error.message.contains("/var"));
+    }
+
+    #[test]
+    fn unavailable_detail_is_hidden_too() {
+        let error = ApiError::from(CoreError::Unavailable("dbus: socket /run/x".into()));
+        assert_eq!(error.code(), ErrorCode::SystemdUnavailable);
+        assert!(!error.message.contains("/run"));
+    }
+
+    #[test]
+    fn each_code_has_the_documented_status() {
+        let cases = [
+            (ErrorCode::InvalidRequest, StatusCode::BAD_REQUEST),
+            (ErrorCode::Unauthorized, StatusCode::UNAUTHORIZED),
+            (ErrorCode::Forbidden, StatusCode::FORBIDDEN),
+            (ErrorCode::NotFound, StatusCode::NOT_FOUND),
+            (ErrorCode::Conflict, StatusCode::CONFLICT),
+            (ErrorCode::GrantRejected, StatusCode::CONFLICT),
+            (ErrorCode::PayloadTooLarge, StatusCode::PAYLOAD_TOO_LARGE),
+            (ErrorCode::Timeout, StatusCode::REQUEST_TIMEOUT),
+            (
+                ErrorCode::SystemdUnavailable,
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (ErrorCode::Internal, StatusCode::INTERNAL_SERVER_ERROR),
+        ];
+        for (code, status) in cases {
+            assert_eq!(ApiError::new(code, "x").status(), status, "{code:?}");
+        }
+    }
+}

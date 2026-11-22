@@ -1,0 +1,951 @@
+//! Autorização do Hephaestus pelo Themis: catálogo, papéis, grants e governança.
+//!
+//! Decisão de acesso é sempre do `Engine` do Themis, avaliada antes de carregar o recurso. Grants só
+//! e papéis só mudam pela `Governance` do Themis (`docs/decisoes.md`). Tudo que muda cai na trilha
+//! única (`audit`).
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use hephaestus_api::{
+    EffectView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, RoleAssignmentView,
+};
+use rusqlite::params;
+use themis::{
+    Attributes, AuditOutcome, Auditor, Catalog, CatalogConformance, Context, Effect, Engine,
+    Explanation, Governance, Grant, Invariant, Mutation, NoLockout, PermissionDef, Proposal,
+    Request, RequirePermission, Resource, RoleAssignment, RoleChange, RoleGraph, Subject,
+    SubjectMatcher, TargetSelector, Violation,
+};
+
+use crate::Clock;
+use crate::actor::{Actor, Caller};
+use crate::error::CoreError;
+use crate::store::Db;
+
+pub const PERM_APP_READ: &str = "app.read";
+pub const PERM_APP_MANAGE: &str = "app.manage";
+pub const PERM_APP_DEPLOY: &str = "app.deploy";
+pub const PERM_APP_ENV: &str = "app.env";
+pub const PERM_APP_LOGS: &str = "app.logs";
+pub const PERM_APP_CREATE: &str = "app.create";
+pub const PERM_AUDIT_READ: &str = "audit.read";
+pub const PERM_AUDIT_VERIFY: &str = "audit.verify";
+pub const PERM_GRANTS_READ: &str = "system.grants.read";
+pub const PERM_GRANTS_MANAGE: &str = "system.grants.manage";
+
+pub const ROLE_ADMIN: &str = "admin";
+pub const ROLE_OPERATOR: &str = "operador";
+pub const ROLE_READER: &str = "leitor";
+pub const ROLES: [&str; 3] = [ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER];
+
+/// Quem nasce `admin` na primeira subida: o root local, identificado por `SO_PEERCRED`.
+pub const BOOTSTRAP_ADMIN: &str = "cli:root";
+
+const KIND_APP: &str = "app";
+const KIND_AUDIT: &str = "audit";
+const KIND_SYSTEM: &str = "system";
+const AUDIT_LOG_ID: &str = "log";
+const SYSTEM_ID: &str = "hephaestus";
+const META_BOOTSTRAPPED: &str = "bootstrapped";
+const GRANT_ID_MAX: usize = 64;
+
+pub fn app_resource(name: &str) -> Resource {
+    Resource::new(KIND_APP, name)
+}
+
+pub fn global_resource() -> Resource {
+    Resource::global()
+}
+
+pub fn audit_resource() -> Resource {
+    Resource::new(KIND_AUDIT, AUDIT_LOG_ID)
+}
+
+pub fn system_resource() -> Resource {
+    Resource::new(KIND_SYSTEM, SYSTEM_ID)
+}
+
+/// Catálogo de permissões, validado na subida.
+pub fn catalog() -> Result<Catalog, CoreError> {
+    let app = |key: &str| PermissionDef::new(key).targets([KIND_APP]);
+    Catalog::builder()
+        .target_kinds([KIND_APP, KIND_AUDIT, KIND_SYSTEM])
+        .permission(app(PERM_APP_MANAGE))
+        .permission(app(PERM_APP_READ).implied_by([PERM_APP_MANAGE]))
+        .permission(app(PERM_APP_DEPLOY))
+        .permission(app(PERM_APP_ENV))
+        .permission(app(PERM_APP_LOGS))
+        .permission(PermissionDef::new(PERM_APP_CREATE).targets([KIND_SYSTEM]))
+        .permission(PermissionDef::new(PERM_AUDIT_READ).targets([KIND_AUDIT]))
+        .permission(PermissionDef::new(PERM_AUDIT_VERIFY).targets([KIND_AUDIT]))
+        .permission(PermissionDef::new(PERM_GRANTS_READ).targets([KIND_SYSTEM]))
+        .permission(PermissionDef::new(PERM_GRANTS_MANAGE).targets([KIND_SYSTEM]))
+        .build()
+        .map_err(|errors| CoreError::Internal(format!("catálogo de permissões inválido: {errors}")))
+}
+
+fn role_graph() -> Result<RoleGraph, CoreError> {
+    RoleGraph::builder()
+        .inherit(ROLE_OPERATOR, ROLE_READER)
+        .inherit(ROLE_ADMIN, ROLE_OPERATOR)
+        .build()
+        .map_err(|error| CoreError::Internal(format!("grafo de papéis inválido: {error}")))
+}
+
+pub fn build_engine() -> Result<Engine, CoreError> {
+    Engine::builder(catalog()?)
+        .roles(role_graph()?)
+        .build()
+        .map_err(|error| CoreError::Internal(format!("motor de autorização inválido: {error}")))
+}
+
+/// Grants iniciais, gravados uma vez no bootstrap. Papéis herdam: o operador tem o do leitor.
+pub fn seed_grants() -> Vec<Grant> {
+    let seeds: [(&str, &[&str]); 3] = [
+        (ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
+        (
+            ROLE_OPERATOR,
+            &[PERM_APP_MANAGE, PERM_APP_DEPLOY, PERM_APP_LOGS],
+        ),
+        (
+            ROLE_ADMIN,
+            &[
+                PERM_APP_ENV,
+                PERM_APP_CREATE,
+                PERM_AUDIT_VERIFY,
+                PERM_GRANTS_READ,
+                PERM_GRANTS_MANAGE,
+            ],
+        ),
+    ];
+    seeds
+        .iter()
+        .flat_map(|(role, permissions)| {
+            permissions.iter().map(move |permission| {
+                Grant::allow(
+                    format!("seed-{role}-{permission}"),
+                    SubjectMatcher::role(*role),
+                    *permission,
+                    TargetSelector::global(),
+                )
+            })
+        })
+        .collect()
+}
+
+/// Sujeito e grants carregados uma vez por requisição (sem consulta por item).
+pub struct Access {
+    engine: Arc<Engine>,
+    subject: Subject,
+    roles: Vec<String>,
+    grants: Vec<Grant>,
+}
+
+impl Access {
+    pub fn explain(&self, permission: &str, resource: &Resource) -> Explanation {
+        let ctx = Context::new(&self.grants);
+        self.engine
+            .explain(&ctx, &Request::new(&self.subject, permission, resource))
+    }
+
+    pub fn allows(&self, permission: &str, resource: &Resource) -> bool {
+        let ctx = Context::new(&self.grants);
+        self.engine
+            .check(&ctx, &Request::new(&self.subject, permission, resource))
+    }
+
+    pub fn subject(&self) -> &Subject {
+        &self.subject
+    }
+
+    /// Papéis atribuídos diretamente ao ator.
+    pub fn roles(&self) -> &[String] {
+        &self.roles
+    }
+}
+
+pub struct Authz {
+    db: Db,
+    engine: Arc<Engine>,
+    auditor: Arc<Auditor>,
+    clock: Clock,
+    /// Serializa carregar, decidir e gravar: duas mudanças simultâneas não perdem uma à outra.
+    change_lock: Mutex<()>,
+}
+
+fn json_error(error: serde_json::Error) -> CoreError {
+    CoreError::Internal(format!("grant ilegível no banco: {error}"))
+}
+
+fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
+    i64::try_from(clock()).map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))
+}
+
+impl Authz {
+    pub fn new(db: Db, auditor: Arc<Auditor>, clock: Clock) -> Result<Self, CoreError> {
+        Ok(Self {
+            db,
+            engine: Arc::new(build_engine()?),
+            auditor,
+            clock,
+            change_lock: Mutex::new(()),
+        })
+    }
+
+    pub fn engine(&self) -> &Engine {
+        &self.engine
+    }
+
+    /// Cria os grants iniciais e o admin local na primeira subida. Repetir não faz nada.
+    pub fn bootstrap(&self) -> Result<(), CoreError> {
+        let _guard = self.lock_changes();
+        let done = self.db.with(|conn| {
+            let found: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![META_BOOTSTRAPPED],
+                |row| row.get(0),
+            ))?;
+            Ok(found.is_some())
+        })?;
+        if done {
+            return Ok(());
+        }
+        let system = Subject::user(Actor::System.to_string());
+        let governance = Governance::new()
+            .with(CatalogConformance)
+            .audited(Arc::clone(&self.auditor));
+        let meta = Attributes::new();
+        for seed in seed_grants() {
+            let current = self.load_grants()?;
+            // Uma subida interrompida deixa parte dos grants gravada: repetir pula o que já existe.
+            if current.iter().any(|grant| grant.id == seed.id) {
+                continue;
+            }
+            let mutation = Mutation::Add(seed);
+            match governance.apply_with(&self.engine, &system, &current, &mutation, None, &meta) {
+                Ok(_) => self.persist(&mutation)?,
+                Err(violations) => return Err(rejected(&violations)),
+            }
+        }
+        let change = RoleChange {
+            subject: BOOTSTRAP_ADMIN.to_string(),
+            role: ROLE_ADMIN.to_string(),
+            scope: None,
+        };
+        self.record_role(&system, true, &change, AuditOutcome::Applied, &meta)?;
+        self.insert_assignment(BOOTSTRAP_ADMIN, ROLE_ADMIN)?;
+        self.db.with(|conn| {
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, '1')",
+                params![META_BOOTSTRAPPED],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn lock_changes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.change_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Carrega o sujeito do ator com seus papéis e todos os grants, em duas consultas.
+    pub fn access(&self, actor: &Actor) -> Result<Access, CoreError> {
+        let id = actor.to_string();
+        let roles = self.roles_of(&id)?;
+        let subject = roles.iter().fold(Subject::user(id), |subject, role| {
+            subject.with_role(role.clone())
+        });
+        Ok(Access {
+            engine: Arc::clone(&self.engine),
+            subject,
+            roles,
+            grants: self.load_grants()?,
+        })
+    }
+
+    fn roles_of(&self, subject: &str) -> Result<Vec<String>, CoreError> {
+        self.db.with(|conn| {
+            let mut statement =
+                conn.prepare("SELECT role FROM role_assignments WHERE subject = ?1 ORDER BY role")?;
+            let roles = statement
+                .query_map(params![subject], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(roles)
+        })
+    }
+
+    fn load_grants(&self) -> Result<Vec<Grant>, CoreError> {
+        let texts = self.db.with(|conn| {
+            let mut statement = conn.prepare("SELECT grant_json FROM grants ORDER BY rowid")?;
+            let texts = statement
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(texts)
+        })?;
+        texts
+            .iter()
+            .map(|text| serde_json::from_str(text).map_err(json_error))
+            .collect()
+    }
+
+    fn all_assignments(&self) -> Result<Vec<(String, String)>, CoreError> {
+        self.db.with(|conn| {
+            let mut statement =
+                conn.prepare("SELECT subject, role FROM role_assignments ORDER BY subject, role")?;
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+    }
+
+    pub fn list(&self) -> Result<GrantList, CoreError> {
+        let grants = self
+            .load_grants()?
+            .iter()
+            .map(grant_view)
+            .collect::<Result<Vec<_>, _>>()?;
+        let assignments = self
+            .all_assignments()?
+            .into_iter()
+            .map(|(subject, role)| RoleAssignmentView { subject, role })
+            .collect();
+        Ok(GrantList {
+            grants,
+            assignments,
+        })
+    }
+
+    /// Aplica uma mudança de grant ou de papel, sempre pela `Governance`.
+    /// `caller` já tem `system.grants.manage` na rota; a governança confere de novo.
+    pub fn change(
+        &self,
+        caller: &Caller,
+        change: &GrantChange,
+        meta: &Attributes,
+    ) -> Result<(), CoreError> {
+        let _guard = self.lock_changes();
+        let access = self.access(&caller.actor)?;
+        match change {
+            GrantChange::AddGrant { grant } => {
+                self.govern(&access, &Mutation::Add(grant_from_view(grant)?), meta)
+            }
+            GrantChange::RemoveGrant { id } => {
+                self.govern(&access, &Mutation::Remove { id: id.clone() }, meta)
+            }
+            GrantChange::AssignRole { subject, role } => {
+                let mutation = self.role_mutation(subject, role, true)?;
+                self.govern(&access, &mutation, meta)
+            }
+            GrantChange::RevokeRole { subject, role } => {
+                let mutation = self.role_mutation(subject, role, false)?;
+                self.govern(&access, &mutation, meta)
+            }
+            _ => Err(CoreError::invalid("mudança de permissão desconhecida")),
+        }
+    }
+
+    fn govern(
+        &self,
+        access: &Access,
+        mutation: &Mutation,
+        meta: &Attributes,
+    ) -> Result<(), CoreError> {
+        let current = self.load_grants()?;
+        let governance = Governance::new()
+            .with(CatalogConformance)
+            .with(RequirePermission::new(
+                PERM_GRANTS_MANAGE,
+                system_resource(),
+            ))
+            .with(NoSelfRoleChange)
+            .with(NoLockout::new(
+                [PERM_GRANTS_MANAGE],
+                self.members(&current)?,
+                system_resource(),
+            ))
+            .audited(Arc::clone(&self.auditor));
+        governance
+            .apply_with(
+                &self.engine,
+                access.subject(),
+                &current,
+                mutation,
+                None,
+                meta,
+            )
+            .map_err(|violations| rejected(&violations))?;
+        self.persist(mutation)
+    }
+
+    /// Todo sujeito que a mudança pode afetar: quem tem papel atribuído e quem é citado num grant.
+    fn members(&self, grants: &[Grant]) -> Result<Vec<Subject>, CoreError> {
+        let mut roles_by_subject: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (subject, role) in self.all_assignments()? {
+            roles_by_subject.entry(subject).or_default().push(role);
+        }
+        for grant in grants {
+            if let SubjectMatcher::User { id } = &grant.subject {
+                roles_by_subject.entry(id.clone()).or_default();
+            }
+        }
+        Ok(roles_by_subject
+            .into_iter()
+            .map(|(id, roles)| {
+                roles
+                    .into_iter()
+                    .fold(Subject::user(id), Subject::with_role)
+            })
+            .collect())
+    }
+
+    fn persist(&self, mutation: &Mutation) -> Result<(), CoreError> {
+        match mutation {
+            Mutation::Add(grant) => {
+                let json = serde_json::to_string(grant)?;
+                let created = now_ms(&self.clock)?;
+                self.db.with(|conn| {
+                    conn.execute(
+                        "INSERT INTO grants (id, grant_json, created_at_ms) VALUES (?1, ?2, ?3)",
+                        params![grant.id, json, created],
+                    )?;
+                    Ok(())
+                })
+            }
+            Mutation::Remove { id } => self.db.with(|conn| {
+                conn.execute("DELETE FROM grants WHERE id = ?1", params![id])?;
+                Ok(())
+            }),
+            Mutation::AssignRole { subject, role } => {
+                self.insert_assignment(subject.id.as_deref().unwrap_or_default(), &role.role)
+            }
+            Mutation::RevokeRole { subject, role } => self.db.with(|conn| {
+                conn.execute(
+                    "DELETE FROM role_assignments WHERE subject = ?1 AND role = ?2",
+                    params![subject.id.as_deref().unwrap_or_default(), role.role],
+                )?;
+                Ok(())
+            }),
+        }
+    }
+
+    fn insert_assignment(&self, subject: &str, role: &str) -> Result<(), CoreError> {
+        self.db.with(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO role_assignments (subject, role) VALUES (?1, ?2)",
+                params![subject, role],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn record_role(
+        &self,
+        actor: &Subject,
+        assigned: bool,
+        change: &RoleChange,
+        outcome: AuditOutcome,
+        meta: &Attributes,
+    ) -> Result<(), CoreError> {
+        self.auditor
+            .role_change(actor, assigned, change, outcome, meta)
+            .map(|_| ())
+            .map_err(|error| {
+                CoreError::Internal(format!("falha ao auditar mudança de papel: {error}"))
+            })
+    }
+
+    /// Monta a mudança de papel: valida alvo e papel e carrega os papéis atuais do alvo, que a
+    /// `Governance` confere (papel repetido ou ausente é violação).
+    fn role_mutation(
+        &self,
+        subject: &str,
+        role: &str,
+        assign: bool,
+    ) -> Result<Mutation, CoreError> {
+        if !ROLES.contains(&role) {
+            return Err(CoreError::invalid("papel desconhecido"));
+        }
+        let id = match Actor::parse(subject)? {
+            Actor::System => return Err(CoreError::invalid("o ator system não recebe papel")),
+            parsed => parsed.to_string(),
+        };
+        let current = self.roles_of(&id)?;
+        if !assign && !current.iter().any(|assigned| assigned == role) {
+            return Err(CoreError::NotFound);
+        }
+        let target = current
+            .into_iter()
+            .fold(Subject::user(id), Subject::with_role);
+        let role = RoleAssignment {
+            role: role.to_string(),
+            scope: None,
+        };
+        Ok(if assign {
+            Mutation::AssignRole {
+                subject: target,
+                role,
+            }
+        } else {
+            Mutation::RevokeRole {
+                subject: target,
+                role,
+            }
+        })
+    }
+}
+
+/// Ninguém atribui nem revoga papel de si mesmo. O `NoSelfManagement` do Themis também recusa
+/// mudança de grant que valha para o ator, e como `admin` herda `operador` e `leitor`, um admin
+/// ficaria sem poder mexer nos grants desses papéis; por isso o Hephaestus só usa a parte de papel.
+struct NoSelfRoleChange;
+
+impl Invariant for NoSelfRoleChange {
+    fn name(&self) -> &str {
+        "no_self_role_change"
+    }
+
+    fn check(&self, _engine: &Engine, proposal: &Proposal<'_>) -> Result<(), Violation> {
+        let target = match proposal.mutation {
+            Mutation::AssignRole { subject, .. } | Mutation::RevokeRole { subject, .. } => subject,
+            Mutation::Add(_) | Mutation::Remove { .. } => return Ok(()),
+        };
+        if target.id.is_some() && target.id == proposal.actor.id {
+            Err(Violation::new(
+                self.name(),
+                "não é permitido gerenciar os próprios papéis",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+fn rejected(violations: &[Violation]) -> CoreError {
+    let text = violations
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ");
+    CoreError::GrantRejected(text)
+}
+
+fn grant_from_view(view: &GrantView) -> Result<Grant, CoreError> {
+    let id_ok = !view.id.is_empty()
+        && view.id.len() <= GRANT_ID_MAX
+        && view
+            .id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !id_ok {
+        return Err(CoreError::invalid("id de grant inválido"));
+    }
+    let subject = match &view.subject {
+        GrantSubject::User { id } => match Actor::parse(id)? {
+            Actor::System => return Err(CoreError::invalid("o ator system não recebe grant")),
+            parsed => SubjectMatcher::user(parsed.to_string()),
+        },
+        GrantSubject::Role { id } if ROLES.contains(&id.as_str()) => {
+            SubjectMatcher::role(id.clone())
+        }
+        GrantSubject::Role { .. } => return Err(CoreError::invalid("papel desconhecido")),
+        GrantSubject::Any => SubjectMatcher::Any,
+    };
+    let target = match (view.target.kind.as_str(), &view.target.id) {
+        (kind, None) if kind == themis::GLOBAL => TargetSelector::global(),
+        (kind, _) if kind == themis::GLOBAL => {
+            return Err(CoreError::invalid("alvo global não tem id"));
+        }
+        (kind, None) => TargetSelector::kind(kind),
+        (kind, Some(id)) => TargetSelector::exact(kind, id.clone()),
+    };
+    let effect = match view.effect {
+        EffectView::Allow => Effect::Allow,
+        EffectView::Deny => Effect::Deny,
+    };
+    Ok(Grant::new(
+        view.id.clone(),
+        effect,
+        subject,
+        view.permission.clone(),
+        target,
+    ))
+}
+
+fn grant_view(grant: &Grant) -> Result<GrantView, CoreError> {
+    let subject = match &grant.subject {
+        SubjectMatcher::User { id } => GrantSubject::User { id: id.clone() },
+        SubjectMatcher::Role { id } => GrantSubject::Role { id: id.clone() },
+        SubjectMatcher::Any => GrantSubject::Any,
+        SubjectMatcher::Principal { .. } | SubjectMatcher::Relation { .. } => {
+            return Err(CoreError::Internal(
+                "grant com sujeito que a API não expõe".to_string(),
+            ));
+        }
+    };
+    Ok(GrantView {
+        id: grant.id.clone(),
+        subject,
+        permission: grant.permission.clone(),
+        target: GrantTarget {
+            kind: grant.target.kind.clone(),
+            id: grant.target.id.clone(),
+        },
+        effect: match grant.effect {
+            Effect::Allow => EffectView::Allow,
+            Effect::Deny => EffectView::Deny,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audit::{new_auditor, verify};
+    use crate::store::tests::{fixed_clock, memory_db};
+
+    fn setup() -> Authz {
+        let db = memory_db();
+        let clock = fixed_clock();
+        let auditor = Arc::new(new_auditor(&db, &clock).unwrap());
+        let authz = Authz::new(db, auditor, clock).unwrap();
+        authz.bootstrap().unwrap();
+        authz
+    }
+
+    fn caller(actor: &str) -> Caller {
+        Caller {
+            actor: Actor::parse(actor).unwrap(),
+            request_id: "req".to_string(),
+        }
+    }
+
+    fn assign(authz: &Authz, subject: &str, role: &str) {
+        authz
+            .change(
+                &caller(BOOTSTRAP_ADMIN),
+                &GrantChange::AssignRole {
+                    subject: subject.to_string(),
+                    role: role.to_string(),
+                },
+                &Attributes::new(),
+            )
+            .unwrap();
+    }
+
+    fn can(authz: &Authz, actor: &str, permission: &str, resource: &Resource) -> bool {
+        authz
+            .access(&Actor::parse(actor).unwrap())
+            .unwrap()
+            .allows(permission, resource)
+    }
+
+    #[test]
+    fn catalog_builds_and_every_seed_conforms_to_it() {
+        let engine = build_engine().unwrap();
+        for seed in seed_grants() {
+            engine.validate_grant(&seed).unwrap();
+        }
+    }
+
+    #[test]
+    fn bootstrap_makes_root_admin_and_is_idempotent() {
+        let authz = setup();
+        authz.bootstrap().unwrap();
+        let list = authz.list().unwrap();
+        assert_eq!(list.grants.len(), seed_grants().len());
+        assert_eq!(list.assignments.len(), 1);
+        assert!(can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+        assert!(can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_APP_ENV,
+            &app_resource("loja")
+        ));
+    }
+
+    #[test]
+    fn actor_without_roles_is_denied_everything() {
+        let authz = setup();
+        for permission in [PERM_APP_READ, PERM_APP_MANAGE, PERM_APP_ENV] {
+            assert!(!can(
+                &authz,
+                "cli:ninguem",
+                permission,
+                &app_resource("loja")
+            ));
+        }
+        assert!(!can(
+            &authz,
+            "cli:ninguem",
+            PERM_AUDIT_READ,
+            &audit_resource()
+        ));
+    }
+
+    #[test]
+    fn reader_reads_but_does_not_manage() {
+        let authz = setup();
+        assign(&authz, "cli:ana", ROLE_READER);
+        assert!(can(&authz, "cli:ana", PERM_APP_READ, &app_resource("loja")));
+        assert!(can(&authz, "cli:ana", PERM_AUDIT_READ, &audit_resource()));
+        assert!(!can(
+            &authz,
+            "cli:ana",
+            PERM_APP_MANAGE,
+            &app_resource("loja")
+        ));
+    }
+
+    #[test]
+    fn operator_manages_deploys_and_reads_logs_but_has_no_env_or_grants() {
+        let authz = setup();
+        assign(&authz, "cli:op", ROLE_OPERATOR);
+        let app = app_resource("loja");
+        for permission in [
+            PERM_APP_MANAGE,
+            PERM_APP_DEPLOY,
+            PERM_APP_LOGS,
+            PERM_APP_READ,
+        ] {
+            assert!(can(&authz, "cli:op", permission, &app), "{permission}");
+        }
+        assert!(!can(&authz, "cli:op", PERM_APP_ENV, &app));
+        assert!(!can(
+            &authz,
+            "cli:op",
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+        assert!(!can(&authz, "cli:op", PERM_APP_CREATE, &system_resource()));
+    }
+
+    #[test]
+    fn operator_cannot_change_grants() {
+        let authz = setup();
+        assign(&authz, "cli:op", ROLE_OPERATOR);
+        let change = GrantChange::RemoveGrant {
+            id: "seed-leitor-app.read".to_string(),
+        };
+        let error = authz
+            .change(&caller("cli:op"), &change, &Attributes::new())
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+        assert_eq!(authz.list().unwrap().grants.len(), seed_grants().len());
+    }
+
+    #[test]
+    fn last_admin_cannot_lose_the_role_not_even_by_themselves() {
+        let authz = setup();
+        let revoke = GrantChange::RevokeRole {
+            subject: BOOTSTRAP_ADMIN.to_string(),
+            role: ROLE_ADMIN.to_string(),
+        };
+        let error = authz
+            .change(&caller(BOOTSTRAP_ADMIN), &revoke, &Attributes::new())
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+        assert!(can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+        let rejected_logged = crate::audit::page(&authz.db, None, 10)
+            .unwrap()
+            .entries
+            .iter()
+            .any(|entry| entry.action == "role_revoke" && entry.outcome == "rejected");
+        assert!(rejected_logged);
+    }
+
+    #[test]
+    fn an_admin_is_removed_by_another_admin_but_never_by_themselves() {
+        let authz = setup();
+        assign(&authz, "cli:ana", ROLE_ADMIN);
+        let revoke = GrantChange::RevokeRole {
+            subject: BOOTSTRAP_ADMIN.to_string(),
+            role: ROLE_ADMIN.to_string(),
+        };
+        let error = authz
+            .change(&caller(BOOTSTRAP_ADMIN), &revoke, &Attributes::new())
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+        authz
+            .change(&caller("cli:ana"), &revoke, &Attributes::new())
+            .unwrap();
+        assert!(!can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+        assert!(can(
+            &authz,
+            "cli:ana",
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+    }
+
+    #[test]
+    fn revoking_a_role_nobody_holds_is_not_found() {
+        let authz = setup();
+        let revoke = GrantChange::RevokeRole {
+            subject: "cli:ana".to_string(),
+            role: ROLE_READER.to_string(),
+        };
+        let error = authz
+            .change(&caller(BOOTSTRAP_ADMIN), &revoke, &Attributes::new())
+            .unwrap_err();
+        assert!(matches!(error, CoreError::NotFound));
+    }
+
+    #[test]
+    fn role_requests_reject_unknown_role_and_system_subject() {
+        let authz = setup();
+        for (subject, role) in [
+            ("cli:ana", "chefe"),
+            ("system", ROLE_ADMIN),
+            ("alguem", ROLE_ADMIN),
+        ] {
+            let change = GrantChange::AssignRole {
+                subject: subject.to_string(),
+                role: role.to_string(),
+            };
+            let error = authz
+                .change(&caller(BOOTSTRAP_ADMIN), &change, &Attributes::new())
+                .unwrap_err();
+            assert!(
+                matches!(error, CoreError::Invalid(_)),
+                "{subject}/{role}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn removing_the_seed_that_keeps_grant_management_is_refused() {
+        let authz = setup();
+        let change = GrantChange::RemoveGrant {
+            id: format!("seed-{ROLE_ADMIN}-{PERM_GRANTS_MANAGE}"),
+        };
+        let error = authz
+            .change(&caller(BOOTSTRAP_ADMIN), &change, &Attributes::new())
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+        assert!(can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_GRANTS_MANAGE,
+            &system_resource()
+        ));
+    }
+
+    #[test]
+    fn granted_user_can_act_only_on_the_granted_app() {
+        let authz = setup();
+        let grant = GrantView {
+            id: "bob-loja".to_string(),
+            subject: GrantSubject::User {
+                id: "cli:bob".to_string(),
+            },
+            permission: PERM_APP_MANAGE.to_string(),
+            target: GrantTarget {
+                kind: "app".to_string(),
+                id: Some("loja".to_string()),
+            },
+            effect: EffectView::Allow,
+        };
+        authz
+            .change(
+                &caller(BOOTSTRAP_ADMIN),
+                &GrantChange::AddGrant { grant },
+                &Attributes::new(),
+            )
+            .unwrap();
+        assert!(can(
+            &authz,
+            "cli:bob",
+            PERM_APP_MANAGE,
+            &app_resource("loja")
+        ));
+        assert!(can(&authz, "cli:bob", PERM_APP_READ, &app_resource("loja")));
+        assert!(!can(
+            &authz,
+            "cli:bob",
+            PERM_APP_MANAGE,
+            &app_resource("outra")
+        ));
+    }
+
+    #[test]
+    fn grant_with_unknown_permission_or_bad_id_is_refused() {
+        let authz = setup();
+        let base = GrantView {
+            id: "x".to_string(),
+            subject: GrantSubject::Any,
+            permission: PERM_APP_READ.to_string(),
+            target: GrantTarget {
+                kind: "global".to_string(),
+                id: None,
+            },
+            effect: EffectView::Allow,
+        };
+        let unknown = GrantView {
+            permission: "app.inventada".to_string(),
+            ..base.clone()
+        };
+        let error = authz
+            .change(
+                &caller(BOOTSTRAP_ADMIN),
+                &GrantChange::AddGrant { grant: unknown },
+                &Attributes::new(),
+            )
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+        let bad_id = GrantView {
+            id: "tem espaço".to_string(),
+            ..base
+        };
+        let error = authz
+            .change(
+                &caller(BOOTSTRAP_ADMIN),
+                &GrantChange::AddGrant { grant: bad_id },
+                &Attributes::new(),
+            )
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
+    }
+
+    #[test]
+    fn duplicate_grant_id_is_rejected() {
+        let authz = setup();
+        let seed = grant_view(&seed_grants()[0]).unwrap();
+        let error = authz
+            .change(
+                &caller(BOOTSTRAP_ADMIN),
+                &GrantChange::AddGrant { grant: seed },
+                &Attributes::new(),
+            )
+            .unwrap_err();
+        assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
+    }
+
+    #[test]
+    fn every_change_lands_in_one_verifiable_trail() {
+        let authz = setup();
+        assign(&authz, "cli:ana", ROLE_READER);
+        let report = verify(&authz.db).unwrap();
+        assert!(report.ok, "{report:?}");
+        assert!(report.checked as usize > seed_grants().len());
+    }
+}

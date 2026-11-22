@@ -1,0 +1,818 @@
+//! Fachada que o daemon chama. Toda operação decide o acesso no servidor, antes de carregar o
+//! recurso, e toda mutação termina na trilha de auditoria. Síncrona: o daemon a chama em
+//! `spawn_blocking`.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use hephaestus_api::{
+    AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, GrantChange, GrantList,
+    ObservedState, VerifyReport, WhoAmI,
+};
+use themis::{Auditor, Explanation};
+
+use crate::actor::Caller;
+use crate::app::{App, AppName, NewApp};
+use crate::audit::{self, Operation, OperationReport, access_meta};
+use crate::authz::{
+    Access, Authz, PERM_APP_CREATE, PERM_APP_MANAGE, PERM_APP_READ, PERM_AUDIT_READ,
+    PERM_AUDIT_VERIFY, PERM_GRANTS_MANAGE, PERM_GRANTS_READ, app_resource, audit_resource,
+    system_resource,
+};
+use crate::error::CoreError;
+use crate::host::UserProvisioner;
+use crate::iso_utc;
+use crate::layout::AppsRoot;
+use crate::store::Db;
+use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
+use crate::{Clock, authz};
+
+/// Dependências do `Manager`: tudo que toca o mundo entra por aqui.
+pub struct ManagerDeps {
+    pub db: Db,
+    pub clock: Clock,
+    pub apps_root: AppsRoot,
+    pub services: Arc<dyn ServiceManager>,
+    pub users: Arc<dyn UserProvisioner>,
+    /// Portas que um app não pode usar (a do próprio daemon).
+    pub reserved_ports: Vec<u16>,
+}
+
+pub struct Manager {
+    db: Db,
+    clock: Clock,
+    apps_root: AppsRoot,
+    services: Arc<dyn ServiceManager>,
+    users: Arc<dyn UserProvisioner>,
+    reserved_ports: Vec<u16>,
+    authz: Authz,
+    auditor: Arc<Auditor>,
+}
+
+/// O que acontece com quem não passa na checagem.
+#[derive(Clone, Copy)]
+enum OnDeny {
+    /// 403: o recurso existe para quem o enxerga, mas a ação não é permitida.
+    Forbidden,
+    /// 404: quem não enxerga o recurso não sabe se ele existe.
+    Hidden,
+}
+
+struct Allowed {
+    access: Access,
+    explanation: Explanation,
+}
+
+impl Manager {
+    /// Monta o auditor e a autorização e roda o bootstrap (grants iniciais e admin local).
+    pub fn new(deps: ManagerDeps) -> Result<Self, CoreError> {
+        let auditor = Arc::new(audit::new_auditor(&deps.db, &deps.clock)?);
+        let authz = Authz::new(
+            deps.db.clone(),
+            Arc::clone(&auditor),
+            Arc::clone(&deps.clock),
+        )?;
+        authz.bootstrap()?;
+        Ok(Self {
+            db: deps.db,
+            clock: deps.clock,
+            apps_root: deps.apps_root,
+            services: deps.services,
+            users: deps.users,
+            reserved_ports: deps.reserved_ports,
+            authz,
+            auditor,
+        })
+    }
+
+    fn authorize(
+        &self,
+        caller: &Caller,
+        access: Access,
+        permission: &str,
+        resource: &themis::Resource,
+        on_deny: OnDeny,
+    ) -> Result<Allowed, CoreError> {
+        let explanation = access.explain(permission, resource);
+        if explanation.decision.is_allowed() {
+            return Ok(Allowed {
+                access,
+                explanation,
+            });
+        }
+        let meta = access_meta(caller.actor.interface(), &caller.request_id);
+        if let Err(error) = self.auditor.explained(&explanation, &meta) {
+            tracing::error!(request_id = %caller.request_id, error = %error, "falha ao auditar acesso negado");
+        }
+        Err(match on_deny {
+            OnDeny::Forbidden => CoreError::Forbidden,
+            OnDeny::Hidden => CoreError::NotFound,
+        })
+    }
+
+    fn guard(
+        &self,
+        caller: &Caller,
+        permission: &str,
+        resource: &themis::Resource,
+        on_deny: OnDeny,
+    ) -> Result<Allowed, CoreError> {
+        let access = self.access_for(caller)?;
+        self.authorize(caller, access, permission, resource, on_deny)
+    }
+
+    fn access_for(&self, caller: &Caller) -> Result<Access, CoreError> {
+        self.authz.access(&caller.actor)
+    }
+
+    /// Visibilidade primeiro (`app.read`, negado = 404), depois a permissão da ação (negado = 403).
+    fn guard_app(
+        &self,
+        caller: &Caller,
+        name: &str,
+        permission: &str,
+    ) -> Result<(AppName, Allowed), CoreError> {
+        let name = AppName::parse(name)?;
+        let resource = app_resource(name.as_str());
+        let visible = self.guard(caller, PERM_APP_READ, &resource, OnDeny::Hidden)?;
+        if permission == PERM_APP_READ {
+            return Ok((name, visible));
+        }
+        let allowed = self.authorize(
+            caller,
+            visible.access,
+            permission,
+            &resource,
+            OnDeny::Forbidden,
+        )?;
+        Ok((name, allowed))
+    }
+
+    fn load_app(&self, name: &AppName) -> Result<App, CoreError> {
+        self.db.get_app(name)?.ok_or(CoreError::NotFound)
+    }
+
+    fn view(&self, app: &App) -> AppView {
+        let unit = unit_name(&app.name);
+        let observed_state = match self.services.status(&unit) {
+            Ok(status) => observed_from(&status),
+            Err(error) => {
+                tracing::warn!(app = %app.name, error = %error, "estado do systemd indisponível");
+                ObservedState::Unknown
+            }
+        };
+        let usage = self.services.usage(&unit);
+        // `.ok()` deliberado: raiz e nome já foram validados; se o layout não resolve, o app só
+        // aparece sem versão atual.
+        let current_release = self
+            .apps_root
+            .layout(&app.name)
+            .ok()
+            .and_then(|layout| layout.current_release())
+            .map(|version| version.to_string());
+        AppView {
+            name: app.name.to_string(),
+            port: app.port,
+            linux_user: app.linux_user.to_string(),
+            memory_max_mb: app.limits.memory_max_mb,
+            cpu_quota_percent: app.limits.cpu_quota_percent,
+            domain: app.domain.as_ref().map(ToString::to_string),
+            desired_state: app.desired,
+            observed_state,
+            current_release,
+            created_at: iso_utc(app.created_at_ms),
+            memory_bytes: usage.memory_bytes,
+            cpu_usage_usec: usage.cpu_usage_usec,
+        }
+    }
+
+    pub fn list_apps(&self, caller: &Caller) -> Result<Vec<AppView>, CoreError> {
+        let access = self.access_for(caller)?;
+        Ok(self
+            .db
+            .list_apps()?
+            .iter()
+            .filter(|app| access.allows(PERM_APP_READ, &app_resource(app.name.as_str())))
+            .map(|app| self.view(app))
+            .collect())
+    }
+
+    pub fn get_app(&self, caller: &Caller, name: &str) -> Result<AppView, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
+        Ok(self.view(&self.load_app(&name)?))
+    }
+
+    pub fn create_app(
+        &self,
+        caller: &Caller,
+        request: &CreateAppRequest,
+    ) -> Result<AppView, CoreError> {
+        let allowed = self.guard(
+            caller,
+            PERM_APP_CREATE,
+            &system_resource(),
+            OnDeny::Forbidden,
+        )?;
+        let params = serde_json::to_value(request)?;
+        let app = self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::AppCreate,
+            params,
+            || self.register_and_install(request),
+        )?;
+        Ok(self.view(&app))
+    }
+
+    /// Insere a linha, prepara usuário, disco e unit; se a instalação falha, desfaz a linha.
+    fn register_and_install(&self, request: &CreateAppRequest) -> Result<App, CoreError> {
+        let new = NewApp::from_request(request, &self.reserved_ports)?;
+        let created_at_ms = now_ms(&self.clock)?;
+        self.db
+            .insert_app(&new, DesiredState::Stopped, created_at_ms)?;
+        let app = App {
+            name: new.name,
+            port: new.port,
+            linux_user: new.linux_user,
+            limits: new.limits,
+            domain: new.domain,
+            desired: DesiredState::Stopped,
+            created_at_ms,
+        };
+        if let Err(error) = self.install(&app) {
+            if let Err(cleanup) = self.db.delete_app(&app.name) {
+                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o cadastro do app");
+            }
+            return Err(error);
+        }
+        Ok(app)
+    }
+
+    fn install(&self, app: &App) -> Result<(), CoreError> {
+        self.users.ensure_user(&app.linux_user)?;
+        let layout = self.apps_root.layout(&app.name)?;
+        layout.create()?;
+        self.services
+            .install_unit(&unit_name(&app.name), &render_unit(app, &layout))
+    }
+
+    pub fn control_app(
+        &self,
+        caller: &Caller,
+        name: &str,
+        action: ControlAction,
+    ) -> Result<AppView, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
+        let mut app = self.load_app(&name)?;
+        let params = serde_json::json!({ "app": name.as_str() });
+        let desired = self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::from_control(action),
+            params,
+            || self.apply_control(&app, action),
+        )?;
+        app.desired = desired;
+        Ok(self.view(&app))
+    }
+
+    fn apply_control(&self, app: &App, action: ControlAction) -> Result<DesiredState, CoreError> {
+        let unit = unit_name(&app.name);
+        let desired = match action {
+            ControlAction::Start => {
+                self.services.start(&unit)?;
+                DesiredState::Running
+            }
+            ControlAction::Restart => {
+                self.services.restart(&unit)?;
+                DesiredState::Running
+            }
+            ControlAction::Stop => {
+                self.services.stop(&unit)?;
+                DesiredState::Stopped
+            }
+            _ => return Err(CoreError::invalid("ação desconhecida")),
+        };
+        if !self.db.set_desired(&app.name, desired)? {
+            return Err(CoreError::NotFound);
+        }
+        Ok(desired)
+    }
+
+    /// Executa a operação, mede e grava o fato na trilha mesmo quando ela falha. Se a operação deu
+    /// certo e a auditoria não gravou, o chamador recebe erro interno: sem registro, sem sucesso.
+    fn run_mutation<T>(
+        &self,
+        caller: &Caller,
+        explanation: &Explanation,
+        operation: Operation,
+        params: serde_json::Value,
+        run: impl FnOnce() -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let started = Instant::now();
+        let outcome = run();
+        let report = OperationReport {
+            interface: caller.actor.interface(),
+            operation,
+            request_id: caller.request_id.clone(),
+            params,
+            result: outcome.as_ref().map(|_| ()).map_err(CoreError::code),
+            duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        };
+        match self.auditor.explained(explanation, &report.into_meta()) {
+            Ok(_) => outcome,
+            Err(error) => {
+                tracing::error!(
+                    request_id = %caller.request_id,
+                    operation = operation.as_str(),
+                    error = %error,
+                    "falha ao gravar a auditoria da operação"
+                );
+                match outcome {
+                    Ok(_) => Err(CoreError::Internal(
+                        "falha ao gravar a auditoria".to_string(),
+                    )),
+                    Err(operation_error) => Err(operation_error),
+                }
+            }
+        }
+    }
+
+    pub fn audit_page(
+        &self,
+        caller: &Caller,
+        before_id: Option<i64>,
+        limit: usize,
+    ) -> Result<AuditPage, CoreError> {
+        self.guard(
+            caller,
+            PERM_AUDIT_READ,
+            &audit_resource(),
+            OnDeny::Forbidden,
+        )?;
+        audit::page(&self.db, before_id, limit)
+    }
+
+    pub fn audit_verify(&self, caller: &Caller) -> Result<VerifyReport, CoreError> {
+        self.guard(
+            caller,
+            PERM_AUDIT_VERIFY,
+            &audit_resource(),
+            OnDeny::Forbidden,
+        )?;
+        audit::verify(&self.db)
+    }
+
+    pub fn list_grants(&self, caller: &Caller) -> Result<GrantList, CoreError> {
+        self.guard(
+            caller,
+            PERM_GRANTS_READ,
+            &system_resource(),
+            OnDeny::Forbidden,
+        )?;
+        self.authz.list()
+    }
+
+    pub fn change_grants(&self, caller: &Caller, change: &GrantChange) -> Result<(), CoreError> {
+        self.guard(
+            caller,
+            PERM_GRANTS_MANAGE,
+            &system_resource(),
+            OnDeny::Forbidden,
+        )?;
+        let meta = access_meta(caller.actor.interface(), &caller.request_id);
+        self.authz.change(caller, change, &meta)
+    }
+
+    pub fn whoami(&self, caller: &Caller) -> Result<WhoAmI, CoreError> {
+        let access = self.access_for(caller)?;
+        Ok(WhoAmI {
+            actor: caller.actor.to_string(),
+            interface: caller.actor.interface().as_str().to_string(),
+            roles: access.roles().to_vec(),
+        })
+    }
+
+    /// Para o daemon e os testes: a constante do admin inicial, documentada em `docs/decisoes.md`.
+    pub const BOOTSTRAP_ADMIN: &'static str = authz::BOOTSTRAP_ADMIN;
+}
+
+fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
+    i64::try_from(clock()).map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+    use crate::actor::Actor;
+    use crate::app::LinuxUser;
+    use crate::authz::{ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER};
+    use crate::store::tests::{fixed_clock, memory_db};
+    use crate::systemd::{ResourceUsage, UnitStatus};
+
+    #[derive(Default)]
+    struct FakeServices {
+        active: Mutex<HashMap<String, bool>>,
+        installed: Mutex<Vec<String>>,
+        fail_install: Mutex<bool>,
+    }
+
+    impl ServiceManager for FakeServices {
+        fn install_unit(&self, unit: &str, _contents: &str) -> Result<(), CoreError> {
+            if *self.fail_install.lock().unwrap() {
+                return Err(CoreError::Unavailable("dbus fora".into()));
+            }
+            self.installed.lock().unwrap().push(unit.to_string());
+            Ok(())
+        }
+        fn start(&self, unit: &str) -> Result<(), CoreError> {
+            self.active.lock().unwrap().insert(unit.to_string(), true);
+            Ok(())
+        }
+        fn stop(&self, unit: &str) -> Result<(), CoreError> {
+            self.active.lock().unwrap().insert(unit.to_string(), false);
+            Ok(())
+        }
+        fn restart(&self, unit: &str) -> Result<(), CoreError> {
+            self.start(unit)
+        }
+        fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
+            let active = self.active.lock().unwrap().get(unit).copied();
+            Ok(UnitStatus {
+                load_state: "loaded".into(),
+                active_state: if active == Some(true) {
+                    "active"
+                } else {
+                    "inactive"
+                }
+                .into(),
+                sub_state: String::new(),
+            })
+        }
+        fn usage(&self, _unit: &str) -> ResourceUsage {
+            ResourceUsage::default()
+        }
+    }
+
+    struct FakeUsers;
+
+    impl UserProvisioner for FakeUsers {
+        fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    struct Fixture {
+        manager: Manager,
+        services: Arc<FakeServices>,
+        root: std::path::PathBuf,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.root).ok();
+        }
+    }
+
+    fn fixture() -> Fixture {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "hph-manager-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let services = Arc::new(FakeServices::default());
+        let manager = Manager::new(ManagerDeps {
+            db: memory_db(),
+            clock: fixed_clock(),
+            apps_root: AppsRoot::open(&root).unwrap(),
+            services: services.clone(),
+            users: Arc::new(FakeUsers),
+            reserved_ports: vec![9090],
+        })
+        .unwrap();
+        Fixture {
+            manager,
+            services,
+            root,
+        }
+    }
+
+    fn caller(actor: &str) -> Caller {
+        Caller {
+            actor: Actor::parse(actor).unwrap(),
+            request_id: "req-1".to_string(),
+        }
+    }
+
+    fn root() -> Caller {
+        caller(Manager::BOOTSTRAP_ADMIN)
+    }
+
+    fn request(name: &str, port: u16) -> CreateAppRequest {
+        CreateAppRequest {
+            name: name.to_string(),
+            port,
+            linux_user: None,
+            memory_max_mb: 64,
+            cpu_quota_percent: 50,
+            domain: None,
+        }
+    }
+
+    fn give_role(fx: &Fixture, subject: &str, role: &str) {
+        fx.manager
+            .change_grants(
+                &root(),
+                &GrantChange::AssignRole {
+                    subject: subject.to_string(),
+                    role: role.to_string(),
+                },
+            )
+            .unwrap();
+    }
+
+    fn trail(fx: &Fixture) -> Vec<hephaestus_api::AuditEntryView> {
+        fx.manager.audit_page(&root(), None, 200).unwrap().entries
+    }
+
+    #[test]
+    fn admin_creates_an_app_stopped_with_unit_and_disk_layout() {
+        let fx = fixture();
+        let view = fx
+            .manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        assert_eq!(view.name, "loja");
+        assert_eq!(view.desired_state, DesiredState::Stopped);
+        assert_eq!(view.observed_state, ObservedState::Stopped);
+        assert_eq!(view.linux_user, "hph-loja");
+        assert_eq!(
+            fx.services.installed.lock().unwrap().as_slice(),
+            ["hephaestus-loja.service"]
+        );
+        assert!(fx.root.join("loja").join("env").exists());
+    }
+
+    #[test]
+    fn create_is_audited_with_operation_interface_and_duration() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let entry = trail(&fx)
+            .into_iter()
+            .find(|e| e.operation.as_deref() == Some("app.create"))
+            .unwrap();
+        assert_eq!(entry.actor, "cli:root");
+        assert_eq!(entry.interface.as_deref(), Some("cli"));
+        assert_eq!(entry.result.as_deref(), Some("ok"));
+        assert_eq!(entry.request_id.as_deref(), Some("req-1"));
+        assert!(entry.duration_ms.is_some());
+        assert_eq!(entry.params.as_ref().unwrap()["name"], "loja");
+    }
+
+    #[test]
+    fn failed_create_is_audited_with_the_stable_error_code() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let error = fx
+            .manager
+            .create_app(&root(), &request("outra", 8080))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)));
+        let failed = trail(&fx)
+            .into_iter()
+            .find(|e| {
+                e.operation.as_deref() == Some("app.create") && e.result.as_deref() != Some("ok")
+            })
+            .unwrap();
+        assert_eq!(failed.result.as_deref(), Some("conflict"));
+    }
+
+    #[test]
+    fn reserved_port_and_invalid_name_are_invalid_requests() {
+        let fx = fixture();
+        for bad in [request("loja", 9090), request("Loja!", 8080)] {
+            let error = fx.manager.create_app(&root(), &bad).unwrap_err();
+            assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
+        }
+        assert!(fx.manager.list_apps(&root()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_install_rolls_the_row_back() {
+        let fx = fixture();
+        *fx.services.fail_install.lock().unwrap() = true;
+        let error = fx
+            .manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Unavailable(_)));
+        assert!(fx.manager.list_apps(&root()).unwrap().is_empty());
+        *fx.services.fail_install.lock().unwrap() = false;
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+    }
+
+    #[test]
+    fn reader_cannot_create_and_the_denial_is_recorded() {
+        let fx = fixture();
+        give_role(&fx, "cli:ana", ROLE_READER);
+        let error = fx
+            .manager
+            .create_app(&caller("cli:ana"), &request("loja", 8080))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Forbidden));
+        let denied = trail(&fx)
+            .into_iter()
+            .any(|e| e.actor == "cli:ana" && e.action == "decision" && e.outcome == "denied");
+        assert!(denied);
+    }
+
+    #[test]
+    fn start_stop_restart_update_desired_state_and_are_audited() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let started = fx
+            .manager
+            .control_app(&root(), "loja", ControlAction::Start)
+            .unwrap();
+        assert_eq!(started.desired_state, DesiredState::Running);
+        assert_eq!(started.observed_state, ObservedState::Running);
+        let stopped = fx
+            .manager
+            .control_app(&root(), "loja", ControlAction::Stop)
+            .unwrap();
+        assert_eq!(stopped.desired_state, DesiredState::Stopped);
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .unwrap();
+        let ops: Vec<_> = trail(&fx).into_iter().filter_map(|e| e.operation).collect();
+        for expected in ["app.start", "app.stop", "app.restart"] {
+            assert!(
+                ops.iter().any(|op| op == expected),
+                "{expected} ausente em {ops:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn operator_controls_but_reader_gets_forbidden_on_a_visible_app() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        give_role(&fx, "cli:op", ROLE_OPERATOR);
+        give_role(&fx, "cli:ana", ROLE_READER);
+        fx.manager
+            .control_app(&caller("cli:op"), "loja", ControlAction::Start)
+            .unwrap();
+        let error = fx
+            .manager
+            .control_app(&caller("cli:ana"), "loja", ControlAction::Stop)
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Forbidden));
+        assert!(fx.manager.get_app(&caller("cli:ana"), "loja").is_ok());
+    }
+
+    #[test]
+    fn app_outside_the_callers_reach_answers_as_missing_before_loading_it() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let stranger = caller("cli:ninguem");
+        for outcome in [
+            fx.manager.get_app(&stranger, "loja").map(|_| ()),
+            fx.manager
+                .control_app(&stranger, "loja", ControlAction::Stop)
+                .map(|_| ()),
+            fx.manager.get_app(&stranger, "nao-existe").map(|_| ()),
+        ] {
+            assert!(matches!(outcome, Err(CoreError::NotFound)), "{outcome:?}");
+        }
+        assert!(fx.manager.list_apps(&stranger).unwrap().is_empty());
+        assert_eq!(fx.services.active.lock().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn list_shows_only_apps_the_caller_may_read() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        fx.manager
+            .create_app(&root(), &request("blog", 8081))
+            .unwrap();
+        let grant = hephaestus_api::GrantView {
+            id: "bob-loja".to_string(),
+            subject: hephaestus_api::GrantSubject::User {
+                id: "cli:bob".to_string(),
+            },
+            permission: PERM_APP_READ.to_string(),
+            target: hephaestus_api::GrantTarget {
+                kind: "app".to_string(),
+                id: Some("loja".to_string()),
+            },
+            effect: hephaestus_api::EffectView::Allow,
+        };
+        fx.manager
+            .change_grants(&root(), &GrantChange::AddGrant { grant })
+            .unwrap();
+        let names: Vec<_> = fx
+            .manager
+            .list_apps(&caller("cli:bob"))
+            .unwrap()
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["loja"]);
+    }
+
+    #[test]
+    fn audit_endpoints_need_their_own_permissions() {
+        let fx = fixture();
+        give_role(&fx, "cli:ana", ROLE_READER);
+        let ana = caller("cli:ana");
+        assert!(fx.manager.audit_page(&ana, None, 10).is_ok());
+        assert!(matches!(
+            fx.manager.audit_verify(&ana),
+            Err(CoreError::Forbidden)
+        ));
+        assert!(matches!(
+            fx.manager.list_grants(&ana),
+            Err(CoreError::Forbidden)
+        ));
+        assert!(matches!(
+            fx.manager.audit_page(&caller("cli:ninguem"), None, 10),
+            Err(CoreError::Forbidden)
+        ));
+    }
+
+    #[test]
+    fn audit_page_refuses_a_limit_above_the_cap() {
+        let fx = fixture();
+        let error = fx
+            .manager
+            .audit_page(&root(), None, audit::MAX_PAGE + 1)
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Invalid(_)));
+    }
+
+    #[test]
+    fn trail_verifies_after_a_mix_of_operations() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Start)
+            .unwrap();
+        fx.manager
+            .get_app(&caller("cli:ninguem"), "loja")
+            .unwrap_err();
+        let report = fx.manager.audit_verify(&root()).unwrap();
+        assert!(report.ok, "{report:?}");
+    }
+
+    #[test]
+    fn whoami_reports_actor_interface_and_roles() {
+        let fx = fixture();
+        give_role(&fx, "panel:ana", ROLE_OPERATOR);
+        let me = fx.manager.whoami(&caller("panel:ana")).unwrap();
+        assert_eq!(me.actor, "panel:ana");
+        assert_eq!(me.interface, "panel");
+        assert_eq!(me.roles, [ROLE_OPERATOR]);
+        assert_eq!(fx.manager.whoami(&root()).unwrap().roles, [ROLE_ADMIN]);
+    }
+
+    #[test]
+    fn operation_that_worked_is_reported_as_internal_error_when_the_audit_cannot_be_written() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        fx.manager
+            .db
+            .with(|conn| {
+                conn.execute_batch("DROP TABLE audit_log;")?;
+                Ok(())
+            })
+            .unwrap();
+        let error = fx
+            .manager
+            .control_app(&root(), "loja", ControlAction::Start)
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Internal(_)), "{error:?}");
+    }
+}

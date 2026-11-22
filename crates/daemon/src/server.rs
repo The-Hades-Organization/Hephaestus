@@ -1,0 +1,159 @@
+//! Listeners: socket unix (identidade por `SO_PEERCRED`) e HTTP só em loopback. Cada um tem dono e
+//! termina com o desligamento do processo.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+use std::path::Path;
+
+use axum::Router;
+use axum::extract::connect_info::Connected;
+use axum::serve::IncomingStream;
+use tokio::net::{TcpListener, UnixListener};
+use tokio::sync::watch;
+
+use crate::DaemonError;
+use crate::auth::PeerUid;
+
+const SOCKET_MODE: u32 = 0o600;
+const SOCKET_DIR_MODE: u32 = 0o755;
+
+impl Connected<IncomingStream<'_, UnixListener>> for PeerUid {
+    fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
+        // Sem credencial legível, `None`: a autenticação nega.
+        Self(stream.io().peer_cred().ok().map(|cred| cred.uid()))
+    }
+}
+
+pub fn bind_http(port: u16) -> Result<TcpListener, DaemonError> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let listener = std::net::TcpListener::bind(address).map_err(|error| {
+        DaemonError::Io(format!(
+            "não consegui abrir 127.0.0.1:{port}: {error} (porta ocupada?)"
+        ))
+    })?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|error| DaemonError::Io(error.to_string()))?;
+    TcpListener::from_std(listener).map_err(|error| DaemonError::Io(error.to_string()))
+}
+
+/// Remove só um socket velho (nunca outro tipo de arquivo), abre o novo e fixa o modo. A conferência
+/// de uid na autenticação cobre a janela entre o `bind` e o `chmod`.
+pub fn bind_unix(path: &Path) -> Result<UnixListener, DaemonError> {
+    if let Some(parent) = path.parent() {
+        // O modo só é fixado num diretório que o daemon criou: um pai que já existia (`/run`,
+        // `/tmp`) não é dele para mudar.
+        let created = !parent.exists();
+        std::fs::create_dir_all(parent)
+            .map_err(|error| io_error("criar o diretório do socket", parent, &error))?;
+        if created {
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(SOCKET_DIR_MODE))
+                .map_err(|error| io_error("ajustar o diretório do socket", parent, &error))?;
+        }
+    }
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => {
+            std::fs::remove_file(path)
+                .map_err(|error| io_error("remover o socket antigo", path, &error))?;
+        }
+        Ok(_) => {
+            return Err(DaemonError::Io(format!(
+                "{} existe e não é um socket; remova-o ou mude socket_path",
+                path.display()
+            )));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_error("inspecionar o socket", path, &error)),
+    }
+    let listener =
+        UnixListener::bind(path).map_err(|error| io_error("abrir o socket", path, &error))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))
+        .map_err(|error| io_error("fixar o modo do socket", path, &error))?;
+    Ok(listener)
+}
+
+fn io_error(action: &str, path: &Path, error: &std::io::Error) -> DaemonError {
+    DaemonError::Io(format!("não consegui {action} {}: {error}", path.display()))
+}
+
+async fn wait_for_shutdown(mut signal: watch::Receiver<bool>) {
+    // Se o emissor sumir, o processo está caindo: encerrar é o certo.
+    if signal.wait_for(|stop| *stop).await.is_err() {
+        tracing::debug!("canal de desligamento fechado");
+    }
+}
+
+pub async fn serve_http(
+    listener: TcpListener,
+    router: Router,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), DaemonError> {
+    axum::serve(listener, router)
+        .with_graceful_shutdown(wait_for_shutdown(shutdown))
+        .await
+        .map_err(|error| DaemonError::Io(error.to_string()))
+}
+
+pub async fn serve_unix(
+    listener: UnixListener,
+    router: Router,
+    shutdown: watch::Receiver<bool>,
+) -> Result<(), DaemonError> {
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<PeerUid>(),
+    )
+    .with_graceful_shutdown(wait_for_shutdown(shutdown))
+    .await
+    .map_err(|error| DaemonError::Io(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_path(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("hph-sock-{}-{tag}", std::process::id()))
+    }
+
+    #[tokio::test]
+    async fn bind_unix_replaces_stale_socket_and_sets_mode() {
+        let path = temp_path("stale");
+        std::fs::remove_file(&path).ok();
+        drop(bind_unix(&path).unwrap());
+        let listener = bind_unix(&path).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, SOCKET_MODE);
+        drop(listener);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn bind_unix_refuses_to_remove_a_regular_file() {
+        let path = temp_path("regular");
+        std::fs::write(&path, "x").unwrap();
+        assert!(bind_unix(&path).is_err());
+        assert!(path.exists());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn bind_unix_leaves_an_existing_parent_directory_untouched() {
+        let parent = std::env::temp_dir().join(format!("hph-sock-parent-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let listener = bind_unix(&parent.join("api.sock"));
+        let mode = std::fs::metadata(&parent).unwrap().permissions().mode() & 0o777;
+        std::fs::remove_dir_all(&parent).ok();
+        assert!(listener.is_ok());
+        assert_eq!(mode, 0o700);
+    }
+
+    #[tokio::test]
+    async fn bind_http_reports_an_occupied_port() {
+        let first = bind_http(0).unwrap();
+        let port = first.local_addr().unwrap().port();
+        let error = bind_http(port).unwrap_err();
+        assert!(error.to_string().contains("ocupada"), "{error}");
+    }
+}

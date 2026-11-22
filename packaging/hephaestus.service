@@ -1,0 +1,31 @@
+[Unit]
+Description=Hephaestus: gerenciador de apps Rust
+After=network.target dbus.service
+Wants=dbus.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/hephaestus daemon --config /etc/hephaestus/config.toml
+Restart=on-failure
+RestartSec=2
+# Roda como root: cria usuários Linux e instala units por app.
+User=root
+RuntimeDirectory=hephaestus
+RuntimeDirectoryMode=0755
+MemoryMax=64M
+# Hardening compatível com o que o daemon faz.
+ProtectSystem=strict
+ReadWritePaths=/etc /srv/apps /var/lib/hephaestus /run/hephaestus
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

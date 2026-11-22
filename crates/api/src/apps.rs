@@ -1,0 +1,77 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DesiredState {
+    Running,
+    Stopped,
+}
+
+/// Estado lido do systemd. `Unknown` quando a unit não existe ou o systemd não respondeu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ObservedState {
+    Running,
+    Stopped,
+    Failed,
+    Transitioning,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ControlAction {
+    Start,
+    Stop,
+    Restart,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub status: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppView {
+    pub name: String,
+    pub port: u16,
+    pub linux_user: String,
+    pub memory_max_mb: u32,
+    pub cpu_quota_percent: u32,
+    #[serde(default)]
+    pub domain: Option<String>,
+    pub desired_state: DesiredState,
+    pub observed_state: ObservedState,
+    /// Versão apontada pelo symlink `current`, se houver.
+    #[serde(default)]
+    pub current_release: Option<String>,
+    /// Instante de criação, ISO 8601 em UTC.
+    pub created_at: String,
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
+    /// Tempo de CPU acumulado da cgroup, em microssegundos.
+    #[serde(default)]
+    pub cpu_usage_usec: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppList {
+    pub apps: Vec<AppView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateAppRequest {
+    pub name: String,
+    pub port: u16,
+    /// Padrão: `hph-<nome>`.
+    #[serde(default)]
+    pub linux_user: Option<String>,
+    pub memory_max_mb: u32,
+    pub cpu_quota_percent: u32,
+    #[serde(default)]
+    pub domain: Option<String>,
+}

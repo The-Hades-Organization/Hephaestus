@@ -1,0 +1,87 @@
+# Decisões
+
+Uma por item da fundação. Cada uma diz o que foi escolhido e por quê.
+
+## 1. Workspace com quatro crates
+`api`, `core`, `daemon` e `cli`, edition 2024, MSRV 1.93 no `rust-toolchain.toml`. As cinco unidades
+seguintes mexem em crates diferentes e quase não colidem. `core` depende de `api` porque os tipos de visão
+(app, auditoria, grants) são o contrato e não faz sentido duplicá-los.
+
+## 2. Modelo de app e layout no disco
+Nome de app validado por regex fechada, versão tipada, caminhos montados só a partir desses valores e
+conferidos dentro da raiz canônica. Isso fecha path traversal na origem em vez de filtrar na borda. O
+arquivo `env` nasce 0600.
+
+## 3. Estado em SQLite
+`rusqlite` com SQLite embutido, modo WAL, chaves estrangeiras ligadas e migrações versionadas dentro do
+binário. Um único arquivo, sem serviço extra, adequado a uma VPS pequena. Tempo guardado como INTEGER em ms
+UTC, com relógio injetável (`Clock`) para testar sem depender da hora real.
+
+## 4. Auditoria
+O mecanismo é o do Themis (nível `forensic`, `audit::verify_chain`, `Auditor::resume_chain`), com um
+`AuditSink` sobre o SQLite do Hephaestus. Assim há uma trilha só, para mudanças de grant, negações e
+operações.
+
+O `AuditAction` do Themis não tem ações de operação do Hephaestus (start, stop, criar app). Em vez de
+escrever outra cadeia, cada operação vira um registro `decision` com meta `{interface, op, request_id,
+params, result, duration_ms}`, e `Operation` em `core::audit` nomeia a operação. A API e o verify expõem
+esse campo como `operation`. Se o Themis ganhar uma ação própria para operações, a troca é local ao sink.
+Segredos são redigidos dos parâmetros antes de gravar. O `Db` nunca fica travado ao chamar o `Auditor`,
+porque o sink usa o mesmo lock.
+
+## 5. Driver systemd atrás de um trait
+O `core` define o trait e gera a unit (usuário próprio, `MemoryMax`, `CPUQuota`, `ProtectSystem=strict`,
+`NoNewPrivileges`, `PrivateTmp`, `EnvironmentFile`); os testes usam um driver falso. O `daemon`
+implementa o trait por D-Bus (`zbus`), com uma conexão por operação e timeout por chamada, e lê memória e
+CPU da cgroup da unit. Uma conexão por operação evita estado preso se o systemd reiniciar.
+
+## 6. API em socket unix e HTTP em loopback
+Socket 0600, uid pelo `SO_PEERCRED`, só uids em `socket_allowed_uids`. HTTP só em `127.0.0.1`, com Bearer
+cujo SHA-256 está na config; token nunca vira ator `cli:`. Sem tokens configurados, só `/v1/health`
+responde. Erros usam código estável de enum em `api`. Teto de corpo e timeout valem em todas as rotas. O
+timeout da requisição não cancela um `spawn_blocking` que já começou: a operação termina e é auditada,
+mesmo que o cliente já tenha recebido o erro de tempo.
+
+Runtime `tokio` de uma thread e no máximo quatro threads de bloqueio, para manter o RSS em repouso baixo.
+
+## 7. Config tipada
+TOML lido uma vez na subida, `deny_unknown_fields`, validação completa antes de abrir qualquer recurso e
+mensagem que diz o campo e o que fazer. Campo desconhecido é erro, para um erro de digitação não virar
+padrão silencioso.
+
+## 8. Unit do próprio daemon
+Roda como root, porque cria usuários e instala units. O hardening é o que cabe nisso: `ProtectSystem=strict`
+com `ReadWritePaths` para o que o daemon grava (`/etc`, porque o `useradd` cria arquivos de lock e
+substitui `passwd` e `shadow` por renomeação, além de `/srv/apps`, estado e runtime), `NoNewPrivileges`, `PrivateTmp`, `MemoryMax=64M` e restrição de famílias de
+endereço. `ProtectControlGroups` fica desligado porque o daemon lê a cgroup das units.
+
+## 9. CI
+`.github/workflows/ci.yml` em PR para `main`: `fmt --check`, `clippy -D warnings`, `test` e build release
+para os dois alvos musl. O build musl usa `cargo-zigbuild`; essa parte só roda no GitHub e não foi
+verificada localmente.
+
+## 10. Docs
+`arquitetura.md` descreve o que existe; este arquivo registra por que.
+
+## 11. Autorização com o Themis
+Sem motor próprio: o modelo de permissões é o do Themis. Rotas decidem pelo `Engine` antes de
+carregar o recurso; recurso fora do alcance responde como inexistente, com corpo idêntico ao de app que
+não existe, para não revelar nomes. Decisão que não pode ser avaliada nega.
+
+- **Sujeitos** são os atores da auditoria; papéis `admin`, `operador` e `leitor`. O `cli:root` vira `admin`
+  uma única vez, marcado no meta `bootstrapped`.
+- **Permissões por rota:** `POST /v1/apps` exige `app.create` em `system:hephaestus`; `/v1/audit` exige
+  `audit.read`; `/v1/audit/verify`, `audit.verify` (só admin; o leitor lê a trilha mas não a verifica);
+  `GET /v1/grants`, `system.grants.read`; `POST /v1/grants`, `system.grants.manage`. `/v1/whoami` só pede
+  autenticação e `/v1/health` nada.
+- **Grants e papéis** moram no SQLite e só mudam pela `Governance` do Themis, que impede ficar sem `admin`.
+- **Atribuição e revogação de papel** passam por `Mutation::AssignRole` e `RevokeRole` na mesma
+  `Governance`, com `CatalogConformance`, `RequirePermission`, `NoLockout` (o último `admin` não perde o
+  papel, nem por si mesmo) e a auditoria `role_assign`/`role_revoke`, recusas incluídas.
+- **Autogestão:** o `NoSelfManagement` do Themis também recusa mudar grant que valha para o ator, e como
+  `admin` herda `operador` e `leitor`, um admin não conseguiria mexer nos grants desses papéis. O
+  Hephaestus usa um invariante próprio, `NoSelfRoleChange`, que recusa só a mudança dos próprios papéis e
+  casa `Mutation` de forma exaustiva: uma variante nova no Themis quebra a compilação em vez de passar
+  sem checagem.
+- **Dependência do Themis fixada por commit** (`rev = "ddc2364"`), porque a governança de papéis está na
+  `main` do Themis e ainda não tem tag. Volta para tag na próxima versão publicada.

@@ -1,0 +1,484 @@
+//! Estado em SQLite (modo WAL) com migrações versionadas embutidas no binário.
+//!
+//! Instantes são `INTEGER` em milissegundos UTC (`iso_utc` formata para a borda). Toda consulta usa
+//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Themis nunca
+//! segura esse lock, porque o sink de auditoria usa o mesmo `Db`.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::Clock;
+use crate::app::{
+    App, AppName, Domain, Limits, LinuxUser, NewApp, Release, desired_parse, desired_str,
+};
+use crate::app::{Arch, DesiredState, Sha256Hex, Version};
+use crate::error::CoreError;
+
+const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// Uma migração. `down` é o texto de como voltar e se perde dado: migração aplicada não se edita e
+/// o código anterior continua rodando sobre o esquema novo (só se adiciona, remove-se depois).
+pub struct Migration {
+    pub version: i64,
+    pub name: &'static str,
+    pub up: &'static str,
+    pub down: &'static str,
+}
+
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "apps_e_releases",
+        up: "
+            CREATE TABLE apps (
+                name TEXT PRIMARY KEY,
+                port INTEGER NOT NULL UNIQUE CHECK (port BETWEEN 1024 AND 65535),
+                linux_user TEXT NOT NULL,
+                memory_max_mb INTEGER NOT NULL CHECK (memory_max_mb BETWEEN 16 AND 4096),
+                cpu_quota_percent INTEGER NOT NULL CHECK (cpu_quota_percent BETWEEN 5 AND 400),
+                domain TEXT UNIQUE,
+                desired_state TEXT NOT NULL CHECK (desired_state IN ('running', 'stopped')),
+                created_at_ms INTEGER NOT NULL
+            ) STRICT;
+            CREATE TABLE releases (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                version TEXT NOT NULL,
+                sha256 TEXT NOT NULL CHECK (length(sha256) = 64),
+                arch TEXT NOT NULL CHECK (arch IN ('x86_64', 'aarch64')),
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (app, version)
+            ) STRICT;
+        ",
+        down: "DROP TABLE releases; DROP TABLE apps; perde todos os apps e releases cadastrados.",
+    },
+    Migration {
+        version: 2,
+        name: "audit_log_append_only",
+        up: "
+            CREATE TABLE audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                at_ms INTEGER NOT NULL,
+                hash TEXT NOT NULL UNIQUE,
+                record TEXT NOT NULL
+            ) STRICT;
+            CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log
+            BEGIN SELECT RAISE(ABORT, 'audit_log é append-only'); END;
+            CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
+            BEGIN SELECT RAISE(ABORT, 'audit_log é append-only'); END;
+        ",
+        down: "DROP TABLE audit_log (os triggers caem junto); perde toda a trilha de auditoria.",
+    },
+    Migration {
+        version: 3,
+        name: "grants_e_papeis",
+        up: "
+            CREATE TABLE grants (
+                id TEXT PRIMARY KEY,
+                grant_json TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            ) STRICT;
+            CREATE TABLE role_assignments (
+                subject TEXT NOT NULL,
+                role TEXT NOT NULL,
+                PRIMARY KEY (subject, role)
+            ) STRICT;
+            CREATE TABLE meta (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            ) STRICT;
+        ",
+        down: "DROP TABLE meta; DROP TABLE role_assignments; DROP TABLE grants; perde todas as permissões \
+               e atribuições de papel (o bootstrap recria as iniciais).",
+    },
+];
+
+/// Conexão única, compartilhada entre threads.
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    /// Abre (ou cria) o arquivo, liga WAL e chaves estrangeiras e aplica as migrações pendentes.
+    pub fn open(path: &Path, clock: &Clock) -> Result<Self, CoreError> {
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Self::prepare(conn, clock)
+    }
+
+    pub fn open_in_memory(clock: &Clock) -> Result<Self, CoreError> {
+        Self::prepare(Connection::open_in_memory()?, clock)
+    }
+
+    fn prepare(mut conn: Connection, clock: &Clock) -> Result<Self, CoreError> {
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        migrate(&mut conn, clock)?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+
+    /// Executa `f` com a conexão. Mantenha curto: sem rede, sem chamar o `Auditor`.
+    pub fn with<R>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<R, CoreError>,
+    ) -> Result<R, CoreError> {
+        let mut guard = self.lock();
+        f(&mut guard)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Connection> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn insert_app(
+        &self,
+        app: &NewApp,
+        desired: DesiredState,
+        created_at_ms: i64,
+    ) -> Result<(), CoreError> {
+        self.with(|conn| {
+            conn.execute(
+                "INSERT INTO apps (name, port, linux_user, memory_max_mb, cpu_quota_percent, domain, \
+                 desired_state, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    app.name.as_str(),
+                    app.port,
+                    app.linux_user.as_str(),
+                    app.limits.memory_max_mb,
+                    app.limits.cpu_quota_percent,
+                    app.domain.as_ref().map(Domain::as_str),
+                    desired_str(desired),
+                    created_at_ms,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Desfaz um cadastro cuja instalação falhou.
+    pub fn delete_app(&self, name: &AppName) -> Result<(), CoreError> {
+        self.with(|conn| {
+            conn.execute("DELETE FROM apps WHERE name = ?1", params![name.as_str()])?;
+            Ok(())
+        })
+    }
+
+    pub fn get_app(&self, name: &AppName) -> Result<Option<App>, CoreError> {
+        self.with(|conn| {
+            conn.query_row(
+                &format!("{APP_SELECT} WHERE name = ?1"),
+                params![name.as_str()],
+                read_app,
+            )
+            .optional()?
+            .map(App::try_from_row)
+            .transpose()
+        })
+    }
+
+    pub fn list_apps(&self) -> Result<Vec<App>, CoreError> {
+        self.with(|conn| {
+            let mut statement = conn.prepare(&format!("{APP_SELECT} ORDER BY name"))?;
+            let rows = statement
+                .query_map([], read_app)?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows.into_iter().map(App::try_from_row).collect()
+        })
+    }
+
+    /// `false` se o app não existe.
+    pub fn set_desired(&self, name: &AppName, desired: DesiredState) -> Result<bool, CoreError> {
+        self.with(|conn| {
+            let changed = conn.execute(
+                "UPDATE apps SET desired_state = ?2 WHERE name = ?1",
+                params![name.as_str(), desired_str(desired)],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
+    pub fn insert_release(&self, app: &AppName, release: &Release) -> Result<(), CoreError> {
+        self.with(|conn| {
+            conn.execute(
+                "INSERT INTO releases (app, version, sha256, arch, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    app.as_str(),
+                    release.version.as_str(),
+                    release.sha256.as_str(),
+                    release.arch.as_str(),
+                    release.created_at_ms,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn list_releases(&self, app: &AppName) -> Result<Vec<Release>, CoreError> {
+        self.with(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT version, sha256, arch, created_at_ms FROM releases WHERE app = ?1 \
+                 ORDER BY created_at_ms DESC, version DESC",
+            )?;
+            let rows = statement
+                .query_map(params![app.as_str()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows.into_iter()
+                .map(|(version, sha256, arch, created_at_ms)| {
+                    Ok(Release {
+                        version: Version::parse(&version).map_err(corrupt)?,
+                        sha256: Sha256Hex::parse(&sha256).map_err(corrupt)?,
+                        arch: Arch::parse(&arch).map_err(corrupt)?,
+                        created_at_ms,
+                    })
+                })
+                .collect()
+        })
+    }
+}
+
+const APP_SELECT: &str = "SELECT name, port, linux_user, memory_max_mb, cpu_quota_percent, domain, \
+                          desired_state, created_at_ms FROM apps";
+
+struct AppRow {
+    name: String,
+    port: u16,
+    linux_user: String,
+    memory_max_mb: u32,
+    cpu_quota_percent: u32,
+    domain: Option<String>,
+    desired_state: String,
+    created_at_ms: i64,
+}
+
+fn read_app(row: &rusqlite::Row<'_>) -> rusqlite::Result<AppRow> {
+    Ok(AppRow {
+        name: row.get(0)?,
+        port: row.get(1)?,
+        linux_user: row.get(2)?,
+        memory_max_mb: row.get(3)?,
+        cpu_quota_percent: row.get(4)?,
+        domain: row.get(5)?,
+        desired_state: row.get(6)?,
+        created_at_ms: row.get(7)?,
+    })
+}
+
+/// Linha do banco que não passa mais na validação: dado corrompido, é erro interno, não um padrão.
+fn corrupt(error: CoreError) -> CoreError {
+    CoreError::Internal(format!("dado inválido no banco: {error}"))
+}
+
+impl App {
+    fn try_from_row(row: AppRow) -> Result<Self, CoreError> {
+        Ok(Self {
+            name: AppName::parse(&row.name).map_err(corrupt)?,
+            port: row.port,
+            linux_user: LinuxUser::parse(&row.linux_user).map_err(corrupt)?,
+            limits: Limits::new(row.memory_max_mb, row.cpu_quota_percent).map_err(corrupt)?,
+            domain: row
+                .domain
+                .as_deref()
+                .map(Domain::parse)
+                .transpose()
+                .map_err(corrupt)?,
+            desired: desired_parse(&row.desired_state)?,
+            created_at_ms: row.created_at_ms,
+        })
+    }
+}
+
+fn migrate(conn: &mut Connection, clock: &Clock) -> Result<(), CoreError> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS schema_migrations (
+            version INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            applied_at_ms INTEGER NOT NULL
+        ) STRICT;",
+    )?;
+    let applied: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
+    let known = MIGRATIONS.last().map_or(0, |m| m.version);
+    if applied > known {
+        return Err(CoreError::Internal(format!(
+            "o banco está na migração {applied}, mais nova que este binário ({known})"
+        )));
+    }
+    let now = i64::try_from((clock)())
+        .map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))?;
+    for migration in MIGRATIONS.iter().filter(|m| m.version > applied) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(migration.up)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at_ms) VALUES (?1, ?2, ?3)",
+            params![migration.version, migration.name, now],
+        )?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    pub(crate) fn fixed_clock() -> Clock {
+        Arc::new(|| 1_700_000_000_000)
+    }
+
+    pub(crate) fn memory_db() -> Db {
+        Db::open_in_memory(&fixed_clock()).unwrap()
+    }
+
+    fn new_app(name: &str, port: u16) -> NewApp {
+        let name = AppName::parse(name).unwrap();
+        NewApp {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name,
+            port,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+        }
+    }
+
+    #[test]
+    fn migrations_are_numbered_without_gaps() {
+        for (index, migration) in MIGRATIONS.iter().enumerate() {
+            assert_eq!(migration.version, i64::try_from(index + 1).unwrap());
+            assert!(!migration.down.is_empty());
+        }
+    }
+
+    #[test]
+    fn reopening_applies_nothing_twice() {
+        let dir = std::env::temp_dir().join(format!("hph-store-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        let clock = fixed_clock();
+        Db::open(&path, &clock).unwrap();
+        let db = Db::open(&path, &clock).unwrap();
+        let count: i64 = db
+            .with(|conn| {
+                Ok(conn.query_row("SELECT COUNT(*) FROM schema_migrations", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(count, i64::try_from(MIGRATIONS.len()).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn database_newer_than_binary_is_refused() {
+        let db = memory_db();
+        let newer = MIGRATIONS.len() as i64 + 1;
+        let error = db
+            .with(|conn| {
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, name, applied_at_ms) VALUES (?1, 'x', 0)",
+                    params![newer],
+                )?;
+                migrate(conn, &fixed_clock())
+            })
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Internal(_)));
+    }
+
+    #[test]
+    fn app_round_trips_with_desired_state() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        let app = db.get_app(&name).unwrap().unwrap();
+        assert_eq!(app.port, 8080);
+        assert_eq!(app.desired, DesiredState::Stopped);
+        assert_eq!(app.created_at_ms, 5);
+        assert!(db.set_desired(&name, DesiredState::Running).unwrap());
+        assert_eq!(
+            db.get_app(&name).unwrap().unwrap().desired,
+            DesiredState::Running
+        );
+    }
+
+    #[test]
+    fn missing_app_is_none_and_set_desired_reports_false() {
+        let db = memory_db();
+        let name = AppName::parse("nada").unwrap();
+        assert!(db.get_app(&name).unwrap().is_none());
+        assert!(!db.set_desired(&name, DesiredState::Running).unwrap());
+    }
+
+    #[test]
+    fn duplicate_name_or_port_is_a_conflict() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 0)
+            .unwrap();
+        for dup in [new_app("loja", 8081), new_app("outra", 8080)] {
+            let error = db.insert_app(&dup, DesiredState::Stopped, 0).unwrap_err();
+            assert!(matches!(error, CoreError::Conflict(_)), "{error:?}");
+        }
+    }
+
+    #[test]
+    fn list_is_sorted_by_name() {
+        let db = memory_db();
+        db.insert_app(&new_app("zeta", 8082), DesiredState::Stopped, 0)
+            .unwrap();
+        db.insert_app(&new_app("alfa", 8081), DesiredState::Stopped, 0)
+            .unwrap();
+        let names: Vec<_> = db
+            .list_apps()
+            .unwrap()
+            .iter()
+            .map(|a| a.name.to_string())
+            .collect();
+        assert_eq!(names, ["alfa", "zeta"]);
+    }
+
+    #[test]
+    fn deleting_an_app_removes_its_releases() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 0)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        let release = Release {
+            version: Version::parse("1.0.0").unwrap(),
+            sha256: Sha256Hex::parse(&"a".repeat(64)).unwrap(),
+            arch: Arch::X86_64,
+            created_at_ms: 1,
+        };
+        db.insert_release(&name, &release).unwrap();
+        assert_eq!(db.list_releases(&name).unwrap(), vec![release]);
+        db.delete_app(&name).unwrap();
+        assert!(db.list_releases(&name).unwrap().is_empty());
+    }
+
+    #[test]
+    fn audit_log_rejects_update_and_delete() {
+        let db = memory_db();
+        db.with(|conn| {
+            conn.execute(
+                "INSERT INTO audit_log (at_ms, hash, record) VALUES (1, 'h', '{}')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        for sql in ["UPDATE audit_log SET record = 'x'", "DELETE FROM audit_log"] {
+            let result = db.with(|conn| Ok(conn.execute(sql, [])?));
+            assert!(result.is_err(), "{sql} deveria falhar");
+        }
+    }
+}

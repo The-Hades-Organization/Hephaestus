@@ -1,0 +1,221 @@
+//! Driver systemd atrás de um trait, para testar sem systemd. O driver D-Bus fica no daemon; aqui
+//! ficam o contrato, a geração da unit e a leitura da cgroup.
+
+use std::fs;
+use std::io::Read;
+use std::path::PathBuf;
+
+use crate::app::{App, ObservedState};
+use crate::error::CoreError;
+use crate::layout::AppLayout;
+
+const UNIT_PREFIX: &str = "hephaestus-";
+const CGROUP_READ_CAP: u64 = 4096;
+
+pub fn unit_name(app: &crate::app::AppName) -> String {
+    format!("{UNIT_PREFIX}{app}.service")
+}
+
+/// Estado cru de uma unit, como o systemd o devolve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitStatus {
+    pub load_state: String,
+    pub active_state: String,
+    pub sub_state: String,
+}
+
+/// Estado observado a partir do `ActiveState`. Unit que não carregou fica `Unknown`.
+pub fn observed_from(status: &UnitStatus) -> ObservedState {
+    if status.load_state != "loaded" {
+        return ObservedState::Unknown;
+    }
+    match status.active_state.as_str() {
+        "active" | "reloading" => ObservedState::Running,
+        "inactive" => ObservedState::Stopped,
+        "failed" => ObservedState::Failed,
+        "activating" | "deactivating" | "maintenance" => ObservedState::Transitioning,
+        _ => ObservedState::Unknown,
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ResourceUsage {
+    pub memory_bytes: Option<u64>,
+    pub cpu_usage_usec: Option<u64>,
+}
+
+/// Contrato com o supervisor. Chamadas são síncronas e com timeout dentro do driver.
+pub trait ServiceManager: Send + Sync {
+    /// Grava a unit (atomicamente) e pede `daemon-reload`.
+    fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError>;
+    fn start(&self, unit: &str) -> Result<(), CoreError>;
+    fn stop(&self, unit: &str) -> Result<(), CoreError>;
+    fn restart(&self, unit: &str) -> Result<(), CoreError>;
+    fn status(&self, unit: &str) -> Result<UnitStatus, CoreError>;
+    fn usage(&self, unit: &str) -> ResourceUsage;
+}
+
+/// Texto da unit de um app. Todos os valores interpolados vêm de tipos validados; os caminhos vêm da
+/// raiz da configuração, que rejeita espaço, `%`, `$`, `"` e `\` na subida.
+pub fn render_unit(app: &App, layout: &AppLayout) -> String {
+    let name = &app.name;
+    let app_dir = layout.app_dir.display();
+    format!(
+        "[Unit]\n\
+         Description=Hephaestus app {name}\n\
+         After=network.target\n\
+         \n\
+         [Service]\n\
+         Type=simple\n\
+         User={user}\n\
+         WorkingDirectory={app_dir}/current\n\
+         ExecStart={app_dir}/current/{name}\n\
+         EnvironmentFile={env}\n\
+         Environment=PORT={port}\n\
+         Restart=on-failure\n\
+         RestartSec=2\n\
+         MemoryMax={memory}M\n\
+         CPUQuota={cpu}%\n\
+         ProtectSystem=strict\n\
+         ProtectHome=true\n\
+         NoNewPrivileges=true\n\
+         PrivateTmp=true\n\
+         PrivateDevices=true\n\
+         \n\
+         [Install]\n\
+         WantedBy=multi-user.target\n",
+        user = app.linux_user,
+        env = layout.env_file.display(),
+        port = app.port,
+        memory = app.limits.memory_max_mb,
+        cpu = app.limits.cpu_quota_percent,
+    )
+}
+
+/// Lê uso de memória e CPU da cgroup da unit (cgroup v2).
+#[derive(Debug, Clone)]
+pub struct CgroupReader {
+    root: PathBuf,
+}
+
+impl CgroupReader {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn usage(&self, unit: &str) -> ResourceUsage {
+        let dir = self.root.join("system.slice").join(unit);
+        ResourceUsage {
+            memory_bytes: read_small(&dir.join("memory.current"))
+                .and_then(|t| t.trim().parse().ok()),
+            cpu_usage_usec: read_small(&dir.join("cpu.stat"))
+                .and_then(|t| parse_cpu_usage_usec(&t)),
+        }
+    }
+}
+
+fn read_small(path: &std::path::Path) -> Option<String> {
+    let mut text = String::new();
+    fs::File::open(path)
+        .ok()?
+        .take(CGROUP_READ_CAP)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// Extrai `usage_usec` de um `cpu.stat`.
+pub fn parse_cpu_usage_usec(stat: &str) -> Option<u64> {
+    stat.lines()
+        .find_map(|line| line.strip_prefix("usage_usec "))
+        .and_then(|value| value.trim().parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::{AppName, Domain, Limits, LinuxUser};
+    use crate::layout::AppsRoot;
+    use hephaestus_api::DesiredState;
+
+    fn status(load: &str, active: &str) -> UnitStatus {
+        UnitStatus {
+            load_state: load.into(),
+            active_state: active.into(),
+            sub_state: String::new(),
+        }
+    }
+
+    #[test]
+    fn active_states_map_to_observed() {
+        let cases = [
+            ("active", ObservedState::Running),
+            ("inactive", ObservedState::Stopped),
+            ("failed", ObservedState::Failed),
+            ("activating", ObservedState::Transitioning),
+            ("deactivating", ObservedState::Transitioning),
+            ("surprise", ObservedState::Unknown),
+        ];
+        for (active, expected) in cases {
+            assert_eq!(
+                observed_from(&status("loaded", active)),
+                expected,
+                "{active}"
+            );
+        }
+    }
+
+    #[test]
+    fn unit_that_did_not_load_is_unknown() {
+        assert_eq!(
+            observed_from(&status("not-found", "inactive")),
+            ObservedState::Unknown
+        );
+    }
+
+    #[test]
+    fn rendered_unit_has_limits_and_hardening() {
+        let dir = std::env::temp_dir().join(format!("hephaestus-unit-{}", std::process::id()));
+        let root = AppsRoot::open(&dir).unwrap();
+        let name = AppName::parse("api").unwrap();
+        let app = App {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port: 8080,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: Some(Domain::parse("api.example.com").unwrap()),
+            desired: DesiredState::Stopped,
+            created_at_ms: 0,
+        };
+        let unit = render_unit(&app, &root.layout(&name).unwrap());
+        for needle in [
+            "User=hph-api",
+            "MemoryMax=64M",
+            "CPUQuota=50%",
+            "ProtectSystem=strict",
+            "NoNewPrivileges=true",
+            "PrivateTmp=true",
+            "EnvironmentFile=",
+            "Environment=PORT=8080",
+            "/current/api\n",
+        ] {
+            assert!(unit.contains(needle), "faltou {needle}");
+        }
+    }
+
+    #[test]
+    fn cpu_stat_parsing_finds_usage() {
+        assert_eq!(
+            parse_cpu_usage_usec("usage_usec 1234\nuser_usec 1\n"),
+            Some(1234)
+        );
+        assert_eq!(parse_cpu_usage_usec("user_usec 1\n"), None);
+        assert_eq!(parse_cpu_usage_usec("usage_usec x\n"), None);
+    }
+
+    #[test]
+    fn missing_cgroup_gives_empty_usage() {
+        let reader = CgroupReader::new(PathBuf::from("/nonexistent-cgroup-root"));
+        assert_eq!(reader.usage("x.service"), ResourceUsage::default());
+    }
+}

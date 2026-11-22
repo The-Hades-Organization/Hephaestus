@@ -1,0 +1,205 @@
+//! Driver do systemd por D-Bus (`zbus`). Uma conexão por operação: operações são raras e a conexão
+//! ociosa custaria memória no daemon. Chamado de `spawn_blocking`; o timeout cobre cada chamada.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use hephaestus_core::CoreError;
+use hephaestus_core::systemd::{CgroupReader, ResourceUsage, ServiceManager, UnitStatus};
+use tokio::runtime::Handle;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+
+const DESTINATION: &str = "org.freedesktop.systemd1";
+const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
+const MANAGER_INTERFACE: &str = "org.freedesktop.systemd1.Manager";
+const UNIT_INTERFACE: &str = "org.freedesktop.systemd1.Unit";
+const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
+const REPLACE_MODE: &str = "replace";
+const UNIT_FILE_MODE: u32 = 0o644;
+
+pub struct DbusServiceManager {
+    runtime: Handle,
+    unit_dir: PathBuf,
+    cgroups: CgroupReader,
+    timeout: Duration,
+}
+
+impl DbusServiceManager {
+    pub fn new(
+        runtime: Handle,
+        unit_dir: PathBuf,
+        cgroup_root: PathBuf,
+        timeout: Duration,
+    ) -> Self {
+        Self {
+            runtime,
+            unit_dir,
+            cgroups: CgroupReader::new(cgroup_root),
+            timeout,
+        }
+    }
+
+    fn block_on<T>(&self, call: impl Future<Output = zbus::Result<T>>) -> Result<T, CoreError> {
+        match self
+            .runtime
+            .block_on(tokio::time::timeout(self.timeout, call))
+        {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(CoreError::Unavailable(error.to_string())),
+            Err(_) => Err(CoreError::Unavailable(
+                "tempo limite na chamada ao systemd".to_string(),
+            )),
+        }
+    }
+
+    fn unit_job(&self, method: &'static str, unit: &str) -> Result<(), CoreError> {
+        check_unit_name(unit)?;
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    method,
+                    &(unit, REPLACE_MODE),
+                )
+                .await?;
+            Ok(())
+        })
+    }
+}
+
+/// O nome da unit vira nome de arquivo: só o que `unit_name` produz passa.
+fn check_unit_name(unit: &str) -> Result<(), CoreError> {
+    let valid = unit.ends_with(".service")
+        && !unit.starts_with('.')
+        && unit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if valid {
+        Ok(())
+    } else {
+        Err(CoreError::invalid("nome de unit inválido"))
+    }
+}
+
+fn property_text(properties: &HashMap<String, OwnedValue>, key: &str) -> Result<String, CoreError> {
+    let value = properties
+        .get(key)
+        .ok_or_else(|| CoreError::Unavailable(format!("o systemd não informou {key}")))?
+        .try_clone()
+        .map_err(|error| CoreError::Unavailable(error.to_string()))?;
+    String::try_from(value).map_err(|error| CoreError::Unavailable(error.to_string()))
+}
+
+impl ServiceManager for DbusServiceManager {
+    fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError> {
+        check_unit_name(unit)?;
+        let final_path = self.unit_dir.join(unit);
+        let temp_path = self.unit_dir.join(format!(".{unit}.tmp"));
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(UNIT_FILE_MODE)
+            .open(&temp_path)
+            .and_then(|mut file| {
+                file.write_all(contents.as_bytes())?;
+                file.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&temp_path, &final_path));
+        if let Err(error) = written {
+            if let Err(cleanup) = std::fs::remove_file(&temp_path) {
+                tracing::debug!(error = %cleanup, "arquivo temporário da unit já não existia");
+            }
+            return Err(error.into());
+        }
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "Reload",
+                    &(),
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn start(&self, unit: &str) -> Result<(), CoreError> {
+        self.unit_job("StartUnit", unit)
+    }
+
+    fn stop(&self, unit: &str) -> Result<(), CoreError> {
+        self.unit_job("StopUnit", unit)
+    }
+
+    fn restart(&self, unit: &str) -> Result<(), CoreError> {
+        self.unit_job("RestartUnit", unit)
+    }
+
+    fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
+        check_unit_name(unit)?;
+        let properties: HashMap<String, OwnedValue> = self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            let reply = connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "LoadUnit",
+                    &(unit,),
+                )
+                .await?;
+            let path: OwnedObjectPath = reply.body().deserialize()?;
+            let reply = connection
+                .call_method(
+                    Some(DESTINATION),
+                    path.as_str(),
+                    Some(PROPERTIES_INTERFACE),
+                    "GetAll",
+                    &(UNIT_INTERFACE,),
+                )
+                .await?;
+            reply.body().deserialize()
+        })?;
+        Ok(UnitStatus {
+            load_state: property_text(&properties, "LoadState")?,
+            active_state: property_text(&properties, "ActiveState")?,
+            sub_state: property_text(&properties, "SubState")?,
+        })
+    }
+
+    fn usage(&self, unit: &str) -> ResourceUsage {
+        self.cgroups.usage(unit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unit_names_are_restricted_to_service_files() {
+        assert!(check_unit_name("hephaestus-api.service").is_ok());
+        for bad in [
+            "",
+            "x",
+            "a/b.service",
+            "../x.service",
+            ".hidden.service",
+            "a b.service",
+            "x.timer",
+        ] {
+            assert!(check_unit_name(bad).is_err(), "{bad:?}");
+        }
+    }
+}
