@@ -7,6 +7,7 @@
 mod apps;
 mod audit;
 mod authz;
+mod deploy;
 mod error;
 pub mod mcp;
 mod postgres;
@@ -18,6 +19,10 @@ pub use audit::{AuditEntryView, AuditPage, VerifyReport};
 pub use authz::{
     EffectView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, RoleAssignmentView,
     WhoAmI,
+};
+pub use deploy::{
+    DeployOutcome, DeployReport, DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
+    ReleaseList, ReleaseView, RollbackRequest,
 };
 pub use error::{ErrorBody, ErrorCode};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};

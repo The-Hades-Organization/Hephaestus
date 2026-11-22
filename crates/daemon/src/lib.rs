@@ -117,7 +117,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         services: Arc::new(services),
         users: Arc::new(UseraddProvisioner::new(config.passwd_file.clone())),
         reserved_ports: vec![config.http_port],
-    })?;
+    })?
+    .with_deploy(config.deploy_runtime()?);
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;

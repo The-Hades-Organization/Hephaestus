@@ -1,0 +1,158 @@
+# Deploy
+
+Esta página descreve o ciclo de deploy: enviar um binário, instalá-lo como release, trocar o `current`,
+conferir a saúde, voltar sozinho se a release nova não sobe, voltar à mão para outra release e ligar um
+domínio. As operações são métodos do `Manager` (`crates/core/src/deploy/ops.rs`); as rotas só traduzem
+HTTP (`crates/daemon/src/routes/deploy.rs`).
+
+## Rotas
+
+| Rota | Permissão | Resposta |
+| --- | --- | --- |
+| `GET /v1/apps/{nome}/releases` | `app.read` | `ReleaseList`, da mais nova para a mais antiga, com `current` marcado, tamanho e quem publicou. |
+| `POST /v1/apps/{nome}/releases` | `app.deploy` | `201` com `DeployReport`. |
+| `POST /v1/apps/{nome}/rollback` | `app.deploy` | `200` com `DeployReport`. Corpo `{ "release": "<versão>" }`; `null` volta para a anterior. |
+| `PUT /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
+| `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. |
+
+Quem não enxerga a app recebe 404; quem a enxerga mas não tem a permissão recebe 403. O papel `leitor` só
+lista; `operador` e `admin` fazem o resto.
+
+## Fluxo do upload
+
+O corpo da requisição é o binário, sem JSON nem multipart. Os metadados vão em cabeçalhos:
+
+| Cabeçalho | Conteúdo |
+| --- | --- |
+| `x-hephaestus-version` | Nome da release. Vira nome de diretório: sem separador e sem começar por ponto. |
+| `x-hephaestus-sha256` | SHA-256 do corpo, em hexadecimal minúsculo. |
+| `x-hephaestus-arch` | `x86_64` ou `aarch64`. Tem de ser a arquitetura da máquina. |
+
+A ordem importa:
+
+1. **Antes de ler o corpo**: o `Manager` decide o acesso, valida os cabeçalhos, recusa arquitetura diferente
+   da da máquina e versão já publicada (409) e pega a trava da app. Uma app tem um deploy ou rollback por vez;
+   o segundo pedido recebe 409.
+2. **Teto**: se `Content-Length` passa de `max_release_bytes`, a resposta é 413 sem ler nada. Sem
+   `Content-Length`, ou com um valor mentiroso, o corpo é cortado no teto e também responde 413. Nada do
+   binário fica em memória: os pedaços vão por um canal curto até uma tarefa que grava em
+   `.incoming/<versão>.part` (0600) e calcula o SHA-256 no caminho.
+3. **Conferência**: o SHA-256 calculado tem de ser o informado, e o cabeçalho ELF tem de ser de 64 bits,
+   little-endian e da arquitetura declarada. Falhou: 400 e nada fica instalado.
+4. **Instalação**: o binário vai para `releases/<versão>/<app>` (0755), junto de `release.json`, e a
+   release entra na tabela `releases`.
+5. **Migração**, se a app declara uma (veja a config): roda antes da troca. Falhou ou estourou o tempo: a
+   release nova é removida e a resposta é 409. O `current` não muda.
+6. **Troca**: `previous` passa a apontar para o antigo `current`, e `current` para a release nova, cada link
+   por rename atômico.
+7. **Saúde**: o daemon reinicia a unit e confere a saúde (próxima seção).
+8. **Retenção**: com a release ativada, as mais antigas além de `retain_releases` são apagadas. A `current`
+   e a `previous` nunca saem.
+
+Se a conexão cai ou o teto estoura no meio do corpo, o arquivo parcial é apagado e a recusa fica na
+auditoria.
+
+## Saúde e rollback automático
+
+Sem `health_url` na app, a saúde é a unit estar `active` depois do reinício. Com `health_url`, é um `GET`
+nessa URL, que tem de responder 2xx. O daemon tenta até `health_attempts` vezes, esperando
+`health_interval_secs` entre as tentativas, com `health_timeout_secs` em cada uma.
+
+Se nenhuma tentativa passa, a release nova não fica no ar:
+
+- Havia `current` antes: os links voltam ao que eram, a unit reinicia e a resposta é `201` com
+  `outcome: "rolled_back"`, `health_ok: false`, `current` com a versão restaurada e `reason` com o motivo.
+  A release rejeitada continua instalada e listada, para investigação.
+- Era o primeiro deploy: não há para onde voltar. O `current` fica sem existir, a unit é parada e o estado
+  desejado vira `stopped`. `current` na resposta é `null`.
+
+Se restaurar os links ou reiniciar a unit também falha, a resposta é um erro, não `rolled_back`: o estado
+precisa de olho humano.
+
+## Rollback manual
+
+`POST .../rollback` troca para a release pedida, ou para a `previous` se `release` é `null`. Responde 409
+se a pedida já é a atual ou se não há anterior, e 404 se a versão não existe. Diferente do deploy, o
+rollback manual **não desfaz** a troca quando a saúde falha: devolve `health_ok: false` e `reason`, e quem
+pediu decide o que fazer.
+
+## Domínios
+
+`PUT .../domain` grava o domínio no banco e cria a rota no Caddy pela API admin. O host tem de estar em
+minúsculas, sem esquema nem porta, com rótulos DNS válidos. Domínio já usado por outra app responde 409.
+Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE` remove a rota e limpa o campo.
+
+## Configuração
+
+Tudo em `[deploy]` é opcional. Os valores abaixo são os padrões, com a faixa aceita; a subida do daemon
+falha com mensagem se algo sai da faixa.
+
+```toml
+[deploy]
+max_release_bytes = 134217728   # 1024 até 2 GiB
+retain_releases = 5             # 2 até 100
+health_timeout_secs = 5         # 1 até 60, por tentativa
+health_attempts = 10            # 1 até 120
+health_interval_secs = 1        # 1 até 30
+migration_timeout_secs = 120    # 1 até 3600
+caddy_admin_url = "http://127.0.0.1:2019"   # só loopback
+caddy_server = "srv0"
+caddy_timeout_secs = 5          # 1 até 60
+
+# Por app; o nome tem de ser um nome de app válido.
+[deploy.apps.loja]
+health_url = "http://127.0.0.1:8080/saude"  # só http em loopback
+health_timeout_secs = 3
+health_attempts = 20
+migrate = ["./migrar", "up"]    # argv, sem shell; não pode ser vazio
+migration_timeout_secs = 300
+```
+
+A migração roda com o diretório da release como diretório de trabalho, ambiente limpo, o arquivo `env` da
+app e `PORT`. O argv não passa por shell. Um caminho relativo é resolvido dentro da release. A saída
+(stdout e stderr, até cerca de 1 KiB do fim) volta em `migration_output`.
+
+## Layout no disco
+
+```
+<apps>/<app>/
+  current -> releases/<versão>      # release no ar
+  previous -> releases/<versão>     # a anterior, destino do rollback sem alvo
+  releases/<versão>/<app>           # o binário (0755)
+  releases/<versão>/release.json    # { "size_bytes": ..., "published_by": ... }
+  .incoming/<versão>.part           # upload em andamento (0700 no diretório)
+  env                               # variáveis da app (0600)
+```
+
+`release.json` guarda o tamanho e o ator que publicou, porque a tabela `releases` não tem essas colunas. A
+listagem lê de lá; se o arquivo falta, usa o tamanho do binário no disco e deixa o autor vazio.
+
+## Auditoria
+
+Cada operação entra na trilha, com o resultado e a duração:
+
+| Operação | Quando |
+| --- | --- |
+| `deploy.release` | Todo upload que passou da autorização, ok ou recusado (cabeçalho, teto, SHA, ELF, migração). Os parâmetros trazem app, versão, SHA-256, arquitetura, tamanho e o resultado da saúde. |
+| `deploy.auto_rollback` | A release nova não ficou no ar e a anterior foi restaurada. Traz a versão restaurada e o motivo. |
+| `deploy.rollback` | Rollback manual, com `from` e `to`. |
+| `app.domain_set` | Domínio ligado. |
+| `app.domain_clear` | Domínio removido. |
+
+## Limites conhecidos
+
+- **Timeout da requisição.** `request_timeout_secs` vale para toda rota e tem teto de 120 s. Upload,
+  migração e checagem de saúde de um deploy podem passar disso. Nesse caso a requisição responde 408, mas a
+  tarefa continua até o fim e audita o resultado. Para deploys longos, suba `request_timeout_secs` (padrão
+  15 s) no arquivo de config. Um timeout próprio por rota fica para uma mudança no middleware.
+- **Um deploy por vez por app.** O segundo pedido recebe 409; não há fila.
+- **Só binários ELF.** O cabeçalho é conferido, mas o conteúdo não é inspecionado além disso.
+- **Migração roda como o usuário do daemon**, não como o usuário da app. O binário enviado pode ser o próprio
+  comando de migração, então quem tem `app.deploy` executa código com a conta do daemon. Declare `migrate`
+  só em apps cujos deployers são confiáveis; baixar para o uid da app fica para uma mudança própria.
+- **Sem `health_url`, a saúde é instantânea.** A unit `active` logo após o reinício conta como saudável; um
+  binário que cai meio segundo depois não dispara o rollback automático. Declare `health_url` nas apps que
+  importam.
+- **Troca de domínio não é atômica no Caddy.** `set_route` remove a rota antiga e cria a nova; se a criação
+  falha, o banco volta, mas a rota antiga some até a próxima tentativa.
+- **Upload parado segura a trava da app** até o timeout da requisição.

@@ -5,7 +5,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use hephaestus_core::actor::Actor;
+use hephaestus_core::app::AppName;
+use hephaestus_core::caddy::HttpCaddy;
+use hephaestus_core::deploy::http::{HttpProbe, LoopbackUrl};
+use hephaestus_core::deploy::migrate::CommandMigration;
+use hephaestus_core::deploy::{
+    AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, host_arch,
+};
 use hephaestus_core::postgres::PostgresSettings;
 use hephaestus_core::postgres::backups::RetentionPolicy;
 use serde::Deserialize;
@@ -60,6 +70,7 @@ pub struct Config {
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
+    pub deploy: DeployConfig,
     pub postgres: PostgresConfig,
 }
 
@@ -145,6 +156,7 @@ impl Default for Config {
             systemd_timeout_secs: 10,
             max_body_bytes: 64 * 1024,
             tokens: Vec::new(),
+            deploy: DeployConfig::default(),
             postgres: PostgresConfig::default(),
         }
     }
@@ -211,6 +223,7 @@ impl Config {
                 "socket_allowed_uids não pode ser vazio".to_string(),
             ));
         }
+        self.deploy.validate()?;
         if self.postgres.enabled {
             self.postgres
                 .settings()
@@ -241,6 +254,210 @@ impl Config {
             seen.push(actor);
         }
         Ok(())
+    }
+}
+
+const RELEASE_BYTES_RANGE: std::ops::RangeInclusive<u64> = 1024..=2 * 1024 * 1024 * 1024;
+/// A atual e a anterior nunca saem, então menos que duas não faria sentido.
+const RETAIN_RANGE: std::ops::RangeInclusive<usize> = 2..=100;
+const HEALTH_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
+const HEALTH_ATTEMPTS_RANGE: std::ops::RangeInclusive<u32> = 1..=120;
+const HEALTH_INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=30;
+const MIGRATION_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
+const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
+
+/// `[deploy]`: limites do ciclo de deploy e o endereço da API admin do Caddy.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct DeployConfig {
+    pub max_release_bytes: u64,
+    pub retain_releases: usize,
+    pub health_timeout_secs: u64,
+    pub health_attempts: u32,
+    pub health_interval_secs: u64,
+    pub migration_timeout_secs: u64,
+    pub caddy_admin_url: String,
+    pub caddy_server: String,
+    pub caddy_timeout_secs: u64,
+    /// `[deploy.apps.<nome>]`: saúde e migração específicas de uma app.
+    pub apps: HashMap<String, AppDeployFile>,
+}
+
+impl Default for DeployConfig {
+    fn default() -> Self {
+        Self {
+            max_release_bytes: hephaestus_core::deploy::DEFAULT_MAX_RELEASE_BYTES,
+            retain_releases: hephaestus_core::deploy::DEFAULT_RETAIN_RELEASES,
+            health_timeout_secs: 5,
+            health_attempts: 10,
+            health_interval_secs: 1,
+            migration_timeout_secs: 120,
+            caddy_admin_url: "http://127.0.0.1:2019".to_string(),
+            caddy_server: "srv0".to_string(),
+            caddy_timeout_secs: 5,
+            apps: HashMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AppDeployFile {
+    pub health_url: Option<String>,
+    pub health_timeout_secs: Option<u64>,
+    pub health_attempts: Option<u32>,
+    /// Comando de migração (argv, sem shell).
+    pub migrate: Option<Vec<String>>,
+    pub migration_timeout_secs: Option<u64>,
+}
+
+impl DeployConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        require_range(
+            "deploy.max_release_bytes",
+            self.max_release_bytes,
+            &RELEASE_BYTES_RANGE,
+        )?;
+        require_range(
+            "deploy.retain_releases",
+            self.retain_releases,
+            &RETAIN_RANGE,
+        )?;
+        require_range(
+            "deploy.health_timeout_secs",
+            self.health_timeout_secs,
+            &HEALTH_TIMEOUT_SECS_RANGE,
+        )?;
+        require_range(
+            "deploy.health_attempts",
+            self.health_attempts,
+            &HEALTH_ATTEMPTS_RANGE,
+        )?;
+        require_range(
+            "deploy.health_interval_secs",
+            self.health_interval_secs,
+            &HEALTH_INTERVAL_SECS_RANGE,
+        )?;
+        require_range(
+            "deploy.migration_timeout_secs",
+            self.migration_timeout_secs,
+            &MIGRATION_TIMEOUT_SECS_RANGE,
+        )?;
+        require_range(
+            "deploy.caddy_timeout_secs",
+            self.caddy_timeout_secs,
+            &CADDY_TIMEOUT_SECS_RANGE,
+        )?;
+        self.caddy()?;
+        for (name, app) in &self.apps {
+            AppName::parse(name).map_err(|_| {
+                ConfigError::Invalid(format!("deploy.apps: nome de app inválido: {name:?}"))
+            })?;
+            self.app_settings(name, app)?;
+        }
+        Ok(())
+    }
+
+    fn caddy(&self) -> Result<HttpCaddy, ConfigError> {
+        let admin = LoopbackUrl::parse(&self.caddy_admin_url).map_err(|_| {
+            ConfigError::Invalid(
+                "deploy.caddy_admin_url deve ser uma URL http em loopback".to_string(),
+            )
+        })?;
+        HttpCaddy::new(
+            admin,
+            &self.caddy_server,
+            Duration::from_secs(self.caddy_timeout_secs),
+        )
+        .map_err(|_| ConfigError::Invalid("deploy.caddy_server inválido".to_string()))
+    }
+
+    fn app_settings(
+        &self,
+        name: &str,
+        file: &AppDeployFile,
+    ) -> Result<AppDeployConfig, ConfigError> {
+        let invalid =
+            |field: &str| ConfigError::Invalid(format!("deploy.apps.{name}.{field} inválido"));
+        let health_url = file
+            .health_url
+            .as_deref()
+            .map(LoopbackUrl::parse)
+            .transpose()
+            .map_err(|_| invalid("health_url"))?;
+        if let Some(secs) = file.health_timeout_secs {
+            require_range(
+                &format!("deploy.apps.{name}.health_timeout_secs"),
+                secs,
+                &HEALTH_TIMEOUT_SECS_RANGE,
+            )?;
+        }
+        if let Some(attempts) = file.health_attempts {
+            require_range(
+                &format!("deploy.apps.{name}.health_attempts"),
+                attempts,
+                &HEALTH_ATTEMPTS_RANGE,
+            )?;
+        }
+        if let Some(secs) = file.migration_timeout_secs {
+            require_range(
+                &format!("deploy.apps.{name}.migration_timeout_secs"),
+                secs,
+                &MIGRATION_TIMEOUT_SECS_RANGE,
+            )?;
+        }
+        if file
+            .migrate
+            .as_ref()
+            .is_some_and(|argv| argv.first().is_none_or(String::is_empty))
+        {
+            return Err(invalid("migrate"));
+        }
+        let overrides_health = file.health_timeout_secs.is_some() || file.health_attempts.is_some();
+        let health = overrides_health.then(|| HealthPolicy {
+            timeout: Duration::from_secs(
+                file.health_timeout_secs.unwrap_or(self.health_timeout_secs),
+            ),
+            attempts: file.health_attempts.unwrap_or(self.health_attempts),
+            interval: Duration::from_secs(self.health_interval_secs),
+        });
+        Ok(AppDeployConfig {
+            health_url,
+            health,
+            migrate: file.migrate.clone(),
+            migration_timeout: file.migration_timeout_secs.map(Duration::from_secs),
+        })
+    }
+}
+
+impl Config {
+    /// Monta o runtime real do deploy: sonda HTTP, migração por processo e Caddy pela API admin.
+    pub fn deploy_runtime(&self) -> Result<Arc<DeployRuntime>, ConfigError> {
+        let deploy = &self.deploy;
+        let host_arch = host_arch().ok_or_else(|| {
+            ConfigError::Invalid("o daemon só roda em x86_64 ou aarch64".to_string())
+        })?;
+        let mut settings = DeploySettings::new(host_arch);
+        settings.max_release_bytes = deploy.max_release_bytes;
+        settings.retain_releases = deploy.retain_releases;
+        settings.health = HealthPolicy {
+            timeout: Duration::from_secs(deploy.health_timeout_secs),
+            attempts: deploy.health_attempts,
+            interval: Duration::from_secs(deploy.health_interval_secs),
+        };
+        settings.migration_timeout = Duration::from_secs(deploy.migration_timeout_secs);
+        for (name, file) in &deploy.apps {
+            settings
+                .apps
+                .insert(name.clone(), deploy.app_settings(name, file)?);
+        }
+        Ok(Arc::new(DeployRuntime {
+            settings,
+            probe: Arc::new(HttpProbe),
+            migrations: Arc::new(CommandMigration),
+            caddy: Some(Arc::new(deploy.caddy()?)),
+            locks: AppLocks::default(),
+        }))
     }
 }
 
@@ -358,6 +575,59 @@ mod tests {
     fn duplicate_token_is_rejected() {
         let entry = format!("[[tokens]]\nname = \"x\"\nkind = \"mcp\"\nsha256 = \"{DIGEST}\"\n");
         assert!(Config::parse(&format!("{entry}{entry}")).is_err());
+    }
+
+    #[test]
+    fn deploy_section_has_bounds_on_both_ends() {
+        assert!(Config::parse("[deploy]\nmax_release_bytes = 1023").is_err());
+        assert!(Config::parse("[deploy]\nmax_release_bytes = 1024").is_ok());
+        assert!(Config::parse("[deploy]\nretain_releases = 1").is_err());
+        assert!(Config::parse("[deploy]\nretain_releases = 101").is_err());
+        assert!(Config::parse("[deploy]\nhealth_attempts = 0").is_err());
+        assert!(Config::parse("[deploy]\nhealth_timeout_secs = 61").is_err());
+        assert!(Config::parse("[deploy]\nmigration_timeout_secs = 3601").is_err());
+        assert!(Config::parse("[deploy]\nunknown_key = 1").is_err());
+    }
+
+    #[test]
+    fn deploy_defaults_build_a_runtime() {
+        let config = Config::parse("").unwrap();
+        assert!(config.deploy_runtime().is_ok());
+    }
+
+    #[test]
+    fn deploy_app_needs_a_valid_name() {
+        let ok = "[deploy.apps.loja]\nhealth_url = \"http://127.0.0.1:8080/saude\"";
+        assert!(Config::parse(ok).is_ok());
+        assert!(Config::parse("[deploy.apps.\"Loja Ruim\"]\nmigrate = [\"m\"]").is_err());
+    }
+
+    #[test]
+    fn deploy_health_url_must_be_loopback() {
+        let remote = "[deploy.apps.loja]\nhealth_url = \"http://example.com/saude\"";
+        assert!(Config::parse(remote).is_err());
+        let https = "[deploy.apps.loja]\nhealth_url = \"https://127.0.0.1/saude\"";
+        assert!(Config::parse(https).is_err());
+    }
+
+    #[test]
+    fn deploy_migrate_cannot_be_empty() {
+        assert!(Config::parse("[deploy.apps.loja]\nmigrate = []").is_err());
+        assert!(Config::parse("[deploy.apps.loja]\nmigrate = [\"\"]").is_err());
+        assert!(Config::parse("[deploy.apps.loja]\nmigrate = [\"./migrar\", \"up\"]").is_ok());
+    }
+
+    #[test]
+    fn deploy_app_overrides_are_validated() {
+        assert!(Config::parse("[deploy.apps.loja]\nhealth_attempts = 0").is_err());
+        assert!(Config::parse("[deploy.apps.loja]\nmigration_timeout_secs = 0").is_err());
+        assert!(Config::parse("[deploy.apps.loja]\nhealth_attempts = 3").is_ok());
+    }
+
+    #[test]
+    fn deploy_caddy_admin_must_be_loopback() {
+        assert!(Config::parse("[deploy]\ncaddy_admin_url = \"http://10.0.0.5:2019\"").is_err());
+        assert!(Config::parse("[deploy]\ncaddy_server = \"\"").is_err());
     }
 
     #[test]

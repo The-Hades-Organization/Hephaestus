@@ -1,0 +1,768 @@
+//! Testes das operações de deploy do `Manager`, com fakes no lugar de systemd, saúde, migração e Caddy.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use hephaestus_api::{
+    AuditEntryView, CreateAppRequest, DeployOutcome, DeployReport, DesiredState, DomainRequest,
+    GrantChange, RollbackRequest,
+};
+use sha2::{Digest, Sha256};
+
+use super::elf::fake_elf;
+use super::http::{HealthProbe, LoopbackUrl};
+use super::migrate::{MigrationReport, MigrationRun, MigrationRunner};
+use super::ops::{ReleaseHeaders, UploadTicket};
+use super::upload::{UploadError, UploadSession, hex};
+use super::{AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy};
+use crate::actor::{Actor, Caller};
+use crate::app::{Arch, LinuxUser};
+use crate::authz::ROLE_READER;
+use crate::caddy::CaddyAdmin;
+use crate::error::CoreError;
+use crate::host::UserProvisioner;
+use crate::layout::AppsRoot;
+use crate::manager::{Manager, ManagerDeps};
+use crate::store::tests::{fixed_clock, memory_db};
+use crate::systemd::{ResourceUsage, ServiceManager, UnitStatus};
+
+#[derive(Default)]
+struct FakeServices {
+    active: Mutex<HashMap<String, bool>>,
+    fail_restart: Mutex<bool>,
+}
+
+impl ServiceManager for FakeServices {
+    fn install_unit(&self, _unit: &str, _contents: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn start(&self, unit: &str) -> Result<(), CoreError> {
+        self.active.lock().unwrap().insert(unit.to_string(), true);
+        Ok(())
+    }
+    fn stop(&self, unit: &str) -> Result<(), CoreError> {
+        self.active.lock().unwrap().insert(unit.to_string(), false);
+        Ok(())
+    }
+    fn restart(&self, unit: &str) -> Result<(), CoreError> {
+        if *self.fail_restart.lock().unwrap() {
+            return Err(CoreError::Unavailable("dbus fora".into()));
+        }
+        self.start(unit)
+    }
+    fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
+        let active = self.active.lock().unwrap().get(unit).copied() == Some(true);
+        Ok(UnitStatus {
+            load_state: "loaded".into(),
+            active_state: if active { "active" } else { "inactive" }.into(),
+            sub_state: String::new(),
+        })
+    }
+    fn usage(&self, _unit: &str) -> ResourceUsage {
+        ResourceUsage::default()
+    }
+}
+
+struct FakeUsers;
+
+impl UserProvisioner for FakeUsers {
+    fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+/// Respostas de saúde em fila; fila vazia responde 200.
+#[derive(Default)]
+struct ScriptedProbe {
+    replies: Mutex<VecDeque<Result<u16, String>>>,
+}
+
+impl ScriptedProbe {
+    fn push(&self, reply: Result<u16, String>) {
+        self.replies.lock().unwrap().push_back(reply);
+    }
+}
+
+impl HealthProbe for ScriptedProbe {
+    fn get(&self, _url: &LoopbackUrl, _timeout: Duration) -> Result<u16, String> {
+        self.replies.lock().unwrap().pop_front().unwrap_or(Ok(200))
+    }
+}
+
+#[derive(Default)]
+struct FakeMigration {
+    next: Mutex<Option<Result<MigrationReport, CoreError>>>,
+    runs: Mutex<u32>,
+}
+
+impl MigrationRunner for FakeMigration {
+    fn run(&self, _run: &MigrationRun) -> Result<MigrationReport, CoreError> {
+        *self.runs.lock().unwrap() += 1;
+        self.next.lock().unwrap().take().unwrap_or_else(|| {
+            Ok(MigrationReport {
+                success: true,
+                output: String::new(),
+                reason: None,
+            })
+        })
+    }
+}
+
+#[derive(Default)]
+struct FakeCaddy {
+    refuse: Mutex<bool>,
+    calls: Mutex<Vec<String>>,
+}
+
+impl CaddyAdmin for FakeCaddy {
+    fn set_route(
+        &self,
+        app: &crate::app::AppName,
+        domain: &crate::app::Domain,
+        _port: u16,
+    ) -> Result<(), CoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("set {app} {domain}"));
+        if *self.refuse.lock().unwrap() {
+            return Err(CoreError::Unavailable("caddy recusou".into()));
+        }
+        Ok(())
+    }
+    fn remove_route(&self, app: &crate::app::AppName) -> Result<(), CoreError> {
+        self.calls.lock().unwrap().push(format!("remove {app}"));
+        Ok(())
+    }
+}
+
+struct Fixture {
+    manager: Manager,
+    services: Arc<FakeServices>,
+    probe: Arc<ScriptedProbe>,
+    migration: Arc<FakeMigration>,
+    caddy: Arc<FakeCaddy>,
+    root: std::path::PathBuf,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.root).ok();
+    }
+}
+
+/// Uma tentativa de saúde, sem espera, com `health_url` na app `loja`.
+fn settings() -> DeploySettings {
+    let mut settings = DeploySettings::new(Arch::X86_64);
+    settings.health = HealthPolicy {
+        timeout: Duration::from_millis(10),
+        attempts: 1,
+        interval: Duration::ZERO,
+    };
+    settings.apps.insert(
+        "loja".to_string(),
+        AppDeployConfig {
+            health_url: Some(LoopbackUrl::parse("http://127.0.0.1:8080/saude").unwrap()),
+            ..AppDeployConfig::default()
+        },
+    );
+    settings
+}
+
+fn fixture_with(settings: DeploySettings) -> Fixture {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let root = std::env::temp_dir().join(format!(
+        "hph-deploy-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let services = Arc::new(FakeServices::default());
+    let probe = Arc::new(ScriptedProbe::default());
+    let migration = Arc::new(FakeMigration::default());
+    let caddy = Arc::new(FakeCaddy::default());
+    let runtime = DeployRuntime {
+        settings,
+        probe: probe.clone(),
+        migrations: migration.clone(),
+        caddy: Some(caddy.clone()),
+        locks: AppLocks::default(),
+    };
+    let manager = Manager::new(ManagerDeps {
+        db: memory_db(),
+        clock: fixed_clock(),
+        apps_root: AppsRoot::open(&root).unwrap(),
+        services: services.clone(),
+        users: Arc::new(FakeUsers),
+        reserved_ports: vec![9090],
+    })
+    .unwrap()
+    .with_deploy(Arc::new(runtime));
+    let fx = Fixture {
+        manager,
+        services,
+        probe,
+        migration,
+        caddy,
+        root,
+    };
+    create_app(&fx, "loja", 8080);
+    fx
+}
+
+fn fixture() -> Fixture {
+    fixture_with(settings())
+}
+
+fn root() -> Caller {
+    caller(Manager::BOOTSTRAP_ADMIN)
+}
+
+fn caller(actor: &str) -> Caller {
+    Caller {
+        actor: Actor::parse(actor).unwrap(),
+        request_id: "req-1".to_string(),
+    }
+}
+
+fn create_app(fx: &Fixture, name: &str, port: u16) {
+    fx.manager
+        .create_app(
+            &root(),
+            &CreateAppRequest {
+                name: name.to_string(),
+                port,
+                linux_user: None,
+                memory_max_mb: 64,
+                cpu_quota_percent: 50,
+                domain: None,
+            },
+        )
+        .unwrap();
+}
+
+fn trail(fx: &Fixture) -> Vec<AuditEntryView> {
+    fx.manager.audit_page(&root(), None, 200).unwrap().entries
+}
+
+fn operations(fx: &Fixture) -> Vec<String> {
+    trail(fx)
+        .into_iter()
+        .filter_map(|entry| entry.operation)
+        .collect()
+}
+
+fn sha_of(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
+}
+
+/// Binário válido e distinto por versão (o sha muda).
+fn binary(version: &str) -> Vec<u8> {
+    let mut bytes = fake_elf(Arch::X86_64);
+    bytes.extend_from_slice(version.as_bytes());
+    bytes
+}
+
+fn begin(
+    fx: &Fixture,
+    caller: &Caller,
+    app: &str,
+    version: &str,
+    sha256: &str,
+    arch: &str,
+) -> Result<UploadTicket, CoreError> {
+    fx.manager.begin_release(
+        caller,
+        app,
+        &ReleaseHeaders {
+            version,
+            sha256,
+            arch,
+        },
+    )
+}
+
+/// Upload completo de `bytes` como `version` da app `loja`, até o relatório.
+fn publish_bytes(fx: &Fixture, version: &str, bytes: &[u8]) -> Result<DeployReport, CoreError> {
+    let ticket = begin(fx, &root(), "loja", version, &sha_of(bytes), "x86_64")?;
+    let mut session = UploadSession::create(ticket.temp_path(), ticket.max_bytes()).unwrap();
+    session.write(bytes).unwrap();
+    let received = session.finish().unwrap();
+    fx.manager.finish_release(ticket, &received)
+}
+
+fn publish(fx: &Fixture, version: &str) -> DeployReport {
+    publish_bytes(fx, version, &binary(version)).unwrap()
+}
+
+fn current_of(fx: &Fixture) -> Option<String> {
+    fx.manager.get_app(&root(), "loja").unwrap().current_release
+}
+
+fn versions(fx: &Fixture) -> Vec<String> {
+    fx.manager
+        .list_releases(&root(), "loja")
+        .unwrap()
+        .releases
+        .into_iter()
+        .map(|release| release.version)
+        .collect()
+}
+
+fn release_dir_exists(fx: &Fixture, version: &str) -> bool {
+    fx.root.join("loja").join("releases").join(version).exists()
+}
+
+fn give_reader(fx: &Fixture, subject: &str) {
+    fx.manager
+        .change_grants(
+            &root(),
+            &GrantChange::AssignRole {
+                subject: subject.to_string(),
+                role: ROLE_READER.to_string(),
+            },
+        )
+        .unwrap();
+}
+
+fn rollback(fx: &Fixture, release: Option<&str>) -> Result<DeployReport, CoreError> {
+    fx.manager.rollback_release(
+        &root(),
+        "loja",
+        &RollbackRequest {
+            release: release.map(str::to_string),
+        },
+    )
+}
+
+#[test]
+fn a_first_deploy_becomes_current_and_the_app_runs() {
+    let fx = fixture();
+    let report = publish(&fx, "1");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert!(report.health_ok);
+    assert_eq!(report.current.as_deref(), Some("1"));
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.desired_state, DesiredState::Running);
+    assert!(operations(&fx).contains(&"deploy.release".to_string()));
+}
+
+#[test]
+fn the_listing_marks_current_and_carries_size_and_author() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    let list = fx.manager.list_releases(&root(), "loja").unwrap();
+    assert_eq!(list.releases.len(), 2);
+    let newest = &list.releases[0];
+    assert_eq!(newest.version, "2");
+    assert!(newest.current);
+    assert!(!list.releases[1].current);
+    assert_eq!(newest.size_bytes, binary("2").len() as u64);
+    assert_eq!(newest.published_by.as_deref(), Some("cli:root"));
+}
+
+#[test]
+fn a_second_deploy_swaps_current_and_keeps_the_previous() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    assert_eq!(current_of(&fx).as_deref(), Some("2"));
+    let previous = std::fs::read_link(fx.root.join("loja").join("previous")).unwrap();
+    assert_eq!(previous.file_name().unwrap(), "1");
+    assert!(release_dir_exists(&fx, "1"));
+}
+
+#[test]
+fn a_failing_health_check_rolls_back_to_the_previous_release() {
+    let fx = fixture();
+    publish(&fx, "1");
+    fx.probe.push(Ok(503));
+    let report = publish(&fx, "2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert!(!report.health_ok);
+    assert_eq!(report.current.as_deref(), Some("1"));
+    assert!(report.reason.as_deref().unwrap().contains("503"));
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
+    let operations = operations(&fx);
+    assert!(operations.contains(&"deploy.auto_rollback".to_string()));
+    assert!(operations.contains(&"deploy.release".to_string()));
+}
+
+#[test]
+fn a_probe_error_is_the_rollback_reason() {
+    let fx = fixture();
+    publish(&fx, "1");
+    fx.probe.push(Err("conexão recusada".to_string()));
+    let report = publish(&fx, "2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(report.reason.as_deref(), Some("conexão recusada"));
+}
+
+#[test]
+fn a_failed_first_deploy_leaves_no_current_and_the_app_stopped() {
+    let fx = fixture();
+    fx.probe.push(Ok(500));
+    let report = publish(&fx, "1");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(report.current, None);
+    assert_eq!(current_of(&fx), None);
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.desired_state, DesiredState::Stopped);
+    assert_eq!(
+        fx.services
+            .active
+            .lock()
+            .unwrap()
+            .get("hephaestus-loja.service"),
+        Some(&false)
+    );
+    assert!(operations(&fx).contains(&"deploy.auto_rollback".to_string()));
+}
+
+#[test]
+fn without_a_health_url_the_unit_being_active_is_the_health() {
+    let mut settings = settings();
+    settings.apps.clear();
+    let fx = fixture_with(settings);
+    let report = publish(&fx, "1");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    *fx.services.fail_restart.lock().unwrap() = true;
+    assert!(publish_bytes(&fx, "2", &binary("2")).is_err());
+}
+
+#[test]
+fn a_diverging_sha_is_rejected_and_nothing_is_installed() {
+    let fx = fixture();
+    let bytes = binary("1");
+    let wrong = sha_of(b"outro conteudo");
+    let ticket = begin(&fx, &root(), "loja", "1", &wrong, "x86_64").unwrap();
+    let mut session = UploadSession::create(ticket.temp_path(), ticket.max_bytes()).unwrap();
+    session.write(&bytes).unwrap();
+    let received = session.finish().unwrap();
+    let error = fx.manager.finish_release(ticket, &received).unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)));
+    assert!(versions(&fx).is_empty());
+    assert!(!release_dir_exists(&fx, "1"));
+}
+
+#[test]
+fn the_wrong_arch_header_is_rejected_before_the_body() {
+    let fx = fixture();
+    let error = begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "aarch64")
+        .err()
+        .unwrap();
+    assert!(matches!(error, CoreError::Invalid(_)));
+    assert!(operations(&fx).contains(&"deploy.release".to_string()));
+}
+
+#[test]
+fn an_elf_of_another_arch_than_declared_is_rejected() {
+    let fx = fixture();
+    let error = publish_bytes(&fx, "1", &fake_elf(Arch::Aarch64)).unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)));
+    assert!(versions(&fx).is_empty());
+}
+
+#[test]
+fn a_file_that_is_not_an_elf_is_rejected() {
+    let fx = fixture();
+    let error = publish_bytes(&fx, "1", b"#!/bin/sh\necho oi\n").unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)));
+    assert!(versions(&fx).is_empty());
+}
+
+#[test]
+fn the_size_cap_stops_the_upload_and_frees_the_app() {
+    let mut settings = settings();
+    settings.max_release_bytes = 100;
+    let fx = fixture_with(settings);
+    let ticket = begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "x86_64").unwrap();
+    assert_eq!(ticket.max_bytes(), 100);
+    let mut session = UploadSession::create(ticket.temp_path(), ticket.max_bytes()).unwrap();
+    let outcome = session.write(&[0_u8; 200]);
+    assert!(matches!(outcome, Err(UploadError::TooLarge)));
+    drop(session);
+    let temp = ticket.temp_path().to_path_buf();
+    fx.manager
+        .abort_release(ticket, hephaestus_api::ErrorCode::PayloadTooLarge)
+        .unwrap();
+    assert!(!temp.exists());
+    assert!(begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "x86_64").is_ok());
+}
+
+#[test]
+fn a_repeated_version_conflicts() {
+    let fx = fixture();
+    publish(&fx, "1");
+    let error = begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "x86_64")
+        .err()
+        .unwrap();
+    assert!(matches!(error, CoreError::Conflict(_)));
+}
+
+#[test]
+fn only_one_upload_at_a_time_per_app() {
+    let fx = fixture();
+    let first = begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "x86_64").unwrap();
+    let error = begin(&fx, &root(), "loja", "2", &sha_of(b"x"), "x86_64")
+        .err()
+        .unwrap();
+    assert!(matches!(error, CoreError::Conflict(_)));
+    drop(first);
+    assert!(begin(&fx, &root(), "loja", "2", &sha_of(b"x"), "x86_64").is_ok());
+}
+
+#[test]
+fn dropping_the_ticket_removes_the_partial_file() {
+    let fx = fixture();
+    let ticket = begin(&fx, &root(), "loja", "1", &sha_of(b"x"), "x86_64").unwrap();
+    let temp = ticket.temp_path().to_path_buf();
+    let mut session = UploadSession::create(&temp, ticket.max_bytes()).unwrap();
+    session.write(b"parcial").unwrap();
+    assert!(temp.exists());
+    drop(ticket);
+    assert!(!temp.exists());
+}
+
+#[test]
+fn retention_keeps_the_newest_and_never_current_or_previous() {
+    let mut settings = settings();
+    settings.retain_releases = 1;
+    let fx = fixture_with(settings);
+    publish(&fx, "1");
+    publish(&fx, "2");
+    publish(&fx, "3");
+    assert_eq!(versions(&fx), ["3", "2"]);
+    assert!(!release_dir_exists(&fx, "1"));
+    assert!(release_dir_exists(&fx, "2"));
+    assert!(release_dir_exists(&fx, "3"));
+}
+
+#[test]
+fn a_manual_rollback_without_a_target_goes_to_the_previous() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    let report = rollback(&fx, None).unwrap();
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert!(report.health_ok);
+    assert_eq!(report.current.as_deref(), Some("1"));
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
+    assert!(operations(&fx).contains(&"deploy.rollback".to_string()));
+}
+
+#[test]
+fn a_manual_rollback_to_the_current_release_conflicts() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    let error = rollback(&fx, Some("2")).unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+    assert_eq!(current_of(&fx).as_deref(), Some("2"));
+}
+
+#[test]
+fn a_rollback_without_a_previous_release_conflicts() {
+    let fx = fixture();
+    publish(&fx, "1");
+    let error = rollback(&fx, None).unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+}
+
+#[test]
+fn a_rollback_to_an_unknown_release_is_not_found() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    let error = rollback(&fx, Some("9")).unwrap_err();
+    assert!(matches!(error, CoreError::NotFound));
+}
+
+#[test]
+fn a_manual_rollback_reports_unhealthy_without_undoing_the_switch() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    fx.probe.push(Ok(500));
+    let report = rollback(&fx, Some("1")).unwrap();
+    assert!(!report.health_ok);
+    assert!(report.reason.is_some());
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
+}
+
+#[test]
+fn a_failed_migration_removes_the_new_release_and_conflicts() {
+    let mut settings = settings();
+    settings.apps.get_mut("loja").unwrap().migrate = Some(vec!["migrar".to_string()]);
+    let fx = fixture_with(settings);
+    publish(&fx, "1");
+    *fx.migration.next.lock().unwrap() = Some(Ok(MigrationReport {
+        success: false,
+        output: "erro de esquema".to_string(),
+        reason: Some("saiu com código 1".to_string()),
+    }));
+    let error = publish_bytes(&fx, "2", &binary("2")).unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+    assert_eq!(versions(&fx), ["1"]);
+    assert!(!release_dir_exists(&fx, "2"));
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
+}
+
+#[test]
+fn a_successful_migration_runs_before_the_switch_and_reports_its_output() {
+    let mut settings = settings();
+    settings.apps.get_mut("loja").unwrap().migrate = Some(vec!["migrar".to_string()]);
+    let fx = fixture_with(settings);
+    *fx.migration.next.lock().unwrap() = Some(Ok(MigrationReport {
+        success: true,
+        output: "3 tabelas".to_string(),
+        reason: None,
+    }));
+    let report = publish(&fx, "1");
+    assert_eq!(report.migration_output.as_deref(), Some("3 tabelas"));
+    assert_eq!(*fx.migration.runs.lock().unwrap(), 1);
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+}
+
+#[test]
+fn readers_cannot_deploy_or_roll_back() {
+    let fx = fixture();
+    publish(&fx, "1");
+    give_reader(&fx, "cli:ana");
+    let ana = caller("cli:ana");
+    let error = begin(&fx, &ana, "loja", "2", &sha_of(b"x"), "x86_64")
+        .err()
+        .unwrap();
+    assert!(matches!(error, CoreError::Forbidden));
+    let error = fx
+        .manager
+        .rollback_release(&ana, "loja", &RollbackRequest { release: None })
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Forbidden));
+    assert!(fx.manager.list_releases(&ana, "loja").is_ok());
+}
+
+#[test]
+fn a_stranger_does_not_see_the_app() {
+    let fx = fixture();
+    let stranger = caller("cli:estranho");
+    let error = fx.manager.list_releases(&stranger, "loja").unwrap_err();
+    assert!(matches!(error, CoreError::NotFound));
+    let error = begin(&fx, &stranger, "loja", "1", &sha_of(b"x"), "x86_64")
+        .err()
+        .unwrap();
+    assert!(matches!(error, CoreError::NotFound));
+}
+
+fn domain(host: &str) -> DomainRequest {
+    DomainRequest {
+        domain: host.to_string(),
+    }
+}
+
+#[test]
+fn setting_a_domain_stores_it_and_creates_the_route() {
+    let fx = fixture();
+    let view = fx
+        .manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    assert_eq!(view.domain.as_deref(), Some("loja.exemplo.com"));
+    assert_eq!(
+        fx.caddy.calls.lock().unwrap().as_slice(),
+        ["set loja loja.exemplo.com"]
+    );
+    assert!(operations(&fx).contains(&"app.domain_set".to_string()));
+}
+
+#[test]
+fn a_domain_used_by_another_app_conflicts() {
+    let fx = fixture();
+    create_app(&fx, "blog", 8081);
+    fx.manager
+        .set_domain(&root(), "loja", &domain("site.exemplo.com"))
+        .unwrap();
+    let error = fx
+        .manager
+        .set_domain(&root(), "blog", &domain("site.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+    assert_eq!(fx.manager.get_app(&root(), "blog").unwrap().domain, None);
+}
+
+#[test]
+fn the_same_app_can_set_its_own_domain_again() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("site.exemplo.com"))
+        .unwrap();
+    assert!(
+        fx.manager
+            .set_domain(&root(), "loja", &domain("site.exemplo.com"))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_domain_with_scheme_port_or_uppercase_is_invalid() {
+    let fx = fixture();
+    for host in [
+        "https://loja.exemplo.com",
+        "loja.exemplo.com:8443",
+        "Loja.Exemplo.com",
+        "semponto",
+        "-x.exemplo.com",
+    ] {
+        let error = fx
+            .manager
+            .set_domain(&root(), "loja", &domain(host))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Invalid(_)), "{host}");
+    }
+    assert!(fx.caddy.calls.lock().unwrap().is_empty());
+}
+
+#[test]
+fn when_caddy_refuses_the_database_goes_back() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("antigo.exemplo.com"))
+        .unwrap();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    let error = fx
+        .manager
+        .set_domain(&root(), "loja", &domain("novo.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Unavailable(_)));
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.domain.as_deref(), Some("antigo.exemplo.com"));
+}
+
+#[test]
+fn clearing_a_domain_removes_the_route() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    let view = fx.manager.clear_domain(&root(), "loja").unwrap();
+    assert_eq!(view.domain, None);
+    assert_eq!(
+        fx.caddy.calls.lock().unwrap().last().unwrap(),
+        "remove loja"
+    );
+    assert!(operations(&fx).contains(&"app.domain_clear".to_string()));
+}
+
+#[test]
+fn readers_cannot_change_domains() {
+    let fx = fixture();
+    give_reader(&fx, "cli:ana");
+    let error = fx
+        .manager
+        .set_domain(&caller("cli:ana"), "loja", &domain("a.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Forbidden));
+}

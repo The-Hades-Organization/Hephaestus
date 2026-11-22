@@ -16,6 +16,7 @@ hephaestus-daemon = { path = "crates/daemon" }
 hephaestus-mcp = { path = "crates/mcp" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
+http-body-util = "0.1"
 clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

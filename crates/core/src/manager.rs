@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use hephaestus_api::{
-    AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, GrantChange, GrantList,
-    ObservedState, VerifyReport, WhoAmI,
+    AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
+    GrantList, ObservedState, VerifyReport, WhoAmI,
 };
 use themis::{Auditor, Explanation};
 
@@ -19,6 +19,7 @@ use crate::authz::{
     PERM_AUDIT_VERIFY, PERM_GRANTS_MANAGE, PERM_GRANTS_READ, app_resource, audit_resource,
     system_resource,
 };
+use crate::deploy::DeployRuntime;
 use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
@@ -44,29 +45,30 @@ pub struct ManagerDeps {
 }
 
 pub struct Manager {
-    db: Db,
-    clock: Clock,
-    apps_root: AppsRoot,
-    services: Arc<dyn ServiceManager>,
+    pub(crate) db: Db,
+    pub(crate) clock: Clock,
+    pub(crate) apps_root: AppsRoot,
+    pub(crate) services: Arc<dyn ServiceManager>,
     users: Arc<dyn UserProvisioner>,
     reserved_ports: Vec<u16>,
     authz: Authz,
-    auditor: Arc<Auditor>,
+    pub(crate) auditor: Arc<Auditor>,
+    deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
 }
 
 /// O que acontece com quem não passa na checagem.
 #[derive(Clone, Copy)]
-enum OnDeny {
+pub(crate) enum OnDeny {
     /// 403: o recurso existe para quem o enxerga, mas a ação não é permitida.
     Forbidden,
     /// 404: quem não enxerga o recurso não sabe se ele existe.
     Hidden,
 }
 
-struct Allowed {
-    access: Access,
-    explanation: Explanation,
+pub(crate) struct Allowed {
+    pub(crate) access: Access,
+    pub(crate) explanation: Explanation,
 }
 
 impl Manager {
@@ -88,8 +90,22 @@ impl Manager {
             reserved_ports: deps.reserved_ports,
             authz,
             auditor,
+            deploy: None,
             postgres: None,
         })
+    }
+
+    /// Liga o ciclo de deploy. Sem isto, as operações de deploy e de domínio respondem indisponível.
+    #[must_use]
+    pub fn with_deploy(mut self, runtime: Arc<DeployRuntime>) -> Self {
+        self.deploy = Some(runtime);
+        self
+    }
+
+    pub(crate) fn deploy_runtime(&self) -> Result<&Arc<DeployRuntime>, CoreError> {
+        self.deploy
+            .as_ref()
+            .ok_or_else(|| CoreError::Unavailable("deploy não configurado".to_string()))
     }
 
     /// Liga o banco gerenciado; sem isto as operações de banco respondem conflito.
@@ -139,7 +155,7 @@ impl Manager {
     }
 
     /// Visibilidade primeiro (`app.read`, negado = 404), depois a permissão da ação (negado = 403).
-    fn guard_app(
+    pub(crate) fn guard_app(
         &self,
         caller: &Caller,
         name: &str,
@@ -161,11 +177,11 @@ impl Manager {
         Ok((name, allowed))
     }
 
-    fn load_app(&self, name: &AppName) -> Result<App, CoreError> {
+    pub(crate) fn load_app(&self, name: &AppName) -> Result<App, CoreError> {
         self.db.get_app(name)?.ok_or(CoreError::NotFound)
     }
 
-    fn view(&self, app: &App) -> AppView {
+    pub(crate) fn view(&self, app: &App) -> AppView {
         let unit = unit_name(&app.name);
         let observed_state = match self.services.status(&unit) {
             Ok(status) => observed_from(&status),
@@ -314,7 +330,7 @@ impl Manager {
 
     /// Executa a operação, mede e grava o fato na trilha mesmo quando ela falha. Se a operação deu
     /// certo e a auditoria não gravou, o chamador recebe erro interno: sem registro, sem sucesso.
-    fn run_mutation<T>(
+    pub(crate) fn run_mutation<T>(
         &self,
         caller: &Caller,
         explanation: &Explanation,
@@ -324,31 +340,41 @@ impl Manager {
     ) -> Result<T, CoreError> {
         let started = Instant::now();
         let outcome = run();
+        let result = outcome.as_ref().map(|_| ()).map_err(CoreError::code);
+        let audit = self.record_operation(caller, explanation, operation, params, started, result);
+        settle(outcome, audit)
+    }
+
+    /// Grava o fato de uma operação já executada. O erro devolvido é o da própria gravação.
+    pub(crate) fn record_operation(
+        &self,
+        caller: &Caller,
+        explanation: &Explanation,
+        operation: Operation,
+        params: serde_json::Value,
+        started: Instant,
+        result: Result<(), ErrorCode>,
+    ) -> Result<(), CoreError> {
         let report = OperationReport {
             interface: caller.actor.interface(),
             operation,
             request_id: caller.request_id.clone(),
             params,
-            result: outcome.as_ref().map(|_| ()).map_err(CoreError::code),
+            result,
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
-        match self.auditor.explained(explanation, &report.into_meta()) {
-            Ok(_) => outcome,
-            Err(error) => {
+        self.auditor
+            .explained(explanation, &report.into_meta())
+            .map(|_| ())
+            .map_err(|error| {
                 tracing::error!(
                     request_id = %caller.request_id,
                     operation = operation.as_str(),
                     error = %error,
                     "falha ao gravar a auditoria da operação"
                 );
-                match outcome {
-                    Ok(_) => Err(CoreError::Internal(
-                        "falha ao gravar a auditoria".to_string(),
-                    )),
-                    Err(operation_error) => Err(operation_error),
-                }
-            }
-        }
+                CoreError::Internal("falha ao gravar a auditoria".to_string())
+            })
     }
 
     pub fn audit_page(
@@ -410,7 +436,20 @@ impl Manager {
     pub const BOOTSTRAP_ADMIN: &'static str = authz::BOOTSTRAP_ADMIN;
 }
 
-fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
+/// Junta o resultado da operação com o da auditoria: o erro da operação vale mais que o da
+/// auditoria, e sucesso sem registro vira erro.
+pub(crate) fn settle<T>(
+    outcome: Result<T, CoreError>,
+    audit: Result<(), CoreError>,
+) -> Result<T, CoreError> {
+    match (outcome, audit) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(audit_error)) => Err(audit_error),
+        (Err(error), _) => Err(error),
+    }
+}
+
+pub(crate) fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
     i64::try_from(clock()).map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))
 }
 

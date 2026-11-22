@@ -11,6 +11,8 @@ pub mod actor;
 pub mod app;
 pub mod audit;
 pub mod authz;
+pub mod caddy;
+pub mod deploy;
 pub mod error;
 pub mod host;
 pub mod layout;

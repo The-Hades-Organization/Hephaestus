@@ -11,6 +11,7 @@ publish.workspace = true
 axum.workspace = true
 hephaestus-api.workspace = true
 hephaestus-core.workspace = true
+http-body-util.workspace = true
 hephaestus-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

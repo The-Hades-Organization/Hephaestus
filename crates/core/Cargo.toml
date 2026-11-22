@@ -11,6 +11,7 @@ publish.workspace = true
 hephaestus-api.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 themis.workspace = true
 thiserror.workspace = true
 time.workspace = true

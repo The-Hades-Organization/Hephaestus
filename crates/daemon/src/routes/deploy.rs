@@ -1,0 +1,215 @@
+//! Rotas de deploy: releases, rollback e domínio. O handler só traduz; a decisão de acesso, a
+//! instalação e a auditoria moram no `Manager`. O corpo do upload nunca fica inteiro em memória:
+//! os pedaços vão por um canal curto até uma tarefa que grava em disco.
+
+use std::path::PathBuf;
+
+use axum::body::{Body, Bytes};
+use axum::extract::{Path, Request, State};
+use axum::http::header::CONTENT_LENGTH;
+use axum::http::{HeaderMap, StatusCode};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use hephaestus_api::{
+    AppView, DeployReport, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
+    ReleaseList, RollbackRequest,
+};
+use hephaestus_core::CoreError;
+use hephaestus_core::deploy::ops::{ReleaseHeaders, UploadTicket};
+use hephaestus_core::deploy::upload::{Received, UploadError, UploadSession};
+use http_body_util::BodyExt;
+use tokio::sync::mpsc;
+
+use crate::error::ApiError;
+use crate::extract::{ApiJson, Authed};
+use crate::state::AppState;
+
+/// Pedaços na fila entre a leitura da conexão e a gravação em disco.
+const CHANNEL_DEPTH: usize = 8;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/v1/apps/{name}/releases", get(list).post(upload))
+        .route("/v1/apps/{name}/rollback", post(rollback))
+        .route(
+            "/v1/apps/{name}/domain",
+            axum::routing::put(set_domain).delete(clear_domain),
+        )
+}
+
+async fn list(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<ReleaseList>, ApiError> {
+    let releases = state
+        .blocking(move |manager| manager.list_releases(&caller, &name))
+        .await?;
+    Ok(Json(releases))
+}
+
+async fn rollback(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<RollbackRequest>,
+) -> Result<Json<DeployReport>, ApiError> {
+    let report = state
+        .blocking(move |manager| manager.rollback_release(&caller, &name, &request))
+        .await?;
+    Ok(Json(report))
+}
+
+async fn set_domain(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<DomainRequest>,
+) -> Result<Json<AppView>, ApiError> {
+    let app = state
+        .blocking(move |manager| manager.set_domain(&caller, &name, &request))
+        .await?;
+    Ok(Json(app))
+}
+
+async fn clear_domain(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<AppView>, ApiError> {
+    let app = state
+        .blocking(move |manager| manager.clear_domain(&caller, &name))
+        .await?;
+    Ok(Json(app))
+}
+
+async fn upload(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    request: Request,
+) -> Result<(StatusCode, Json<DeployReport>), ApiError> {
+    let (parts, body) = request.into_parts();
+    let declared = declared_length(&parts.headers);
+    let [version, sha256, arch] =
+        [HEADER_VERSION, HEADER_SHA256, HEADER_ARCH].map(|key| header_text(&parts.headers, key));
+    let ticket = state
+        .blocking(move |manager| {
+            let headers = ReleaseHeaders {
+                version: &version,
+                sha256: &sha256,
+                arch: &arch,
+            };
+            manager.begin_release(&caller, &name, &headers)
+        })
+        .await?;
+    if declared.is_some_and(|length| length > ticket.max_bytes()) {
+        return Err(abort(&state, ticket, ErrorCode::PayloadTooLarge).await);
+    }
+    let received = receive(ticket.temp_path().to_path_buf(), ticket.max_bytes(), body).await;
+    match received {
+        BodyOutcome::Complete(received) => {
+            let report = state
+                .blocking(move |manager| manager.finish_release(ticket, &received))
+                .await?;
+            Ok((StatusCode::CREATED, Json(report)))
+        }
+        BodyOutcome::TooLarge => Err(abort(&state, ticket, ErrorCode::PayloadTooLarge).await),
+        BodyOutcome::Incomplete => Err(abort(&state, ticket, ErrorCode::InvalidRequest).await),
+        BodyOutcome::Failed(error) => {
+            let code = error.code();
+            abort(&state, ticket, code).await;
+            Err(ApiError::from(error))
+        }
+    }
+}
+
+/// Registra a recusa do upload e devolve o erro que o cliente vê.
+async fn abort(state: &AppState, ticket: UploadTicket, code: ErrorCode) -> ApiError {
+    if let Err(error) = state
+        .blocking(move |manager| manager.abort_release(ticket, code))
+        .await
+    {
+        return error;
+    }
+    match code {
+        ErrorCode::PayloadTooLarge => {
+            ApiError::new(ErrorCode::PayloadTooLarge, "release maior que o teto")
+        }
+        ErrorCode::InvalidRequest => ApiError::invalid("corpo incompleto"),
+        other => ApiError::new(other, "upload recusado"),
+    }
+}
+
+fn declared_length(headers: &HeaderMap) -> Option<u64> {
+    headers
+        .get(CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse::<u64>()
+        .ok()
+}
+
+/// Valor do cabeçalho, ou vazio quando falta ou não é texto: a validação recusa o vazio.
+fn header_text(headers: &HeaderMap, key: &str) -> String {
+    headers
+        .get(key)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string()
+}
+
+enum Chunk {
+    Data(Bytes),
+    End,
+}
+
+enum BodyOutcome {
+    Complete(Received),
+    TooLarge,
+    Incomplete,
+    Failed(CoreError),
+}
+
+/// Lê o corpo por pedaços e entrega a uma tarefa que grava em disco, com o teto aplicado lá.
+async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
+    let (sender, mut queue) = mpsc::channel::<Chunk>(CHANNEL_DEPTH);
+    let writer = tokio::task::spawn_blocking(move || -> Result<Received, UploadError> {
+        let mut session = UploadSession::create(&path, max_bytes)?;
+        loop {
+            match queue.blocking_recv() {
+                Some(Chunk::Data(bytes)) => session.write(&bytes)?,
+                Some(Chunk::End) => return session.finish(),
+                None => return Err(UploadError::Incomplete),
+            }
+        }
+    });
+    let mut complete = true;
+    while let Some(frame) = body.frame().await {
+        let Ok(data) = frame.map(|frame| frame.into_data()) else {
+            complete = false;
+            break;
+        };
+        let Ok(data) = data else { continue };
+        // Falha de envio: a tarefa de gravação já parou (teto ou erro); o resultado dela diz por quê.
+        if sender.send(Chunk::Data(data)).await.is_err() {
+            complete = false;
+            break;
+        }
+    }
+    // Sem `End` a tarefa devolve `Incomplete`; falha de envio aqui também é a tarefa já parada.
+    if complete && sender.send(Chunk::End).await.is_err() {
+        tracing::warn!("a gravação do upload parou antes do fim do corpo");
+    }
+    drop(sender);
+    match writer.await {
+        Ok(Ok(received)) => BodyOutcome::Complete(received),
+        Ok(Err(UploadError::Incomplete)) => BodyOutcome::Incomplete,
+        Ok(Err(UploadError::TooLarge)) => BodyOutcome::TooLarge,
+        Ok(Err(UploadError::Core(error))) => BodyOutcome::Failed(error),
+        Err(error) => {
+            tracing::error!(error = %error, "tarefa de gravação do upload terminou sem resultado");
+            BodyOutcome::Failed(CoreError::Internal("gravação do upload".to_string()))
+        }
+    }
+}
