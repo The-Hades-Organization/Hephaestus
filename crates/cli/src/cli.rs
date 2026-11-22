@@ -1,0 +1,365 @@
+//! Definição dos argumentos da CLI (clap). Nenhuma regra aqui: só a forma dos comandos.
+
+use std::path::PathBuf;
+
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use hephaestus_daemon::config::DEFAULT_CONFIG_PATH;
+
+pub const DEFAULT_SOCKET: &str = "/run/hephaestus/api.sock";
+
+#[derive(Debug, Parser)]
+#[command(name = "hephaestus", about = "Gerencia apps Rust numa VPS pequena")]
+pub struct Cli {
+    /// Socket unix do daemon.
+    #[arg(long, global = true, default_value = DEFAULT_SOCKET)]
+    pub socket: PathBuf,
+    /// Saída de máquina: um objeto JSON por comando (um por linha em `logs -f`).
+    #[arg(long, global = true)]
+    pub json: bool,
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Sobe o daemon e só volta quando ele termina.
+    Daemon {
+        #[arg(long, default_value = DEFAULT_CONFIG_PATH)]
+        config: PathBuf,
+    },
+    /// Mostra a versão da CLI.
+    Version,
+    /// Serve o MCP em stdin/stdout, falando com o daemon pelo socket unix.
+    Mcp,
+    /// Saúde do daemon e identidade de quem pergunta.
+    Status,
+    /// Quem o daemon enxerga em você: ator, interface e papéis.
+    Whoami,
+    /// Lista, mostra e cria apps.
+    #[command(subcommand)]
+    Apps(AppsCommand),
+    /// Liga um app.
+    Start { app: String },
+    /// Desliga um app.
+    Stop { app: String },
+    /// Reinicia um app.
+    Restart { app: String },
+    /// Envia um binário como nova release e a ativa.
+    Deploy(DeployArgs),
+    /// Volta para uma release anterior.
+    Rollback(RollbackArgs),
+    /// Releases instaladas de um app.
+    Releases { app: String },
+    /// Variáveis de ambiente de um app.
+    #[command(subcommand)]
+    Env(EnvCommand),
+    /// Logs de um app, do journal da unit dele.
+    Logs(LogsArgs),
+    /// Trilha de auditoria.
+    #[command(subcommand)]
+    Audit(AuditCommand),
+    /// Permissões e papéis.
+    #[command(subcommand)]
+    Grants(GrantsCommand),
+}
+
+#[derive(Debug, Args)]
+pub struct DeployArgs {
+    pub app: String,
+    /// Binário ELF (x86_64 ou aarch64 Linux).
+    pub binary: PathBuf,
+    /// Versão da release.
+    #[arg(long)]
+    pub version: String,
+}
+
+#[derive(Debug, Args)]
+pub struct RollbackArgs {
+    pub app: String,
+    /// Release de destino; sem ela, a anterior.
+    #[arg(long)]
+    pub release: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AppsCommand {
+    /// Lista os apps que você pode ver.
+    List,
+    /// Mostra um app.
+    Show { app: String },
+    /// Cria um app.
+    Create(CreateArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct CreateArgs {
+    pub name: String,
+    /// Porta em que o app escuta em 127.0.0.1.
+    #[arg(long)]
+    pub port: u16,
+    /// Teto de memória do cgroup, em MB.
+    #[arg(long, default_value_t = 128)]
+    pub memory_mb: u32,
+    /// Teto de CPU em % de um núcleo.
+    #[arg(long, default_value_t = 50)]
+    pub cpu_percent: u32,
+    #[arg(long)]
+    pub domain: Option<String>,
+    /// Usuário Linux do app; padrão `hph-<nome>`.
+    #[arg(long)]
+    pub linux_user: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EnvCommand {
+    /// Lista os nomes das variáveis; os valores nunca saem pela API.
+    Get { app: String },
+    /// Grava variáveis. Valores na linha de comando aparecem no `ps`: prefira `--stdin`.
+    Set(EnvSetArgs),
+    /// Remove variáveis.
+    Unset(EnvUnsetArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EnvSetArgs {
+    pub app: String,
+    /// Pares `NOME=valor`.
+    pub pairs: Vec<String>,
+    /// Lê pares `NOME=valor`, um por linha, da entrada padrão.
+    #[arg(long)]
+    pub stdin: bool,
+    /// Reinicia o app depois de gravar.
+    #[arg(long)]
+    pub restart: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EnvUnsetArgs {
+    pub app: String,
+    #[arg(required = true)]
+    pub keys: Vec<String>,
+    /// Reinicia o app depois de gravar.
+    #[arg(long)]
+    pub restart: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct LogsArgs {
+    pub app: String,
+    /// Quantas linhas finais trazer.
+    #[arg(short = 'n', long, default_value_t = 100)]
+    pub lines: usize,
+    /// Desde quando: instante RFC 3339 ou janela (`90s`, `10m`, `2h`, `1d`).
+    #[arg(long)]
+    pub since: Option<String>,
+    /// Acompanha até você sair (Ctrl+C).
+    #[arg(short = 'f', long)]
+    pub follow: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuditCommand {
+    /// Registros da trilha, do mais novo para o mais antigo.
+    List(AuditListArgs),
+    /// Exporta a trilha em ordem cronológica.
+    Export(AuditExportArgs),
+    /// Confere a cadeia de hashes da trilha.
+    Verify,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct AuditFilterArgs {
+    /// Só registros desse app.
+    #[arg(long)]
+    pub app: Option<String>,
+    /// Só registros desse ator (`cli:alice`).
+    #[arg(long)]
+    pub actor: Option<String>,
+    /// Só registros dessa operação (`app.create`).
+    #[arg(long)]
+    pub op: Option<String>,
+    /// A partir de: instante RFC 3339 ou janela (`2h`, `7d`).
+    #[arg(long)]
+    pub since: Option<String>,
+    /// Até: instante RFC 3339 ou janela.
+    #[arg(long)]
+    pub until: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditListArgs {
+    #[command(flatten)]
+    pub filter: AuditFilterArgs,
+    /// Quantos registros mostrar.
+    #[arg(long, default_value_t = 50)]
+    pub limit: usize,
+}
+
+#[derive(Debug, Args)]
+pub struct AuditExportArgs {
+    #[arg(long, value_enum)]
+    pub format: ExportFormat,
+    #[command(flatten)]
+    pub filter: AuditFilterArgs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ExportFormat {
+    Jsonl,
+    Csv,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GrantsCommand {
+    /// Grants e papéis atribuídos.
+    List,
+    /// Acrescenta um grant ou atribui um papel.
+    #[command(subcommand)]
+    Add(GrantsAdd),
+    /// Remove um grant ou revoga um papel.
+    #[command(subcommand)]
+    Remove(GrantsRemove),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GrantsAdd {
+    /// `ID` (letras, dígitos, `.`, `_`, `-`), `SUBJECT` (`user:<ator>`, `role:<papel>` ou `any`).
+    Grant(AddGrantArgs),
+    /// Atribui o papel ao ator.
+    Role { actor: String, role: String },
+}
+
+#[derive(Debug, Args)]
+pub struct AddGrantArgs {
+    pub id: String,
+    pub subject: String,
+    pub permission: String,
+    /// Onde vale: `global`, `app`, `app:<nome>` ou `<tipo>:<id>`.
+    #[arg(long, default_value = "global")]
+    pub on: String,
+    /// Nega em vez de permitir.
+    #[arg(long)]
+    pub deny: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GrantsRemove {
+    Grant { id: String },
+    Role { actor: String, role: String },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("hephaestus").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn json_and_socket_are_global_flags() {
+        let cli = parse(&["apps", "list", "--json", "--socket", "/tmp/x.sock"]).unwrap();
+        assert!(cli.json);
+        assert_eq!(cli.socket, PathBuf::from("/tmp/x.sock"));
+        let cli = parse(&["--json", "status"]).unwrap();
+        assert!(cli.json);
+    }
+
+    #[test]
+    fn socket_defaults_to_the_runtime_path() {
+        let cli = parse(&["status"]).unwrap();
+        assert!(!cli.json);
+        assert_eq!(cli.socket, PathBuf::from(DEFAULT_SOCKET));
+    }
+
+    #[test]
+    fn logs_take_lines_since_and_follow() {
+        let cli = parse(&["logs", "blog", "-n", "20", "--since", "10m", "-f"]).unwrap();
+        let Command::Logs(args) = cli.command else {
+            panic!("esperava logs");
+        };
+        assert_eq!(args.app, "blog");
+        assert_eq!(args.lines, 20);
+        assert_eq!(args.since.as_deref(), Some("10m"));
+        assert!(args.follow);
+    }
+
+    #[test]
+    fn env_unset_needs_at_least_one_key() {
+        assert!(parse(&["env", "unset", "blog"]).is_err());
+        assert!(parse(&["env", "unset", "blog", "A", "B", "--restart"]).is_ok());
+    }
+
+    #[test]
+    fn audit_export_requires_a_known_format() {
+        assert!(parse(&["audit", "export"]).is_err());
+        assert!(parse(&["audit", "export", "--format", "xml"]).is_err());
+        let cli = parse(&["audit", "export", "--format", "csv", "--app", "blog"]).unwrap();
+        let Command::Audit(AuditCommand::Export(args)) = cli.command else {
+            panic!("esperava audit export");
+        };
+        assert_eq!(args.format, ExportFormat::Csv);
+        assert_eq!(args.filter.app.as_deref(), Some("blog"));
+    }
+
+    #[test]
+    fn audit_list_takes_every_filter() {
+        let cli = parse(&[
+            "audit",
+            "list",
+            "--app",
+            "a",
+            "--actor",
+            "cli:x",
+            "--op",
+            "app.create",
+            "--since",
+            "2h",
+            "--until",
+            "2026-01-01T00:00:00Z",
+            "--limit",
+            "5",
+        ])
+        .unwrap();
+        let Command::Audit(AuditCommand::List(args)) = cli.command else {
+            panic!("esperava audit list");
+        };
+        assert_eq!(args.limit, 5);
+        assert_eq!(args.filter.op.as_deref(), Some("app.create"));
+        assert_eq!(args.filter.until.as_deref(), Some("2026-01-01T00:00:00Z"));
+    }
+
+    #[test]
+    fn grants_add_and_remove_have_grant_and_role_forms() {
+        let cli = parse(&[
+            "grants",
+            "add",
+            "grant",
+            "g1",
+            "role:operator",
+            "app.manage",
+            "--on",
+            "app:blog",
+            "--deny",
+        ])
+        .unwrap();
+        let Command::Grants(GrantsCommand::Add(GrantsAdd::Grant(args))) = cli.command else {
+            panic!("esperava grants add grant");
+        };
+        assert_eq!(args.on, "app:blog");
+        assert!(args.deny);
+        assert!(parse(&["grants", "add", "role", "cli:alice", "operator"]).is_ok());
+        assert!(parse(&["grants", "remove", "grant", "g1"]).is_ok());
+        assert!(parse(&["grants", "remove", "role", "cli:alice", "operator"]).is_ok());
+    }
+
+    #[test]
+    fn create_needs_a_port() {
+        assert!(parse(&["apps", "create", "blog"]).is_err());
+        let cli = parse(&["apps", "create", "blog", "--port", "8080"]).unwrap();
+        let Command::Apps(AppsCommand::Create(args)) = cli.command else {
+            panic!("esperava apps create");
+        };
+        assert_eq!((args.memory_mb, args.cpu_percent), (128, 50));
+    }
+}

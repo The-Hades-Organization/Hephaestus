@@ -3,8 +3,10 @@
 pub mod apps;
 pub mod audit;
 pub mod deploy;
+pub mod env;
 pub mod grants;
 pub mod health;
+pub mod logs;
 pub mod mcp;
 pub mod metrics;
 pub mod postgres;

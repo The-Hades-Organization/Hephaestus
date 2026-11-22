@@ -1,0 +1,64 @@
+# CLI
+
+`hephaestus` fala com o daemon pelo socket unix (`--socket`, padrão `/run/hephaestus/api.sock`). Toda
+decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o daemon (`--config`).
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `status` | Saúde do daemon e identidade de quem pergunta. |
+| `whoami` | Ator, interface e papéis que o daemon enxerga. |
+| `version` | Versão da CLI. |
+| `apps list` / `apps show <nome>` | Apps que você pode ver. |
+| `apps create <nome> --port --memory-mb --cpu-percent ...` | Cria um app. Padrões: 128 MB, 50% de CPU, usuário `hph-<nome>`. |
+| `start` / `stop` / `restart <nome>` | Controla a unit do app. |
+| `deploy <nome> <binário> --version <v>` | Calcula o sha256 e a arquitetura (pelo cabeçalho ELF), envia em fluxo e ativa. Espera migração e checagem de saúde (até 5 min); se a release não sobe, o servidor volta para a anterior e o resultado diz `rolled_back`. |
+| `rollback <nome> [--release <v>]` | Volta para a release dada ou para a anterior. |
+| `releases <nome>` | Releases instaladas; `*` marca a atual. |
+| `env list <nome>` | Nomes das variáveis. Os valores nunca saem pela API. |
+| `env set <nome> NOME=valor ... [--stdin] [--restart]` | Grava variáveis. `--stdin` lê um par por linha. |
+| `env unset <nome> NOME ... [--restart]` | Remove variáveis. |
+| `logs <nome> [-n 100] [--since] [-f]` | Journal da unit. `--since` aceita RFC 3339 ou `90s`, `10m`, `2h`, `1d`. `-f` acompanha até Ctrl+C. |
+| `audit list` | Registros, do mais novo para o mais antigo (`--limit`, padrão 50). |
+| `audit export --format jsonl\|csv` | Trilha em ordem cronológica. |
+| `audit verify` | Confere a cadeia de hashes. |
+| `grants list` | Grants e papéis. |
+| `grants add grant <id> <subject> <permissão> [--on global\|app\|app:<nome>] [--deny]` | Acrescenta grant. |
+| `grants add role <ator> <papel>` / `grants remove grant <id>` / `grants remove role <ator> <papel>` | Papéis e remoção. |
+
+Filtros de `audit`: `--app`, `--actor` (`cli:alice`), `--op` (`app.create`), `--since`, `--until`.
+
+Valor de variável na linha de comando aparece no `ps` de qualquer usuário. Prefira
+`printf 'DATABASE_URL=...\n' | hephaestus env set meuapp --stdin`.
+
+## Saída
+
+Sem `--json`, texto para humanos. Com `--json`, um objeto JSON por comando; em `logs -f`, um por linha.
+
+Erro com `--json` vai para stderr:
+
+```json
+{"error":{"code":"not_found","message":"app não encontrado","exit_code":6}}
+```
+
+## Códigos de saída
+
+Estáveis: o significado não muda, só ganham valores novos.
+
+| Código | Causa |
+|---|---|
+| 0 | Sucesso. |
+| 2 | Uso inválido. |
+| 3 | Daemon inalcançável (socket ausente, sem permissão, caiu no meio). |
+| 4 | Requisição inválida ou grande demais (`invalid_request`, `payload_too_large`). |
+| 5 | Negado (`unauthorized`, `forbidden`). |
+| 6 | Não encontrado, inclusive app que você não pode ver. |
+| 7 | Conflito (`conflict`, `grant_rejected`). |
+| 8 | Indisponível (`timeout`, `systemd_unavailable`). |
+| 9 | Erro interno do daemon. |
+| 10 | Resposta fora do contrato. |
+| 11 | `audit verify` achou a trilha adulterada. |
+| 12 | `deploy` ou `rollback` terminou, mas a release pedida não ficou ativa (rollback automático). O relatório sai normalmente. |
+
+Código de erro desconhecido (daemon mais novo que a CLI) cai no código do status HTTP.

@@ -8,7 +8,9 @@ mod apps;
 mod audit;
 mod authz;
 mod deploy;
+mod env;
 mod error;
+mod logs;
 pub mod mcp;
 mod metrics;
 mod postgres;
@@ -25,7 +27,9 @@ pub use deploy::{
     DeployOutcome, DeployReport, DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
     ReleaseList, ReleaseView, RollbackRequest,
 };
+pub use env::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
 pub use error::{ErrorBody, ErrorCode};
+pub use logs::{LogLine, LogPage};
 pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};
 

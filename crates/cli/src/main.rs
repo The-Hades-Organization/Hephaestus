@@ -1,69 +1,61 @@
-//! CLI do Hephaestus: `daemon` sobe o serviço, `version` e `status` são locais.
-//! A CLI completa é de outra unidade.
+//! CLI do Hephaestus: `daemon` sobe o serviço e o resto fala com ele pelo socket unix.
 
+mod cli;
 mod client;
+mod commands;
+mod error;
+mod render;
+mod trail;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
-use hephaestus_daemon::config::DEFAULT_CONFIG_PATH;
-
-const DEFAULT_SOCKET: &str = "/run/hephaestus/api.sock";
-
-#[derive(Parser)]
-#[command(name = "hephaestus", about = "Gerencia apps Rust numa VPS pequena")]
-struct Cli {
-    #[command(subcommand)]
-    command: Command,
-}
-
-#[derive(Subcommand)]
-enum Command {
-    /// Sobe o daemon e só volta quando ele termina.
-    Daemon {
-        #[arg(long, default_value = DEFAULT_CONFIG_PATH)]
-        config: PathBuf,
-    },
-    /// Mostra a versão da CLI.
-    Version,
-    /// Consulta o daemon pelo socket unix: saúde e identidade.
-    Status {
-        #[arg(long, default_value = DEFAULT_SOCKET)]
-        socket: PathBuf,
-    },
-    /// Serve o MCP em stdin/stdout, falando com o daemon pelo socket unix.
-    Mcp {
-        #[arg(long, default_value = DEFAULT_SOCKET)]
-        socket: PathBuf,
-    },
-}
+use clap::Parser;
+use cli::{Cli, Command};
+use error::CliError;
 
 fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Daemon { config } => match hephaestus_daemon::run(&config) {
+    let cli = Cli::parse();
+    match &cli.command {
+        Command::Daemon { config } => match hephaestus_daemon::run(config) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(error) => fail(&error.to_string()),
+            Err(error) => {
+                eprintln!("erro: {error}");
+                ExitCode::FAILURE
+            }
         },
         Command::Version => {
             println!("hephaestus {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Command::Status { socket } => match client::status(&socket) {
-            Ok(text) => {
-                println!("{text}");
-                ExitCode::SUCCESS
-            }
-            Err(message) => fail(&message),
-        },
-        Command::Mcp { socket } => match hephaestus_mcp::run_stdio(socket) {
+        Command::Mcp => match hephaestus_mcp::run_stdio(cli.socket.clone()) {
             Ok(()) => ExitCode::SUCCESS,
-            Err(message) => fail(&message),
+            Err(message) => {
+                eprintln!("erro: {message}");
+                ExitCode::FAILURE
+            }
+        },
+        _ => match commands::run(&cli, &mut std::io::stdout().lock()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                report(&error, cli.json);
+                ExitCode::from(error.exit_code())
+            }
         },
     }
 }
 
-fn fail(message: &str) -> ExitCode {
-    eprintln!("erro: {message}");
-    ExitCode::FAILURE
+/// Erro em stderr: texto humano, ou com `--json` um objeto com o código estável.
+fn report(error: &CliError, json: bool) {
+    if json {
+        let body = serde_json::json!({
+            "error": {
+                "code": error.code(),
+                "message": error.message(),
+                "exit_code": error.exit_code(),
+            }
+        });
+        eprintln!("{body}");
+    } else {
+        eprintln!("erro: {}", error.message());
+    }
 }

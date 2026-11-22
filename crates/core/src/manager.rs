@@ -24,6 +24,7 @@ use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
 use crate::layout::AppsRoot;
+use crate::logs::{JournalctlSource, LogSource};
 use crate::postgres::service::PostgresService;
 use crate::store::Db;
 use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
@@ -51,6 +52,7 @@ pub struct Manager {
     pub(crate) services: Arc<dyn ServiceManager>,
     users: Arc<dyn UserProvisioner>,
     reserved_ports: Vec<u16>,
+    pub(crate) logs: Arc<dyn LogSource>,
     authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     deploy: Option<Arc<DeployRuntime>>,
@@ -88,6 +90,7 @@ impl Manager {
             services: deps.services,
             users: deps.users,
             reserved_ports: deps.reserved_ports,
+            logs: Arc::new(JournalctlSource::default()),
             authz,
             auditor,
             deploy: None,

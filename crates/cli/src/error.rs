@@ -1,0 +1,194 @@
+//! Erros da CLI e o código de saída estável de cada um.
+//!
+//! O código de saída nunca muda de significado (só ganha valores novos), para script poder
+//! ramificar nele. Erro do servidor entra pelo código estável do corpo, não pelo texto.
+
+use hephaestus_api::ErrorCode;
+
+pub const EXIT_USAGE: u8 = 2;
+pub const EXIT_UNREACHABLE: u8 = 3;
+pub const EXIT_INVALID_REQUEST: u8 = 4;
+pub const EXIT_DENIED: u8 = 5;
+pub const EXIT_NOT_FOUND: u8 = 6;
+pub const EXIT_CONFLICT: u8 = 7;
+pub const EXIT_UNAVAILABLE: u8 = 8;
+pub const EXIT_INTERNAL: u8 = 9;
+pub const EXIT_PROTOCOL: u8 = 10;
+pub const EXIT_TRAIL_INVALID: u8 = 11;
+pub const EXIT_DEPLOY_FAILED: u8 = 12;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CliError {
+    /// Argumento que o clap deixou passar mas não faz sentido.
+    Usage(String),
+    /// Não falou com o daemon (socket ausente, sem permissão, caiu no meio).
+    Unreachable(String),
+    /// O daemon respondeu com erro. `code` é o texto estável do corpo.
+    Server {
+        status: u16,
+        code: String,
+        message: String,
+    },
+    /// Resposta que não segue o contrato (HTTP malformado, corpo que não é o tipo esperado).
+    Protocol(String),
+    /// A trilha de auditoria não passou na verificação.
+    TrailInvalid(String),
+    /// O daemon concluiu o deploy ou rollback, mas a release pedida não ficou ativa.
+    DeployFailed(String),
+}
+
+impl CliError {
+    pub fn from_reply(status: u16, body: &[u8]) -> Self {
+        let parsed: Option<serde_json::Value> = serde_json::from_slice(body).ok();
+        let field = |name: &str| {
+            parsed
+                .as_ref()
+                .and_then(|value| value.get(name))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string)
+        };
+        Self::Server {
+            status,
+            code: field("code").unwrap_or_else(|| "unknown".to_string()),
+            message: field("message").unwrap_or_else(|| format!("o daemon respondeu {status}")),
+        }
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Self::Usage(_) => EXIT_USAGE,
+            Self::Unreachable(_) => EXIT_UNREACHABLE,
+            Self::Protocol(_) => EXIT_PROTOCOL,
+            Self::TrailInvalid(_) => EXIT_TRAIL_INVALID,
+            Self::DeployFailed(_) => EXIT_DEPLOY_FAILED,
+            Self::Server { status, code, .. } => server_exit_code(*status, code),
+        }
+    }
+
+    /// Código estável para a saída `--json`.
+    pub fn code(&self) -> &str {
+        match self {
+            Self::Usage(_) => "usage",
+            Self::Unreachable(_) => "unreachable",
+            Self::Protocol(_) => "protocol",
+            Self::TrailInvalid(_) => "trail_invalid",
+            Self::DeployFailed(_) => "deploy_failed",
+            Self::Server { code, .. } => code,
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        match self {
+            Self::Usage(message)
+            | Self::Unreachable(message)
+            | Self::Protocol(message)
+            | Self::TrailInvalid(message)
+            | Self::DeployFailed(message)
+            | Self::Server { message, .. } => message,
+        }
+    }
+}
+
+/// Pelo código do corpo; se ele for de uma versão mais nova que a CLI, pelo status HTTP.
+fn server_exit_code(status: u16, code: &str) -> u8 {
+    let known: Option<ErrorCode> = serde_json::from_value(serde_json::Value::from(code)).ok();
+    match known {
+        Some(ErrorCode::InvalidRequest | ErrorCode::PayloadTooLarge) => EXIT_INVALID_REQUEST,
+        Some(ErrorCode::Unauthorized | ErrorCode::Forbidden) => EXIT_DENIED,
+        Some(ErrorCode::NotFound) => EXIT_NOT_FOUND,
+        Some(ErrorCode::Conflict | ErrorCode::GrantRejected) => EXIT_CONFLICT,
+        Some(ErrorCode::Timeout | ErrorCode::SystemdUnavailable) => EXIT_UNAVAILABLE,
+        Some(ErrorCode::Internal) => EXIT_INTERNAL,
+        // `ErrorCode` é `non_exhaustive`: um código que esta CLI conhece mas não mapeia cai no status.
+        Some(_) | None => match status {
+            400 | 413 => EXIT_INVALID_REQUEST,
+            401 | 403 => EXIT_DENIED,
+            404 => EXIT_NOT_FOUND,
+            409 => EXIT_CONFLICT,
+            408 | 503 => EXIT_UNAVAILABLE,
+            _ => EXIT_INTERNAL,
+        },
+    }
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.message())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(status: u16, code: &str) -> CliError {
+        CliError::Server {
+            status,
+            code: code.to_string(),
+            message: "x".to_string(),
+        }
+    }
+
+    #[test]
+    fn each_server_code_has_its_own_exit_code() {
+        let cases = [
+            ("invalid_request", EXIT_INVALID_REQUEST),
+            ("payload_too_large", EXIT_INVALID_REQUEST),
+            ("unauthorized", EXIT_DENIED),
+            ("forbidden", EXIT_DENIED),
+            ("not_found", EXIT_NOT_FOUND),
+            ("conflict", EXIT_CONFLICT),
+            ("grant_rejected", EXIT_CONFLICT),
+            ("timeout", EXIT_UNAVAILABLE),
+            ("systemd_unavailable", EXIT_UNAVAILABLE),
+            ("internal", EXIT_INTERNAL),
+        ];
+        for (code, expected) in cases {
+            assert_eq!(server(500, code).exit_code(), expected, "{code}");
+        }
+    }
+
+    #[test]
+    fn exit_codes_are_distinct_and_never_zero_or_one() {
+        let all = [
+            EXIT_USAGE,
+            EXIT_UNREACHABLE,
+            EXIT_INVALID_REQUEST,
+            EXIT_DENIED,
+            EXIT_NOT_FOUND,
+            EXIT_CONFLICT,
+            EXIT_UNAVAILABLE,
+            EXIT_INTERNAL,
+            EXIT_PROTOCOL,
+            EXIT_TRAIL_INVALID,
+        ];
+        let mut sorted = all.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len());
+        assert!(all.iter().all(|code| *code >= 2));
+    }
+
+    #[test]
+    fn unknown_code_from_a_newer_daemon_falls_back_to_the_status() {
+        assert_eq!(server(404, "novo_codigo").exit_code(), EXIT_NOT_FOUND);
+        assert_eq!(server(409, "novo_codigo").exit_code(), EXIT_CONFLICT);
+        assert_eq!(server(502, "novo_codigo").exit_code(), EXIT_INTERNAL);
+    }
+
+    #[test]
+    fn reply_body_gives_code_and_the_servers_message() {
+        let body = r#"{"code":"not_found","message":"não encontrado"}"#.as_bytes();
+        let error = CliError::from_reply(404, body);
+        assert_eq!(error.code(), "not_found");
+        assert_eq!(error.message(), "não encontrado");
+        assert_eq!(error.exit_code(), EXIT_NOT_FOUND);
+    }
+
+    #[test]
+    fn reply_without_a_json_body_still_reports_the_status() {
+        let error = CliError::from_reply(502, b"<html>");
+        assert_eq!(error.code(), "unknown");
+        assert!(error.message().contains("502"));
+    }
+}

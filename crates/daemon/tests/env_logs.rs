@@ -1,0 +1,728 @@
+//! Rotas de env e logs pela API inteira (`tower::oneshot`): redação, escrita atômica 0600,
+//! preservação de chaves, permissões do Themis, auditoria só com nomes, teto de linhas e o
+//! acompanhamento que encerra quando o cliente sai. Sem systemd nem journald: o supervisor e a
+//! fonte de logs são falsos.
+
+use std::collections::VecDeque;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::{Body, to_bytes};
+use axum::extract::ConnectInfo;
+use axum::http::{Method, Request, StatusCode};
+use hephaestus_api::{ENV_REDACTED, ErrorCode, LogLine};
+use hephaestus_core::app::LinuxUser;
+use hephaestus_core::host::UserProvisioner;
+use hephaestus_core::layout::AppsRoot;
+use hephaestus_core::logs::{LogQuery, LogSource, LogStream, Next};
+use hephaestus_core::manager::{Manager, ManagerDeps};
+use hephaestus_core::store::Db;
+use hephaestus_core::systemd::{ResourceUsage, ServiceManager, UnitStatus};
+use hephaestus_core::{Clock, CoreError};
+use hephaestus_daemon::auth::{
+    Authenticator, PeerUid, TokenKind, TokenTable, UnixAuth, sha256_hex,
+};
+use hephaestus_daemon::config::TokenConfig;
+use hephaestus_daemon::router::{self, Limits};
+use hephaestus_daemon::routes::logs::MAX_FOLLOWERS;
+use hephaestus_daemon::state::AppState;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const READ_CAP: usize = 1024 * 1024;
+const ROOT_UID: u32 = 0;
+const SECRET_VALUE: &str = "valor-que-nunca-sai-pela-api";
+
+#[derive(Default)]
+struct FakeServices {
+    restarts: AtomicUsize,
+}
+
+impl ServiceManager for FakeServices {
+    fn install_unit(&self, _unit: &str, _contents: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn start(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn stop(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn restart(&self, _unit: &str) -> Result<(), CoreError> {
+        self.restarts.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn status(&self, _unit: &str) -> Result<UnitStatus, CoreError> {
+        Ok(UnitStatus {
+            load_state: "loaded".into(),
+            active_state: "inactive".into(),
+            sub_state: String::new(),
+        })
+    }
+    fn usage(&self, _unit: &str) -> ResourceUsage {
+        ResourceUsage::default()
+    }
+}
+
+struct FakeUsers;
+
+impl UserProvisioner for FakeUsers {
+    fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
+        Ok(())
+    }
+}
+
+/// Fonte de logs de mentira: devolve as linhas combinadas e conta quantos fluxos seguem abertos.
+struct FakeLogs {
+    lines: Vec<LogLine>,
+    open_streams: Arc<AtomicUsize>,
+    units: Mutex<Vec<String>>,
+}
+
+struct FakeStream {
+    pending: VecDeque<LogLine>,
+    follow: bool,
+    open_streams: Arc<AtomicUsize>,
+}
+
+impl LogSource for FakeLogs {
+    fn open(
+        &self,
+        unit: &str,
+        query: &LogQuery,
+        _now_ms: i64,
+    ) -> Result<Box<dyn LogStream>, CoreError> {
+        self.units.lock().unwrap().push(unit.to_string());
+        self.open_streams.fetch_add(1, Ordering::AcqRel);
+        let skip = self.lines.len().saturating_sub(query.lines);
+        Ok(Box::new(FakeStream {
+            pending: self.lines.iter().skip(skip).cloned().collect(),
+            follow: query.follow,
+            open_streams: Arc::clone(&self.open_streams),
+        }))
+    }
+}
+
+impl LogStream for FakeStream {
+    fn next(&mut self, wait: Duration) -> Result<Next, CoreError> {
+        if let Some(line) = self.pending.pop_front() {
+            return Ok(Next::Line(line));
+        }
+        if self.follow {
+            std::thread::sleep(wait.min(Duration::from_millis(10)));
+            Ok(Next::Idle)
+        } else {
+            Ok(Next::End)
+        }
+    }
+}
+
+impl Drop for FakeStream {
+    fn drop(&mut self) {
+        self.open_streams.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct Harness {
+    unix: Router,
+    http: Router,
+    dir: PathBuf,
+    services: Arc<FakeServices>,
+    logs: Arc<FakeLogs>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.dir).ok();
+    }
+}
+
+fn token(name: &str, secret: &str) -> TokenConfig {
+    TokenConfig {
+        name: name.to_string(),
+        kind: TokenKind::Mcp,
+        sha256: sha256_hex(secret),
+    }
+}
+
+fn harness() -> Harness {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "hph-envlogs-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let passwd = dir.join("passwd");
+    std::fs::write(&passwd, "root:x:0:0::/root:/bin/sh\n").unwrap();
+    let clock: Clock = Arc::new(|| 1_700_000_000_000);
+    let services = Arc::new(FakeServices::default());
+    let logs = Arc::new(FakeLogs {
+        lines: (1..=5)
+            .map(|n| LogLine {
+                at: format!("2023-11-14T22:13:2{n}Z"),
+                message: format!("linha {n}"),
+            })
+            .collect(),
+        open_streams: Arc::new(AtomicUsize::new(0)),
+        units: Mutex::new(Vec::new()),
+    });
+    let manager = Manager::new(ManagerDeps {
+        db: Db::open_in_memory(&clock).unwrap(),
+        clock,
+        apps_root: AppsRoot::open(&dir.join("apps")).unwrap(),
+        services: services.clone(),
+        users: Arc::new(FakeUsers),
+        reserved_ports: vec![8787],
+    })
+    .unwrap()
+    .with_log_source(logs.clone());
+    let state = AppState::new(manager);
+    let limits = Limits {
+        request_timeout: Duration::from_secs(5),
+        max_body_bytes: 16 * 1024,
+    };
+    let unix = router::build(
+        state.clone(),
+        Authenticator::Unix(Arc::new(UnixAuth {
+            allowed_uids: vec![ROOT_UID],
+            passwd_file: passwd,
+        })),
+        limits,
+    );
+    let tokens = [
+        token("operador", "segredo-operador"),
+        token("leitor", "segredo-leitor"),
+        token("sem-papel", "segredo-sem-papel"),
+    ];
+    let http = router::build(
+        state,
+        Authenticator::Http(Arc::new(TokenTable::from_config(&tokens))),
+        limits,
+    );
+    Harness {
+        unix,
+        http,
+        dir,
+        services,
+        logs,
+    }
+}
+
+enum As<'a> {
+    Root,
+    Bearer(&'a str),
+}
+
+struct Reply {
+    status: StatusCode,
+    body: Value,
+}
+
+impl Reply {
+    fn code(&self) -> Option<&str> {
+        self.body.get("code").and_then(Value::as_str)
+    }
+}
+
+fn error_code(code: ErrorCode) -> String {
+    serde_json::to_value(code)
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn request(who: &As<'_>, method: Method, path: &str, body: Option<&Value>) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(path);
+    if let As::Bearer(secret) = who {
+        builder = builder.header("authorization", format!("Bearer {secret}"));
+    }
+    let bytes = match body {
+        Some(body) => {
+            builder = builder.header("content-type", "application/json");
+            serde_json::to_vec(body).unwrap()
+        }
+        None => Vec::new(),
+    };
+    let mut request = builder.body(Body::from(bytes)).unwrap();
+    if matches!(who, As::Root) {
+        request
+            .extensions_mut()
+            .insert(ConnectInfo(PeerUid(Some(ROOT_UID))));
+    }
+    request
+}
+
+fn router_for<'a>(h: &'a Harness, who: &As<'_>) -> &'a Router {
+    match who {
+        As::Root => &h.unix,
+        As::Bearer(_) => &h.http,
+    }
+}
+
+async fn call(h: &Harness, who: As<'_>, method: Method, path: &str, body: Option<Value>) -> Reply {
+    let response = router_for(h, &who)
+        .clone()
+        .oneshot(request(&who, method, path, body.as_ref()))
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), READ_CAP).await.unwrap();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    Reply { status, body }
+}
+
+async fn get(h: &Harness, who: As<'_>, path: &str) -> Reply {
+    call(h, who, Method::GET, path, None).await
+}
+
+async fn put_env(h: &Harness, who: As<'_>, app: &str, change: Value) -> Reply {
+    call(
+        h,
+        who,
+        Method::PUT,
+        &format!("/v1/apps/{app}/env"),
+        Some(change),
+    )
+    .await
+}
+
+async fn assign(h: &Harness, subject: &str, role: &str) {
+    let reply = call(
+        h,
+        As::Root,
+        Method::POST,
+        "/v1/grants",
+        Some(json!({ "op": "assign_role", "subject": subject, "role": role })),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+}
+
+/// Harness com o app `loja` criado e os papéis dos tokens atribuídos.
+async fn with_app() -> Harness {
+    let h = harness();
+    assign(&h, "mcp:operador", "operador").await;
+    assign(&h, "mcp:leitor", "leitor").await;
+    let created = call(
+        &h,
+        As::Root,
+        Method::POST,
+        "/v1/apps",
+        Some(json!({ "name": "loja", "port": 9100, "memory_max_mb": 64, "cpu_quota_percent": 50 })),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    h
+}
+
+fn env_file(h: &Harness) -> PathBuf {
+    h.dir.join("apps/loja/env")
+}
+
+fn var_names(reply: &Reply) -> Vec<String> {
+    reply.body["vars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|var| var["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn env_get_lists_names_with_redacted_values_in_alphabetical_order() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "ZETA": SECRET_VALUE, "ALFA": "1" } }),
+    )
+    .await;
+    let reply = get(&h, As::Root, "/v1/apps/loja/env").await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(var_names(&reply), ["ALFA", "ZETA"]);
+    assert!(
+        reply.body["vars"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|var| var["value"] == ENV_REDACTED)
+    );
+    assert!(!reply.body.to_string().contains(SECRET_VALUE));
+}
+
+#[tokio::test]
+async fn env_put_replies_without_values_and_writes_the_file_with_mode_0600() {
+    let h = with_app().await;
+    let reply = put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": SECRET_VALUE } }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert!(!reply.body.to_string().contains(SECRET_VALUE));
+    let path = env_file(&h);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains(SECRET_VALUE)
+    );
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[tokio::test]
+async fn env_put_leaves_no_temporary_file_behind() {
+    let h = with_app().await;
+    for n in 0..3 {
+        put_env(
+            &h,
+            As::Root,
+            "loja",
+            json!({ "set": { "K": n.to_string() } }),
+        )
+        .await;
+    }
+    let leftovers: Vec<String> = std::fs::read_dir(h.dir.join("apps/loja"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+        .filter(|name| name.contains("tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[tokio::test]
+async fn env_put_keeps_keys_it_was_not_asked_to_touch_including_database_url() {
+    let h = with_app().await;
+    let path = env_file(&h);
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str("DATABASE_URL=postgres://app@localhost/loja\n");
+    std::fs::write(&path, text).unwrap();
+
+    let reply = put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "NOVA": "1" }, "unset": [] }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(var_names(&reply), ["DATABASE_URL", "NOVA"]);
+    let after = std::fs::read_to_string(&path).unwrap();
+    assert!(
+        after.contains("DATABASE_URL=postgres://app@localhost/loja"),
+        "{after}"
+    );
+
+    let reply = put_env(&h, As::Root, "loja", json!({ "unset": ["NOVA"] })).await;
+    assert_eq!(var_names(&reply), ["DATABASE_URL"]);
+}
+
+#[tokio::test]
+async fn env_put_overwrites_an_existing_key_without_duplicating_it() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "2" } })).await;
+    let text = std::fs::read_to_string(env_file(&h)).unwrap();
+    assert_eq!(text.matches("A=").count(), 1, "{text}");
+    assert!(text.contains("A=2"));
+}
+
+#[tokio::test]
+async fn env_put_rejects_an_invalid_key_and_changes_nothing() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "OK": "1" } })).await;
+    let before = std::fs::read_to_string(env_file(&h)).unwrap();
+    for bad in ["1ABC", "A-B", "A B", "", "A=B", "A\nB"] {
+        let reply = put_env(
+            &h,
+            As::Root,
+            "loja",
+            json!({ "set": { "OK": "2", bad: "x" } }),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert_eq!(
+            reply.code(),
+            Some(error_code(ErrorCode::InvalidRequest).as_str()),
+            "{bad:?}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(env_file(&h)).unwrap(), before);
+}
+
+#[tokio::test]
+async fn env_put_rejects_a_value_with_a_line_break() {
+    let h = with_app().await;
+    let reply = put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": "linha1\nB=injetada" } }),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    let text = std::fs::read_to_string(env_file(&h)).unwrap();
+    assert!(!text.contains("injetada"), "{text}");
+}
+
+#[tokio::test]
+async fn env_put_restarts_the_app_only_when_asked() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    assert_eq!(h.services.restarts.load(Ordering::Relaxed), 0);
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": "2" }, "restart": true }),
+    )
+    .await;
+    assert_eq!(h.services.restarts.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn env_is_denied_to_operator_and_reader_and_to_unknown_apps_for_everyone() {
+    let h = with_app().await;
+    for secret in ["segredo-operador", "segredo-leitor"] {
+        let reply = get(&h, As::Bearer(secret), "/v1/apps/loja/env").await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{secret}");
+        let reply = put_env(
+            &h,
+            As::Bearer(secret),
+            "loja",
+            json!({ "set": { "A": "1" } }),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{secret}");
+    }
+    assert!(
+        !std::fs::read_to_string(env_file(&h))
+            .unwrap()
+            .contains("A=")
+    );
+    // Sem papel nenhum o app nem aparece: 404, igual a um app que não existe.
+    let hidden = get(&h, As::Bearer("segredo-sem-papel"), "/v1/apps/loja/env").await;
+    let missing = get(&h, As::Root, "/v1/apps/nao-existe/env").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.body, missing.body);
+}
+
+#[tokio::test]
+async fn env_audit_records_only_key_names_never_values() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": SECRET_VALUE }, "unset": ["VELHA"] }),
+    )
+    .await;
+    let trail = get(&h, As::Root, "/v1/audit?limit=50").await;
+    assert_eq!(trail.status, StatusCode::OK);
+    let entry = trail.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["operation"] == "app.env.set")
+        .expect("registro de app.env.set");
+    assert_eq!(entry["params"]["set"], json!(["API_KEY"]));
+    assert_eq!(entry["params"]["unset"], json!(["VELHA"]));
+    assert!(!trail.body.to_string().contains(SECRET_VALUE));
+}
+
+#[tokio::test]
+async fn logs_return_the_tail_oldest_first_from_the_apps_unit() {
+    let h = with_app().await;
+    let reply = get(
+        &h,
+        As::Bearer("segredo-operador"),
+        "/v1/apps/loja/logs?lines=3",
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let messages: Vec<&str> = reply.body["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(messages, ["linha 3", "linha 4", "linha 5"]);
+    assert!(
+        h.logs
+            .units
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|unit| unit.contains("loja"))
+    );
+}
+
+#[tokio::test]
+async fn logs_refuse_a_line_count_outside_one_to_the_cap() {
+    let h = with_app().await;
+    for lines in ["0", "1001", "99999999999"] {
+        let reply = get(&h, As::Root, &format!("/v1/apps/loja/logs?lines={lines}")).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "lines={lines}");
+    }
+    assert_eq!(
+        get(&h, As::Root, "/v1/apps/loja/logs?lines=1000")
+            .await
+            .status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&h, As::Root, "/v1/apps/loja/logs?lines=1").await.status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn logs_refuse_a_bad_since_and_unknown_parameters() {
+    let h = with_app().await;
+    for query in ["since=ontem", "since=", "lines=abc", "tail=5"] {
+        let reply = get(&h, As::Root, &format!("/v1/apps/loja/logs?{query}")).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{query}");
+    }
+    assert_eq!(
+        get(&h, As::Root, "/v1/apps/loja/logs?since=10m")
+            .await
+            .status,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn logs_need_app_logs_and_hide_apps_the_caller_cannot_read() {
+    let h = with_app().await;
+    let reader = get(&h, As::Bearer("segredo-leitor"), "/v1/apps/loja/logs").await;
+    assert_eq!(reader.status, StatusCode::FORBIDDEN);
+    let stranger = get(&h, As::Bearer("segredo-sem-papel"), "/v1/apps/loja/logs").await;
+    let missing = get(&h, As::Root, "/v1/apps/nao-existe/logs").await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    assert_eq!(stranger.body, missing.body);
+}
+
+/// O teto de seguidores é global do processo; os testes de follow não podem disputar as vagas.
+static FOLLOW_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[tokio::test]
+async fn follow_streams_sse_ends_when_the_client_leaves_and_caps_concurrent_followers() {
+    let _serial = FOLLOW_SERIAL.lock().await;
+    let h = with_app().await;
+    let follow = |who: As<'static>| {
+        let router = router_for(&h, &who).clone();
+        let req = request(
+            &who,
+            Method::GET,
+            "/v1/apps/loja/logs?follow=true&lines=2",
+            None,
+        );
+        async move { router.oneshot(req).await.unwrap() }
+    };
+
+    // O teste anterior pode ter acabado de soltar vagas, e o fluxo dele fecha de forma assíncrona:
+    // a fila de abertura espera as vagas voltarem em vez de tratar o 409 como falha.
+    let mut open = Vec::new();
+    for _ in 0..MAX_FOLLOWERS {
+        let response = loop {
+            let response = follow(As::Root).await;
+            if response.status() != StatusCode::CONFLICT {
+                break response;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(response.status(), StatusCode::OK);
+        open.push(response);
+    }
+    let refused = follow(As::Root).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+    // O primeiro cliente sai: o fluxo dele fecha sozinho e a vaga volta.
+    let before = h.logs.open_streams.load(Ordering::Acquire);
+    assert_eq!(before, MAX_FOLLOWERS);
+    drop(open.remove(0));
+    wait_until(|| h.logs.open_streams.load(Ordering::Acquire) < before).await;
+
+    let again = loop {
+        let response = follow(As::Root).await;
+        if response.status() == StatusCode::OK {
+            break response;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    open.push(again);
+
+    open.clear();
+    wait_until(|| h.logs.open_streams.load(Ordering::Acquire) == 0).await;
+}
+
+#[tokio::test]
+async fn follow_sends_the_initial_lines_as_sse_events() {
+    let _serial = FOLLOW_SERIAL.lock().await;
+    let h = with_app().await;
+    let response = router_for(&h, &As::Root)
+        .clone()
+        .oneshot(request(
+            &As::Root,
+            Method::GET,
+            "/v1/apps/loja/logs?follow=true&lines=2",
+            None,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .is_some_and(|value| value.to_str().unwrap().starts_with("text/event-stream"))
+    );
+    let mut body = response.into_body().into_data_stream();
+    let mut text = String::new();
+    while text.matches("data:").count() < 2 {
+        let frame = tokio::time::timeout(Duration::from_secs(5), next_chunk(&mut body))
+            .await
+            .expect("evento a tempo")
+            .expect("corpo não acabou");
+        text.push_str(&String::from_utf8_lossy(&frame));
+    }
+    assert!(
+        text.contains("linha 4") && text.contains("linha 5"),
+        "{text}"
+    );
+}
+
+async fn next_chunk(
+    stream: &mut (impl futures_core::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Unpin),
+) -> Option<axum::body::Bytes> {
+    std::future::poll_fn(|cx| std::pin::Pin::new(&mut *stream).poll_next(cx))
+        .await
+        .and_then(Result::ok)
+}
+
+/// Espera a condição por até 5 s, olhando a cada 10 ms (o fluxo fecha numa thread de bloqueio).
+async fn wait_until(condition: impl Fn() -> bool) {
+    for _ in 0..500 {
+        if condition() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("a condição não ficou verdadeira em 5 s");
+}

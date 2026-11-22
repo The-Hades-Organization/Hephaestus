@@ -1,16 +1,16 @@
-//! Implementação real do [`AppOps`] sobre o `Manager`: releases, rollback e domínio, que a unidade
-//! de deploy já entrega. Env e logs ficam no padrão "indisponível nesta versão" até a unidade `cli`.
-//! O acesso é decidido pelo `Manager` (leitura `app.read`, rollback `app.deploy`, domínio
-//! `app.manage`), com o ator do chamador; o painel não decide nada.
+//! Implementação real do [`AppOps`] sobre o `Manager`: env, logs, releases, rollback e domínio.
+//! O acesso é decidido pelo `Manager` (leitura `app.read`, env `app.env`, logs `app.logs`,
+//! rollback `app.deploy`, domínio `app.manage`), com o ator do chamador; o painel não decide nada.
 
 use std::sync::Arc;
 
-use hephaestus_api::{DomainRequest, ReleaseView, RollbackRequest};
+use hephaestus_api::{DomainRequest, EnvChange, ReleaseView, RollbackRequest};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
+use hephaestus_core::logs::{LogQuery, parse_since};
 use hephaestus_core::manager::Manager;
 
-use crate::ops::{AppOps, OpsError, ReleaseRow};
+use crate::ops::{AppOps, ENV_MASK, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow};
 
 pub struct ManagerOps {
     manager: Arc<Manager>,
@@ -41,6 +41,66 @@ fn release_row(view: ReleaseView) -> ReleaseRow {
 }
 
 impl AppOps for ManagerOps {
+    fn env(&self, caller: &Caller, app: &str) -> Result<Vec<EnvRow>, OpsError> {
+        let view = self.manager.get_env(caller, app)?;
+        // O `Manager` já entrega os valores redigidos; a máscara do painel vale mesmo assim.
+        Ok(view
+            .vars
+            .into_iter()
+            .map(|var| EnvRow {
+                name: var.name,
+                value: ENV_MASK.to_string(),
+            })
+            .collect())
+    }
+
+    fn edit_env(
+        &self,
+        caller: &Caller,
+        app: &str,
+        edit: EnvEdit,
+        restart: bool,
+    ) -> Result<(), OpsError> {
+        let mut change = EnvChange {
+            restart,
+            ..EnvChange::default()
+        };
+        match edit {
+            EnvEdit::Set { name, value } => {
+                change.set.insert(name, value);
+            }
+            EnvEdit::Unset { name } => change.unset.push(name),
+        }
+        self.manager.change_env(caller, app, &change)?;
+        Ok(())
+    }
+
+    fn logs(
+        &self,
+        caller: &Caller,
+        app: &str,
+        lines: usize,
+        since: Option<&str>,
+    ) -> Result<Vec<LogRow>, OpsError> {
+        let since_at = since.map(parse_since).transpose()?;
+        let query = LogQuery {
+            lines,
+            since: since_at,
+            follow: false,
+        };
+        let page = self.manager.read_logs(caller, app, &query)?;
+        // O journal filtra por segundo: a linha do cursor volta junto. Fica só o que é mais novo.
+        Ok(page
+            .lines
+            .into_iter()
+            .filter(|line| since.is_none_or(|cursor| line.at.as_str() > cursor))
+            .map(|line| LogRow {
+                at: line.at,
+                message: line.message,
+            })
+            .collect())
+    }
+
     fn releases(&self, caller: &Caller, app: &str) -> Result<Vec<ReleaseRow>, OpsError> {
         let list = self
             .manager

@@ -1,0 +1,752 @@
+//! Execução dos comandos: monta a requisição, chama o daemon e imprime o resultado.
+//!
+//! Cada comando escreve em `out`; com `--json` sai um objeto JSON por comando (um por linha em
+//! `logs -f` e `audit export`), com os tipos da API como estão no fio.
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{Read, Write};
+use std::path::Path;
+
+use hephaestus_api::{
+    AppList, AppView, AuditPage, ControlAction, CreateAppRequest, DeployOutcome, DeployReport,
+    EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
+    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage, ReleaseList,
+    RollbackRequest, VerifyReport, WhoAmI,
+};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use time::OffsetDateTime;
+
+use crate::cli::{
+    AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DeployArgs,
+    EnvCommand, EnvSetArgs, EnvUnsetArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove,
+    LogsArgs, RollbackArgs,
+};
+use crate::client::Client;
+use crate::error::CliError;
+use crate::render;
+use crate::trail::{self, Bounds, Filter};
+
+/// Teto do que `env set --stdin` lê: um arquivo de env cabe com folga, um disco inteiro não.
+const MAX_STDIN_BYTES: u64 = 1024 * 1024;
+
+pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
+    let client = Client::new(&cli.socket);
+    let mut printer = Printer {
+        json: cli.json,
+        out,
+    };
+    match &cli.command {
+        Command::Daemon { .. } | Command::Version | Command::Mcp => Err(CliError::Usage(
+            "daemon, version e mcp não passam por aqui".to_string(),
+        )),
+        Command::Status => status(&client, &mut printer),
+        Command::Whoami => {
+            let me: WhoAmI = client.get("/v1/whoami")?;
+            printer.show(&me, &render::whoami(&me))
+        }
+        Command::Apps(command) => apps(&client, command, &mut printer),
+        Command::Start { app } => control(&client, app, ControlAction::Start, &mut printer),
+        Command::Stop { app } => control(&client, app, ControlAction::Stop, &mut printer),
+        Command::Restart { app } => control(&client, app, ControlAction::Restart, &mut printer),
+        Command::Deploy(args) => deploy(&client, args, &mut printer),
+        Command::Rollback(args) => rollback(&client, args, &mut printer),
+        Command::Releases { app } => releases(&client, app, &mut printer),
+        Command::Env(command) => env(&client, command, &mut printer),
+        Command::Logs(args) => logs(&client, args, &mut printer),
+        Command::Audit(command) => audit(&client, command, &mut printer),
+        Command::Grants(command) => grants(&client, command, &mut printer),
+    }
+}
+
+struct Printer<'a> {
+    json: bool,
+    out: &'a mut dyn Write,
+}
+
+impl Printer<'_> {
+    /// Um valor: JSON compacto com `--json`, o texto humano sem ele.
+    fn show(&mut self, value: &impl Serialize, text: &str) -> Result<(), CliError> {
+        if self.json {
+            let line = serde_json::to_string(value).map_err(|error| {
+                CliError::Protocol(format!("não consegui montar a saída: {error}"))
+            })?;
+            self.line(&line)
+        } else {
+            self.line(text.trim_end_matches('\n'))
+        }
+    }
+
+    fn line(&mut self, text: &str) -> Result<(), CliError> {
+        writeln!(self.out, "{text}")
+            .and_then(|()| self.out.flush())
+            .map_err(|error| CliError::Protocol(format!("não consegui escrever a saída: {error}")))
+    }
+}
+
+/// Valor que vira um segmento de caminho ou de query sem escapar dela.
+fn encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn app_path(app: &str, tail: &str) -> String {
+    format!("/v1/apps/{}{tail}", encode(app))
+}
+
+fn status(client: &Client, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    #[derive(Serialize)]
+    struct Status {
+        health: Health,
+        whoami: WhoAmI,
+    }
+    let status = Status {
+        health: client.get("/v1/health")?,
+        whoami: client.get("/v1/whoami")?,
+    };
+    let text = render::status(&status.health, &status.whoami);
+    printer.show(&status, &text)
+}
+
+fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    match command {
+        AppsCommand::List => {
+            let list: AppList = client.get("/v1/apps")?;
+            printer.show(&list, &render::app_table(&list.apps))
+        }
+        AppsCommand::Show { app } => {
+            let view: AppView = client.get(&app_path(app, ""))?;
+            printer.show(&view, &render::app_detail(&view))
+        }
+        AppsCommand::Create(args) => {
+            let view: AppView = client.send_json("POST", "/v1/apps", &create_request(args))?;
+            printer.show(&view, &render::app_detail(&view))
+        }
+    }
+}
+
+fn create_request(args: &CreateArgs) -> CreateAppRequest {
+    CreateAppRequest {
+        name: args.name.clone(),
+        port: args.port,
+        linux_user: args.linux_user.clone(),
+        memory_max_mb: args.memory_mb,
+        cpu_quota_percent: args.cpu_percent,
+        domain: args.domain.clone(),
+    }
+}
+
+fn control(
+    client: &Client,
+    app: &str,
+    action: ControlAction,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let verb = match action {
+        ControlAction::Start => "start",
+        ControlAction::Stop => "stop",
+        ControlAction::Restart => "restart",
+        _ => return Err(CliError::Usage("ação desconhecida".to_string())),
+    };
+    let view: AppView = client.post(&app_path(app, &format!("/{verb}")))?;
+    printer.show(&view, &render::app_detail(&view))
+}
+
+fn deploy(client: &Client, args: &DeployArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let (sha256, arch, size) = inspect_binary(&args.binary)?;
+    let mut file = File::open(&args.binary).map_err(|error| file_error(&args.binary, &error))?;
+    let report: DeployReport = client.upload(
+        &app_path(&args.app, "/releases"),
+        &[
+            (HEADER_VERSION, &args.version),
+            (HEADER_SHA256, &sha256),
+            (HEADER_ARCH, arch),
+        ],
+        &mut file,
+        size,
+    )?;
+    show_deploy(&report, printer)
+}
+
+fn rollback(
+    client: &Client,
+    args: &RollbackArgs,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let request = RollbackRequest {
+        release: args.release.clone(),
+    };
+    let report: DeployReport =
+        client.send_json_slow("POST", &app_path(&args.app, "/rollback"), &request)?;
+    show_deploy(&report, printer)
+}
+
+/// Mostra o relatório e, se a release pedida não ficou ativa, sai com erro: script e CI não
+/// podem ler um rollback automático como sucesso.
+fn show_deploy(report: &DeployReport, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    printer.show(report, &render::deploy_report(report))?;
+    if report.outcome == DeployOutcome::Activated {
+        return Ok(());
+    }
+    Err(CliError::DeployFailed(
+        report
+            .reason
+            .clone()
+            .unwrap_or_else(|| "a release pedida não ficou ativa".to_string()),
+    ))
+}
+
+fn releases(client: &Client, app: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let list: ReleaseList = client.get(&app_path(app, "/releases"))?;
+    printer.show(&list, &render::release_table(&list.releases))
+}
+
+fn file_error(path: &Path, error: &std::io::Error) -> CliError {
+    CliError::Usage(format!("não consegui ler {}: {error}", path.display()))
+}
+
+/// sha256, arquitetura (pelo cabeçalho ELF, não pela máquina local) e tamanho do binário.
+fn inspect_binary(path: &Path) -> Result<(String, &'static str, u64), CliError> {
+    let mut file = File::open(path).map_err(|error| file_error(path, &error))?;
+    let metadata = file.metadata().map_err(|error| file_error(path, &error))?;
+    if !metadata.is_file() {
+        return Err(CliError::Usage(format!(
+            "{} não é um arquivo",
+            path.display()
+        )));
+    }
+    let mut header = [0_u8; 20];
+    file.read_exact(&mut header)
+        .map_err(|_| CliError::Usage(format!("{} não é um binário ELF", path.display())))?;
+    let arch = elf_arch(&header).ok_or_else(|| {
+        CliError::Usage(format!(
+            "{} não é um ELF Linux de x86_64 ou aarch64",
+            path.display()
+        ))
+    })?;
+    let mut hasher = Sha256::new();
+    hasher.update(header);
+    let mut buf = [0_u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|error| file_error(path, &error))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let sha256 = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok((sha256, arch, metadata.len()))
+}
+
+/// `e_machine` do cabeçalho ELF64 little-endian.
+fn elf_arch(header: &[u8; 20]) -> Option<&'static str> {
+    if &header[..4] != b"\x7fELF" || header[4] != 2 || header[5] != 1 {
+        return None;
+    }
+    match u16::from_le_bytes([header[18], header[19]]) {
+        0x3E => Some("x86_64"),
+        0xB7 => Some("aarch64"),
+        _ => None,
+    }
+}
+
+fn env(client: &Client, command: &EnvCommand, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    match command {
+        EnvCommand::Get { app } => {
+            let view: EnvView = client.get(&app_path(app, "/env"))?;
+            printer.show(&view, &render::env_view(&view))
+        }
+        EnvCommand::Set(args) => {
+            let change = env_set_change(args, &mut std::io::stdin().lock())?;
+            send_env_change(client, &args.app, &change, printer)
+        }
+        EnvCommand::Unset(args) => {
+            send_env_change(client, &args.app, &env_unset_change(args), printer)
+        }
+    }
+}
+
+fn send_env_change(
+    client: &Client,
+    app: &str,
+    change: &EnvChange,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let view: EnvView = client.send_json("PUT", &app_path(app, "/env"), change)?;
+    printer.show(&view, &render::env_view(&view))
+}
+
+fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange, CliError> {
+    let mut set = BTreeMap::new();
+    for pair in &args.pairs {
+        let (key, value) = split_pair(pair)?;
+        set.insert(key, value);
+    }
+    if args.stdin {
+        let mut text = String::new();
+        let read = stdin
+            .take(MAX_STDIN_BYTES + 1)
+            .read_to_string(&mut text)
+            .map_err(|error| {
+                CliError::Usage(format!("não consegui ler a entrada padrão: {error}"))
+            })?;
+        if read as u64 > MAX_STDIN_BYTES {
+            return Err(CliError::Usage(format!(
+                "a entrada padrão passa de {MAX_STDIN_BYTES} bytes"
+            )));
+        }
+        for line in text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let (key, value) = split_pair(line)?;
+            set.insert(key, value);
+        }
+    }
+    if set.is_empty() {
+        return Err(CliError::Usage(
+            "nada para gravar: passe NOME=valor ou --stdin".to_string(),
+        ));
+    }
+    Ok(EnvChange {
+        set,
+        unset: Vec::new(),
+        restart: args.restart,
+    })
+}
+
+fn split_pair(pair: &str) -> Result<(String, String), CliError> {
+    pair.split_once('=')
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .ok_or_else(|| CliError::Usage("par sem `=`: o formato é NOME=valor".to_string()))
+}
+
+fn env_unset_change(args: &EnvUnsetArgs) -> EnvChange {
+    EnvChange {
+        set: BTreeMap::new(),
+        unset: args.keys.clone(),
+        restart: args.restart,
+    }
+}
+
+fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let mut query = format!("lines={}", args.lines);
+    if let Some(since) = &args.since {
+        query.push_str(&format!("&since={}", encode(since)));
+    }
+    if !args.follow {
+        let page: LogPage = client.get(&app_path(&args.app, &format!("/logs?{query}")))?;
+        let text: String = page
+            .lines
+            .iter()
+            .map(render::log_line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        return if printer.json {
+            printer.show(&page, &text)
+        } else if text.is_empty() {
+            Ok(())
+        } else {
+            printer.line(&text)
+        };
+    }
+    let mut failure = None;
+    client.stream_events(
+        &app_path(&args.app, &format!("/logs?{query}&follow=true")),
+        |data| match follow_line(data, printer) {
+            Ok(()) => true,
+            Err(error) => {
+                failure = Some(error);
+                false
+            }
+        },
+    )?;
+    failure.map_or(Ok(()), Err)
+}
+
+fn follow_line(data: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let line: LogLine = serde_json::from_str(data)
+        .map_err(|error| CliError::Protocol(format!("evento de log inválido: {error}")))?;
+    printer.show(&line, &render::log_line(&line))
+}
+
+fn audit(
+    client: &Client,
+    command: &AuditCommand,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    match command {
+        AuditCommand::List(args) => {
+            if args.limit == 0 {
+                return Err(CliError::Usage(
+                    "--limit precisa ser ao menos 1".to_string(),
+                ));
+            }
+            let filter = filter_of(&args.filter)?;
+            let entries = collect_trail(client, &filter, Some(args.limit))?;
+            printer.show(&entries, &render::audit_table(&entries))
+        }
+        AuditCommand::Export(args) => {
+            let filter = filter_of(&args.filter)?;
+            let mut entries = collect_trail(client, &filter, None)?;
+            entries.reverse();
+            export(&entries, args.format, printer)
+        }
+        AuditCommand::Verify => {
+            let report: VerifyReport = client.get("/v1/audit/verify")?;
+            printer.show(&report, &render::verify(&report))?;
+            if report.ok {
+                Ok(())
+            } else {
+                Err(CliError::TrailInvalid(render::verify(&report)))
+            }
+        }
+    }
+}
+
+fn filter_of(args: &AuditFilterArgs) -> Result<Filter, CliError> {
+    let bounds = Bounds {
+        since: args.since.as_deref(),
+        until: args.until.as_deref(),
+    };
+    Filter::build(
+        args.app.clone(),
+        args.actor.clone(),
+        args.op.clone(),
+        &bounds,
+        OffsetDateTime::now_utc(),
+    )
+}
+
+/// Lê a trilha do mais novo para o mais antigo, aplicando o filtro, até `limit` registros ou o fim
+/// do intervalo. Passar de [`trail::MAX_PAGES`] páginas é erro.
+fn collect_trail(
+    client: &Client,
+    filter: &Filter,
+    limit: Option<usize>,
+) -> Result<Vec<hephaestus_api::AuditEntryView>, CliError> {
+    let mut found = Vec::new();
+    let mut before = None;
+    for _ in 0..trail::MAX_PAGES {
+        let path = match before {
+            None => format!("/v1/audit?limit={}", trail::PAGE_SIZE),
+            Some(id) => format!("/v1/audit?limit={}&before_id={id}", trail::PAGE_SIZE),
+        };
+        let page: AuditPage = client.get(&path)?;
+        for entry in page.entries {
+            if filter.is_before_range(&entry)? {
+                return Ok(found);
+            }
+            if filter.matches(&entry)? {
+                found.push(entry);
+                if limit.is_some_and(|limit| found.len() >= limit) {
+                    return Ok(found);
+                }
+            }
+        }
+        match page.next_before_id {
+            Some(id) => before = Some(id),
+            None => return Ok(found),
+        }
+    }
+    Err(CliError::Usage(format!(
+        "a trilha passa de {} páginas; estreite com --since ou --app",
+        trail::MAX_PAGES
+    )))
+}
+
+fn export(
+    entries: &[hephaestus_api::AuditEntryView],
+    format: ExportFormat,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    match format {
+        ExportFormat::Csv => {
+            printer.line(trail::CSV_HEADER)?;
+            entries
+                .iter()
+                .try_for_each(|entry| printer.line(&trail::csv_row(entry)))
+        }
+        ExportFormat::Jsonl => entries.iter().try_for_each(|entry| {
+            let line = serde_json::to_string(entry).map_err(|error| {
+                CliError::Protocol(format!("não consegui montar a saída: {error}"))
+            })?;
+            printer.line(&line)
+        }),
+    }
+}
+
+fn grants(
+    client: &Client,
+    command: &GrantsCommand,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    match command {
+        GrantsCommand::List => {
+            let list: GrantList = client.get("/v1/grants")?;
+            printer.show(&list, &render::grants(&list))
+        }
+        GrantsCommand::Add(GrantsAdd::Grant(args)) => change_grants(
+            client,
+            &GrantChange::AddGrant {
+                grant: grant_of(args)?,
+            },
+            printer,
+        ),
+        GrantsCommand::Add(GrantsAdd::Role { actor, role }) => change_grants(
+            client,
+            &GrantChange::AssignRole {
+                subject: actor.clone(),
+                role: role.clone(),
+            },
+            printer,
+        ),
+        GrantsCommand::Remove(GrantsRemove::Grant { id }) => change_grants(
+            client,
+            &GrantChange::RemoveGrant { id: id.clone() },
+            printer,
+        ),
+        GrantsCommand::Remove(GrantsRemove::Role { actor, role }) => change_grants(
+            client,
+            &GrantChange::RevokeRole {
+                subject: actor.clone(),
+                role: role.clone(),
+            },
+            printer,
+        ),
+    }
+}
+
+fn change_grants(
+    client: &Client,
+    change: &GrantChange,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    client.send_json_empty("POST", "/v1/grants", change)?;
+    printer.show(change, "ok")
+}
+
+fn grant_of(args: &AddGrantArgs) -> Result<GrantView, CliError> {
+    Ok(GrantView {
+        id: args.id.clone(),
+        subject: parse_subject(&args.subject)?,
+        permission: args.permission.clone(),
+        target: parse_target(&args.on)?,
+        effect: if args.deny {
+            EffectView::Deny
+        } else {
+            EffectView::Allow
+        },
+    })
+}
+
+fn parse_subject(text: &str) -> Result<GrantSubject, CliError> {
+    match text.split_once(':') {
+        None if text == "any" => Ok(GrantSubject::Any),
+        Some(("user", id)) if !id.is_empty() => Ok(GrantSubject::User { id: id.to_string() }),
+        Some(("role", id)) if !id.is_empty() => Ok(GrantSubject::Role { id: id.to_string() }),
+        _ => Err(CliError::Usage(format!(
+            "sujeito inválido: {text:?}. Use user:<ator>, role:<papel> ou any"
+        ))),
+    }
+}
+
+fn parse_target(text: &str) -> Result<GrantTarget, CliError> {
+    match text.split_once(':') {
+        None if !text.is_empty() => Ok(GrantTarget {
+            kind: text.to_string(),
+            id: None,
+        }),
+        Some((kind, id)) if !kind.is_empty() && !id.is_empty() => Ok(GrantTarget {
+            kind: kind.to_string(),
+            id: Some(id.to_string()),
+        }),
+        _ => Err(CliError::Usage(format!(
+            "alvo inválido: {text:?}. Use global, app, app:<nome> ou <tipo>:<id>"
+        ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    fn set_args(pairs: &[&str], stdin: bool) -> EnvSetArgs {
+        EnvSetArgs {
+            app: "blog".to_string(),
+            pairs: pairs.iter().map(ToString::to_string).collect(),
+            stdin,
+            restart: false,
+        }
+    }
+
+    #[test]
+    fn encode_escapes_everything_outside_the_unreserved_set() {
+        assert_eq!(encode("blog-1.x_y~"), "blog-1.x_y~");
+        assert_eq!(encode("../a b?c"), "..%2Fa%20b%3Fc");
+        assert_eq!(
+            encode("2026-01-01T00:00:00+02:00"),
+            "2026-01-01T00%3A00%3A00%2B02%3A00"
+        );
+        assert_eq!(app_path("a/b", "/env"), "/v1/apps/a%2Fb/env");
+    }
+
+    #[test]
+    fn env_set_keeps_equals_signs_inside_the_value() {
+        let change = env_set_change(
+            &set_args(&["URL=postgres://u:p@h/db?a=b"], false),
+            &mut Cursor::new(Vec::new()),
+        )
+        .unwrap();
+        assert_eq!(change.set["URL"], "postgres://u:p@h/db?a=b");
+        assert!(change.unset.is_empty());
+    }
+
+    #[test]
+    fn env_set_reads_pairs_from_stdin_and_skips_blank_lines() {
+        let mut stdin = Cursor::new(b"A=1\n\nB=dois\n".to_vec());
+        let change = env_set_change(&set_args(&["C=3"], true), &mut stdin).unwrap();
+        assert_eq!(change.set.len(), 3);
+        assert_eq!(change.set["B"], "dois");
+    }
+
+    #[test]
+    fn env_set_rejects_a_pair_without_equals_and_an_empty_change() {
+        let empty = || Cursor::new(Vec::new());
+        assert!(matches!(
+            env_set_change(&set_args(&["SEMIGUAL"], false), &mut empty()),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            env_set_change(&set_args(&[], false), &mut empty()),
+            Err(CliError::Usage(_))
+        ));
+        assert!(matches!(
+            env_set_change(&set_args(&[], true), &mut empty()),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn env_set_refuses_stdin_over_the_cap() {
+        let big = vec![b'A'; usize::try_from(MAX_STDIN_BYTES).unwrap() + 10];
+        let error = env_set_change(&set_args(&[], true), &mut Cursor::new(big)).unwrap_err();
+        assert!(matches!(error, CliError::Usage(_)));
+    }
+
+    #[test]
+    fn subject_forms() {
+        assert_eq!(parse_subject("any").unwrap(), GrantSubject::Any);
+        assert_eq!(
+            parse_subject("user:cli:alice").unwrap(),
+            GrantSubject::User {
+                id: "cli:alice".into()
+            }
+        );
+        assert_eq!(
+            parse_subject("role:operator").unwrap(),
+            GrantSubject::Role {
+                id: "operator".into()
+            }
+        );
+        for bad in ["", "user:", "role:", "alice", "group:x", "any:x"] {
+            assert!(
+                matches!(parse_subject(bad), Err(CliError::Usage(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn target_forms() {
+        assert_eq!(
+            parse_target("global").unwrap(),
+            GrantTarget {
+                kind: "global".into(),
+                id: None
+            }
+        );
+        assert_eq!(
+            parse_target("app:blog").unwrap(),
+            GrantTarget {
+                kind: "app".into(),
+                id: Some("blog".into())
+            }
+        );
+        for bad in ["", ":x", "app:"] {
+            assert!(
+                matches!(parse_target(bad), Err(CliError::Usage(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn deny_flag_picks_the_effect() {
+        let args = AddGrantArgs {
+            id: "g".into(),
+            subject: "any".into(),
+            permission: "app.read".into(),
+            on: "global".into(),
+            deny: true,
+        };
+        assert_eq!(grant_of(&args).unwrap().effect, EffectView::Deny);
+    }
+
+    fn elf(machine: u16) -> [u8; 20] {
+        let mut header = [0_u8; 20];
+        header[..4].copy_from_slice(b"\x7fELF");
+        header[4] = 2;
+        header[5] = 1;
+        header[18..20].copy_from_slice(&machine.to_le_bytes());
+        header
+    }
+
+    #[test]
+    fn elf_arch_reads_the_machine_field() {
+        assert_eq!(elf_arch(&elf(0x3E)), Some("x86_64"));
+        assert_eq!(elf_arch(&elf(0xB7)), Some("aarch64"));
+        assert_eq!(elf_arch(&elf(0x03)), None);
+        assert_eq!(elf_arch(&[0_u8; 20]), None);
+    }
+
+    #[test]
+    fn inspect_binary_hashes_and_rejects_non_elf() {
+        let dir = std::env::temp_dir().join(format!("hph-cli-bin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good = dir.join("app");
+        let mut bytes = elf(0xB7).to_vec();
+        bytes.extend_from_slice(b"corpo");
+        std::fs::write(&good, &bytes).unwrap();
+        let (sha, arch, size) = inspect_binary(&good).unwrap();
+        assert_eq!(arch, "aarch64");
+        assert_eq!(size, bytes.len() as u64);
+        let expected: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(sha, expected);
+        let bad = dir.join("texto");
+        std::fs::write(&bad, b"nao sou elf, mas tenho mais de vinte bytes").unwrap();
+        assert!(matches!(inspect_binary(&bad), Err(CliError::Usage(_))));
+        assert!(matches!(inspect_binary(&dir), Err(CliError::Usage(_))));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

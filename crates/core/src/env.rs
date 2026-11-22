@@ -1,0 +1,489 @@
+//! Variáveis de ambiente de um app: o arquivo `env` (formato do `EnvironmentFile` do systemd, 0600).
+//!
+//! A API nunca devolve valores. A gravação é atômica (arquivo temporário no mesmo diretório,
+//! `fsync` e `rename`) e preserva byte a byte as linhas que não mudaram, inclusive as que outra
+//! unidade escreve (`DATABASE_URL`, da unidade `postgres`).
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use hephaestus_api::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
+
+use crate::actor::Caller;
+use crate::audit::Operation;
+use crate::authz::PERM_APP_ENV;
+use crate::error::CoreError;
+use crate::layout::ENV_FILE_MODE;
+use crate::manager::Manager;
+use crate::systemd::unit_name;
+
+pub const MAX_KEY_LEN: usize = 128;
+pub const MAX_VALUE_LEN: usize = 4096;
+pub const MAX_CHANGES: usize = 128;
+pub const MAX_FILE_BYTES: u64 = 64 * 1024;
+
+/// Serializa ler-alterar-gravar: duas mudanças simultâneas não perdem uma à outra.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Line {
+    Entry {
+        key: String,
+        raw: String,
+    },
+    /// Comentário, linha vazia ou qualquer coisa que não é `CHAVE=valor`: nunca é tocada.
+    Other(String),
+}
+
+impl Line {
+    fn parse(text: &str) -> Self {
+        let trimmed = text.trim_start();
+        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+            return Self::Other(text.to_string());
+        }
+        match trimmed.split_once('=') {
+            Some((key, _)) if valid_key(key.trim_end()) => Self::Entry {
+                key: key.trim_end().to_string(),
+                raw: text.to_string(),
+            },
+            _ => Self::Other(text.to_string()),
+        }
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Entry { raw, .. } | Self::Other(raw) => raw,
+        }
+    }
+}
+
+pub fn valid_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    let first_ok = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    first_ok && key.len() <= MAX_KEY_LEN && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn parse(text: &str) -> Vec<Line> {
+    text.lines().map(Line::parse).collect()
+}
+
+fn render(lines: &[Line]) -> String {
+    let mut out = String::new();
+    for line in lines {
+        out.push_str(line.text());
+        out.push('\n');
+    }
+    out
+}
+
+/// Escreve o valor como o `EnvironmentFile` o lê de volta: sem aspas quando só tem caracteres
+/// seguros, entre aspas duplas (com `\` e `"` escapados) nos demais casos.
+fn encode_value(value: &str) -> Result<String, CoreError> {
+    if value.len() > MAX_VALUE_LEN {
+        return Err(CoreError::invalid(format!(
+            "valor acima de {MAX_VALUE_LEN} bytes"
+        )));
+    }
+    if value.chars().any(|c| matches!(c, '\n' | '\r' | '\0')) {
+        return Err(CoreError::invalid(
+            "valor não pode ter quebra de linha nem byte nulo",
+        ));
+    }
+    let safe = !value.is_empty()
+        && value.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '_' | '-' | '.' | '/' | ':' | '@' | ',' | '+' | '=' | '%')
+        });
+    if safe {
+        return Ok(value.to_string());
+    }
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("\"{escaped}\""))
+}
+
+fn validate(change: &EnvChange) -> Result<(), CoreError> {
+    if change.set.len() + change.unset.len() > MAX_CHANGES {
+        return Err(CoreError::invalid(format!(
+            "no máximo {MAX_CHANGES} alterações por pedido"
+        )));
+    }
+    if change.set.is_empty() && change.unset.is_empty() {
+        return Err(CoreError::invalid(
+            "nada para alterar: informe set ou unset",
+        ));
+    }
+    for key in change.set.keys().chain(change.unset.iter()) {
+        if !valid_key(key) {
+            return Err(CoreError::invalid(format!(
+                "nome de variável inválido: use letras, dígitos e _, sem começar por dígito, até {MAX_KEY_LEN} caracteres"
+            )));
+        }
+    }
+    if let Some(key) = change
+        .unset
+        .iter()
+        .find(|key| change.set.contains_key(*key))
+    {
+        return Err(CoreError::invalid(format!(
+            "{key} aparece em set e em unset"
+        )));
+    }
+    Ok(())
+}
+
+/// Aplica a mudança sobre as linhas atuais. Pura: o disco fica na borda.
+fn apply(lines: Vec<Line>, change: &EnvChange) -> Result<Vec<Line>, CoreError> {
+    validate(change)?;
+    let mut pending: BTreeMap<&str, String> = BTreeMap::new();
+    for (key, value) in &change.set {
+        pending.insert(key, encode_value(value)?);
+    }
+    let mut written: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut out = Vec::with_capacity(lines.len() + pending.len());
+    for line in lines {
+        match &line {
+            Line::Entry { key, .. } if change.unset.contains(key) => {}
+            Line::Entry { key, .. } if pending.contains_key(key.as_str()) => {
+                if let Some(encoded) = pending.remove(key.as_str()) {
+                    out.push(Line::Entry {
+                        key: key.clone(),
+                        raw: format!("{key}={encoded}"),
+                    });
+                    written.insert(key.clone());
+                }
+            }
+            // Duplicata de chave já reescrita: o systemd vale a última, então ela some.
+            Line::Entry { key, .. } if written.contains(key) => {}
+            _ => out.push(line),
+        }
+    }
+    for (key, encoded) in pending {
+        out.push(Line::Entry {
+            key: key.to_string(),
+            raw: format!("{key}={encoded}"),
+        });
+    }
+    Ok(out)
+}
+
+fn view_of(lines: &[Line]) -> EnvView {
+    let names: std::collections::BTreeSet<&str> = lines
+        .iter()
+        .filter_map(|line| match line {
+            Line::Entry { key, .. } => Some(key.as_str()),
+            Line::Other(_) => None,
+        })
+        .collect();
+    EnvView {
+        vars: names
+            .into_iter()
+            .map(|name| EnvVarView {
+                name: name.to_string(),
+                value: ENV_REDACTED.to_string(),
+            })
+            .collect(),
+    }
+}
+
+fn read_lines(path: &Path) -> Result<Vec<Line>, CoreError> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    if !meta.file_type().is_file() {
+        return Err(CoreError::Internal(format!(
+            "{} não é um arquivo comum",
+            path.display()
+        )));
+    }
+    let mut text = String::new();
+    fs::File::open(path)?
+        .take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut text)?;
+    if text.len() as u64 > MAX_FILE_BYTES {
+        return Err(CoreError::Internal(format!(
+            "{} acima de {MAX_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    Ok(parse(&text))
+}
+
+/// Grava num arquivo temporário 0600 ao lado do destino e troca por `rename`: quem lê vê o arquivo
+/// antigo inteiro ou o novo inteiro, nunca um pedaço.
+fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
+    if contents.len() as u64 > MAX_FILE_BYTES {
+        return Err(CoreError::invalid(format!(
+            "o arquivo de variáveis passaria de {MAX_FILE_BYTES} bytes"
+        )));
+    }
+    let dir = path
+        .parent()
+        .ok_or_else(|| CoreError::Internal("env sem diretório pai".to_string()))?;
+    let temp = dir.join(format!(
+        ".env.tmp-{}-{}",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = (|| -> std::io::Result<()> {
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(ENV_FILE_MODE)
+            .open(&temp)?;
+        file.write_all(contents.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)?;
+        fs::File::open(dir)?.sync_all()
+    })();
+    if let Err(error) = written {
+        if let Err(cleanup) = fs::remove_file(&temp)
+            && cleanup.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(error = %cleanup, "não consegui apagar o arquivo temporário do env");
+        }
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+impl Manager {
+    /// Nomes das variáveis do app, com valores redigidos. Exige `app.env`.
+    pub fn get_env(&self, caller: &Caller, name: &str) -> Result<EnvView, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;
+        self.load_app(&name)?;
+        let layout = self.apps_root.layout(&name)?;
+        Ok(view_of(&read_lines(&layout.env_file)?))
+    }
+
+    /// Altera as variáveis. A auditoria leva só os nomes das chaves, nunca os valores.
+    pub fn change_env(
+        &self,
+        caller: &Caller,
+        name: &str,
+        change: &EnvChange,
+    ) -> Result<EnvView, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_ENV)?;
+        self.load_app(&name)?;
+        let params = serde_json::json!({
+            "app": name.as_str(),
+            "set": change.set.keys().collect::<Vec<_>>(),
+            "unset": change.unset,
+            "restart": change.restart,
+        });
+        let layout = self.apps_root.layout(&name)?;
+        self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::AppEnvSet,
+            params,
+            || {
+                let view = {
+                    let _guard = WRITE_LOCK
+                        .lock()
+                        .map_err(|_| CoreError::Internal("trava do env envenenada".to_string()))?;
+                    let lines = apply(read_lines(&layout.env_file)?, change)?;
+                    write_atomic(&layout.env_file, &render(&lines))?;
+                    view_of(&lines)
+                };
+                if change.restart {
+                    self.services.restart(&unit_name(&name))?;
+                }
+                Ok(view)
+            },
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn change(set: &[(&str, &str)], unset: &[&str]) -> EnvChange {
+        EnvChange {
+            set: set
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect(),
+            unset: unset.iter().map(|k| (*k).to_string()).collect(),
+            restart: false,
+        }
+    }
+
+    fn names(view: &EnvView) -> Vec<&str> {
+        view.vars.iter().map(|v| v.name.as_str()).collect()
+    }
+
+    #[test]
+    fn set_replaces_every_duplicate_of_the_key() {
+        let lines = vec![
+            Line::Entry {
+                key: "FOO".into(),
+                raw: "FOO=old".into(),
+            },
+            Line::Entry {
+                key: "BAR".into(),
+                raw: "BAR=1".into(),
+            },
+            Line::Entry {
+                key: "FOO".into(),
+                raw: "FOO=older".into(),
+            },
+        ];
+        let out = apply(lines, &change(&[("FOO", "new")], &[])).unwrap();
+        let raws: Vec<&str> = out
+            .iter()
+            .filter_map(|l| match l {
+                Line::Entry { raw, .. } => Some(raw.as_str()),
+                Line::Other(_) => None,
+            })
+            .collect();
+        assert_eq!(raws, ["FOO=new", "BAR=1"]);
+    }
+
+    #[test]
+    fn keys_follow_the_shell_identifier_shape() {
+        for ok in ["A", "_x", "DATABASE_URL", "a1"] {
+            assert!(valid_key(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "1A",
+            "A-B",
+            "A B",
+            "A=B",
+            "á",
+            &"A".repeat(MAX_KEY_LEN + 1),
+        ] {
+            assert!(!valid_key(bad), "{bad}");
+        }
+        assert!(valid_key(&"A".repeat(MAX_KEY_LEN)));
+    }
+
+    #[test]
+    fn view_lists_names_only_and_redacts_values() {
+        let lines = parse("# nota\nB=segredo\nA=\"x y\"\n\nlixo sem igual\n");
+        let view = view_of(&lines);
+        assert_eq!(names(&view), ["A", "B"]);
+        assert!(view.vars.iter().all(|v| v.value == ENV_REDACTED));
+    }
+
+    #[test]
+    fn apply_keeps_untouched_lines_byte_for_byte() {
+        let original =
+            "# gerado pela unidade postgres\nDATABASE_URL=postgres://u:p@h/db?x=1\nPORT=8080\n";
+        let lines = apply(parse(original), &change(&[("PORT", "9090")], &[])).unwrap();
+        assert_eq!(
+            render(&lines),
+            "# gerado pela unidade postgres\nDATABASE_URL=postgres://u:p@h/db?x=1\nPORT=9090\n"
+        );
+    }
+
+    #[test]
+    fn apply_appends_new_keys_and_unsets_old_ones() {
+        let lines = apply(parse("A=1\nB=2\n"), &change(&[("C", "3")], &["A"])).unwrap();
+        assert_eq!(render(&lines), "B=2\nC=3\n");
+    }
+
+    #[test]
+    fn unsetting_a_missing_key_is_a_noop() {
+        let lines = apply(parse("A=1\n"), &change(&[], &["Z"])).unwrap();
+        assert_eq!(render(&lines), "A=1\n");
+    }
+
+    #[test]
+    fn invalid_names_and_conflicting_changes_are_refused() {
+        for bad in [
+            change(&[("1A", "x")], &[]),
+            change(&[], &["A B"]),
+            change(&[("A", "x")], &["A"]),
+            change(&[], &[]),
+        ] {
+            assert!(matches!(
+                apply(Vec::new(), &bad),
+                Err(CoreError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn values_with_newlines_or_nul_or_too_long_are_refused() {
+        for bad in ["a\nb", "a\rb", "a\0b", &"x".repeat(MAX_VALUE_LEN + 1)] {
+            assert!(matches!(
+                apply(Vec::new(), &change(&[("A", bad)], &[])),
+                Err(CoreError::Invalid(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn values_that_need_quotes_are_quoted_and_escaped() {
+        assert_eq!(encode_value("abc").unwrap(), "abc");
+        assert_eq!(encode_value("").unwrap(), "\"\"");
+        assert_eq!(encode_value("a b").unwrap(), "\"a b\"");
+        assert_eq!(encode_value("a\"b\\c").unwrap(), "\"a\\\"b\\\\c\"");
+        assert_eq!(encode_value("a#b$c").unwrap(), "\"a#b$c\"");
+    }
+
+    #[test]
+    fn too_many_changes_are_refused() {
+        let set: Vec<(String, String)> = (0..=MAX_CHANGES)
+            .map(|i| (format!("K{i}"), "v".to_string()))
+            .collect();
+        let refs: Vec<(&str, &str)> = set.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert!(apply(Vec::new(), &change(&refs, &[])).is_err());
+    }
+
+    #[test]
+    fn atomic_write_makes_a_0600_file_and_leaves_no_temp() {
+        let dir = std::env::temp_dir().join(format!("hph-env-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("env");
+        fs::write(&path, "OLD=1\n").unwrap();
+        write_atomic(&path, "NEW=2\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "NEW=2\n");
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, ENV_FILE_MODE);
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name() != "env")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn failed_write_keeps_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("hph-env-fail-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("env");
+        fs::write(&path, "OLD=1\n").unwrap();
+        let too_big = "A=1\n".repeat(MAX_FILE_BYTES as usize);
+        assert!(write_atomic(&path, &too_big).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "OLD=1\n");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn reading_a_missing_or_symlinked_env() {
+        let dir = std::env::temp_dir().join(format!("hph-env-link-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        assert!(read_lines(&dir.join("env")).unwrap().is_empty());
+        let target = dir.join("alvo");
+        fs::write(&target, "A=1\n").unwrap();
+        std::os::unix::fs::symlink(&target, dir.join("env")).unwrap();
+        assert!(read_lines(&dir.join("env")).is_err());
+        fs::remove_dir_all(&dir).ok();
+    }
+}

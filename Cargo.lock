@@ -703,9 +703,13 @@ name = "hephaestus"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "hephaestus-api",
  "hephaestus-daemon",
  "hephaestus-mcp",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "time",
 ]
 
 [[package]]
@@ -735,6 +739,7 @@ name = "hephaestus-daemon"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures-core",
  "hephaestus-api",
  "hephaestus-core",
  "hephaestus-mcp",

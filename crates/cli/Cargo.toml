@@ -8,10 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+hephaestus-api.workspace = true
 hephaestus-daemon.workspace = true
 hephaestus-mcp.workspace = true
 clap.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
 
 [[bin]]
 name = "hephaestus"

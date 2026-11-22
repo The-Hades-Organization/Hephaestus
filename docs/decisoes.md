@@ -86,6 +86,17 @@ não existe, para não revelar nomes. Decisão que não pode ser avaliada nega.
 - **Dependência do Themis fixada por commit** (`rev = "ddc2364"`), porque a governança de papéis está na
   `main` do Themis e ainda não tem tag. Volta para tag na próxima versão publicada.
 
+## 12. Env e logs de apps
+- **Logs por `journalctl` em subprocesso**, não por biblioteca: evita libsystemd e código C, que quebraria o
+  build musl para aarch64. Leitura com `-o json`, teto de linhas por requisição.
+- **Follow por SSE com teto de 2 seguidores** por daemon, para um cliente esquecido não esgotar processos e
+  memória. O subprocesso morre quando o cliente desconecta.
+- **Env:** `GET` devolve só nomes; `PUT` grava valores. O arquivo é reescrito de forma atômica (temporário
+  0600 e `rename`) sob um `WRITE_LOCK`, e as variáveis que o Hephaestus não gerencia, como `DATABASE_URL`,
+  são preservadas. A auditoria `app.env.set` guarda só os nomes.
+- **Filtros de audit rodam no cliente** sobre as páginas do servidor, para a API não crescer um motor de
+  consulta. Há um teto de 500 páginas e, ao estourá-lo, o comando falha em vez de truncar em silêncio.
+- **Exit codes** em `docs/cli.md`; a CLI mapeia o código estável do corpo, e o status HTTP só serve de reserva.
 ## 12. Servidor MCP
 Ferramentas para agentes sem caminho próprio até o `Manager`: cada ferramenta vira uma chamada às rotas
 `/v1`, então autorização, 404 para app oculta e auditoria são as das outras interfaces.

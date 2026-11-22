@@ -1,87 +1,509 @@
 //! Cliente HTTP mínimo sobre o socket unix do daemon, com timeouts e teto de leitura.
+//!
+//! Fala HTTP/1.1 com `Connection: close`, entende `Content-Length` e `chunked` (o SSE de logs) e
+//! nunca lê mais que [`MAX_RESPONSE`] de um corpo.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_RESPONSE: u64 = 256 * 1024;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
-pub fn status(socket: &Path) -> Result<String, String> {
-    let health = get(socket, "/v1/health")?;
-    let whoami = get(socket, "/v1/whoami")?;
-    let version = health["version"].as_str().unwrap_or("?");
-    let actor = whoami["actor"].as_str().unwrap_or("?");
-    let roles = whoami["roles"]
-        .as_array()
-        .map(|roles| {
-            roles
-                .iter()
-                .filter_map(|role| role.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
-        })
-        .unwrap_or_default();
-    Ok(format!(
-        "daemon: {} (versão {version})\nator: {actor}\npapéis: {roles}",
-        health["status"].as_str().unwrap_or("?")
+use crate::error::CliError;
+
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Quem acompanha logs recebe um sinal de vida do servidor a cada 15 s; sem nada em 60 s, caiu.
+const FOLLOW_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Deploy espera migração e checagem de saúde no servidor antes de responder.
+const DEPLOY_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
+const MAX_HEAD_LINE: u64 = 8 * 1024;
+const MAX_HEADERS: usize = 64;
+
+pub struct Client {
+    socket: PathBuf,
+}
+
+struct Head {
+    status: u16,
+    content_length: Option<u64>,
+    chunked: bool,
+}
+
+impl Client {
+    pub fn new(socket: &Path) -> Self {
+        Self {
+            socket: socket.to_path_buf(),
+        }
+    }
+
+    pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        decode(&self.send("GET", path, None)?)
+    }
+
+    /// POST sem corpo (`start`, `stop`, `restart`).
+    pub fn post<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        decode(&self.send("POST", path, None)?)
+    }
+
+    /// Como [`Client::send_json`], com o prazo longo de operações que esperam a saúde do app.
+    pub fn send_json_slow<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, CliError> {
+        let bytes = serde_json::to_vec(body)
+            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        let mut stream = self.connect(DEPLOY_TIMEOUT)?;
+        write_request(&mut stream, method, path, Some(&bytes))?;
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        let reply = read_body(&head, &mut reader)?;
+        if (200..300).contains(&head.status) {
+            decode(&reply)
+        } else {
+            Err(CliError::from_reply(head.status, &reply))
+        }
+    }
+
+    pub fn send_json<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, CliError> {
+        let bytes = serde_json::to_vec(body)
+            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        decode(&self.send(method, path, Some(&bytes))?)
+    }
+
+    /// Como [`Client::send_json`], para respostas sem corpo (204).
+    pub fn send_json_empty(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<(), CliError> {
+        let bytes = serde_json::to_vec(body)
+            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        self.send(method, path, Some(&bytes)).map(|_| ())
+    }
+
+    /// POST de um arquivo em fluxo, com cabeçalhos próprios, sem carregá-lo na memória.
+    pub fn upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        file: &mut impl Read,
+        length: u64,
+    ) -> Result<T, CliError> {
+        let mut stream = self.connect(DEPLOY_TIMEOUT)?;
+        let mut head = format!(
+            "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+             Content-Type: application/octet-stream\r\nContent-Length: {length}\r\n"
+        );
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
+        stream.write_all(head.as_bytes()).map_err(io)?;
+        let sent = std::io::copy(&mut file.take(length), &mut stream).map_err(io)?;
+        if sent != length {
+            return Err(CliError::Usage(
+                "o arquivo mudou durante o envio; tente de novo".to_string(),
+            ));
+        }
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        let bytes = read_body(&head, &mut reader)?;
+        if (200..300).contains(&head.status) {
+            decode(&bytes)
+        } else {
+            Err(CliError::from_reply(head.status, &bytes))
+        }
+    }
+
+    fn connect(&self, timeout: Duration) -> Result<UnixStream, CliError> {
+        let stream = UnixStream::connect(&self.socket).map_err(|error| {
+            CliError::Unreachable(format!(
+                "não consegui falar com o daemon em {}: {error}. Ele está de pé? (`hephaestus daemon`)",
+                self.socket.display()
+            ))
+        })?;
+        stream.set_read_timeout(Some(timeout)).map_err(io)?;
+        stream.set_write_timeout(Some(IO_TIMEOUT)).map_err(io)?;
+        Ok(stream)
+    }
+
+    fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<Vec<u8>, CliError> {
+        let mut stream = self.connect(IO_TIMEOUT)?;
+        write_request(&mut stream, method, path, body)?;
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        let bytes = read_body(&head, &mut reader)?;
+        if (200..300).contains(&head.status) {
+            Ok(bytes)
+        } else {
+            Err(CliError::from_reply(head.status, &bytes))
+        }
+    }
+
+    /// Abre um fluxo SSE e entrega o `data:` de cada evento a `on_event`, até o servidor fechar,
+    /// `on_event` devolver `false` ou o fluxo ficar mudo além do prazo.
+    pub fn stream_events(
+        &self,
+        path: &str,
+        mut on_event: impl FnMut(&str) -> bool,
+    ) -> Result<(), CliError> {
+        let mut stream = self.connect(FOLLOW_IDLE_TIMEOUT)?;
+        write_request(&mut stream, "GET", path, None)?;
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        if !(200..300).contains(&head.status) {
+            let bytes = read_body(&head, &mut reader)?;
+            return Err(CliError::from_reply(head.status, &bytes));
+        }
+        let body: Box<dyn Read> = if head.chunked {
+            Box::new(Chunked::new(reader))
+        } else {
+            Box::new(reader)
+        };
+        for line in BufReader::new(body).lines() {
+            let line = line.map_err(io)?;
+            if let Some(data) = line.strip_prefix("data:")
+                && !on_event(data.trim_start())
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_request(
+    stream: &mut UnixStream,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+) -> Result<(), CliError> {
+    let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
+    if let Some(body) = body {
+        head.push_str(&format!(
+            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        ));
+    }
+    head.push_str("\r\n");
+    stream.write_all(head.as_bytes()).map_err(io)?;
+    if let Some(body) = body {
+        stream.write_all(body).map_err(io)?;
+    }
+    Ok(())
+}
+
+fn read_line_capped(reader: &mut impl BufRead) -> Result<String, CliError> {
+    let mut line = String::new();
+    let read = reader
+        .take(MAX_HEAD_LINE)
+        .read_line(&mut line)
+        .map_err(io)?;
+    if read == 0 {
+        return Err(CliError::Protocol(
+            "o daemon fechou a conexão sem responder".to_string(),
+        ));
+    }
+    Ok(line.trim_end().to_string())
+}
+
+fn read_head(reader: &mut impl BufRead) -> Result<Head, CliError> {
+    let status_line = read_line_capped(reader)?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| CliError::Protocol("linha de status inválida".to_string()))?;
+    let mut head = Head {
+        status,
+        content_length: None,
+        chunked: false,
+    };
+    for _ in 0..MAX_HEADERS {
+        let line = read_line_capped(reader)?;
+        if line.is_empty() {
+            return Ok(head);
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            match name.trim().to_ascii_lowercase().as_str() {
+                "content-length" => head.content_length = value.parse().ok(),
+                "transfer-encoding" => head.chunked = value.eq_ignore_ascii_case("chunked"),
+                _ => {}
+            }
+        }
+    }
+    Err(CliError::Protocol(
+        "cabeçalhos demais na resposta".to_string(),
     ))
 }
 
-fn get(socket: &Path, path: &str) -> Result<serde_json::Value, String> {
-    let mut stream = UnixStream::connect(socket).map_err(|error| {
-        format!(
-            "não consegui falar com o daemon em {}: {error}. Ele está de pé? (`hephaestus daemon`)",
-            socket.display()
-        )
-    })?;
-    stream.set_read_timeout(Some(TIMEOUT)).map_err(io)?;
-    stream.set_write_timeout(Some(TIMEOUT)).map_err(io)?;
-    let request = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).map_err(io)?;
-    let mut raw = Vec::new();
-    stream
-        .take(MAX_RESPONSE + 1)
-        .read_to_end(&mut raw)
-        .map_err(io)?;
-    if raw.len() as u64 > MAX_RESPONSE {
-        return Err("resposta do daemon acima do teto".to_string());
+fn read_body(head: &Head, reader: &mut impl BufRead) -> Result<Vec<u8>, CliError> {
+    let mut bytes = Vec::new();
+    if head.chunked {
+        Chunked::new(reader)
+            .take(MAX_RESPONSE + 1)
+            .read_to_end(&mut bytes)
+    } else if let Some(length) = head.content_length {
+        reader
+            .take(length.min(MAX_RESPONSE + 1))
+            .read_to_end(&mut bytes)
+    } else {
+        reader.take(MAX_RESPONSE + 1).read_to_end(&mut bytes)
     }
-    parse(&raw, path)
+    .map_err(io)?;
+    if bytes.len() as u64 > MAX_RESPONSE {
+        return Err(CliError::Protocol(
+            "resposta do daemon acima do teto".to_string(),
+        ));
+    }
+    Ok(bytes)
 }
 
-fn parse(raw: &[u8], path: &str) -> Result<serde_json::Value, String> {
-    let text = String::from_utf8_lossy(raw);
-    let (head, body) = text
-        .split_once("\r\n\r\n")
-        .ok_or_else(|| "resposta HTTP malformada".to_string())?;
-    let code: u16 = head
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .and_then(|code| code.parse().ok())
-        .ok_or_else(|| "linha de status inválida".to_string())?;
-    if code != 200 {
-        return Err(format!("{path} respondeu {code}: {}", body.trim()));
-    }
-    serde_json::from_str(body.trim()).map_err(|error| format!("corpo inválido em {path}: {error}"))
+fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CliError> {
+    serde_json::from_slice(bytes)
+        .map_err(|error| CliError::Protocol(format!("corpo inesperado do daemon: {error}")))
 }
 
-fn io(error: std::io::Error) -> String {
-    format!("falha de I/O com o daemon: {error}")
+fn io(error: std::io::Error) -> CliError {
+    match error.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+            CliError::Unreachable("o daemon não respondeu a tempo".to_string())
+        }
+        _ => CliError::Unreachable(format!("falha de I/O com o daemon: {error}")),
+    }
+}
+
+/// Decodifica `Transfer-Encoding: chunked`.
+struct Chunked<R> {
+    inner: R,
+    left_in_chunk: u64,
+    done: bool,
+}
+
+impl<R: BufRead> Chunked<R> {
+    fn new(inner: R) -> Self {
+        Self {
+            inner,
+            left_in_chunk: 0,
+            done: false,
+        }
+    }
+
+    fn next_chunk_size(&mut self) -> std::io::Result<u64> {
+        let mut line = String::new();
+        self.inner
+            .by_ref()
+            .take(MAX_HEAD_LINE)
+            .read_line(&mut line)?;
+        let size_text = line.trim().split(';').next().unwrap_or("");
+        u64::from_str_radix(size_text, 16).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "tamanho de chunk inválido")
+        })
+    }
+}
+
+impl<R: BufRead> Read for Chunked<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.done || buf.is_empty() {
+            return Ok(0);
+        }
+        if self.left_in_chunk == 0 {
+            let size = self.next_chunk_size()?;
+            if size == 0 {
+                self.done = true;
+                return Ok(0);
+            }
+            self.left_in_chunk = size;
+        }
+        let want = usize::try_from(self.left_in_chunk)
+            .unwrap_or(usize::MAX)
+            .min(buf.len());
+        let read = self.inner.read(&mut buf[..want])?;
+        if read == 0 {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        self.left_in_chunk -= read as u64;
+        if self.left_in_chunk == 0 {
+            let mut crlf = [0_u8; 2];
+            self.inner.read_exact(&mut crlf)?;
+        }
+        Ok(read)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use std::io::Cursor;
+    use std::os::unix::net::UnixListener;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+
+    fn temp_socket() -> PathBuf {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        std::env::temp_dir().join(format!(
+            "hph-cli-{}-{}.sock",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    /// Daemon de mentira: lê a requisição, devolve `reply` e fecha. Devolve a requisição lida.
+    fn fake_daemon(reply: &'static [u8]) -> (PathBuf, std::thread::JoinHandle<String>) {
+        let path = temp_socket();
+        let listener = UnixListener::bind(&path).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut buf = [0_u8; 1024];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                seen.extend_from_slice(&buf[..n]);
+                if let Some(end) = seen.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&seen[..end]).to_string();
+                    let length: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse().unwrap())
+                        })
+                        .unwrap_or(0);
+                    if seen.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+            }
+            stream.write_all(reply).unwrap();
+            String::from_utf8_lossy(&seen).to_string()
+        });
+        (path, handle)
+    }
 
     #[test]
-    fn parses_ok_and_rejects_errors() {
-        let ok = b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"status\":\"ok\"}";
-        assert_eq!(parse(ok, "/v1/health").unwrap()["status"], "ok");
-        let denied = b"HTTP/1.1 401 Unauthorized\r\n\r\n{\"code\":\"unauthenticated\"}";
-        assert!(parse(denied, "/v1/whoami").unwrap_err().contains("401"));
-        assert!(parse(b"lixo", "/x").is_err());
+    fn get_decodes_a_content_length_body() {
+        let (path, daemon) =
+            fake_daemon(b"HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n{\"status\":\"ok\"}");
+        let value: serde_json::Value = Client::new(&path).get("/v1/health").unwrap();
+        assert_eq!(value["status"], "ok");
+        assert!(
+            daemon
+                .join()
+                .unwrap()
+                .starts_with("GET /v1/health HTTP/1.1")
+        );
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn server_error_keeps_the_stable_code_and_message() {
+        let (path, daemon) = fake_daemon(
+            b"HTTP/1.1 404 Not Found\r\ncontent-length: 48\r\n\r\n{\"code\":\"not_found\",\"message\":\"n\xc3\xa3o encontrado\"}",
+        );
+        let error = Client::new(&path)
+            .get::<serde_json::Value>("/v1/apps/x")
+            .unwrap_err();
+        assert_eq!(error.code(), "not_found");
+        assert_eq!(error.message(), "não encontrado");
+        daemon.join().unwrap();
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn send_json_posts_the_body_with_its_length() {
+        let (path, daemon) = fake_daemon(b"HTTP/1.1 204 No Content\r\n\r\n");
+        Client::new(&path)
+            .send_json_empty("POST", "/v1/grants", &serde_json::json!({"a": 1}))
+            .unwrap();
+        let request = daemon.join().unwrap();
+        assert!(request.contains("Content-Length: 7"), "{request}");
+        assert!(request.ends_with("{\"a\":1}"), "{request}");
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn missing_socket_is_unreachable_with_a_hint() {
+        let error = Client::new(Path::new("/nao/existe.sock"))
+            .get::<serde_json::Value>("/v1/health")
+            .unwrap_err();
+        assert!(matches!(error, CliError::Unreachable(_)));
+        assert!(error.message().contains("hephaestus daemon"));
+    }
+
+    #[test]
+    fn stream_events_decodes_chunked_sse_and_stops_when_asked() {
+        let (path, daemon) = fake_daemon(
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\
+              f\r\ndata: {\"n\":1}\n\n\r\n\
+              f\r\ndata: {\"n\":2}\n\n\r\n\
+              0\r\n\r\n",
+        );
+        let mut seen = Vec::new();
+        Client::new(&path)
+            .stream_events("/v1/apps/x/logs?follow=true", |data| {
+                seen.push(data.to_string());
+                true
+            })
+            .unwrap();
+        assert_eq!(seen, ["{\"n\":1}", "{\"n\":2}"]);
+        daemon.join().unwrap();
+        std::fs::remove_file(&path).ok();
+        let (path, daemon) = fake_daemon(
+            b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nf\r\ndata: {\"n\":1}\n\n\r\nf\r\ndata: {\"n\":2}\n\n\r\n0\r\n\r\n",
+        );
+        let mut count = 0;
+        Client::new(&path)
+            .stream_events("/x", |_| {
+                count += 1;
+                false
+            })
+            .unwrap();
+        assert_eq!(count, 1);
+        daemon.join().unwrap();
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn stream_events_reports_an_error_status_instead_of_streaming() {
+        let (path, daemon) = fake_daemon(
+            b"HTTP/1.1 403 Forbidden\r\ncontent-length: 46\r\n\r\n{\"code\":\"forbidden\",\"message\":\"acesso negado\"}",
+        );
+        let error = Client::new(&path)
+            .stream_events("/x", |_| true)
+            .unwrap_err();
+        assert_eq!(error.code(), "forbidden");
+        daemon.join().unwrap();
+        std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn chunked_reader_rejects_a_bad_size_and_a_truncated_chunk() {
+        let mut bad = Chunked::new(Cursor::new(b"zz\r\nabc\r\n".to_vec()));
+        assert!(bad.read(&mut [0; 8]).is_err());
+        let mut short = Chunked::new(Cursor::new(b"5\r\nab".to_vec()));
+        let mut out = Vec::new();
+        assert!(short.read_to_end(&mut out).is_err());
+    }
+
+    #[test]
+    fn head_without_a_valid_status_is_a_protocol_error() {
+        let error = read_head(&mut Cursor::new(b"lixo\r\n\r\n".to_vec()))
+            .err()
+            .unwrap();
+        assert!(matches!(error, CliError::Protocol(_)));
+        let error = read_head(&mut Cursor::new(Vec::new())).err().unwrap();
+        assert!(matches!(error, CliError::Protocol(_)));
     }
 }

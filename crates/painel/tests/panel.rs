@@ -14,11 +14,12 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
 use axum::http::{Method, Request, StatusCode};
-use hephaestus_api::{ControlAction, GrantChange};
+use hephaestus_api::{ControlAction, GrantChange, LogLine};
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::app::LinuxUser;
 use hephaestus_core::host::UserProvisioner;
 use hephaestus_core::layout::AppsRoot;
+use hephaestus_core::logs::{LogQuery, LogSource, LogStream, Next};
 use hephaestus_core::manager::{Manager, ManagerDeps};
 use hephaestus_core::store::Db;
 use hephaestus_core::systemd::{ResourceUsage, ServiceManager, UnitStatus};
@@ -59,6 +60,42 @@ impl ServiceManager for FakeServices {
     }
     fn usage(&self, _unit: &str) -> ResourceUsage {
         ResourceUsage::default()
+    }
+}
+
+/// Três linhas de journal fixas; respeita só o `lines` do pedido.
+struct FakeLogs;
+
+struct FakeStream(std::collections::VecDeque<LogLine>);
+
+impl LogSource for FakeLogs {
+    fn open(
+        &self,
+        _unit: &str,
+        query: &LogQuery,
+        _now_ms: i64,
+    ) -> Result<Box<dyn LogStream>, CoreError> {
+        let all = [
+            ("2023-11-14T22:13:20.000Z", "subiu"),
+            ("2023-11-14T22:13:21.000Z", "pronto"),
+            ("2023-11-14T22:13:22.000Z", "atendendo"),
+        ];
+        let skip = all.len().saturating_sub(query.lines);
+        Ok(Box::new(FakeStream(
+            all.iter()
+                .skip(skip)
+                .map(|(at, message)| LogLine {
+                    at: (*at).into(),
+                    message: (*message).into(),
+                })
+                .collect(),
+        )))
+    }
+}
+
+impl LogStream for FakeStream {
+    fn next(&mut self, _wait: Duration) -> Result<Next, CoreError> {
+        Ok(self.0.pop_front().map_or(Next::End, Next::Line))
     }
 }
 
@@ -119,9 +156,14 @@ fn harness_with(ttl: Duration, demo: bool) -> Harness {
             users: Arc::new(FakeUsers),
             reserved_ports: vec![8787],
         })
-        .unwrap(),
+        .unwrap()
+        .with_log_source(Arc::new(FakeLogs)),
     );
-    for (subject, role) in [("panel:ana", "operador"), ("panel:leo", "leitor")] {
+    for (subject, role) in [
+        ("panel:ana", "operador"),
+        ("panel:leo", "leitor"),
+        ("panel:adm", "admin"),
+    ] {
         manager
             .change_grants(
                 &root(),
@@ -132,7 +174,7 @@ fn harness_with(ttl: Duration, demo: bool) -> Harness {
             )
             .unwrap();
     }
-    let users = ["ana", "leo", "sem-papel"]
+    let users = ["ana", "leo", "adm", "sem-papel"]
         .map(|name| PanelUser {
             name: name.into(),
             password_hash: hash(),
@@ -488,17 +530,137 @@ async fn post_form(h: &Harness, cookie: &str, csrf: &str, uri: &str, body: &'sta
 }
 
 #[tokio::test]
-async fn screens_of_missing_units_say_unavailable_in_this_version() {
+async fn env_screen_lists_names_with_redacted_values_and_edits_through_the_manager() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let env = "/apps/loja/env";
+    let set = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        env,
+        "op=set&name=API_KEY&value=segredo-123",
+    )
+    .await;
+    assert!(
+        set.status.is_success() || set.status.is_redirection(),
+        "{}",
+        set.body
+    );
+    let page = get(&h, Some(&cookie), env).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("API_KEY"), "{}", page.body);
+    assert!(!page.body.contains("segredo-123"));
+    assert!(!page.body.contains("Indisponível nesta versão"));
+    let unset = post_form(&h, &cookie, &csrf, env, "op=unset&name=API_KEY").await;
+    assert!(unset.status.is_success() || unset.status.is_redirection());
+    let page = get(&h, Some(&cookie), env).await;
+    assert!(!page.body.contains("API_KEY"));
+}
+
+#[tokio::test]
+async fn env_needs_the_env_permission_and_hides_missing_apps() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    // O operador lê o app, mas `app.env` é do admin.
+    for user in ["leo", "ana"] {
+        let cookie = session(&h, user).await;
+        let csrf = csrf_of(&h, &cookie).await;
+        let read = get(&h, Some(&cookie), "/apps/loja/env").await;
+        assert_eq!(read.status, StatusCode::FORBIDDEN, "{user}");
+        let write = post_form(
+            &h,
+            &cookie,
+            &csrf,
+            "/apps/loja/env",
+            "op=set&name=PORT&value=1",
+        )
+        .await;
+        assert_eq!(write.status, StatusCode::FORBIDDEN, "{user}");
+    }
+    let cookie = session(&h, "adm").await;
+    let missing = get(&h, Some(&cookie), "/apps/nada/env").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn logs_page_and_stream_read_through_the_manager() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
     let cookie = session(&h, "ana").await;
-    for path in ["/apps/loja/env", "/apps/loja/logs"] {
-        let page = get(&h, Some(&cookie), path).await;
-        assert_eq!(page.status, StatusCode::OK, "{path}");
-        assert!(page.body.contains("Indisponível nesta versão"), "{path}");
+    let page = get(&h, Some(&cookie), "/apps/loja/logs").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("Indisponível nesta versão"));
+    let response = h
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/apps/loja/logs/stream")
+                .header(COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let mut seen = String::new();
+    while !seen.contains("atendendo") {
+        let chunk = tokio::time::timeout(
+            Duration::from_secs(5),
+            tokio_stream::StreamExt::next(&mut stream),
+        )
+        .await
+        .expect("o backlog chega sem esperar o poll")
+        .expect("fluxo aberto")
+        .unwrap();
+        seen.push_str(&String::from_utf8_lossy(&chunk));
     }
-    let stream = get(&h, Some(&cookie), "/apps/loja/logs/stream").await;
-    assert_eq!(stream.status, StatusCode::NOT_IMPLEMENTED);
+    assert!(seen.contains("subiu") && seen.contains("pronto"), "{seen}");
+}
+
+#[tokio::test]
+async fn logs_need_the_logs_permission_and_hide_missing_apps() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let reader = session(&h, "leo").await;
+    for path in ["/apps/loja/logs", "/apps/loja/logs/stream"] {
+        assert_eq!(
+            get(&h, Some(&reader), path).await.status,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
+    let cookie = session(&h, "ana").await;
+    for path in ["/apps/nada/logs", "/apps/nada/logs/stream"] {
+        assert_eq!(
+            get(&h, Some(&cookie), path).await.status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn manager_ops_logs_drop_the_line_at_the_cursor() {
+    use hephaestus_painel::AppOps;
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let ops = ManagerOps::new(Arc::clone(&h.manager));
+    let caller = Caller {
+        actor: Actor::panel("ana").unwrap(),
+        request_id: "t".into(),
+    };
+    let all = ops.logs(&caller, "loja", 10, None).unwrap();
+    assert_eq!(all.len(), 3);
+    let newer = ops
+        .logs(&caller, "loja", 10, Some("2023-11-14T22:13:21.000Z"))
+        .unwrap();
+    assert_eq!(newer.len(), 1);
+    assert_eq!(newer[0].message, "atendendo");
 }
 
 #[tokio::test]
@@ -567,12 +729,12 @@ async fn ops_forms_validate_input_and_need_the_csrf_token() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     let env = "/apps/loja/env";
+    let adm = session(&h, "adm").await;
+    let adm_csrf = csrf_of(&h, &adm).await;
     let no_token = post(&h, &cookie, None, env).await;
     assert_eq!(no_token.status, StatusCode::FORBIDDEN);
-    let bad_name = post_form(&h, &cookie, &csrf, env, "op=set&name=A+B&value=1").await;
+    let bad_name = post_form(&h, &adm, &adm_csrf, env, "op=set&name=A+B&value=1").await;
     assert_eq!(bad_name.status, StatusCode::BAD_REQUEST);
-    let unit_missing = post_form(&h, &cookie, &csrf, env, "op=set&name=PORT&value=1").await;
-    assert_eq!(unit_missing.status, StatusCode::NOT_IMPLEMENTED);
     let bad_domain = post_form(&h, &cookie, &csrf, "/apps/loja/domain", "domain=a.com%2Fx").await;
     assert_eq!(bad_domain.status, StatusCode::BAD_REQUEST);
     let bad_release = post_form(&h, &cookie, &csrf, "/apps/loja/rollback", "release=..%2Fx").await;

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+futures-core.workspace = true
 hephaestus-api.workspace = true
 hephaestus-core.workspace = true
 hephaestus-painel.workspace = true
