@@ -92,8 +92,21 @@ pub trait AppOps: Send + Sync + 'static {
         Err(OpsError::NotInstalled)
     }
 
-    /// Linhas mais novas que `since` (ISO 8601 UTC); sem `since`, as últimas `lines`.
+    /// Abre uma sessão de leitura de logs: grava `app.logs` na trilha uma vez. Linhas mais novas
+    /// que `since` (ISO 8601 UTC); sem `since`, as últimas `lines`.
     fn logs(
+        &self,
+        _caller: &Caller,
+        _app: &str,
+        _lines: usize,
+        _since: Option<&str>,
+    ) -> Result<Vec<LogRow>, OpsError> {
+        Err(OpsError::NotInstalled)
+    }
+
+    /// Continuação de uma sessão aberta por `logs`: mesma leitura, permissão conferida, sem nova
+    /// linha na trilha. `lines == 0` só confere o acesso.
+    fn poll_logs(
         &self,
         _caller: &Caller,
         _app: &str,

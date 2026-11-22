@@ -289,7 +289,7 @@ pub async fn logs_page(
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
     let (view, probe) = with_app(&state, caller, name, |ops, caller, app| {
-        ops.logs(caller, app, 0, None).map(|_| ())
+        ops.poll_logs(caller, app, 0, None).map(|_| ())
     })
     .await?;
     render(&LogsPage {
@@ -377,7 +377,9 @@ pub async fn logs_stream(
                 &poll_state,
                 caller.clone(),
                 name.clone(),
-                move |ops, caller, app| ops.logs(caller, app, LOG_POLL_LINES, since.as_deref()),
+                move |ops, caller, app| {
+                    ops.poll_logs(caller, app, LOG_POLL_LINES, since.as_deref())
+                },
             )
             .await;
             let Ok((_, Some(rows))) = rows else {

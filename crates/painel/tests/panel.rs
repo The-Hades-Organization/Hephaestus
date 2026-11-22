@@ -644,6 +644,105 @@ async fn logs_need_the_logs_permission_and_hide_missing_apps() {
     }
 }
 
+fn logs_audit_rows(h: &Harness) -> usize {
+    h.manager
+        .audit_page(&root(), None, 200)
+        .unwrap()
+        .entries
+        .iter()
+        .filter(|e| e.operation.as_deref() == Some("app.logs"))
+        .count()
+}
+
+fn panel_caller(user: &str) -> Caller {
+    Caller {
+        actor: Actor::panel(user).unwrap(),
+        request_id: "t".into(),
+    }
+}
+
+#[test]
+fn opening_a_log_session_audits_once_and_polls_do_not() {
+    use hephaestus_painel::AppOps;
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let ops = ManagerOps::new(Arc::clone(&h.manager));
+    let caller = panel_caller("ana");
+    let before = logs_audit_rows(&h);
+    ops.logs(&caller, "loja", 10, None).unwrap();
+    for _ in 0..5 {
+        ops.poll_logs(&caller, "loja", 10, Some("2023-11-14T22:13:21.000Z"))
+            .unwrap();
+    }
+    assert_eq!(logs_audit_rows(&h) - before, 1);
+    let entry = h
+        .manager
+        .audit_page(&root(), None, 200)
+        .unwrap()
+        .entries
+        .into_iter()
+        .find(|e| e.operation.as_deref() == Some("app.logs"))
+        .unwrap();
+    assert_eq!(entry.actor, "panel:ana");
+}
+
+#[tokio::test]
+async fn the_logs_page_and_stream_write_one_audit_row_together() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let before = logs_audit_rows(&h);
+    get(&h, Some(&cookie), "/apps/loja/logs").await;
+    let response = h
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/apps/loja/logs/stream")
+                .header(COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(logs_audit_rows(&h) - before, 1);
+}
+
+#[test]
+fn polling_without_the_logs_permission_is_refused_on_the_first_call() {
+    use hephaestus_painel::AppOps;
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let ops = ManagerOps::new(Arc::clone(&h.manager));
+    let result = ops.poll_logs(&panel_caller("leo"), "loja", 10, None);
+    assert!(matches!(
+        result,
+        Err(hephaestus_painel::OpsError::Core(CoreError::Forbidden))
+    ));
+}
+
+#[test]
+fn revoking_the_role_mid_session_cuts_the_next_poll() {
+    use hephaestus_painel::AppOps;
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let ops = ManagerOps::new(Arc::clone(&h.manager));
+    let caller = panel_caller("ana");
+    ops.logs(&caller, "loja", 10, None).unwrap();
+    ops.poll_logs(&caller, "loja", 10, None).unwrap();
+    h.manager
+        .change_grants(
+            &root(),
+            &GrantChange::RevokeRole {
+                subject: "panel:ana".into(),
+                role: "operador".into(),
+            },
+        )
+        .unwrap();
+    assert!(ops.poll_logs(&caller, "loja", 10, None).is_err());
+}
+
 #[test]
 fn manager_ops_logs_drop_the_line_at_the_cursor() {
     use hephaestus_painel::AppOps;

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use hephaestus_api::{DomainRequest, EnvChange, ReleaseView, RollbackRequest};
+use hephaestus_api::{DomainRequest, EnvChange, LogPage, ReleaseView, RollbackRequest};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
 use hephaestus_core::logs::{LogQuery, parse_since};
@@ -82,23 +82,21 @@ impl AppOps for ManagerOps {
         lines: usize,
         since: Option<&str>,
     ) -> Result<Vec<LogRow>, OpsError> {
-        let since_at = since.map(parse_since).transpose()?;
-        let query = LogQuery {
-            lines,
-            since: since_at,
-            follow: false,
-        };
+        let query = log_query(lines, since)?;
         let page = self.manager.read_logs(caller, app, &query)?;
-        // O journal filtra por segundo: a linha do cursor volta junto. Fica só o que é mais novo.
-        Ok(page
-            .lines
-            .into_iter()
-            .filter(|line| since.is_none_or(|cursor| line.at.as_str() > cursor))
-            .map(|line| LogRow {
-                at: line.at,
-                message: line.message,
-            })
-            .collect())
+        Ok(rows_after(page, since))
+    }
+
+    fn poll_logs(
+        &self,
+        caller: &Caller,
+        app: &str,
+        lines: usize,
+        since: Option<&str>,
+    ) -> Result<Vec<LogRow>, OpsError> {
+        let query = log_query(lines, since)?;
+        let page = self.manager.poll_logs(caller, app, &query)?;
+        Ok(rows_after(page, since))
     }
 
     fn releases(&self, caller: &Caller, app: &str) -> Result<Vec<ReleaseRow>, OpsError> {
@@ -132,4 +130,24 @@ impl AppOps for ManagerOps {
         };
         outcome.map(|_| ()).map_err(unit_error)
     }
+}
+
+fn log_query(lines: usize, since: Option<&str>) -> Result<LogQuery, OpsError> {
+    Ok(LogQuery {
+        lines,
+        since: since.map(parse_since).transpose()?,
+        follow: false,
+    })
+}
+
+/// O journal filtra por segundo: a linha do cursor volta junto. Fica só o que é mais novo.
+fn rows_after(page: LogPage, since: Option<&str>) -> Vec<LogRow> {
+    page.lines
+        .into_iter()
+        .filter(|line| since.is_none_or(|cursor| line.at.as_str() > cursor))
+        .map(|line| LogRow {
+            at: line.at,
+            message: line.message,
+        })
+        .collect()
 }

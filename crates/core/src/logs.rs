@@ -315,23 +315,26 @@ impl Manager {
         name: &str,
         query: &LogQuery,
     ) -> Result<LogPage, CoreError> {
-        let mut opened = self.open_logs(caller, name, query)?;
-        let deadline = Instant::now() + READ_DEADLINE;
-        let mut lines = Vec::new();
-        while lines.len() < query.lines {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(CoreError::Unavailable(
-                    "journald não respondeu a tempo".into(),
-                ));
-            }
-            match opened.next(left)? {
-                Next::Line(line) => lines.push(line),
-                Next::Idle => {}
-                Next::End => break,
-            }
+        let opened = self.open_logs(caller, name, query)?;
+        collect_page(opened, query.lines)
+    }
+
+    /// Continuação de uma sessão de leitura já registrada (o stream do painel): confere
+    /// `app.logs` em toda chamada, mas não grava na trilha, para o poll não encher a auditoria.
+    pub fn poll_logs(
+        &self,
+        caller: &Caller,
+        name: &str,
+        query: &LogQuery,
+    ) -> Result<LogPage, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_LOGS)?;
+        self.load_app(&name)?;
+        if query.lines == 0 {
+            return Ok(LogPage { lines: Vec::new() });
         }
-        Ok(LogPage { lines })
+        let now_ms = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
+        let stream = self.logs.open(&unit_name(&name), query, now_ms)?;
+        collect_page(OpenedLogs { stream }, query.lines)
     }
 
     /// Abre o fluxo de `follow`. Exige `app.logs`; a abertura entra na trilha.
@@ -343,6 +346,26 @@ impl Manager {
     ) -> Result<OpenedLogs, CoreError> {
         self.open_logs(caller, name, query)
     }
+}
+
+/// Lê até `lines` linhas do fluxo, no prazo de `READ_DEADLINE`.
+fn collect_page(mut opened: OpenedLogs, lines: usize) -> Result<LogPage, CoreError> {
+    let deadline = Instant::now() + READ_DEADLINE;
+    let mut out = Vec::new();
+    while out.len() < lines {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(CoreError::Unavailable(
+                "journald não respondeu a tempo".into(),
+            ));
+        }
+        match opened.next(left)? {
+            Next::Line(line) => out.push(line),
+            Next::Idle => {}
+            Next::End => break,
+        }
+    }
+    Ok(LogPage { lines: out })
 }
 
 #[cfg(test)]

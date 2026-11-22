@@ -64,6 +64,14 @@ O daemon liga `ManagerOps` (`crates/painel/src/manager_ops.rs`): releases (`app.
 (`app.deploy`) e domínio (`app.manage`) chamam o `Manager`, que decide o acesso e audita com o ator
 `panel:<usuário>`. Env e logs seguem "indisponível nesta versão" até a unidade `cli` entrar.
 
+## Auditoria dos logs ao vivo
+
+Uma sessão de leitura grava uma linha `app.logs` (ator `panel:<usuário>`): a do backlog que abre o
+stream SSE. Os polls seguintes do mesmo stream e a sonda da página de logs usam `AppOps::poll_logs`,
+que confere `app.logs` em toda chamada sem gravar; revogar o papel corta o stream no poll seguinte.
+`logs --follow` da CLI e o `follow=true` da API abrem uma vez (uma linha por abertura). O MCP não tem
+ferramenta de logs.
+
 ## Modo demonstração
 
 `panel_demo = true` serve as apps, a auditoria e as métricas do esboço a partir de dados fictícios em
