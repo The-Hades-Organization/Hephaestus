@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=390"><title>Hephaestus · Figura negra · celular</title>
+<link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--terracota:#C25B32;--verniz:#17110E;--argila:#ECD3BA;--argila-2:#E2C3A5;--barro:#7A4A2C;--erro:#9E1F14;--linha:#CFAF90}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:390px;height:844px;overflow:hidden}
+body{font-family:Commissioner,sans-serif;background:var(--argila);color:var(--verniz);font-size:15px;position:relative}
+::selection{background:var(--verniz);color:var(--argila)}
+.cab{background:var(--terracota);height:60px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:5px solid var(--verniz)}
+.marca{font-weight:800;font-size:17px;letter-spacing:.14em;text-transform:uppercase;display:flex;align-items:center;gap:10px}
+.marca svg{width:26px;height:26px}
+.host{font-size:12px;font-weight:600;text-align:right;line-height:1.3}
+.foco{margin:16px;background:var(--argila-2);padding:16px}
+.foco h1{font-size:20px;font-weight:800;display:flex;align-items:center;gap:8px}
+.foco h1 i{width:12px;height:12px;background:var(--erro);transform:rotate(45deg);display:inline-block}
+.foco p{color:var(--barro);font-size:14px;line-height:1.45;margin:6px 0 14px}
+.bts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{font:inherit;font-weight:800;font-size:15px;height:46px;border-radius:999px;border:2px solid var(--verniz);background:transparent;color:var(--verniz)}
+.btn.pri{background:var(--verniz);color:var(--argila);grid-column:span 2}
+h2{font-size:13px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;padding:4px 16px 8px;display:flex;justify-content:space-between}
+h2 span{font-weight:400;letter-spacing:0;text-transform:none;color:var(--barro)}
+.lista{border-top:2px solid var(--verniz);margin:0 16px}
+.app{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:11px 0;border-bottom:1px solid var(--linha);align-items:center}
+.app b{font-weight:800}
+.app small{grid-column:1;color:var(--barro);font-size:13px;font-variant-numeric:tabular-nums}
+.pill{grid-row:span 2;grid-column:2;display:inline-flex;align-items:center;gap:7px;padding:6px 12px 6px 9px;border-radius:999px;background:var(--verniz);color:var(--argila);font-weight:600;font-size:13px}
+.pill i{width:9px;height:9px;border-radius:50%;background:#6FBF8F}
+.pill.amb{background:transparent;color:var(--verniz);box-shadow:inset 0 0 0 2px var(--verniz)}.pill.amb i{background:transparent;border:2px solid var(--verniz)}
+.friso{position:absolute;left:0;right:0;bottom:64px;background:var(--verniz);color:var(--argila);padding:12px 16px}
+.friso p{font-size:12.5px;display:flex;justify-content:space-between;margin-bottom:8px;color:#C9AE93}
+.friso p b{color:#fff;font-weight:600}
+.mea{height:24px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M0 23H23V1H5V17H17V7H11V12' fill='none' stroke='%23C25B32' stroke-width='2'/%3E%3C/svg%3E") repeat-x}
+.nav{position:absolute;left:0;right:0;bottom:0;height:64px;background:var(--argila);border-top:2px solid var(--verniz);display:grid;grid-template-columns:repeat(4,1fr)}
+.nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:11.5px;font-weight:600;color:var(--barro);text-decoration:none}
+.nav a.on{color:var(--verniz)}
+.nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8}
+.nav a.on svg{stroke-width:2.4}
+.ex{position:absolute;right:16px;top:66px;font-size:10px;color:var(--barro)}
+</style></head><body>
+<header class="cab">
+ <div class="marca"><svg viewBox="0 0 34 34"><path d="M9 2h16l-2 6c6 3 8 9 6 16-2 6-7 8-12 8s-10-2-12-8c-2-7 0-13 6-16z" fill="#17110E"/><path d="M8 18h18" stroke="#C25B32" stroke-width="2"/></svg>Hephaestus</div>
+ <div class="host">vps-b<br>RAM 412/957 MB</div>
+</header>
+<span class="ex">dados de exemplo</span>
+<section class="foco">
+ <h1><i></i>api-rust parou</h1>
+ <p>Às 14:02, depois de 5 reinícios. Última saída: exit 101 · release r22.</p>
+ <div class="bts"><button class="btn pri">Reiniciar</button><button class="btn">Ver logs</button><button class="btn">Voltar r21</button></div>
+</section>
+<h2>Frota <span>4 de 6 ativas</span></h2>
+<div class="lista">
+ <div class="app"><b>bot-avisos</b><span class="pill amb"><i></i>Reiniciando</span><small>r6 · 6 MB · 14:06</small></div>
+ <div class="app"><b>notebook-api</b><span class="pill"><i></i>Ativa</span><small>r17 · 12 MB · 3 dias</small></div>
+ <div class="app"><b>faturas</b><span class="pill"><i></i>Ativa</span><small>r11 · 21 MB · 13:40</small></div>
+ <div class="app"><b>docs</b><span class="pill"><i></i>Ativa</span><small>r4 · 8 MB · 9 dias</small></div>
+ <div class="app"><b>rust-server</b><span class="pill"><i></i>Ativa</span><small>r9 · 3 MB · 3 dias</small></div>
+</div>
+<section class="friso"><p><b>#000415 · logs api-rust · mcp</b><span>cadeia íntegra</span></p><div class="mea"></div></section>
+<nav class="nav">
+ <a class="on" href="#"><svg viewBox="0 0 22 22"><rect x="3" y="3" width="7" height="7" rx="3.5"/><rect x="12" y="3" width="7" height="7" rx="3.5"/><rect x="3" y="12" width="7" height="7" rx="3.5"/><rect x="12" y="12" width="7" height="7" rx="3.5"/></svg>Frota</a>
+ <a href="#"><svg viewBox="0 0 22 22"><path d="M11 3v11M7 10l4 4 4-4M4 18h14"/></svg>Deploys</a>
+ <a href="#"><svg viewBox="0 0 22 22"><path d="M4 6h14M4 11h14M4 16h9"/></svg>Logs</a>
+ <a href="#"><svg viewBox="0 0 22 22"><path d="M6 3h10v16H6zM9 8h4M9 11h4M9 14h2"/></svg>Auditoria</a>
+</nav>
+</body></html>
