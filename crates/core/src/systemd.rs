@@ -15,6 +15,10 @@ const CGROUP_READ_CAP: u64 = 4096;
 /// para não depender do `DefaultStartLimit*` do host (`docs/decisoes.md`).
 const START_LIMIT_INTERVAL_SECS: u32 = 10;
 const START_LIMIT_BURST: u32 = 5;
+/// Unit guarda-chuva do PostgreSQL do host (pacote Debian/Ubuntu): `Wants=` a liga e `After=` ordena depois
+/// dos clusters, porque `postgresql@<versão>-<cluster>.service` declara `Before=postgresql.service`. Assim
+/// não se fixa o nome do cluster (`16-main`).
+pub const DATABASE_SERVICE: &str = "postgresql.service";
 
 pub fn unit_name(app: &crate::app::AppName) -> String {
     format!("{UNIT_PREFIX}{app}.service")
@@ -81,6 +85,15 @@ pub trait ServiceManager: Send + Sync {
     fn remove_unit(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
+    /// Liga a unit no boot (`systemctl enable`). Idempotente. Implementação padrão: nada a ligar.
+    fn enable(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    /// Tira a unit do boot (`systemctl disable`). Idempotente, e unit sem arquivo não é erro.
+    /// Implementação padrão: nada a desligar.
+    fn disable(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// Reinícios, código de saída e "ativa desde". Implementação padrão: nada disponível.
     fn details(&self, _unit: &str) -> UnitDetails {
         UnitDetails::default()
@@ -89,7 +102,8 @@ pub trait ServiceManager: Send + Sync {
 
 /// Texto da unit de um app. Todos os valores interpolados vêm de tipos validados; os caminhos vêm da
 /// raiz da configuração, que rejeita espaço, `%`, `$`, `"` e `\` na subida.
-pub fn render_unit(app: &App, layout: &AppLayout) -> String {
+/// `with_database`: o app tem banco gerenciado, então a unit espera o PostgreSQL do host no boot.
+pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
     let name = &app.name;
     let app_dir = layout.app_dir.display();
     let data_dir = layout.data_dir.display();
@@ -98,10 +112,15 @@ pub fn render_unit(app: &App, layout: &AppLayout) -> String {
     } else {
         format!("{app_dir}/current")
     };
+    let ordering = if with_database {
+        format!("After=network.target {DATABASE_SERVICE}\nWants={DATABASE_SERVICE}\n")
+    } else {
+        "After=network.target\n".to_string()
+    };
     format!(
         "[Unit]\n\
          Description=Hephaestus app {name}\n\
-         After=network.target\n\
+         {ordering}\
          StartLimitIntervalSec={limit_interval}\n\
          StartLimitBurst={limit_burst}\n\
          \n\
@@ -234,7 +253,7 @@ mod tests {
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
-        let unit = render_unit(&app, &root.layout(&name).unwrap());
+        let unit = render_unit(&app, &root.layout(&name).unwrap(), false);
         for needle in [
             "User=hph-api",
             "MemoryMax=64M",
@@ -254,6 +273,34 @@ mod tests {
         ] {
             assert!(unit.contains(needle), "faltou {needle}");
         }
+    }
+
+    #[test]
+    fn unit_of_an_app_with_database_waits_for_the_host_postgres() {
+        let dir = std::env::temp_dir().join(format!("hephaestus-unit-db-{}", std::process::id()));
+        let root = AppsRoot::open(&dir).unwrap();
+        let name = AppName::parse("api").unwrap();
+        let app = App {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port: 8080,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+            aliases: Vec::new(),
+            workdir_data: false,
+            desired: DesiredState::Stopped,
+            created_at_ms: 0,
+        };
+        let layout = root.layout(&name).unwrap();
+        let with = render_unit(&app, &layout, true);
+        assert!(
+            with.contains("After=network.target postgresql.service\n"),
+            "{with}"
+        );
+        assert!(with.contains("Wants=postgresql.service\n"), "{with}");
+        let without = render_unit(&app, &layout, false);
+        assert!(!without.contains("postgresql"), "{without}");
+        assert!(without.contains("After=network.target\n"));
     }
 
     #[test]
@@ -279,10 +326,10 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        let default = line(&render_unit(&app, &layout));
+        let default = line(&render_unit(&app, &layout, false));
         assert!(default.ends_with("/api/current"), "{default}");
         app.workdir_data = true;
-        let unit = render_unit(&app, &layout);
+        let unit = render_unit(&app, &layout, false);
         assert!(line(&unit).ends_with("/api/data"), "{}", line(&unit));
         assert!(
             unit.contains("/current/api\n"),

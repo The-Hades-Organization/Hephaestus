@@ -396,6 +396,7 @@ impl Manager {
             }
         } else {
             self.services.stop(&unit)?;
+            self.sync_boot(&unit, DesiredState::Stopped)?;
             self.set_desired_state(&app.name, DesiredState::Stopped)?;
         }
         Ok(Activation {
@@ -430,6 +431,11 @@ impl Manager {
         let unit = unit_name(&app.name);
         self.reset_failed(&unit);
         let entered_before = self.services.details(&unit).active_since_ms;
+        self.sync_boot(&unit, DesiredState::Running)
+            .map_err(|error| {
+                tracing::warn!(app = %app.name, error = %error, "não consegui habilitar a unit no boot");
+                "não consegui habilitar a unit no boot".to_string()
+            })?;
         self.services.restart(&unit).map_err(|error| {
             tracing::warn!(app = %app.name, error = %error, "reinício falhou no deploy");
             "o reinício da unit falhou".to_string()

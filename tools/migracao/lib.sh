@@ -66,6 +66,26 @@ need_cmd() {
   done
 }
 
+# Nomes dos processos que escutam em TCP na porta, um por linha e sem repetição. Porta livre: saída vazia e
+# código 0 (o grep sem casamento e o pipefail não podem encerrar o script).
+port_owners() {
+  local port="$1"
+  { ss -Hltnp "sport = :${port}" 2>/dev/null || true; } |
+    { grep -o 'users:(("[^"]*"' || true; } |
+    sed 's/users:(("//; s/"$//' | sort -u
+}
+
+# PIDs que escutam em TCP na porta e não pertencem à unit (o cgroup do processo não cita a unit). Vazio se a
+# porta está livre ou só a própria unit a usa. PROC_DIR existe para os testes.
+port_pids_outside_unit() {
+  local port="$1" unit="$2" pid
+  { ss -Hltnp "sport = :${port}" 2>/dev/null || true; } |
+    { grep -o 'pid=[0-9]\+' || true; } | cut -d= -f2 | sort -un |
+    while read -r pid; do
+      grep -qF "${unit}" "${PROC_DIR:-/proc}/${pid}/cgroup" 2>/dev/null || printf '%s\n' "${pid}"
+    done
+}
+
 # Diretório de trabalho privado (dump, binário extraído, .env copiado): 0700 e fora do repositório.
 ensure_work_dir() {
   [[ "${DRY_RUN}" == 1 ]] && return 0

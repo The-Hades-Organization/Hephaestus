@@ -20,6 +20,9 @@ percorre o ciclo de um app de verdade. Roda em `pull_request`, em `push` na `mai
   `confirm`); `domain set` e `unset` com `curl` em `:18080`; `audit verify`.
 - **Rajada de restarts:** sete `restart` seguidos, sem pausa, passam do limite de início do systemd (5 em 10 s);
   o restart seguinte tem de funcionar e a unit ficar `active`.
+- **Boot:** a unit do app fica `enabled` com o app em `running` e traz `After=`/`Wants=` de `postgresql.service` (o app tem
+  banco); com a unit parada à mão e o daemon reiniciado, o app volta sozinho, com `app.start` do ator `system` na
+  trilha; `stop` desabilita a unit e `start` a habilita de novo.
 - **Remoção de app** (`apps remove`): sem `--confirm` igual ao nome sai com 13 e nada some; com `--confirm`
   somem a unit, o usuário `hph-<app>`, `/srv/apps/<app>`, a rota do Caddy e a porta, e o banco fica; com
   `--drop-database` (numa segunda app, com domínio) o relatório traz o backup final e banco e papel somem do

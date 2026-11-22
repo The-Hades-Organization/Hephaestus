@@ -10,7 +10,7 @@ use hephaestus_api::{
     AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
     GrantList, ObservedState, VerifyReport, WhoAmI,
 };
-use themis::{Auditor, Explanation};
+use themis::{Auditor, Decision, Effect, Explanation, Reason};
 
 use crate::actor::{Actor, Caller};
 use crate::app::{App, AppName, NewApp};
@@ -31,6 +31,9 @@ use crate::postgres::service::PostgresService;
 use crate::store::Db;
 use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
 use crate::{Clock, authz};
+
+/// Override nomeado da decisão de acesso da reconciliação no start: o ator `system` não tem papel.
+const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
@@ -351,7 +354,7 @@ impl Manager {
             desired: DesiredState::Stopped,
             created_at_ms,
         };
-        if let Err(error) = self.install(&app) {
+        if let Err(error) = self.install(&app, false) {
             if let Err(cleanup) = self.db.delete_app(&app.name) {
                 tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o cadastro do app");
             }
@@ -360,7 +363,7 @@ impl Manager {
         Ok(app)
     }
 
-    fn install(&self, app: &App) -> Result<(), CoreError> {
+    fn install(&self, app: &App, with_database: bool) -> Result<(), CoreError> {
         self.users.ensure_user(&app.linux_user)?;
         let layout = self.apps_root.layout(&app.name)?;
         layout.create()?;
@@ -375,8 +378,83 @@ impl Manager {
         for dir in &owned {
             self.users.own_dir(&app.linux_user, dir)?;
         }
+        self.services.install_unit(
+            &unit_name(&app.name),
+            &render_unit(app, &layout, with_database),
+        )
+    }
+
+    /// Regrava a unit de um app que ganhou banco gerenciado, com a ordem de boot do PostgreSQL.
+    /// Só escreve o arquivo e recarrega o systemd; a unit em execução não reinicia.
+    pub(crate) fn reinstall_unit_with_database(&self, app: &App) -> Result<(), CoreError> {
+        let layout = self.apps_root.layout(&app.name)?;
         self.services
-            .install_unit(&unit_name(&app.name), &render_unit(app, &layout))
+            .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))
+    }
+
+    /// Liga ou desliga a unit no boot conforme o estado desejado: `running` sobe com a máquina.
+    pub(crate) fn sync_boot(&self, unit: &str, desired: DesiredState) -> Result<(), CoreError> {
+        match desired {
+            DesiredState::Running => self.services.enable(unit),
+            DesiredState::Stopped => self.services.disable(unit),
+            _ => Err(CoreError::invalid("estado desejado desconhecido")),
+        }
+    }
+
+    /// Reconciliação na subida do daemon: app com desejado `running` e unit parada (ou falhada) é
+    /// iniciado, e a unit é religada no boot (cobre instalações anteriores à habilitação). O ator é
+    /// `system`; cada início fica na trilha como `app.start`. Devolve os apps iniciados.
+    pub fn reconcile_desired(&self) -> Result<Vec<String>, CoreError> {
+        let mut started = Vec::new();
+        for app in self.db.list_apps()? {
+            if app.desired != DesiredState::Running {
+                continue;
+            }
+            let unit = unit_name(&app.name);
+            if let Err(error) = self.sync_boot(&unit, DesiredState::Running) {
+                tracing::warn!(app = %app.name, %error, "não consegui habilitar a unit no boot");
+            }
+            let observed = self
+                .services
+                .status(&unit)
+                .map(|status| observed_from(&status));
+            if !matches!(observed, Ok(ObservedState::Stopped | ObservedState::Failed)) {
+                continue;
+            }
+            match self.start_as_system(&app) {
+                Ok(()) => {
+                    tracing::info!(app = %app.name, "app com estado desejado running estava parado; iniciado");
+                    started.push(app.name.to_string());
+                }
+                Err(error) => {
+                    tracing::error!(app = %app.name, %error, "não consegui iniciar o app na reconciliação");
+                }
+            }
+        }
+        Ok(started)
+    }
+
+    fn start_as_system(&self, app: &App) -> Result<(), CoreError> {
+        let now = now_ms(&self.clock)?;
+        let caller = Caller {
+            actor: Actor::System,
+            request_id: format!("reconcile-{now}-{}", app.name),
+        };
+        let mut explanation = self
+            .access_for(&caller)?
+            .explain(PERM_APP_MANAGE, &app_resource(app.name.as_str()));
+        explanation.decision = Decision {
+            effect: Effect::Allow,
+            reason: Reason::Override {
+                name: RECONCILE_OVERRIDE.to_string(),
+            },
+            matched: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let params = serde_json::json!({ "app": app.name.as_str(), "reason": "reconcile" });
+        self.run_mutation(&caller, &explanation, Operation::AppStart, params, || {
+            self.apply_control(app, ControlAction::Start).map(|_| ())
+        })
     }
 
     pub fn control_app(
@@ -404,15 +482,18 @@ impl Manager {
         let desired = match action {
             ControlAction::Start => {
                 self.reset_failed(&unit);
+                self.sync_boot(&unit, DesiredState::Running)?;
                 self.services.start(&unit)?;
                 DesiredState::Running
             }
             ControlAction::Restart => {
+                self.sync_boot(&unit, DesiredState::Running)?;
                 self.restart_and_wait(&unit, app.port)?;
                 DesiredState::Running
             }
             ControlAction::Stop => {
                 self.services.stop(&unit)?;
+                self.sync_boot(&unit, DesiredState::Stopped)?;
                 DesiredState::Stopped
             }
             _ => return Err(CoreError::invalid("ação desconhecida")),
@@ -583,6 +664,7 @@ mod tests {
         removed: Mutex<Vec<String>>,
         resets: Mutex<Vec<String>>,
         start_limit_hit: Mutex<bool>,
+        enabled: Mutex<HashMap<String, bool>>,
     }
 
     impl ServiceManager for FakeServices {
@@ -625,7 +707,16 @@ mod tests {
             self.resets.lock().unwrap().push(unit.to_string());
             Ok(())
         }
+        fn enable(&self, unit: &str) -> Result<(), CoreError> {
+            self.enabled.lock().unwrap().insert(unit.to_string(), true);
+            Ok(())
+        }
+        fn disable(&self, unit: &str) -> Result<(), CoreError> {
+            self.enabled.lock().unwrap().insert(unit.to_string(), false);
+            Ok(())
+        }
         fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+            self.enabled.lock().unwrap().insert(unit.to_string(), false);
             self.active.lock().unwrap().insert(unit.to_string(), false);
             self.removed.lock().unwrap().push(unit.to_string());
             Ok(())
@@ -880,6 +971,87 @@ mod tests {
                 "{expected} ausente em {ops:?}"
             );
         }
+    }
+
+    fn is_enabled(fx: &Fixture, unit: &str) -> Option<bool> {
+        fx.services.enabled.lock().unwrap().get(unit).copied()
+    }
+
+    #[test]
+    fn start_enables_the_unit_at_boot_and_stop_disables_it() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let unit = "hephaestus-loja.service";
+        assert_eq!(is_enabled(&fx, unit), None, "criar não habilita");
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Start)
+            .unwrap();
+        assert_eq!(is_enabled(&fx, unit), Some(true));
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Stop)
+            .unwrap();
+        assert_eq!(is_enabled(&fx, unit), Some(false));
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .unwrap();
+        assert_eq!(is_enabled(&fx, unit), Some(true));
+    }
+
+    #[test]
+    fn reconcile_starts_running_apps_whose_unit_is_down_and_audits_as_system() {
+        let fx = fixture();
+        for (name, port) in [("loja", 8080), ("blog", 8081), ("api", 8082)] {
+            fx.manager
+                .create_app(&root(), &request(name, port))
+                .unwrap();
+        }
+        for name in ["loja", "api"] {
+            fx.manager
+                .control_app(&root(), name, ControlAction::Start)
+                .unwrap();
+        }
+        // Reboot: as units de loja e blog caem; blog tinha desejado stopped, api segue de pé.
+        fx.services
+            .active
+            .lock()
+            .unwrap()
+            .insert("hephaestus-loja.service".into(), false);
+        fx.services.enabled.lock().unwrap().clear();
+        let started = fx.manager.reconcile_desired().unwrap();
+        assert_eq!(started, ["loja"]);
+        let active = fx.services.active.lock().unwrap();
+        assert_eq!(active.get("hephaestus-loja.service"), Some(&true));
+        assert_eq!(
+            active.get("hephaestus-blog.service"),
+            None,
+            "blog fica parado"
+        );
+        drop(active);
+        assert_eq!(is_enabled(&fx, "hephaestus-loja.service"), Some(true));
+        assert_eq!(is_enabled(&fx, "hephaestus-api.service"), Some(true));
+        assert_eq!(is_enabled(&fx, "hephaestus-blog.service"), None);
+        let system_starts = trail(&fx)
+            .into_iter()
+            .filter(|e| e.actor == "system" && e.operation.as_deref() == Some("app.start"))
+            .count();
+        assert_eq!(system_starts, 1);
+        assert!(fx.manager.audit_verify(&root()).unwrap().ok);
+    }
+
+    #[test]
+    fn reconcile_with_nothing_to_do_changes_nothing() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        assert!(fx.manager.reconcile_desired().unwrap().is_empty());
+        assert!(
+            trail(&fx)
+                .iter()
+                .all(|e| e.operation.as_deref() != Some("app.start"))
+        );
     }
 
     fn closed_port() -> u16 {

@@ -101,6 +101,22 @@ Antes de cada start ou restart o daemon roda `reset-failed` na unit. Se o system
 limite de inicialização (5 starts em 10 s), a resposta é `start_limit_hit` (HTTP 409, código 14 na CLI),
 nunca o timeout genérico.
 
+## Subir com a máquina
+
+A unit `hephaestus-<app>.service` tem `WantedBy=multi-user.target`, mas só entra no boot se estiver habilitada.
+O daemon a mantém de acordo com o estado desejado: `start`, `restart` e deploy com sucesso fazem `enable`;
+`stop`, o rollback do primeiro deploy e a remoção do app fazem `disable`.
+
+Quando o daemon sobe, ele reconcilia: app com desejado `running` e unit parada ou falhada é iniciado, e a unit
+é habilitada (cobre app criado antes desta regra). Cada início sai no log (`app com estado desejado running
+estava parado; iniciado`) e na trilha como `app.start` do ator `system`. Falha de um app não derruba o
+daemon.
+
+App com banco gerenciado (`db provision`) ganha `After=postgresql.service` e `Wants=postgresql.service` na
+unit: a `postgresql.service` do pacote Debian/Ubuntu é a guarda-chuva dos clusters, e cada
+`postgresql@<versão>-<cluster>.service` declara `Before=` nela, então o nome do cluster não precisa ser fixado.
+O `db provision` regrava a unit com essas linhas (sem reiniciar o app), inclusive num banco já existente.
+
 ## Remover um app
 
 `DELETE /v1/apps/{nome}` com `{"confirm": "<nome>", "drop_database": false}` (`app.create`, só o admin). A ordem é:

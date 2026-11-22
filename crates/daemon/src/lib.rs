@@ -170,6 +170,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         manager = manager.with_postgres(Arc::new(postgres));
     }
     let state = AppState::new(manager);
+    reconcile_apps(&state).await;
     let scheduler_state = state.clone();
     let limits = Limits {
         // A leitura de logs pode durar `read_timeout`; a requisição não pode cortá-la antes.
@@ -241,6 +242,15 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         tracing::debug!(error = %error, "socket já removido");
     }
     Ok(())
+}
+
+/// Apps com estado desejado `running` e unit parada sobem junto com o daemon. Falha não derruba o daemon:
+/// cada app que não subiu já está no log.
+async fn reconcile_apps(state: &AppState) {
+    match state.blocking(|manager| manager.reconcile_desired()).await {
+        Ok(started) => tracing::info!(apps = ?started, "reconciliação na subida concluída"),
+        Err(error) => tracing::error!(error = ?error, "reconciliação na subida falhou"),
+    }
 }
 
 async fn wait_for_signal() -> Result<(), DaemonError> {

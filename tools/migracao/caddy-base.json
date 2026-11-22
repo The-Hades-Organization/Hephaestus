@@ -4,7 +4,7 @@
     "http": {
       "servers": {
         "srv0": {
-          "listen": [":80", ":443"],
+          "listen": [":443"],
           "routes": []
         }
       }

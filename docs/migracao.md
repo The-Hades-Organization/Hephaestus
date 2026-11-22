@@ -61,7 +61,7 @@ Caddy. Estimativa: dump e restore do banco (`pg_dump -Fc`; proporcional ao taman
    glibc (`getconf GNU_LIBC_VERSION`; `ldd --version | head -1` morria por SIGPIPE com `pipefail`), `deploy` e saúde em `127.0.0.1:<porta>`. A `FRONTEND_URL` e os redirecionamentos OAuth não mudam, porque os
    domínios são os mesmos.
 5. **Caddy (antes da janela).** `35-caddy.sh` valida e instala `/etc/caddy/caddy.json` (API admin em
-   `127.0.0.1:2019`, servidor `srv0` em `:80` e `:443`, sem rotas), aponta o `caddy.service` do pacote para ela por
+   `127.0.0.1:2019`, servidor `srv0` só em `:443`, sem rotas; o Caddy cria sozinho o servidor da `:80` que redireciona para HTTPS e atende o ACME), aponta o `caddy.service` do pacote para ela por
    um drop-in (`--resume`, para as rotas sobreviverem a um restart), faz `systemctl unmask caddy` e confere o
    `[deploy]` de `/etc/hephaestus/config.toml` (`caddy_admin_url`, `caddy_server`). Não sobe o Caddy: o nginx
    ainda está nas portas.
@@ -100,6 +100,46 @@ Caddy. Estimativa: dump e restore do banco (`pg_dump -Fc`; proporcional ao taman
 - Renovação do certificado agendada no Caddy (`journalctl -u caddy`).
 - Memória da VPS (956 MB): o app antigo e o Postgres antigo ainda ocupam ~150 MB até a limpeza.
 - Nada mais escuta em 0.0.0.0:5432 depois da limpeza do `docs-db-1`.
+
+## Execução real (22/11)
+
+Rodada em 22/11, das 17:09 às 17:13 UTC, na `main` em `52b0b9c`. Funcionou: o app novo assumiu os domínios pelo
+Caddy e o container antigo ficou parado.
+
+**Tempos**
+
+| Etapa | Duração |
+|---|---|
+| Parte 1: parar o container, `20-dados.sh --final`, `30-app.sh` | 25 s |
+| Corte (`40-corte.sh`) | 13 s |
+| Indisponibilidade total | ≈ 40 s |
+
+**Ajustes feitos à mão na VPS** (já corrigidos no repositório):
+
+1. **O app não subia no boot.** A unit não era habilitada (`systemctl is-enabled` = `disabled`) e o daemon não
+   religava os apps no start. Na VPS: `systemctl enable hephaestus-notebook`, mais um drop-in com
+   `After=postgresql@16-main.service hephaestus.service` e `Wants=postgresql@16-main.service`. Agora o daemon
+   habilita a unit quando o app vira `running` e desabilita quando vira `stopped`, reconcilia no start e a unit de
+   app com banco gerenciado espera `postgresql.service` (`docs/deploy.md`, "Subir com a máquina"). O drop-in
+   manual pode sair depois de o app ser recriado ou de um `db provision` regravar a unit.
+2. **Caddy sem redirect HTTP→HTTPS.** `caddy-base.json` punha `srv0` em `[":80", ":443"]` e o Caddy servia as
+   rotas em HTTP puro. Na VPS, `srv0` ficou só em `[":443"]`: o Caddy cria o servidor da `:80` que redireciona e
+   atende o ACME. O arquivo e o `35-caddy.sh` já dizem isso. Quem instalou a versão antiga precisa rodar o
+   `35-caddy.sh` de novo e reiniciar o Caddy.
+3. **`00-preflight.sh` morria calado com a porta livre.** O `grep -o` sem casamento, com `pipefail` e `set -e`,
+   encerrava o script sem mensagem na 2019 livre. Agora a leitura das portas está em `port_owners` (`lib.sh`).
+4. **`30-app.sh` com a porta ocupada.** Se o container antigo ainda estiver na `APP_PORT`, a saúde do passo passava
+   com a resposta dele. O passo agora recusa antes de qualquer mudança se a porta estiver com processo que não é a
+   unit do app, e manda parar o container antigo ou usar outra porta.
+
+**O que fica para o `50-limpeza.sh`**
+
+- Timer do `certbot`: renova pelo nginx, que está parado.
+- Sites do nginx.
+- `rust-server` com restart `no`.
+- `db_postgres`, `api_rust`, `docs-db-1`.
+- `rust-notebook.service`.
+- Certificados antigos.
 
 ## Achados do ensaio (22/11, app `notebook-ensaio` na porta 13099)
 

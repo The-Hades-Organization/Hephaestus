@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Prepara o Caddy para o Hephaestus, sem tocar nas portas 80/443 (o nginx segue no ar): instala a config
-# base JSON (API admin em 127.0.0.1:2019, servidor srv0 em :80 e :443, sem rotas; o Hephaestus acrescenta
+# base JSON (API admin em 127.0.0.1:2019, servidor srv0 só em :443, sem rotas; o Hephaestus acrescenta
 # as rotas pela API), aponta o caddy.service do pacote para ela e confere o [deploy] do config.toml.
-# O servidor com :80 e :443 liga o HTTP→HTTPS automático e o ACME para os hosts das rotas.
+# O srv0 escuta só em :443 de propósito: com :80 na lista, o Caddy serve as rotas em HTTP puro. Sem ela, ele
+# cria sozinho o servidor da :80 que redireciona para HTTPS e atende o desafio ACME dos hosts das rotas.
 # O serviço só sobe no 40-corte.sh, depois que o nginx parar. Idempotente.
 # Volta: `rm /etc/caddy/caddy.json /etc/systemd/system/caddy.service.d/hephaestus.conf` e `systemctl daemon-reload`.
 # Uso: 35-caddy.sh [--dry-run]

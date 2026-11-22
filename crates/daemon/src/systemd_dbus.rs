@@ -85,6 +85,22 @@ impl DbusServiceManager {
         })
     }
 
+    fn disable_unit_files(&self, unit: &str) -> Result<(), CoreError> {
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "DisableUnitFiles",
+                    &(vec![unit], false),
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
     fn reload(&self) -> Result<(), CoreError> {
         self.block_on(async {
             let connection = zbus::Connection::system().await?;
@@ -215,13 +231,9 @@ impl ServiceManager for DbusServiceManager {
         }
     }
 
-    fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+    fn enable(&self, unit: &str) -> Result<(), CoreError> {
         check_unit_name(unit)?;
-        let path = self.unit_dir.join(unit);
-        if !path.exists() {
-            return Ok(());
-        }
-        self.unit_job("StopUnit", unit)?;
+        // runtime=false grava o link em /etc (sobrevive ao reboot); force=true troca link antigo.
         self.block_on(async {
             let connection = zbus::Connection::system().await?;
             connection
@@ -229,12 +241,32 @@ impl ServiceManager for DbusServiceManager {
                     Some(DESTINATION),
                     MANAGER_PATH,
                     Some(MANAGER_INTERFACE),
-                    "DisableUnitFiles",
-                    &(vec![unit], false),
+                    "EnableUnitFiles",
+                    &(vec![unit], false, true),
                 )
                 .await?;
             Ok(())
         })?;
+        self.reload()
+    }
+
+    fn disable(&self, unit: &str) -> Result<(), CoreError> {
+        check_unit_name(unit)?;
+        if !self.unit_dir.join(unit).exists() {
+            return Ok(());
+        }
+        self.disable_unit_files(unit)?;
+        self.reload()
+    }
+
+    fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+        check_unit_name(unit)?;
+        let path = self.unit_dir.join(unit);
+        if !path.exists() {
+            return Ok(());
+        }
+        self.unit_job("StopUnit", unit)?;
+        self.disable_unit_files(unit)?;
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

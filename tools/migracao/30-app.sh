@@ -12,7 +12,14 @@ for ((i = 0; i < ${#ARGS_REST[@]}; i++)); do
   [[ "${ARGS_REST[i]}" == "--version" ]] && VERSION="${ARGS_REST[i + 1]:?--version pede um valor}"
 done
 
-need_cmd docker "${HPH}" python3 getconf
+need_cmd docker "${HPH}" python3 getconf ss
+# A saúde do passo olha a APP_PORT: com o container antigo ainda nela, a resposta dele passaria por a do app novo.
+# Só a unit do app pode estar na porta (rodar o passo de novo é normal).
+if [[ "${DRY_RUN}" != 1 ]]; then
+  foreign="$(port_pids_outside_unit "${APP_PORT}" "hephaestus-${APP}.service" | tr '\n' ' ')"
+  [[ -z "${foreign// /}" ]] ||
+    die "a porta ${APP_PORT} está ocupada por outro processo ($(port_owners "${APP_PORT}" | tr '\n' ' ')): pare o container antigo (docker compose stop) ou use outra APP_PORT"
+fi
 [[ "${DRY_RUN}" == 1 ]] || need_root
 ensure_work_dir
 BIN="${WORK_DIR}/${APP}.bin"

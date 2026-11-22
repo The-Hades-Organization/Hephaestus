@@ -64,7 +64,7 @@ impl Manager {
         name: &str,
     ) -> Result<(DatabaseView, bool), CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
-        self.load_app(&name)?;
+        let app = self.load_app(&name)?;
         let postgres = self.postgres()?;
         let env_file = self.apps_root.layout(&name)?.env_file;
         let created = self.run_mutation(
@@ -72,7 +72,12 @@ impl Manager {
             &allowed.explanation,
             Operation::DatabaseProvision,
             serde_json::json!({ "app": name.as_str() }),
-            || postgres.provision(&name, &env_file),
+            || {
+                let created = postgres.provision(&name, &env_file)?;
+                // A unit passa a esperar o PostgreSQL do host no boot, também num banco já existente.
+                self.reinstall_unit_with_database(&app)?;
+                Ok(created)
+            },
         )?;
         Ok((self.database_view(&name)?, created))
     }

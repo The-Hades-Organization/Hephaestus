@@ -40,7 +40,7 @@ docker inspect "${PG_CONTAINER}" >/dev/null 2>&1 && ok "container ${PG_CONTAINER
 # Portas 80/443: só o nginx pode estar nelas (o Caddy assume no corte); a 2019 é a API admin do Caddy: com outro
 # dono (o caddy do ensaio, por exemplo) o do Hephaestus não sobe; ele precisa sair antes do corte. Mostra quem escuta, sem mais nada.
 for port in 80 443 2019; do
-  owners="$(ss -Hltnp "sport = :${port}" 2>/dev/null | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
+  owners="$(port_owners "${port}" | tr '\n' ' ')"
   case "${owners// /}" in
     ""|nginx) ok "porta ${port}: ${owners:-livre}" ;;
     *) fail "porta ${port} usada por: ${owners}" ;;
@@ -51,7 +51,7 @@ ss -Hltn "sport = :${APP_PORT}" 2>/dev/null | grep -q . && log "aviso: porta ${A
 
 # Porta 5432 TCP: se outro processo a usa (ex.: o container do banco antigo), clientes que caem em
 # localhost:5432 falariam com ele. A DATABASE_URL do Hephaestus usa a socket, então só informa.
-owners_pg="$(ss -Hltnp "sport = :5432" 2>/dev/null | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
+owners_pg="$(port_owners 5432 | tr '\n' ' ')"
 [[ -z "${owners_pg// /}" ]] || log "aviso: porta 5432 TCP em uso por: ${owners_pg}(informativo: o banco novo é só por socket)"
 
 # Apps já existentes no Hephaestus além do da migração (restos de ensaio saem antes do corte).

@@ -145,6 +145,49 @@ passo "audit verify"
 hephaestus --json audit verify | jq -e '.ok == true'
 hephaestus audit list --limit 5
 
+passo "boot: unit habilitada, ordem do Postgres e reconciliação no start do daemon"
+UNIT="hephaestus-${APP}.service"
+[[ "$(systemctl is-enabled "${UNIT}")" == "enabled" ]] || falha "unit ${UNIT} deveria estar enabled (app running)"
+printf 'ok: %s enabled\n' "${UNIT}"
+# O app tem banco gerenciado (db provision acima): a unit espera o PostgreSQL do host no boot.
+grep -q '^After=network.target postgresql.service$' "/etc/systemd/system/${UNIT}" || falha "unit sem After= do postgresql.service"
+grep -q '^Wants=postgresql.service$' "/etc/systemd/system/${UNIT}" || falha "unit sem Wants= do postgresql.service"
+printf 'ok: unit ordena depois do postgresql.service\n'
+# Simula o reboot: a unit do app para por fora do daemon e o daemon reinicia. Ao subir, ele tem de religar o app.
+systemctl stop "${UNIT}"
+afirma_nao "unit parada à mão" systemctl is-active --quiet "${UNIT}"
+systemctl restart hephaestus.service
+for _ in $(seq 1 30); do
+  systemctl is-active --quiet "${UNIT}" && break
+  sleep 1
+done
+systemctl is-active --quiet "${UNIT}" || falha "o daemon não religou ${UNIT} ao subir"
+printf 'ok: daemon religou o app ao subir\n'
+for _ in $(seq 1 30); do
+  hephaestus status >/dev/null 2>&1 && break
+  sleep 1
+done
+for _ in $(seq 1 30); do
+  curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${PORTA}/" && break
+  sleep 1
+done
+http_imediato "${PORTA}" "v1"
+[[ "$(systemctl is-enabled "${UNIT}")" == "enabled" ]] || falha "unit deveria seguir enabled depois da reconciliação"
+hephaestus --json audit list --limit 50 | jq -e 'any((if type == "array" then . else .entries end)[]; .actor == "system" and .operation == "app.start")' >/dev/null \
+  || falha "a trilha não tem app.start do ator system"
+printf 'ok: app.start do ator system na trilha\n'
+hephaestus --json audit verify | jq -e '.ok == true'
+hephaestus stop "${APP}"
+[[ "$(systemctl is-enabled "${UNIT}")" == "disabled" ]] || falha "stop deveria desabilitar a unit"
+printf 'ok: stop desabilita a unit\n'
+hephaestus start "${APP}"
+[[ "$(systemctl is-enabled "${UNIT}")" == "enabled" ]] || falha "start deveria habilitar a unit"
+for _ in $(seq 1 30); do
+  curl -fsS --max-time 2 -o /dev/null "http://127.0.0.1:${PORTA}/" && break
+  sleep 1
+done
+http_imediato "${PORTA}" "v1"
+
 passo "apps remove sem --confirm é recusado"
 set +e
 hephaestus apps remove "${APP}"
