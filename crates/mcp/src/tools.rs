@@ -35,6 +35,7 @@ pub enum Tool {
     BackupDatabase,
     ListBackups,
     RestoreDatabase,
+    RemoveApp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +45,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 16] = [
+pub const ALL: [Tool; 17] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -61,6 +62,7 @@ pub const ALL: [Tool; 16] = [
     Tool::BackupDatabase,
     Tool::ListBackups,
     Tool::RestoreDatabase,
+    Tool::RemoveApp,
 ];
 
 impl Tool {
@@ -86,6 +88,7 @@ impl Tool {
             Self::BackupDatabase => "backup_database",
             Self::ListBackups => "list_backups",
             Self::RestoreDatabase => "restore_database",
+            Self::RemoveApp => "remove_app",
         }
     }
 
@@ -122,6 +125,11 @@ impl Tool {
                 "Restaura o banco da app a partir de um backup, sobrescrevendo o estado atual (o daemon \
                  guarda um backup de segurança antes). Destrutivo: exige confirm igual ao nome da app."
             }
+            Self::RemoveApp => {
+                "Remove a app do servidor: unit, rota, releases, env, diretórios e usuário. O banco \
+                 fica, salvo drop_database=true (backup final antes). Destrutivo e irreversível: \
+                 exige confirm igual ao nome da app."
+            }
         }
     }
 
@@ -138,9 +146,11 @@ impl Tool {
             Self::StartApp | Self::SetDomain | Self::ProvisionDatabase | Self::BackupDatabase => {
                 Kind::Write
             }
-            Self::StopApp | Self::RestartApp | Self::UnsetDomain | Self::RestoreDatabase => {
-                Kind::Destructive
-            }
+            Self::StopApp
+            | Self::RestartApp
+            | Self::UnsetDomain
+            | Self::RestoreDatabase
+            | Self::RemoveApp => Kind::Destructive,
         }
     }
 
@@ -158,6 +168,7 @@ impl Tool {
             Self::StopApp | Self::RestartApp | Self::UnsetDomain => schema_of::<ConfirmedAppArgs>(),
             Self::SetDomain => schema_of::<DomainArgs>(),
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
+            Self::RemoveApp => schema_of::<RemoveArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
         }
     }
@@ -214,6 +225,19 @@ struct RestoreArgs {
     /// Confirmação: repita aqui o nome da app. Sem ela a restauração é recusada.
     #[serde(default)]
     confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RemoveArgs {
+    /// Nome da app.
+    app: String,
+    /// Confirmação: repita aqui o nome da app. Sem ela a remoção é recusada.
+    #[serde(default)]
+    confirm: Option<String>,
+    /// Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.
+    #[serde(default)]
+    drop_database: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -363,6 +387,16 @@ pub async fn run<G: Gateway>(
             let request = ApiRequest::post(
                 format!("/v1/apps/{app}/database/restore"),
                 Some(json!({ "backup": args.backup, "confirm": app })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::RemoveApp => {
+            let args: RemoveArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "remove_app")?;
+            let request = ApiRequest::delete_with(
+                format!("/v1/apps/{app}"),
+                Some(json!({ "confirm": app, "drop_database": args.drop_database })),
             );
             fetch(gateway, origin, request).await
         }

@@ -12,8 +12,8 @@ use hephaestus_api::{
     AppList, AppView, AuditPage, BackupList, BackupView, ControlAction, CreateAppRequest,
     DatabaseView, DeployOutcome, DeployReport, DomainRequest, EffectView, EnvChange, EnvView,
     GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256,
-    HEADER_VERSION, Health, LogLine, LogPage, ReleaseList, RestoreRequest, RestoreView,
-    RollbackRequest, VerifyReport, WhoAmI,
+    HEADER_VERSION, Health, LogLine, LogPage, ReleaseList, RemoveAppReport, RemoveAppRequest,
+    RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,7 +22,7 @@ use time::OffsetDateTime;
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
     DeployArgs, DomainCommand, EnvCommand, EnvSetArgs, EnvUnsetArgs, ExportFormat, GrantsAdd,
-    GrantsCommand, GrantsRemove, LogsArgs, RestoreArgs, RollbackArgs,
+    GrantsCommand, GrantsRemove, LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -133,7 +133,27 @@ fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Re
             let view: AppView = client.send_json("POST", "/v1/apps", &create_request(args))?;
             printer.show(&view, &render::app_detail(&view))
         }
+        AppsCommand::Remove(args) => {
+            let request = remove_request(args)?;
+            let report: RemoveAppReport =
+                client.send_json_slow("DELETE", &app_path(&args.app, ""), &request)?;
+            printer.show(&report, &render::remove_report(&report))
+        }
     }
+}
+
+/// A remoção é destrutiva: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+fn remove_request(args: &RemoveArgs) -> Result<RemoveAppRequest, CliError> {
+    if args.confirm.as_deref() != Some(args.app.as_str()) {
+        return Err(CliError::ConfirmationRefused(format!(
+            "remover {app} apaga o app do servidor: repita o nome com --confirm {app}",
+            app = args.app
+        )));
+    }
+    Ok(RemoveAppRequest {
+        confirm: args.app.clone(),
+        drop_database: args.drop_database,
+    })
 }
 
 fn create_request(args: &CreateArgs) -> CreateAppRequest {
@@ -159,7 +179,7 @@ fn control(
         ControlAction::Restart => "restart",
         _ => return Err(CliError::Usage("ação desconhecida".to_string())),
     };
-    let view: AppView = client.post(&app_path(app, &format!("/{verb}")))?;
+    let view: AppView = client.post_slow(&app_path(app, &format!("/{verb}")))?;
     printer.show(&view, &render::app_detail(&view))
 }
 
@@ -667,6 +687,34 @@ mod tests {
             backup: "b1".to_string(),
             confirm: confirm.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn remove_without_a_matching_confirm_is_refused_locally() {
+        for confirm in [None, Some("outra"), Some("")] {
+            let args = RemoveArgs {
+                app: "blog".to_string(),
+                confirm: confirm.map(str::to_string),
+                drop_database: true,
+            };
+            let error = remove_request(&args).unwrap_err();
+            assert!(
+                matches!(error, CliError::ConfirmationRefused(_)),
+                "{confirm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remove_with_the_app_name_builds_the_request() {
+        let args = RemoveArgs {
+            app: "blog".to_string(),
+            confirm: Some("blog".to_string()),
+            drop_database: true,
+        };
+        let request = remove_request(&args).unwrap();
+        assert_eq!(request.confirm, "blog");
+        assert!(request.drop_database);
     }
 
     #[test]

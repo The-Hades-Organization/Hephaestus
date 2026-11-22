@@ -16,6 +16,8 @@ pub enum ErrorCode {
     SystemdUnavailable,
     GrantRejected,
     Internal,
+    /// O systemd recusou iniciar a unit: reinícios demais num intervalo curto.
+    StartLimitHit,
 }
 
 impl ErrorCode {
@@ -32,6 +34,7 @@ impl ErrorCode {
             Self::SystemdUnavailable => "systemd_unavailable",
             Self::GrantRejected => "grant_rejected",
             Self::Internal => "internal",
+            Self::StartLimitHit => "start_limit_hit",
         }
     }
 }
@@ -61,6 +64,7 @@ mod tests {
             ErrorCode::SystemdUnavailable,
             ErrorCode::GrantRejected,
             ErrorCode::Internal,
+            ErrorCode::StartLimitHit,
         ];
         for code in all {
             let wire = serde_json::to_string(&code).unwrap();

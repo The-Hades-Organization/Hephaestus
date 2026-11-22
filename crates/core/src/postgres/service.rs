@@ -201,6 +201,32 @@ impl PostgresService {
         })
     }
 
+    /// Remove banco e papel do app depois de um backup final (tipo manual), que fica no armazém de
+    /// backups. Idempotente: sem banco, só remove o papel que sobrou. Devolve o backup final, se
+    /// houve. Falha do backup aborta antes de apagar qualquer coisa.
+    pub fn drop_database(
+        &self,
+        name: &AppName,
+        now_ms: i64,
+    ) -> Result<Option<BackupEntry>, CoreError> {
+        let _guard = self.claim(name)?;
+        let ident = DbIdent::for_app(name);
+        let status = self.admin.status(&ident)?;
+        let entry = if status.database_exists() {
+            let entry = self.dump_to_store(name, &ident, BackupKind::Manual, now_ms)?;
+            if let OffsiteOutcome::Failed(_) = self.copy_offsite(name, entry.id) {
+                tracing::warn!(app = %name, backup = %entry.id, "cópia externa do backup final falhou");
+            }
+            Some(entry)
+        } else {
+            None
+        };
+        if status.database_exists() || status.role_exists {
+            self.admin.drop_database(&ident)?;
+        }
+        Ok(entry)
+    }
+
     fn dump_to_store(
         &self,
         name: &AppName,
@@ -446,6 +472,10 @@ mod tests {
                 return Err(CoreError::Internal("dump falhou".into()));
             }
             fs::write(dest, b"dump").unwrap();
+            Ok(())
+        }
+        fn drop_database(&self, _: &DbIdent) -> Result<(), CoreError> {
+            *lock(&self.state) = DbStatus::default();
             Ok(())
         }
         fn restore(&self, _: &DbIdent, src: &Path) -> Result<(), CoreError> {

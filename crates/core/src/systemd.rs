@@ -11,6 +11,10 @@ use crate::layout::AppLayout;
 
 const UNIT_PREFIX: &str = "hephaestus-";
 const CGROUP_READ_CAP: u64 = 4096;
+/// Janela e teto de inicializações da unit: os mesmos valores padrão do systemd, escritos na unit
+/// para não depender do `DefaultStartLimit*` do host (`docs/decisoes.md`).
+const START_LIMIT_INTERVAL_SECS: u32 = 10;
+const START_LIMIT_BURST: u32 = 5;
 
 pub fn unit_name(app: &crate::app::AppName) -> String {
     format!("{UNIT_PREFIX}{app}.service")
@@ -54,6 +58,8 @@ pub struct UnitDetails {
     pub exit_code: Option<i32>,
     /// `ActiveEnterTimestamp`, em milissegundos desde a época; ausente se a unit nunca ficou ativa.
     pub active_since_ms: Option<i64>,
+    /// O systemd recusou iniciar a unit por reinícios demais (`Result=start-limit-hit`).
+    pub start_limit_hit: bool,
 }
 
 /// Contrato com o supervisor. Chamadas são síncronas e com timeout dentro do driver.
@@ -65,6 +71,16 @@ pub trait ServiceManager: Send + Sync {
     fn restart(&self, unit: &str) -> Result<(), CoreError>;
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError>;
     fn usage(&self, unit: &str) -> ResourceUsage;
+    /// Limpa o estado `failed` e o contador de limite de inicialização da unit (`reset-failed`).
+    /// Unit que não existe ou não falhou não é erro. Implementação padrão: nada a limpar.
+    fn reset_failed(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    /// Para a unit já parada por `stop`, remove o arquivo e recarrega o systemd. Idempotente: unit
+    /// sem arquivo não é erro. Implementação padrão: nada a remover.
+    fn remove_unit(&self, _unit: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// Reinícios, código de saída e "ativa desde". Implementação padrão: nada disponível.
     fn details(&self, _unit: &str) -> UnitDetails {
         UnitDetails::default()
@@ -80,6 +96,8 @@ pub fn render_unit(app: &App, layout: &AppLayout) -> String {
         "[Unit]\n\
          Description=Hephaestus app {name}\n\
          After=network.target\n\
+         StartLimitIntervalSec={limit_interval}\n\
+         StartLimitBurst={limit_burst}\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -105,6 +123,8 @@ pub fn render_unit(app: &App, layout: &AppLayout) -> String {
         port = app.port,
         memory = app.limits.memory_max_mb,
         cpu = app.limits.cpu_quota_percent,
+        limit_interval = START_LIMIT_INTERVAL_SECS,
+        limit_burst = START_LIMIT_BURST,
     )
 }
 
@@ -210,6 +230,8 @@ mod tests {
             "CPUQuota=50%",
             "ProtectSystem=strict",
             "NoNewPrivileges=true",
+            "StartLimitIntervalSec=10",
+            "StartLimitBurst=5",
             "PrivateTmp=true",
             "EnvironmentFile=",
             "Environment=PORT=8080",

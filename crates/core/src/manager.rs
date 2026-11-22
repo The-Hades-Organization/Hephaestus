@@ -34,6 +34,7 @@ use crate::{Clock, authz};
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
 mod refusal;
+mod remove;
 
 /// Dependências do `Manager`: tudo que toca o mundo entra por aqui.
 pub struct ManagerDeps {
@@ -138,6 +139,31 @@ impl Manager {
             }
             std::thread::sleep(PORT_POLL);
         }
+    }
+
+    /// Limpa `failed` e o contador de limite de inicialização antes de o Hephaestus iniciar a unit.
+    /// Melhor esforço: se falhar, o início que vem a seguir mostra o erro de verdade.
+    pub(crate) fn reset_failed(&self, unit: &str) {
+        if let Err(error) = self.services.reset_failed(unit) {
+            tracing::warn!(%unit, %error, "não consegui limpar o estado failed da unit");
+        }
+    }
+
+    /// Reinicia a unit e espera a instância nova e a porta do app, com o mesmo teto de `restart`
+    /// e de deploy. Limite de inicialização do systemd vira erro próprio, nunca prazo estourado.
+    pub(crate) fn restart_and_wait(&self, unit: &str, port: u16) -> Result<(), CoreError> {
+        self.reset_failed(unit);
+        let entered_before = self.services.details(unit).active_since_ms;
+        self.services.restart(unit)?;
+        self.await_new_instance(unit, entered_before)
+            .and_then(|()| self.await_port(port))
+            .map_err(|reason| {
+                if self.services.details(unit).start_limit_hit {
+                    CoreError::StartLimitHit
+                } else {
+                    CoreError::Unavailable(reason)
+                }
+            })
     }
 
     pub(crate) fn deploy_runtime(&self) -> Result<&Arc<DeployRuntime>, CoreError> {
@@ -362,15 +388,12 @@ impl Manager {
         let unit = unit_name(&app.name);
         let desired = match action {
             ControlAction::Start => {
+                self.reset_failed(&unit);
                 self.services.start(&unit)?;
                 DesiredState::Running
             }
             ControlAction::Restart => {
-                let entered_before = self.services.details(&unit).active_since_ms;
-                self.services.restart(&unit)?;
-                self.await_new_instance(&unit, entered_before)
-                    .and_then(|()| self.await_port(app.port))
-                    .map_err(CoreError::Unavailable)?;
+                self.restart_and_wait(&unit, app.port)?;
                 DesiredState::Running
             }
             ControlAction::Stop => {
@@ -541,6 +564,9 @@ mod tests {
         active: Mutex<HashMap<String, bool>>,
         installed: Mutex<Vec<String>>,
         fail_install: Mutex<bool>,
+        removed: Mutex<Vec<String>>,
+        resets: Mutex<Vec<String>>,
+        start_limit_hit: Mutex<bool>,
     }
 
     impl ServiceManager for FakeServices {
@@ -578,12 +604,34 @@ mod tests {
         fn usage(&self, _unit: &str) -> ResourceUsage {
             ResourceUsage::default()
         }
+        fn reset_failed(&self, unit: &str) -> Result<(), CoreError> {
+            self.resets.lock().unwrap().push(unit.to_string());
+            Ok(())
+        }
+        fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+            self.active.lock().unwrap().insert(unit.to_string(), false);
+            self.removed.lock().unwrap().push(unit.to_string());
+            Ok(())
+        }
+        fn details(&self, _unit: &str) -> crate::systemd::UnitDetails {
+            crate::systemd::UnitDetails {
+                start_limit_hit: *self.start_limit_hit.lock().unwrap(),
+                ..Default::default()
+            }
+        }
     }
 
-    struct FakeUsers;
+    #[derive(Default)]
+    struct FakeUsers {
+        removed: Mutex<Vec<String>>,
+    }
 
     impl UserProvisioner for FakeUsers {
         fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn remove_user(&self, user: &LinuxUser) -> Result<(), CoreError> {
+            self.removed.lock().unwrap().push(user.to_string());
             Ok(())
         }
     }
@@ -591,6 +639,7 @@ mod tests {
     struct Fixture {
         manager: Manager,
         services: Arc<FakeServices>,
+        users: Arc<FakeUsers>,
         root: std::path::PathBuf,
     }
 
@@ -608,18 +657,20 @@ mod tests {
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
         let services = Arc::new(FakeServices::default());
+        let users = Arc::new(FakeUsers::default());
         let manager = Manager::new(ManagerDeps {
             db: memory_db(),
             clock: fixed_clock(),
             apps_root: AppsRoot::open(&root).unwrap(),
             services: services.clone(),
-            users: Arc::new(FakeUsers),
+            users: users.clone(),
             reserved_ports: vec![9090],
         })
         .unwrap();
         Fixture {
             manager,
             services,
+            users,
             root,
         }
     }
@@ -829,6 +880,249 @@ mod tests {
             .control_app(&root(), "loja", ControlAction::Restart)
             .unwrap_err();
         assert!(matches!(error, CoreError::Unavailable(_)), "{error:?}");
+    }
+
+    #[test]
+    fn env_change_with_restart_waits_for_the_app_port_too() {
+        let mut fx = fixture();
+        let port = closed_port();
+        fx.manager.port_wait = Duration::from_secs(5);
+        fx.manager
+            .create_app(&root(), &request("loja", port))
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_secs(10));
+            drop(listener);
+        });
+        let change = hephaestus_api::EnvChange {
+            set: [("A".to_string(), "1".to_string())].into_iter().collect(),
+            unset: Vec::new(),
+            restart: true,
+        };
+        let started = Instant::now();
+        fx.manager.change_env(&root(), "loja", &change).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn env_change_with_restart_fails_when_the_port_never_opens() {
+        let mut fx = fixture();
+        fx.manager.port_wait = Duration::from_millis(300);
+        fx.manager
+            .create_app(&root(), &request("loja", closed_port()))
+            .unwrap();
+        let change = hephaestus_api::EnvChange {
+            set: [("A".to_string(), "1".to_string())].into_iter().collect(),
+            restart: true,
+            ..Default::default()
+        };
+        let error = fx.manager.change_env(&root(), "loja", &change).unwrap_err();
+        assert!(matches!(error, CoreError::Unavailable(_)), "{error:?}");
+    }
+
+    #[test]
+    fn restart_clears_the_failed_state_before_restarting() {
+        let mut fx = fixture();
+        fx.manager.port_wait = Duration::from_millis(300);
+        fx.manager
+            .create_app(&root(), &request("loja", closed_port()))
+            .unwrap();
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .ok();
+        assert!(
+            fx.services
+                .resets
+                .lock()
+                .unwrap()
+                .contains(&"hephaestus-loja.service".to_string())
+        );
+    }
+
+    #[test]
+    fn restart_blocked_by_the_start_limit_is_its_own_error_not_a_timeout() {
+        let mut fx = fixture();
+        fx.manager.port_wait = Duration::from_millis(300);
+        fx.manager
+            .create_app(&root(), &request("loja", closed_port()))
+            .unwrap();
+        *fx.services.start_limit_hit.lock().unwrap() = true;
+        let error = fx
+            .manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .unwrap_err();
+        assert!(matches!(error, CoreError::StartLimitHit), "{error:?}");
+    }
+
+    fn remove_request(app: &str, drop_database: bool) -> hephaestus_api::RemoveAppRequest {
+        hephaestus_api::RemoveAppRequest {
+            confirm: app.to_string(),
+            drop_database,
+        }
+    }
+
+    #[test]
+    fn remove_tears_everything_down_and_is_audited() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let report = fx
+            .manager
+            .remove_app(&root(), "loja", &remove_request("loja", false))
+            .unwrap();
+        assert_eq!(report.name, "loja");
+        assert!(!report.database_dropped);
+        assert!(matches!(
+            fx.manager.get_app(&root(), "loja"),
+            Err(CoreError::NotFound)
+        ));
+        assert!(!fx.root.join("loja").exists());
+        assert_eq!(
+            fx.services.removed.lock().unwrap().as_slice(),
+            ["hephaestus-loja.service"]
+        );
+        assert_eq!(fx.users.removed.lock().unwrap().as_slice(), ["hph-loja"]);
+        let entry = trail(&fx)
+            .into_iter()
+            .find(|e| e.operation.as_deref() == Some("app.remove"))
+            .unwrap();
+        assert_eq!(entry.result.as_deref(), Some("ok"));
+        assert_eq!(entry.params.as_ref().unwrap()["app"], "loja");
+    }
+
+    #[test]
+    fn remove_with_a_wrong_confirm_changes_nothing() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let error = fx
+            .manager
+            .remove_app(&root(), "loja", &remove_request("outra", false))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
+        assert!(fx.manager.get_app(&root(), "loja").is_ok());
+        assert!(fx.root.join("loja").exists());
+        assert!(fx.services.removed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remove_can_be_repeated_after_a_partial_removal() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        // Uma remoção interrompida deixou o diretório já apagado e a linha no banco.
+        std::fs::remove_dir_all(fx.root.join("loja")).unwrap();
+        fx.manager
+            .remove_app(&root(), "loja", &remove_request("loja", false))
+            .unwrap();
+        assert!(matches!(
+            fx.manager.get_app(&root(), "loja"),
+            Err(CoreError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn remove_with_drop_database_needs_the_database_service_before_touching_anything() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let error = fx
+            .manager
+            .remove_app(&root(), "loja", &remove_request("loja", true))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)), "{error:?}");
+        assert!(fx.manager.get_app(&root(), "loja").is_ok());
+        assert!(fx.services.removed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn remove_deletes_the_apps_grants_and_a_recreated_app_does_not_get_them_back() {
+        let fx = fixture();
+        for (name, port) in [("loja", 8080), ("blog", 8081)] {
+            fx.manager
+                .create_app(&root(), &request(name, port))
+                .unwrap();
+        }
+        let grant = |id: &str, app: &str| hephaestus_api::GrantView {
+            id: id.to_string(),
+            subject: hephaestus_api::GrantSubject::User {
+                id: "cli:bob".to_string(),
+            },
+            permission: PERM_APP_READ.to_string(),
+            target: hephaestus_api::GrantTarget {
+                kind: "app".to_string(),
+                id: Some(app.to_string()),
+            },
+            effect: hephaestus_api::EffectView::Allow,
+        };
+        for (id, app) in [("bob-loja", "loja"), ("bob-blog", "blog")] {
+            fx.manager
+                .change_grants(
+                    &root(),
+                    &GrantChange::AddGrant {
+                        grant: grant(id, app),
+                    },
+                )
+                .unwrap();
+        }
+        assert!(fx.manager.get_app(&caller("cli:bob"), "loja").is_ok());
+        fx.manager
+            .remove_app(&root(), "loja", &remove_request("loja", false))
+            .unwrap();
+        let listed = fx.manager.list_grants(&root()).unwrap();
+        let ids: Vec<_> = listed.grants.iter().map(|g| g.id.as_str()).collect();
+        assert!(!ids.contains(&"bob-loja"), "{ids:?}");
+        assert!(ids.contains(&"bob-blog"), "grant de outro app deve ficar");
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        assert!(matches!(
+            fx.manager.get_app(&caller("cli:bob"), "loja"),
+            Err(CoreError::NotFound | CoreError::Forbidden)
+        ));
+        assert!(fx.manager.get_app(&caller("cli:bob"), "blog").is_ok());
+        let mentions = |id: &str| {
+            trail(&fx)
+                .into_iter()
+                .filter(|e| e.action == "grant_remove" && e.actor == "system" && e.object == id)
+                .count()
+        };
+        assert_eq!(
+            mentions("bob-loja"),
+            1,
+            "a remoção do grant deve estar na trilha"
+        );
+        assert_eq!(mentions("bob-blog"), 0);
+    }
+
+    #[test]
+    fn remove_is_forbidden_for_an_operator_and_missing_outside_the_scope() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        give_role(&fx, "cli:op", ROLE_OPERATOR);
+        let error = fx
+            .manager
+            .remove_app(&caller("cli:op"), "loja", &remove_request("loja", false))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Forbidden | CoreError::NotFound));
+        assert!(fx.manager.get_app(&root(), "loja").is_ok());
+        let error = fx
+            .manager
+            .remove_app(
+                &caller("cli:ninguem"),
+                "loja",
+                &remove_request("loja", false),
+            )
+            .unwrap_err();
+        assert!(matches!(error, CoreError::NotFound | CoreError::Forbidden));
     }
 
     #[test]

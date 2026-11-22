@@ -39,26 +39,30 @@ hephaestus releases "${APP}" | tee /dev/stderr | grep -q 'v1' || falha "releases
 
 passo "env set com restart reflete no HTTP"
 hephaestus env set "${APP}" MENSAGEM=e2e --restart
-# Defeito conhecido: `env set --restart` volta antes de a porta abrir. Registra e espera, para o roteiro seguir.
-if ! curl -fsS --max-time 3 "http://127.0.0.1:${PORTA}/" >/dev/null 2>&1; then
-  echo "::warning::env set --restart voltou antes de a porta abrir"
-  printf '%s\n' "- \`env set --restart\`: a porta não respondeu logo após o comando" >>"${RESUMO}"
-  espera_ate 20 curl -fsS --max-time 3 "http://127.0.0.1:${PORTA}/" || falha "app não voltou depois do env set --restart"
-fi
 http_imediato "${PORTA}" "e2e v2"
 
 passo "restart seguido de curl imediato"
 hephaestus restart "${APP}"
 http_imediato "${PORTA}" "e2e v2"
 
+passo "rajada de restarts sem pausa"
+# Sete restarts seguidos passam dos 5 inícios em 10 s do limite do systemd: antes disso a unit ia para
+# start-limit-hit e o restart seguinte falhava. O daemon limpa o estado antes de cada início.
+for i in 1 2 3 4 5 6 7; do
+  hephaestus restart "${APP}"
+done
+http_imediato "${PORTA}" "e2e v2"
+hephaestus restart "${APP}"
+http_imediato "${PORTA}" "e2e v2"
+[[ "$(systemctl show "hephaestus-${APP}.service" -p ActiveState --value)" == "active" ]] \
+  || falha "unit fora de active depois da rajada"
+printf 'ok: restart funciona depois da rajada\n'
+
 passo "deploy da variante lenta seguido de curl imediato"
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-lento" --version v3-lento
 http_imediato "${PORTA}" "e2e v3-lento"
 
 passo "restart da variante lenta seguido de curl imediato"
-# A unit do app usa o limite de início padrão do systemd (5 inícios em 10 s): sem a pausa, a rajada de
-# restarts acima dispara start-limit-hit. Observação registrada no relatório, não é falha do roteiro.
-sleep 10
 hephaestus restart "${APP}"
 http_imediato "${PORTA}" "e2e v3-lento"
 
@@ -120,15 +124,63 @@ passo "audit verify"
 hephaestus --json audit verify | jq -e '.ok == true'
 hephaestus audit list --limit 5
 
-passo "remoção do app"
-if hephaestus apps --help | grep -qE '^\s+(remove|delete)\b'; then
-  hephaestus apps remove "${APP}"
-  afirma_nao "unit removida" test -e "/etc/systemd/system/hephaestus-${APP}.service"
-  afirma_nao "usuário hph-${APP} removido" id "hph-${APP}"
-  afirma_nao "rota fora do Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-${APP}"
-else
-  echo "::warning::a CLI ainda não tem 'apps remove': passo de remoção não coberto"
-  printf '%s\n' "- remoção do app: a CLI não tem \`apps remove\`; passo não coberto" >>"${RESUMO}"
-fi
+passo "apps remove sem --confirm é recusado"
+set +e
+hephaestus apps remove "${APP}"
+codigo=$?
+hephaestus apps remove "${APP}" --confirm outra
+codigo_errado=$?
+set -e
+[[ "${codigo}" == 13 && "${codigo_errado}" == 13 ]] \
+  || falha "apps remove sem --confirm igual deveria sair com 13, saiu ${codigo} e ${codigo_errado}"
+afirma "app segue instalado" hephaestus apps show "${APP}"
+afirma "unit segue instalada" test -e "/etc/systemd/system/hephaestus-${APP}.service"
+printf 'ok: remoção sem --confirm recusada (13)\n'
+
+passo "apps remove com --confirm (o banco fica)"
+hephaestus apps remove "${APP}" --confirm "${APP}"
+afirma_nao "app some da API" hephaestus apps show "${APP}"
+afirma_nao "unit removida" test -e "/etc/systemd/system/hephaestus-${APP}.service"
+afirma_nao "unit desabilitada e parada" systemctl is-active --quiet "hephaestus-${APP}.service"
+afirma_nao "usuário hph-${APP} removido" id "hph-${APP}"
+afirma_nao "diretório do app removido" test -e "/srv/apps/${APP}"
+afirma_nao "rota fora do Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-${APP}"
+afirma_nao "porta ${PORTA} fechada" curl -fsS --max-time 2 "http://127.0.0.1:${PORTA}/"
+[[ "$(psql -U hephaestus -d "${BANCO}" -qtAc 'SELECT count(*) FROM e2e')" == "1" ]] \
+  || falha "o banco deveria ter ficado com os dados"
+printf 'ok: banco mantido\n'
+hephaestus apps remove "${APP}" --confirm "${APP}" && falha "segunda remoção deveria dar not found"
+printf 'ok: app já removido responde erro\n'
+
+passo "apps remove --drop-database faz backup final e remove banco e papel"
+OUTRA=tchau
+PORTA2=19002
+hephaestus apps create "${OUTRA}" --port "${PORTA2}"
+hephaestus deploy "${OUTRA}" "${APPS_DIR}/ola-v1" --version v1
+http_imediato "${PORTA2}" "v1"
+hephaestus domain set "${OUTRA}" tchau.e2e.test
+hephaestus db provision "${OUTRA}"
+BANCO2="app_${OUTRA}"
+psql -U hephaestus -d "${BANCO2}" -qc 'CREATE TABLE e2e(x int); INSERT INTO e2e VALUES (1);'
+afirma "rota do domínio no Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-${OUTRA}"
+relatorio="$(hephaestus --json apps remove "${OUTRA}" --confirm "${OUTRA}" --drop-database)"
+printf '%s\n' "${relatorio}"
+jq -e '.database_dropped == true' <<<"${relatorio}" >/dev/null || falha "relatório sem database_dropped"
+backup_final="$(jq -r '.final_backup // empty' <<<"${relatorio}")"
+[[ -n "${backup_final}" ]] || falha "relatório sem backup final"
+printf 'ok: backup final %s\n' "${backup_final}"
+afirma_nao "unit removida" test -e "/etc/systemd/system/hephaestus-${OUTRA}.service"
+afirma_nao "usuário hph-${OUTRA} removido" id "hph-${OUTRA}"
+afirma_nao "diretório do app removido" test -e "/srv/apps/${OUTRA}"
+afirma_nao "rota fora do Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-${OUTRA}"
+[[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_database WHERE datname = '${BANCO2}'")" == "0" ]] \
+  || falha "banco ${BANCO2} deveria ter sido removido"
+[[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname = '${BANCO2}'")" == "0" ]] \
+  || falha "papel ${BANCO2} deveria ter sido removido"
+printf 'ok: banco e papel removidos\n'
+
+passo "audit registra as remoções"
+hephaestus --json audit list --limit 20 | grep -q 'app.remove' || falha "trilha sem app.remove"
+hephaestus --json audit verify | jq -e '.ok == true'
 
 printf '\ne2e completo: %s passos\n' "${TOTAL}"

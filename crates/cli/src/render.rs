@@ -2,8 +2,8 @@
 
 use hephaestus_api::{
     AppView, AuditEntryView, BackupView, DatabaseView, DeployOutcome, DeployReport, EffectView,
-    EnvView, GrantList, GrantSubject, Health, LogLine, ReleaseView, RestoreView, VerifyReport,
-    WhoAmI,
+    EnvView, GrantList, GrantSubject, Health, LogLine, ReleaseView, RemoveAppReport, RestoreView,
+    VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -280,6 +280,19 @@ pub fn backup_table(backups: &[BackupView]) -> String {
         })
         .collect();
     table(["ID", "TIPO", "TAMANHO", "CRIADO EM"], &rows)
+}
+
+pub fn remove_report(report: &RemoveAppReport) -> String {
+    let mut lines = vec![format!("removido: {}", report.name)];
+    if report.database_dropped {
+        lines.push("banco: removido".to_string());
+        if let Some(backup) = &report.final_backup {
+            lines.push(format!("backup final: {backup}"));
+        }
+    } else {
+        lines.push("banco: mantido".to_string());
+    }
+    lines.join("\n")
 }
 
 pub fn restore_view(view: &RestoreView) -> String {

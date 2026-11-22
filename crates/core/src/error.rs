@@ -13,6 +13,8 @@ pub enum CoreError {
     Conflict(String),
     #[error("systemd indisponível: {0}")]
     Unavailable(String),
+    #[error("o systemd recusou iniciar a unit: reinícios demais num intervalo curto")]
+    StartLimitHit,
     #[error("mudança de permissão recusada: {0}")]
     GrantRejected(String),
     /// Detalhe interno (driver do banco, caminho, E/S): só vai para o log.
@@ -28,6 +30,7 @@ impl CoreError {
             Self::Forbidden => ErrorCode::Forbidden,
             Self::Conflict(_) => ErrorCode::Conflict,
             Self::Unavailable(_) => ErrorCode::SystemdUnavailable,
+            Self::StartLimitHit => ErrorCode::StartLimitHit,
             Self::GrantRejected(_) => ErrorCode::GrantRejected,
             Self::Internal(_) => ErrorCode::Internal,
         }

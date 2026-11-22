@@ -175,3 +175,33 @@ aos 10 s, e `restart` e `deploy` ainda deixavam a porta do app recusando conexã
   `E2E_ESPERA_SEGUNDOS`): o corpo HTTP prova qual release está no ar, e a variante lenta prova que
   deploy e restart só voltam com a porta aberta.
 - **Sem retry no curl** dos passos de restart e deploy: a asserção é "200 na primeira tentativa".
+
+## 16. Remoção de app e limite de inicialização
+- **Remoção em quatro camadas** (API, core, CLI, MCP; o painel fica de fora). `DELETE /v1/apps/{nome}` exige
+  `confirm` igual ao nome, como o restore do banco, e passa pelo Themis e pela auditoria
+  (`app.remove`). A CLI recusa sem `--confirm` antes de falar com o daemon.
+- **Permissão `app.create`, não `app.manage`.** O operador tem `app.manage` (start/stop/restart) e não deve
+  apagar apps; criar e remover são o mesmo ciclo de vida e ficam com o admin, sem permissão nova que
+  exigiria regrava dos grants semeados em instalações existentes.
+- **Banco não sai por padrão.** Apagar dados é outra decisão que apagar o serviço: só `drop_database` remove
+  banco e papel, e antes disso o daemon faz um backup final (a cópia externa falhando só avisa). Sem o
+  serviço de banco, o pedido com `drop_database` falha antes de tirar qualquer coisa do ar.
+- **Linha do app por último.** A ordem de remoção deixa o registro no SQLite para o fim: se algo parar no
+  meio, o app continua listado e a mesma chamada termina o serviço. Cada passo tolera "já removido".
+- **Grants `app:<nome>` saem com o app.** A tabela de grants não tem chave para a tabela de apps, então
+  sem isso quem recriasse um app com o mesmo nome herdaria permissões antigas. A remoção apaga esses grants
+  um a um pela Governance (ator system, registrado na trilha), de forma idempotente e antes da linha do app.
+  Papéis de pessoas e grants globais não são tocados. Decisão do dono, sob a permissão `app.create`.
+- **Com `drop_database`, a app para antes do banco cair.** A ordem é parar a unit (esperando o fim), backup
+  final e drop do banco, e só então remover a unit. Unit que já saiu do systemd conta como parada, o que
+  deixa a remoção repetível.
+- **`reset-failed` antes de start/restart do Hephaestus.** Uma rajada de restarts deixa a unit em
+  `start-limit-hit`; sem limpar, o restart seguinte falhava e a mensagem dizia "daemon não respondeu". Agora
+  o daemon limpa o contador antes, e, se o systemd recusar mesmo assim, devolve `start_limit_hit` (409,
+  código 14 na CLI), distinto do timeout.
+- **`StartLimitIntervalSec=10` e `StartLimitBurst=5` explícitos nas units geradas.** São os padrões do
+  systemd; escrevê-los tira a dependência do `DefaultStartLimit*` do host, que varia entre distribuições.
+  Não afrouxamos o limite: ele protege o host de um app em loop de crash. Units já instaladas só ganham as
+  linhas quando são regeradas (próximo deploy ou mudança de configuração); até lá valem os padrões do host.
+- **`env set --restart` usa a mesma espera de `restart` e de deploy** (instância nova mais porta aberta,
+  mesmo teto), em vez de voltar assim que o systemd aceita o job.

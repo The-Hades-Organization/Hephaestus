@@ -95,6 +95,19 @@ pub enum AppsCommand {
     Show { app: String },
     /// Cria um app.
     Create(CreateArgs),
+    /// Remove um app: unit, rota, releases, env, diretórios e usuário. O banco fica, salvo `--drop-database`.
+    Remove(RemoveArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RemoveArgs {
+    pub app: String,
+    /// Repita o nome do app para confirmar a remoção.
+    #[arg(long)]
+    pub confirm: Option<String>,
+    /// Também remove o banco e o papel do app, depois de um backup final.
+    #[arg(long)]
+    pub drop_database: bool,
 }
 
 #[derive(Debug, Args)]
@@ -409,6 +422,30 @@ mod tests {
             assert!(parse(&["db", verb, "blog"]).is_ok(), "{verb}");
             assert!(parse(&["db", verb]).is_err(), "{verb}");
         }
+    }
+
+    #[test]
+    fn apps_remove_takes_confirm_and_an_optional_drop_database() {
+        assert!(parse(&["apps", "remove"]).is_err());
+        let cli = parse(&[
+            "apps",
+            "remove",
+            "blog",
+            "--confirm",
+            "blog",
+            "--drop-database",
+        ])
+        .unwrap();
+        let Command::Apps(AppsCommand::Remove(args)) = cli.command else {
+            panic!("esperava apps remove");
+        };
+        assert_eq!(args.confirm.as_deref(), Some("blog"));
+        assert!(args.drop_database);
+        let cli = parse(&["apps", "remove", "blog"]).unwrap();
+        let Command::Apps(AppsCommand::Remove(args)) = cli.command else {
+            panic!("esperava apps remove");
+        };
+        assert!(args.confirm.is_none() && !args.drop_database);
     }
 
     #[test]

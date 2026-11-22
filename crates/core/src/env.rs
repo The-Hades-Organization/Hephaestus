@@ -273,7 +273,7 @@ impl Manager {
         change: &EnvChange,
     ) -> Result<EnvView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_ENV)?;
-        self.load_app(&name)?;
+        let app = self.load_app(&name)?;
         let params = serde_json::json!({
             "app": name.as_str(),
             "set": change.set.keys().collect::<Vec<_>>(),
@@ -296,7 +296,7 @@ impl Manager {
                     view_of(&lines)
                 };
                 if change.restart {
-                    self.services.restart(&unit_name(&name))?;
+                    self.restart_and_wait(&unit_name(&name), app.port)?;
                 }
                 Ok(view)
             },

@@ -34,6 +34,8 @@ const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
 /// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
 const NEW_INSTANCE_TIMEOUT: Duration = Duration::from_secs(30);
 const NEW_INSTANCE_POLL: Duration = Duration::from_millis(100);
+const MSG_START_LIMIT: &str =
+    "o systemd recusou iniciar a unit: reinícios demais num intervalo curto";
 
 /// Cabeçalhos do upload, ainda como texto.
 pub struct ReleaseHeaders<'a> {
@@ -381,6 +383,7 @@ impl Manager {
         let unit = unit_name(&app.name);
         let current = undo.old_current.clone();
         if current.is_some() {
+            self.reset_failed(&unit);
             let entered_before = self.services.details(&unit).active_since_ms;
             self.services.restart(&unit)?;
             let ready = self
@@ -423,6 +426,7 @@ impl Manager {
         app: &App,
     ) -> Result<(), String> {
         let unit = unit_name(&app.name);
+        self.reset_failed(&unit);
         let entered_before = self.services.details(&unit).active_since_ms;
         self.services.restart(&unit).map_err(|error| {
             tracing::warn!(app = %app.name, error = %error, "reinício falhou no deploy");
@@ -455,7 +459,11 @@ impl Manager {
         };
         let deadline = Instant::now() + NEW_INSTANCE_TIMEOUT;
         loop {
-            let entered = self.services.details(unit).active_since_ms;
+            let details = self.services.details(unit);
+            if details.start_limit_hit {
+                return Err(MSG_START_LIMIT.to_string());
+            }
+            let entered = details.active_since_ms;
             let active = matches!(
                 self.services.status(unit),
                 Ok(status) if observed_from(&status) == ObservedState::Running

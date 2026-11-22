@@ -23,6 +23,8 @@ const SERVICE_INTERFACE: &str = "org.freedesktop.systemd1.Service";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const REPLACE_MODE: &str = "replace";
 const UNIT_FILE_MODE: u32 = 0o644;
+/// Valor de `Service.Result` quando o systemd recusa iniciar por reinícios demais.
+const RESULT_START_LIMIT_HIT: &str = "start-limit-hit";
 
 pub struct DbusServiceManager {
     runtime: Handle,
@@ -60,6 +62,13 @@ impl DbusServiceManager {
     }
 
     fn unit_job(&self, method: &'static str, unit: &str) -> Result<(), CoreError> {
+        self.unit_job_with(method, unit, &(unit, REPLACE_MODE))
+    }
+
+    fn unit_job_with<B>(&self, method: &'static str, unit: &str, body: &B) -> Result<(), CoreError>
+    where
+        B: serde::Serialize + zbus::zvariant::DynamicType,
+    {
         check_unit_name(unit)?;
         self.block_on(async {
             let connection = zbus::Connection::system().await?;
@@ -69,7 +78,23 @@ impl DbusServiceManager {
                     MANAGER_PATH,
                     Some(MANAGER_INTERFACE),
                     method,
-                    &(unit, REPLACE_MODE),
+                    body,
+                )
+                .await?;
+            Ok(())
+        })
+    }
+
+    fn reload(&self) -> Result<(), CoreError> {
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "Reload",
+                    &(),
                 )
                 .await?;
             Ok(())
@@ -167,19 +192,7 @@ impl ServiceManager for DbusServiceManager {
             }
             return Err(error.into());
         }
-        self.block_on(async {
-            let connection = zbus::Connection::system().await?;
-            connection
-                .call_method(
-                    Some(DESTINATION),
-                    MANAGER_PATH,
-                    Some(MANAGER_INTERFACE),
-                    "Reload",
-                    &(),
-                )
-                .await?;
-            Ok(())
-        })
+        self.reload()
     }
 
     fn start(&self, unit: &str) -> Result<(), CoreError> {
@@ -192,6 +205,42 @@ impl ServiceManager for DbusServiceManager {
 
     fn restart(&self, unit: &str) -> Result<(), CoreError> {
         self.unit_job("RestartUnit", unit)
+    }
+
+    fn reset_failed(&self, unit: &str) -> Result<(), CoreError> {
+        match self.unit_job_with("ResetFailedUnit", unit, &(unit,)) {
+            // Unit não carregada: não há estado de falha a limpar.
+            Err(CoreError::Unavailable(detail)) if detail.contains("NoSuchUnit") => Ok(()),
+            other => other,
+        }
+    }
+
+    fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+        check_unit_name(unit)?;
+        let path = self.unit_dir.join(unit);
+        if !path.exists() {
+            return Ok(());
+        }
+        self.unit_job("StopUnit", unit)?;
+        self.block_on(async {
+            let connection = zbus::Connection::system().await?;
+            connection
+                .call_method(
+                    Some(DESTINATION),
+                    MANAGER_PATH,
+                    Some(MANAGER_INTERFACE),
+                    "DisableUnitFiles",
+                    &(vec![unit], false),
+                )
+                .await?;
+            Ok(())
+        })?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.reload()
     }
 
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
@@ -229,6 +278,11 @@ impl ServiceManager for DbusServiceManager {
                 .and_then(|props| property_number::<u64>(props, "ActiveEnterTimestamp"))
                 .filter(|micros| *micros > 0)
                 .and_then(|micros| i64::try_from(micros / 1_000).ok()),
+            start_limit_hit: service_props
+                .as_ref()
+                .ok()
+                .and_then(|props| property_text(props, "Result").ok())
+                .is_some_and(|result| result == RESULT_START_LIMIT_HIT),
         }
     }
 }

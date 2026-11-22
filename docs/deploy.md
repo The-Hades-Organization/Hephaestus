@@ -88,7 +88,20 @@ Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE`
 o `ActiveEnterTimestamp` da unit mudar (até 30 s) antes de checar a saúde. Assim a checagem não acerta o
 processo antigo, que ainda serve enquanto o systemd o encerra. Sem `health_url`, o daemon ainda espera a
 porta da app aceitar conexão (até 30 s), porque a unit fica `active` antes de o app abri-la; `restart` faz
-o mesmo e responde `systemd_unavailable` se a porta não abrir.
+o mesmo e responde `systemd_unavailable` se a porta não abrir. `env set --restart` usa a mesma espera.
+
+Antes de cada start ou restart o daemon roda `reset-failed` na unit. Se o systemd ainda assim recusar por
+limite de inicialização (5 starts em 10 s), a resposta é `start_limit_hit` (HTTP 409, código 14 na CLI),
+nunca o timeout genérico.
+
+## Remover um app
+
+`DELETE /v1/apps/{nome}` com `{"confirm": "<nome>", "drop_database": false}` (`app.create`, só o admin). A ordem é:
+parada da unit (esperando o fim), backup final e remoção do banco (só com `drop_database`), remoção da unit
+(`daemon-reload`), rota do Caddy, diretório do app (releases, env, rollback), usuário `hph-<nome>`, grants
+`app:<nome>` e, por último, a linha no banco de estado; por isso uma remoção interrompida volta a aparecer e
+pode ser repetida. `drop_database` sem o banco gerenciado configurado responde conflito antes de tocar em
+qualquer coisa. Fica na trilha como `app.remove`.
 
 ## Configuração
 

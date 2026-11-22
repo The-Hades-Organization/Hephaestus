@@ -13,6 +13,9 @@ pub struct ApiRequest {
     pub body: Option<Value>,
 }
 
+/// Remoção de app: o daemon espera a unit parar (até 30 s) e pode fazer um backup final do banco.
+pub const REMOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(130);
+
 /// Leitura de logs: o daemon aceita até 120 s e mais 5 s de margem; o gateway espera um pouco além.
 pub const LOGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(130);
 
@@ -25,7 +28,15 @@ impl ApiRequest {
                 .split('?')
                 .next()
                 .is_some_and(|path| path.ends_with("/logs"));
-        reads_logs.then_some(LOGS_TIMEOUT)
+        if reads_logs {
+            return Some(LOGS_TIMEOUT);
+        }
+        let removes_app = self.method == http::Method::DELETE
+            && self
+                .path
+                .strip_prefix("/v1/apps/")
+                .is_some_and(|rest| !rest.is_empty() && !rest.contains('/'));
+        removes_app.then_some(REMOVE_TIMEOUT)
     }
 
     pub fn get(path: impl Into<String>) -> Self {
@@ -55,10 +66,14 @@ impl ApiRequest {
     }
 
     pub fn delete(path: impl Into<String>) -> Self {
+        Self::delete_with(path, None)
+    }
+
+    pub fn delete_with(path: impl Into<String>, body: Option<Value>) -> Self {
         Self {
             method: http::Method::DELETE,
             path: path.into(),
-            body: None,
+            body,
         }
     }
 }
@@ -93,5 +108,15 @@ mod tests {
         );
         assert_eq!(ApiRequest::get("/v1/apps/ola").timeout(), None);
         assert_eq!(ApiRequest::post("/v1/apps/ola/logs", None).timeout(), None);
+    }
+
+    #[test]
+    fn only_app_removal_gets_the_remove_deadline() {
+        assert_eq!(
+            ApiRequest::delete_with("/v1/apps/ola", None).timeout(),
+            Some(REMOVE_TIMEOUT)
+        );
+        assert_eq!(ApiRequest::delete("/v1/apps/ola/domain").timeout(), None);
+        assert_eq!(ApiRequest::get("/v1/apps/ola").timeout(), None);
     }
 }

@@ -153,6 +153,8 @@ pub trait PgAdmin: Send + Sync {
     ) -> Result<(), CoreError>;
     fn dump(&self, ident: &DbIdent, dest: &Path) -> Result<(), CoreError>;
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError>;
+    /// Encerra as conexões e remove o banco e o papel. Idempotente: o que já não existe passa.
+    fn drop_database(&self, ident: &DbIdent) -> Result<(), CoreError>;
 }
 
 /// [`PgAdmin`] sobre `psql`, `pg_dump` e `pg_restore`. A senha só viaja pela entrada padrão.
@@ -286,6 +288,19 @@ impl PgAdmin for CliPgAdmin {
             timeout: self.settings.command_timeout,
         };
         self.exec(&spec, None, "pg_dump").map(|_| ())
+    }
+
+    fn drop_database(&self, ident: &DbIdent) -> Result<(), CoreError> {
+        let sql = format!(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = {literal} AND pid <> pg_backend_pid();\n\
+             DROP DATABASE IF EXISTS {db};\n\
+             DROP ROLE IF EXISTS {role};\n",
+            literal = sql_literal(ident.database()),
+            db = sql_ident(ident.database()),
+            role = sql_ident(ident.role()),
+        );
+        self.psql(sql, None).map(|_| ())
     }
 
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError> {

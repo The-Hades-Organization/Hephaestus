@@ -47,6 +47,7 @@ const RESULT_OK: &str = "ok";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     AppCreate,
+    AppRemove,
     AppStart,
     AppStop,
     AppRestart,
@@ -70,6 +71,7 @@ impl Operation {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AppCreate => "app.create",
+            Self::AppRemove => "app.remove",
             Self::AppStart => "app.start",
             Self::AppStop => "app.stop",
             Self::AppRestart => "app.restart",

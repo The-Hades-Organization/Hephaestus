@@ -12,7 +12,8 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `version` | Versão da CLI. |
 | `apps list` / `apps show <nome>` | Apps que você pode ver. |
 | `apps create <nome> --port --memory-mb --cpu-percent ...` | Cria um app. Padrões: 128 MB, 50% de CPU, usuário `hph-<nome>`. |
-| `start` / `stop` / `restart <nome>` | Controla a unit do app. |
+| `apps remove <nome> --confirm <nome> [--drop-database]` | Remove o app: para e remove a unit, a rota do Caddy, as releases, o env, os diretórios e o usuário `hph-<nome>`. O banco fica, salvo com `--drop-database`, que faz um backup final e então remove banco e papel (o relatório diz o id do backup). Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). Pode ser repetido se uma remoção foi interrompida. Exige `app.create` (só o admin). |
+| `start` / `stop` / `restart <nome>` | Controla a unit do app. O daemon limpa o estado `failed` (`reset-failed`) antes de iniciar; `restart` e `env set --restart` só voltam com a porta do app aberta (até o teto de `restart`). |
 | `deploy <nome> <binário> --version <v>` | Calcula o sha256 e a arquitetura (pelo cabeçalho ELF), envia em fluxo e ativa. Espera migração e checagem de saúde (até 5 min); se a release não sobe, o servidor volta para a anterior e o resultado diz `rolled_back`. |
 | `rollback <nome> [--release <v>]` | Volta para a release dada ou para a anterior. |
 | `releases <nome>` | Releases instaladas; `*` marca a atual. |
@@ -65,7 +66,7 @@ Estáveis: o significado não muda, só ganham valores novos.
 | 10 | Resposta fora do contrato. |
 | 11 | `audit verify` achou a trilha adulterada. |
 | 12 | `deploy` ou `rollback` terminou, mas a release pedida não ficou ativa (rollback automático). O relatório sai normalmente. |
-
-| 13 | `db restore` sem `--confirm` igual ao nome do app (`confirmation_refused`); nada foi enviado ao daemon. |
+| 13 | `db restore` ou `apps remove` sem `--confirm` igual ao nome do app (`confirmation_refused`); nada foi enviado ao daemon. |
+| 14 | O systemd recusou iniciar a unit por limite de inicialização (`start_limit_hit`: rajada de starts em poucos segundos). O daemon já tentou `reset-failed`; espere alguns segundos e repita, ou veja `systemctl status hephaestus-<nome>`. |
 
 Código de erro desconhecido (daemon mais novo que a CLI) cai no código do status HTTP.

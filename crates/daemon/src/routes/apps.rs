@@ -2,7 +2,9 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hephaestus_api::{AppList, AppView, ControlAction, CreateAppRequest};
+use hephaestus_api::{
+    AppList, AppView, ControlAction, CreateAppRequest, RemoveAppReport, RemoveAppRequest,
+};
 
 use crate::error::ApiError;
 use crate::extract::{ApiJson, Authed};
@@ -11,7 +13,7 @@ use crate::state::AppState;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/apps", get(list).post(create))
-        .route("/v1/apps/{name}", get(show))
+        .route("/v1/apps/{name}", get(show).delete(remove))
         .route("/v1/apps/{name}/{action}", post(control))
 }
 
@@ -45,6 +47,18 @@ async fn show(
         .blocking(move |manager| manager.get_app(&caller, &name))
         .await?;
     Ok(Json(app))
+}
+
+async fn remove(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<RemoveAppRequest>,
+) -> Result<Json<RemoveAppReport>, ApiError> {
+    let report = state
+        .blocking(move |manager| manager.remove_app(&caller, &name, &request))
+        .await?;
+    Ok(Json(report))
 }
 
 async fn control(

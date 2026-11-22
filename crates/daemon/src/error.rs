@@ -47,7 +47,9 @@ impl ApiError {
             ErrorCode::Unauthorized => StatusCode::UNAUTHORIZED,
             ErrorCode::Forbidden => StatusCode::FORBIDDEN,
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
-            ErrorCode::Conflict | ErrorCode::GrantRejected => StatusCode::CONFLICT,
+            ErrorCode::Conflict | ErrorCode::GrantRejected | ErrorCode::StartLimitHit => {
+                StatusCode::CONFLICT
+            }
             ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Timeout => StatusCode::REQUEST_TIMEOUT,
             ErrorCode::SystemdUnavailable => StatusCode::SERVICE_UNAVAILABLE,
@@ -71,7 +73,7 @@ impl From<CoreError> for ApiError {
             CoreError::Invalid(_) | CoreError::Conflict(_) | CoreError::GrantRejected(_) => {
                 Self::new(error.code(), error.to_string())
             }
-            CoreError::NotFound | CoreError::Forbidden => {
+            CoreError::NotFound | CoreError::Forbidden | CoreError::StartLimitHit => {
                 Self::new(error.code(), error.to_string())
             }
         }
@@ -117,6 +119,7 @@ mod tests {
             (ErrorCode::NotFound, StatusCode::NOT_FOUND),
             (ErrorCode::Conflict, StatusCode::CONFLICT),
             (ErrorCode::GrantRejected, StatusCode::CONFLICT),
+            (ErrorCode::StartLimitHit, StatusCode::CONFLICT),
             (ErrorCode::PayloadTooLarge, StatusCode::PAYLOAD_TOO_LARGE),
             (ErrorCode::Timeout, StatusCode::REQUEST_TIMEOUT),
             (

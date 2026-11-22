@@ -17,6 +17,7 @@ pub const EXIT_PROTOCOL: u8 = 10;
 pub const EXIT_TRAIL_INVALID: u8 = 11;
 pub const EXIT_DEPLOY_FAILED: u8 = 12;
 pub const EXIT_CONFIRMATION_REFUSED: u8 = 13;
+pub const EXIT_START_LIMIT: u8 = 14;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
@@ -104,6 +105,7 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
         Some(ErrorCode::NotFound) => EXIT_NOT_FOUND,
         Some(ErrorCode::Conflict | ErrorCode::GrantRejected) => EXIT_CONFLICT,
         Some(ErrorCode::Timeout | ErrorCode::SystemdUnavailable) => EXIT_UNAVAILABLE,
+        Some(ErrorCode::StartLimitHit) => EXIT_START_LIMIT,
         Some(ErrorCode::Internal) => EXIT_INTERNAL,
         // `ErrorCode` é `non_exhaustive`: um código que esta CLI conhece mas não mapeia cai no status.
         Some(_) | None => match status {
@@ -148,6 +150,7 @@ mod tests {
             ("timeout", EXIT_UNAVAILABLE),
             ("systemd_unavailable", EXIT_UNAVAILABLE),
             ("internal", EXIT_INTERNAL),
+            ("start_limit_hit", EXIT_START_LIMIT),
         ];
         for (code, expected) in cases {
             assert_eq!(server(500, code).exit_code(), expected, "{code}");
@@ -169,6 +172,7 @@ mod tests {
             EXIT_TRAIL_INVALID,
             EXIT_DEPLOY_FAILED,
             EXIT_CONFIRMATION_REFUSED,
+            EXIT_START_LIMIT,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();

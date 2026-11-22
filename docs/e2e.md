@@ -17,14 +17,15 @@ percorre o ciclo de um app de verdade. Roda em `pull_request`, em `push` na `mai
   tentativa, inclusive na variante lenta; `rollback` (anterior e `--release`); `releases`;
   `logs --lines 3` dentro do prazo de `[logs] read_timeout_secs`; `db provision/backup/backups/restore`
   (com e sem `--confirm`, conferindo os dados); MCP pelo socket (`list_apps` e `restart_app` com e sem
-  `confirm`); `domain set` e `unset` com `curl` em `:18080`; `audit verify`; remoção do app.
+  `confirm`); `domain set` e `unset` com `curl` em `:18080`; `audit verify`.
+- **Rajada de restarts:** sete `restart` seguidos, sem pausa, passam do limite de início do systemd (5 em 10 s);
+  o restart seguinte tem de funcionar e a unit ficar `active`.
+- **Remoção de app** (`apps remove`): sem `--confirm` igual ao nome sai com 13 e nada some; com `--confirm`
+  somem a unit, o usuário `hph-<app>`, `/srv/apps/<app>`, a rota do Caddy e a porta, e o banco fica; com
+  `--drop-database` (numa segunda app, com domínio) o relatório traz o backup final e banco e papel somem do
+  Postgres. A trilha tem `app.remove` e `audit verify` segue verde.
 - **Em falha**, o artefato `e2e-diagnostico` traz o journal do daemon, do Caddy e das apps e a trilha de
   auditoria (`tests/e2e/coleta.sh`).
-
-## Lacunas conhecidas
-
-- A CLI não tem `apps remove`. O passo de remoção só roda se o comando existir; do contrário o roteiro
-  avisa e segue.
 
 ## Rodar localmente
 

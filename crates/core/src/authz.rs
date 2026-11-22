@@ -244,6 +244,37 @@ impl Authz {
         })
     }
 
+    /// Apaga os grants por recurso do app (`app:<nome>`), um a um pela `Governance` com o ator
+    /// `system`, para que cada remoção fique na trilha. Repetir não faz nada: já não sobra grant.
+    /// Devolve os ids removidos.
+    pub fn remove_app_grants(
+        &self,
+        app: &str,
+        meta: &Attributes,
+    ) -> Result<Vec<String>, CoreError> {
+        let _guard = self.lock_changes();
+        let system = Subject::user(Actor::System.to_string());
+        let governance = Governance::new()
+            .with(CatalogConformance)
+            .audited(Arc::clone(&self.auditor));
+        let mut removed = Vec::new();
+        for grant in self.load_grants()? {
+            if grant.target.kind != KIND_APP || grant.target.id.as_deref() != Some(app) {
+                continue;
+            }
+            let mutation = Mutation::Remove {
+                id: grant.id.clone(),
+            };
+            let current = self.load_grants()?;
+            governance
+                .apply_with(&self.engine, &system, &current, &mutation, None, meta)
+                .map_err(|violations| rejected(&violations))?;
+            self.persist(&mutation)?;
+            removed.push(grant.id);
+        }
+        Ok(removed)
+    }
+
     fn lock_changes(&self) -> std::sync::MutexGuard<'_, ()> {
         self.change_lock
             .lock()

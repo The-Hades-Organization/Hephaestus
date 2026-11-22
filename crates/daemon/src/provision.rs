@@ -1,4 +1,4 @@
-//! Cria o usuário Linux de cada app com `useradd`, sem shell e sem home.
+//! Cria e remove o usuário Linux de cada app com `useradd` e `userdel`, sem shell e sem home.
 
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -34,33 +34,45 @@ impl UserProvisioner for UseraddProvisioner {
             return Ok(());
         }
         // Argumentos separados, sem shell: o nome já passou pela validação de `LinuxUser`.
-        let mut child = Command::new("useradd")
-            .args(["--system", "--no-create-home", "--shell", NOLOGIN_SHELL])
-            .arg(user.as_str())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let started = Instant::now();
-        loop {
-            if let Some(status) = child.try_wait()? {
-                return if status.success() {
-                    Ok(())
-                } else {
-                    Err(CoreError::Internal(format!(
-                        "useradd terminou com {status}"
-                    )))
-                };
-            }
-            if started.elapsed() > USERADD_TIMEOUT {
-                child.kill()?;
-                child.wait()?;
-                return Err(CoreError::Internal(
-                    "useradd excedeu o tempo limite".to_string(),
-                ));
-            }
-            std::thread::sleep(POLL_INTERVAL);
+        run_with_timeout(
+            Command::new("useradd")
+                .args(["--system", "--no-create-home", "--shell", NOLOGIN_SHELL])
+                .arg(user.as_str()),
+            "useradd",
+        )
+    }
+
+    fn remove_user(&self, user: &LinuxUser) -> Result<(), CoreError> {
+        if !self.exists(user)? {
+            return Ok(());
         }
+        run_with_timeout(Command::new("userdel").arg(user.as_str()), "userdel")
+    }
+}
+
+fn run_with_timeout(command: &mut Command, what: &str) -> Result<(), CoreError> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return if status.success() {
+                Ok(())
+            } else {
+                Err(CoreError::Internal(format!("{what} terminou com {status}")))
+            };
+        }
+        if started.elapsed() > USERADD_TIMEOUT {
+            child.kill()?;
+            child.wait()?;
+            return Err(CoreError::Internal(format!(
+                "{what} excedeu o tempo limite"
+            )));
+        }
+        std::thread::sleep(POLL_INTERVAL);
     }
 }
 
@@ -84,6 +96,8 @@ mod tests {
         assert!(!provisioner.exists(&absent).unwrap());
         // Só o caso "já existe" é exercitado: `ensure_user` não chama `useradd` nesse caminho.
         assert!(provisioner.ensure_user(&present).is_ok());
+        // Remover quem já não existe não chama `userdel` e não falha.
+        assert!(provisioner.remove_user(&absent).is_ok());
         std::fs::remove_file(path).ok();
     }
 }

@@ -84,3 +84,24 @@ pub struct CreateAppRequest {
     #[serde(default)]
     pub domain: Option<String>,
 }
+
+/// Corpo de `DELETE /v1/apps/{nome}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveAppRequest {
+    /// Tem de ser o nome do app: a remoção apaga releases, env e a unit.
+    pub confirm: String,
+    /// Remove também o banco e o papel do app, depois de um backup final. Padrão: o banco fica.
+    #[serde(default)]
+    pub drop_database: bool,
+}
+
+/// Resultado de `DELETE /v1/apps/{nome}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoveAppReport {
+    pub name: String,
+    /// `true` se o banco e o papel foram removidos nesta chamada.
+    pub database_dropped: bool,
+    /// Backup final feito antes de remover o banco, quando houve remoção.
+    #[serde(default)]
+    pub final_backup: Option<String>,
+}

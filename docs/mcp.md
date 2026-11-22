@@ -34,18 +34,20 @@ chamadas são negadas e a negação fica na trilha.
 | `backup_database` | escrita | `app` | backup manual do banco |
 | `list_backups` | leitura | `app` | backups do banco, do mais novo ao mais antigo |
 | `restore_database` | destrutiva | `app`, `backup`, `confirm` | restaura o banco a partir de um backup |
+| `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de
 protocolo. Nome de app fora de `[A-Za-z0-9_-]{1,64}` é rejeitado antes de chegar à API.
 
 ## Ações destrutivas
 
-`stop_app`, `restart_app`, `unset_domain` e `restore_database` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
+`stop_app`, `restart_app`, `unset_domain`, `restore_database` e `remove_app` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
 ferramenta devolve um erro de ferramenta pedindo o reenvio. Em `stop_app` e `restart_app` a recusa é
-auditada com a operação tentada e `result` `invalid_request`; em `unset_domain` e `restore_database` ela
+auditada com a operação tentada e `result` `invalid_request`; em `unset_domain`, `restore_database` e `remove_app` ela
 só é recusada no servidor MCP, sem chamada ao daemon e sem registro na trilha (o endpoint de recusas só
 conhece as ações de controle). Falha da operação (404, negação, erro do daemon) volta como erro de
-ferramenta com `codigo: mensagem`.
+ferramenta com `codigo: mensagem`. `remove_app` é irreversível: sem `drop_database` o banco fica e a remoção
+pode ser repetida; o daemon espera a unit parar (até 30 s) e o servidor MCP aguarda até 130 s pela resposta.
 
 ## Limites conhecidos
 

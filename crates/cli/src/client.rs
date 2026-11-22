@@ -51,11 +51,6 @@ impl Client {
         self.send_slow("GET", path, None, LOGS_TIMEOUT)
     }
 
-    /// POST sem corpo (`start`, `stop`, `restart`).
-    pub fn post<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
-        decode(&self.send("POST", path, None)?)
-    }
-
     /// DELETE sem corpo.
     pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         decode(&self.send("DELETE", path, None)?)

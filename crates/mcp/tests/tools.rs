@@ -80,6 +80,7 @@ fn lists_every_tool_with_a_closed_schema() {
         "backup_database",
         "list_backups",
         "restore_database",
+        "remove_app",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -309,6 +310,54 @@ async fn restore_sends_backup_and_confirm() {
             "/v1/apps/web/database/restore".to_string(),
             Some(json!({"backup": "b1", "confirm": "web"}))
         )]
+    );
+}
+
+#[tokio::test]
+async fn remove_app_without_a_matching_confirm_never_reaches_the_api() {
+    let fake = Fake::ok(json!({}));
+    for args in [
+        json!({"app": "web"}),
+        json!({"app": "web", "confirm": "outra"}),
+        json!({"app": "web", "confirm": "", "drop_database": true}),
+    ] {
+        let outcome = run(&fake, Tool::RemoveApp, args).await;
+        assert!(matches!(outcome, Err(Failure::Failed(_))));
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn remove_app_sends_a_delete_with_confirm_and_the_database_choice() {
+    let fake = Fake::ok(json!({"name": "web"}));
+    run(
+        &fake,
+        Tool::RemoveApp,
+        json!({"app": "web", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    run(
+        &fake,
+        Tool::RemoveApp,
+        json!({"app": "web", "confirm": "web", "drop_database": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [
+            (
+                "DELETE".to_string(),
+                "/v1/apps/web".to_string(),
+                Some(json!({"confirm": "web", "drop_database": false}))
+            ),
+            (
+                "DELETE".to_string(),
+                "/v1/apps/web".to_string(),
+                Some(json!({"confirm": "web", "drop_database": true}))
+            ),
+        ]
     );
 }
 

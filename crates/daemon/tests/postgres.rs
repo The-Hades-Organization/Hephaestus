@@ -138,6 +138,12 @@ impl PgAdmin for FakeAdmin {
         std::fs::write(dest, content)?;
         Ok(())
     }
+    fn drop_database(&self, _ident: &DbIdent) -> Result<(), CoreError> {
+        let mut state = self.state.lock().unwrap();
+        state.exists = false;
+        state.content.clear();
+        Ok(())
+    }
     fn restore(&self, _ident: &DbIdent, src: &Path) -> Result<(), CoreError> {
         let mut state = self.state.lock().unwrap();
         state.restores += 1;

@@ -233,6 +233,17 @@ async fn post(h: &Harness, who: As<'_>, path: &str, body: &Value) -> Reply {
     .await
 }
 
+async fn delete(h: &Harness, who: As<'_>, path: &str, body: &Value) -> Reply {
+    call(
+        h,
+        who,
+        Method::DELETE,
+        path,
+        Some(serde_json::to_vec(body).unwrap()),
+    )
+    .await
+}
+
 fn new_app(name: &str, port: u16) -> Value {
     json!({ "name": name, "port": port, "memory_max_mb": 64, "cpu_quota_percent": 50 })
 }
@@ -385,6 +396,48 @@ async fn control_on_a_hidden_app_looks_nonexistent_too() {
     )
     .await;
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_removes_the_app_only_with_a_matching_confirm() {
+    let h = harness();
+    create_app(&h, "loja", 9001).await;
+    let refused = delete(&h, root(), "/v1/apps/loja", &json!({ "confirm": "outra" })).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_eq!(
+        get(&h, root(), "/v1/apps/loja").await.status,
+        StatusCode::OK
+    );
+    let removed = delete(&h, root(), "/v1/apps/loja", &json!({ "confirm": "loja" })).await;
+    assert_eq!(removed.status, StatusCode::OK, "{:?}", removed.body);
+    assert_eq!(removed.body["name"], "loja");
+    assert_eq!(removed.body["database_dropped"], false);
+    assert_eq!(
+        get(&h, root(), "/v1/apps/loja").await.status,
+        StatusCode::NOT_FOUND
+    );
+    let again = delete(&h, root(), "/v1/apps/loja", &json!({ "confirm": "loja" })).await;
+    assert_eq!(again.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn delete_needs_app_manage_and_hides_apps_out_of_reach() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let body = json!({ "confirm": "loja" });
+    let operator = delete(&h, As::Bearer("segredo-operador"), "/v1/apps/loja", &body).await;
+    assert_eq!(operator.status, StatusCode::FORBIDDEN);
+    let stranger = delete(&h, As::Bearer("segredo-sem-papel"), "/v1/apps/loja", &body).await;
+    assert_eq!(stranger.status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        get(&h, root(), "/v1/apps/loja").await.status,
+        StatusCode::OK
+    );
 }
 
 #[tokio::test]
