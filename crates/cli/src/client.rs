@@ -48,6 +48,16 @@ impl Client {
         decode(&self.send("POST", path, None)?)
     }
 
+    /// DELETE sem corpo.
+    pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        decode(&self.send("DELETE", path, None)?)
+    }
+
+    /// POST sem corpo, com o prazo longo de operações que dependem de dump ou restore do banco.
+    pub fn post_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        self.send_slow("POST", path, None)
+    }
+
     /// Como [`Client::send_json`], com o prazo longo de operações que esperam a saúde do app.
     pub fn send_json_slow<T: DeserializeOwned>(
         &self,
@@ -57,8 +67,17 @@ impl Client {
     ) -> Result<T, CliError> {
         let bytes = serde_json::to_vec(body)
             .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        self.send_slow(method, path, Some(&bytes))
+    }
+
+    fn send_slow<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<T, CliError> {
         let mut stream = self.connect(DEPLOY_TIMEOUT)?;
-        write_request(&mut stream, method, path, Some(&bytes))?;
+        write_request(&mut stream, method, path, body)?;
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader)?;
         let reply = read_body(&head, &mut reader)?;

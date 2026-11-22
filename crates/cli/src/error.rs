@@ -16,6 +16,7 @@ pub const EXIT_INTERNAL: u8 = 9;
 pub const EXIT_PROTOCOL: u8 = 10;
 pub const EXIT_TRAIL_INVALID: u8 = 11;
 pub const EXIT_DEPLOY_FAILED: u8 = 12;
+pub const EXIT_CONFIRMATION_REFUSED: u8 = 13;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
@@ -35,6 +36,8 @@ pub enum CliError {
     TrailInvalid(String),
     /// O daemon concluiu o deploy ou rollback, mas a release pedida não ficou ativa.
     DeployFailed(String),
+    /// Ação destrutiva sem `--confirm` igual ao nome do app; recusada antes de falar com o daemon.
+    ConfirmationRefused(String),
 }
 
 impl CliError {
@@ -61,6 +64,7 @@ impl CliError {
             Self::Protocol(_) => EXIT_PROTOCOL,
             Self::TrailInvalid(_) => EXIT_TRAIL_INVALID,
             Self::DeployFailed(_) => EXIT_DEPLOY_FAILED,
+            Self::ConfirmationRefused(_) => EXIT_CONFIRMATION_REFUSED,
             Self::Server { status, code, .. } => server_exit_code(*status, code),
         }
     }
@@ -73,6 +77,7 @@ impl CliError {
             Self::Protocol(_) => "protocol",
             Self::TrailInvalid(_) => "trail_invalid",
             Self::DeployFailed(_) => "deploy_failed",
+            Self::ConfirmationRefused(_) => "confirmation_refused",
             Self::Server { code, .. } => code,
         }
     }
@@ -84,6 +89,7 @@ impl CliError {
             | Self::Protocol(message)
             | Self::TrailInvalid(message)
             | Self::DeployFailed(message)
+            | Self::ConfirmationRefused(message)
             | Self::Server { message, .. } => message,
         }
     }
@@ -161,12 +167,21 @@ mod tests {
             EXIT_INTERNAL,
             EXIT_PROTOCOL,
             EXIT_TRAIL_INVALID,
+            EXIT_DEPLOY_FAILED,
+            EXIT_CONFIRMATION_REFUSED,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), all.len());
         assert!(all.iter().all(|code| *code >= 2));
+    }
+
+    #[test]
+    fn refused_confirmation_has_its_own_code_and_exit() {
+        let error = CliError::ConfirmationRefused("x".to_string());
+        assert_eq!(error.exit_code(), EXIT_CONFIRMATION_REFUSED);
+        assert_eq!(error.code(), "confirmation_refused");
     }
 
     #[test]

@@ -53,6 +53,12 @@ pub enum Command {
     /// Variáveis de ambiente de um app.
     #[command(subcommand)]
     Env(EnvCommand),
+    /// Domínio público de um app.
+    #[command(subcommand)]
+    Domain(DomainCommand),
+    /// Banco Postgres gerenciado de um app.
+    #[command(subcommand)]
+    Db(DbCommand),
     /// Logs de um app, do journal da unit dele.
     Logs(LogsArgs),
     /// Trilha de auditoria.
@@ -141,6 +147,38 @@ pub struct EnvUnsetArgs {
     /// Reinicia o app depois de gravar.
     #[arg(long)]
     pub restart: bool,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DomainCommand {
+    /// Define o domínio do app.
+    Set { app: String, host: String },
+    /// Remove o domínio do app.
+    Unset { app: String },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum DbCommand {
+    /// Cria o banco do app (não faz nada se já existir).
+    Provision { app: String },
+    /// Mostra o banco do app.
+    Show { app: String },
+    /// Faz um backup agora.
+    Backup { app: String },
+    /// Lista os backups, do mais novo para o mais antigo.
+    Backups { app: String },
+    /// Restaura um backup, sobrescrevendo o banco atual.
+    Restore(RestoreArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct RestoreArgs {
+    pub app: String,
+    /// Id de um backup de `db backups`.
+    pub backup: String,
+    /// Repita o nome do app para confirmar que o banco será sobrescrito.
+    #[arg(long)]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -351,6 +389,41 @@ mod tests {
         assert!(parse(&["grants", "add", "role", "cli:alice", "operator"]).is_ok());
         assert!(parse(&["grants", "remove", "grant", "g1"]).is_ok());
         assert!(parse(&["grants", "remove", "role", "cli:alice", "operator"]).is_ok());
+    }
+
+    #[test]
+    fn domain_set_takes_app_and_host_and_unset_only_the_app() {
+        let cli = parse(&["domain", "set", "blog", "blog.exemplo.com"]).unwrap();
+        let Command::Domain(DomainCommand::Set { app, host }) = cli.command else {
+            panic!("esperava domain set");
+        };
+        assert_eq!((app.as_str(), host.as_str()), ("blog", "blog.exemplo.com"));
+        assert!(parse(&["domain", "set", "blog"]).is_err());
+        assert!(parse(&["domain", "unset", "blog"]).is_ok());
+        assert!(parse(&["domain", "unset"]).is_err());
+    }
+
+    #[test]
+    fn db_subcommands_take_the_app() {
+        for verb in ["provision", "show", "backup", "backups"] {
+            assert!(parse(&["db", verb, "blog"]).is_ok(), "{verb}");
+            assert!(parse(&["db", verb]).is_err(), "{verb}");
+        }
+    }
+
+    #[test]
+    fn db_restore_takes_backup_and_an_optional_confirm() {
+        assert!(parse(&["db", "restore", "blog"]).is_err());
+        let cli = parse(&["db", "restore", "blog", "b1", "--confirm", "blog"]).unwrap();
+        let Command::Db(DbCommand::Restore(args)) = cli.command else {
+            panic!("esperava db restore");
+        };
+        assert_eq!(args.confirm.as_deref(), Some("blog"));
+        let cli = parse(&["db", "restore", "blog", "b1"]).unwrap();
+        let Command::Db(DbCommand::Restore(args)) = cli.command else {
+            panic!("esperava db restore");
+        };
+        assert_eq!(args.confirm, None);
     }
 
     #[test]

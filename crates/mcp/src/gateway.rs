@@ -31,6 +31,24 @@ impl ApiRequest {
     }
 }
 
+impl ApiRequest {
+    pub fn put(path: impl Into<String>, body: Option<Value>) -> Self {
+        Self {
+            method: http::Method::PUT,
+            path: path.into(),
+            body,
+        }
+    }
+
+    pub fn delete(path: impl Into<String>) -> Self {
+        Self {
+            method: http::Method::DELETE,
+            path: path.into(),
+            body: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ApiReply {
     pub status: u16,

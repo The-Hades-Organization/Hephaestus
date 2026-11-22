@@ -1,8 +1,9 @@
 //! Saída humana dos comandos. Funções puras: recebem os tipos da API e devolvem texto.
 
 use hephaestus_api::{
-    AppView, AuditEntryView, DeployOutcome, DeployReport, EffectView, EnvView, GrantList,
-    GrantSubject, Health, LogLine, ReleaseView, VerifyReport, WhoAmI,
+    AppView, AuditEntryView, BackupView, DatabaseView, DeployOutcome, DeployReport, EffectView,
+    EnvView, GrantList, GrantSubject, Health, LogLine, ReleaseView, RestoreView, VerifyReport,
+    WhoAmI,
 };
 use serde::Serialize;
 
@@ -237,6 +238,69 @@ fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
             .map(|row| format_row(row.each_ref().map(String::as_str))),
     );
     lines.join("\n")
+}
+
+pub fn database_view(view: &DatabaseView) -> String {
+    let last_backup = view.last_backup.as_ref().map_or_else(
+        || "-".to_string(),
+        |backup| format!("{} ({})", backup.id, backup.created_at),
+    );
+    [
+        format!("banco: {}", view.name),
+        format!("papel: {}", view.role),
+        format!("tamanho: {}", human_size(view.size_bytes)),
+        format!("último backup: {last_backup}"),
+    ]
+    .join("\n")
+}
+
+pub fn backup_view(backup: &BackupView) -> String {
+    format!(
+        "backup {} ({}, {}) em {}",
+        backup.id,
+        label(&backup.kind),
+        human_size(backup.size_bytes),
+        backup.created_at
+    )
+}
+
+pub fn backup_table(backups: &[BackupView]) -> String {
+    if backups.is_empty() {
+        return "nenhum backup".to_string();
+    }
+    let rows: Vec<[String; 4]> = backups
+        .iter()
+        .map(|backup| {
+            [
+                backup.id.clone(),
+                label(&backup.kind),
+                human_size(backup.size_bytes),
+                backup.created_at.clone(),
+            ]
+        })
+        .collect();
+    table(["ID", "TIPO", "TAMANHO", "CRIADO EM"], &rows)
+}
+
+pub fn restore_view(view: &RestoreView) -> String {
+    [
+        format!("restaurado: {}", view.restored_backup),
+        format!("backup de segurança: {}", view.safety_backup),
+        format!("saúde: {}", if view.healthy { "ok" } else { "falhou" }),
+    ]
+    .join("\n")
+}
+
+fn human_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    if bytes >= MB {
+        format!("{} MB", bytes / MB)
+    } else if bytes >= KB {
+        format!("{} KB", bytes / KB)
+    } else {
+        format!("{bytes} B")
+    }
 }
 
 #[cfg(test)]

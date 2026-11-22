@@ -27,18 +27,27 @@ chamadas são negadas e a negação fica na trilha.
 | `list_audit` | leitura | `limit`, `before_id`, `actor`, `operation`, `outcome` | página da trilha |
 | `verify_audit` | leitura | nenhum | verifica a cadeia de hashes |
 | `whoami` | leitura | nenhum | identidade e papéis do chamador |
+| `set_domain` | escrita | `app`, `domain` | define o domínio da app |
+| `unset_domain` | destrutiva | `app`, `confirm` | remove o domínio da app |
+| `provision_database` | escrita | `app` | cria o banco da app, se não existir |
+| `show_database` | leitura | `app` | nome, papel, tamanho e último backup |
+| `backup_database` | escrita | `app` | backup manual do banco |
+| `list_backups` | leitura | `app` | backups do banco, do mais novo ao mais antigo |
+| `restore_database` | destrutiva | `app`, `backup`, `confirm` | restaura o banco a partir de um backup |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de
 protocolo. Nome de app fora de `[A-Za-z0-9_-]{1,64}` é rejeitado antes de chegar à API.
 
 ## Ações destrutivas
 
-`stop_app` e `restart_app` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
-ferramenta devolve um erro de ferramenta pedindo o reenvio e a recusa é auditada com a operação tentada e
-`result` `invalid_request`. Falha da operação (404, negação, erro do daemon) volta como erro de
+`stop_app`, `restart_app`, `unset_domain` e `restore_database` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
+ferramenta devolve um erro de ferramenta pedindo o reenvio. Em `stop_app` e `restart_app` a recusa é
+auditada com a operação tentada e `result` `invalid_request`; em `unset_domain` e `restore_database` ela
+só é recusada no servidor MCP, sem chamada ao daemon e sem registro na trilha (o endpoint de recusas só
+conhece as ações de controle). Falha da operação (404, negação, erro do daemon) volta como erro de
 ferramenta com `codigo: mensagem`.
 
 ## Limites conhecidos
 
 - `list_audit` filtra sobre a página, não na consulta.
-- Não há ferramentas para env, logs, releases, rollback, deploy e restore (a CLI ainda não os tem).
+- Não há ferramentas para env, logs, releases, rollback e deploy.

@@ -73,6 +73,13 @@ fn lists_every_tool_with_a_closed_schema() {
         "list_audit",
         "verify_audit",
         "whoami",
+        "set_domain",
+        "unset_domain",
+        "provision_database",
+        "show_database",
+        "backup_database",
+        "list_backups",
+        "restore_database",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -193,4 +200,122 @@ async fn fleet_status_summarizes_the_app_list() {
     let value = run(&fake, Tool::FleetStatus, json!({})).await.unwrap();
     assert_eq!(value["total"], 2);
     assert_eq!(value["running"], 1);
+}
+
+fn calls_with_bodies(fake: &Fake) -> Vec<(String, String, Option<Value>)> {
+    fake.seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| {
+            (
+                request.method.to_string(),
+                request.path.clone(),
+                request.body.clone(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn set_domain_puts_the_domain_in_the_body() {
+    let fake = Fake::ok(json!({"name": "web"}));
+    run(
+        &fake,
+        Tool::SetDomain,
+        json!({"app": "web", "domain": "web.exemplo.com"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [(
+            "PUT".to_string(),
+            "/v1/apps/web/domain".to_string(),
+            Some(json!({"domain": "web.exemplo.com"}))
+        )]
+    );
+}
+
+#[tokio::test]
+async fn unset_domain_needs_a_matching_confirm_and_calls_nothing_without_it() {
+    let fake = Fake::ok(json!({}));
+    for args in [json!({"app": "web"}), json!({"app": "web", "confirm": "x"})] {
+        let Err(Failure::Failed(message)) = run(&fake, Tool::UnsetDomain, args).await else {
+            panic!("esperava recusa");
+        };
+        assert!(message.starts_with("recusado:"), "{message}");
+    }
+    assert!(fake.calls().is_empty());
+    run(
+        &fake,
+        Tool::UnsetDomain,
+        json!({"app": "web", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fake.calls(),
+        [("DELETE".to_string(), "/v1/apps/web/domain".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn database_tools_map_to_the_database_routes() {
+    let cases = [
+        (Tool::ProvisionDatabase, "POST", "/v1/apps/web/database"),
+        (Tool::ShowDatabase, "GET", "/v1/apps/web/database"),
+        (
+            Tool::BackupDatabase,
+            "POST",
+            "/v1/apps/web/database/backups",
+        ),
+        (Tool::ListBackups, "GET", "/v1/apps/web/database/backups"),
+    ];
+    for (tool, method, path) in cases {
+        let fake = Fake::ok(json!({}));
+        run(&fake, tool, json!({"app": "web"})).await.unwrap();
+        assert_eq!(fake.calls(), [(method.to_string(), path.to_string())]);
+    }
+}
+
+#[tokio::test]
+async fn restore_without_a_matching_confirm_never_reaches_the_api() {
+    let fake = Fake::ok(json!({}));
+    for args in [
+        json!({"app": "web", "backup": "b1"}),
+        json!({"app": "web", "backup": "b1", "confirm": "outra"}),
+    ] {
+        let outcome = run(&fake, Tool::RestoreDatabase, args).await;
+        assert!(matches!(outcome, Err(Failure::Failed(_))));
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn restore_sends_backup_and_confirm() {
+    let fake = Fake::ok(json!({"healthy": true}));
+    run(
+        &fake,
+        Tool::RestoreDatabase,
+        json!({"app": "web", "backup": "b1", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [(
+            "POST".to_string(),
+            "/v1/apps/web/database/restore".to_string(),
+            Some(json!({"backup": "b1", "confirm": "web"}))
+        )]
+    );
+}
+
+#[tokio::test]
+async fn database_tools_reject_invalid_app_names() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(&fake, Tool::ShowDatabase, json!({"app": "../x"})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
 }

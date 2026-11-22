@@ -9,9 +9,10 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use hephaestus_api::{
-    AppList, AppView, AuditPage, ControlAction, CreateAppRequest, DeployOutcome, DeployReport,
-    EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
-    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage, ReleaseList,
+    AppList, AppView, AuditPage, BackupList, BackupView, ControlAction, CreateAppRequest,
+    DatabaseView, DeployOutcome, DeployReport, DomainRequest, EffectView, EnvChange, EnvView,
+    GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256,
+    HEADER_VERSION, Health, LogLine, LogPage, ReleaseList, RestoreRequest, RestoreView,
     RollbackRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
@@ -19,9 +20,9 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use crate::cli::{
-    AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DeployArgs,
-    EnvCommand, EnvSetArgs, EnvUnsetArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove,
-    LogsArgs, RollbackArgs,
+    AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
+    DeployArgs, DomainCommand, EnvCommand, EnvSetArgs, EnvUnsetArgs, ExportFormat, GrantsAdd,
+    GrantsCommand, GrantsRemove, LogsArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -54,6 +55,8 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Rollback(args) => rollback(&client, args, &mut printer),
         Command::Releases { app } => releases(&client, app, &mut printer),
         Command::Env(command) => env(&client, command, &mut printer),
+        Command::Domain(command) => domain(&client, command, &mut printer),
+        Command::Db(command) => db(&client, command, &mut printer),
         Command::Logs(args) => logs(&client, args, &mut printer),
         Command::Audit(command) => audit(&client, command, &mut printer),
         Command::Grants(command) => grants(&client, command, &mut printer),
@@ -344,6 +347,67 @@ fn env_unset_change(args: &EnvUnsetArgs) -> EnvChange {
     }
 }
 
+fn domain(
+    client: &Client,
+    command: &DomainCommand,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let view: AppView = match command {
+        DomainCommand::Set { app, host } => {
+            let request = DomainRequest {
+                domain: host.clone(),
+            };
+            client.send_json("PUT", &app_path(app, "/domain"), &request)?
+        }
+        DomainCommand::Unset { app } => client.delete(&app_path(app, "/domain"))?,
+    };
+    printer.show(&view, &render::app_detail(&view))
+}
+
+fn db(client: &Client, command: &DbCommand, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    match command {
+        DbCommand::Provision { app } => {
+            let view: DatabaseView = client.post_slow(&app_path(app, "/database"))?;
+            printer.show(&view, &render::database_view(&view))
+        }
+        DbCommand::Show { app } => {
+            let view: DatabaseView = client.get(&app_path(app, "/database"))?;
+            printer.show(&view, &render::database_view(&view))
+        }
+        DbCommand::Backup { app } => {
+            let backup: BackupView = client.post_slow(&app_path(app, "/database/backups"))?;
+            printer.show(&backup, &render::backup_view(&backup))
+        }
+        DbCommand::Backups { app } => {
+            let list: BackupList = client.get(&app_path(app, "/database/backups"))?;
+            printer.show(&list, &render::backup_table(&list.backups))
+        }
+        DbCommand::Restore(args) => {
+            let request = restore_request(args)?;
+            let view: RestoreView = client.send_json_slow(
+                "POST",
+                &app_path(&args.app, "/database/restore"),
+                &request,
+            )?;
+            printer.show(&view, &render::restore_view(&view))
+        }
+    }
+}
+
+/// O restore sobrescreve o banco: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+fn restore_request(args: &RestoreArgs) -> Result<RestoreRequest, CliError> {
+    if args.confirm.as_deref() != Some(args.app.as_str()) {
+        return Err(CliError::ConfirmationRefused(format!(
+            "restore sobrescreve o banco de {app}: repita o nome com --confirm {app}",
+            app = args.app
+        )));
+    }
+    Ok(RestoreRequest {
+        backup: args.backup.clone(),
+        confirm: args.app.clone(),
+    })
+}
+
 fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
     let mut query = format!("lines={}", args.lines);
     if let Some(since) = &args.since {
@@ -595,6 +659,34 @@ mod tests {
             stdin,
             restart: false,
         }
+    }
+
+    fn restore_args(confirm: Option<&str>) -> RestoreArgs {
+        RestoreArgs {
+            app: "blog".to_string(),
+            backup: "b1".to_string(),
+            confirm: confirm.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn restore_without_a_matching_confirm_is_refused_locally() {
+        for confirm in [None, Some("outra"), Some("")] {
+            let error = restore_request(&restore_args(confirm)).unwrap_err();
+            assert!(
+                matches!(error, CliError::ConfirmationRefused(_)),
+                "{confirm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_with_the_app_name_builds_the_request() {
+        let request = restore_request(&restore_args(Some("blog"))).unwrap();
+        assert_eq!(
+            (request.backup.as_str(), request.confirm.as_str()),
+            ("b1", "blog")
+        );
     }
 
     #[test]

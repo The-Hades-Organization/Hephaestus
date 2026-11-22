@@ -28,6 +28,13 @@ pub enum Tool {
     ListAudit,
     VerifyAudit,
     Whoami,
+    SetDomain,
+    UnsetDomain,
+    ProvisionDatabase,
+    ShowDatabase,
+    BackupDatabase,
+    ListBackups,
+    RestoreDatabase,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +44,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 9] = [
+pub const ALL: [Tool; 16] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -47,6 +54,13 @@ pub const ALL: [Tool; 9] = [
     Tool::ListAudit,
     Tool::VerifyAudit,
     Tool::Whoami,
+    Tool::SetDomain,
+    Tool::UnsetDomain,
+    Tool::ProvisionDatabase,
+    Tool::ShowDatabase,
+    Tool::BackupDatabase,
+    Tool::ListBackups,
+    Tool::RestoreDatabase,
 ];
 
 impl Tool {
@@ -65,6 +79,13 @@ impl Tool {
             Self::ListAudit => "list_audit",
             Self::VerifyAudit => "verify_audit",
             Self::Whoami => "whoami",
+            Self::SetDomain => "set_domain",
+            Self::UnsetDomain => "unset_domain",
+            Self::ProvisionDatabase => "provision_database",
+            Self::ShowDatabase => "show_database",
+            Self::BackupDatabase => "backup_database",
+            Self::ListBackups => "list_backups",
+            Self::RestoreDatabase => "restore_database",
         }
     }
 
@@ -87,6 +108,20 @@ impl Tool {
                 "Reconfere a cadeia de hash da trilha de auditoria e acusa registro alterado ou removido."
             }
             Self::Whoami => "Mostra o ator e os papéis com que este servidor age.",
+            Self::SetDomain => "Define o domínio público de uma app.",
+            Self::UnsetDomain => {
+                "Remove o domínio de uma app. Destrutivo: exige confirm igual ao nome da app."
+            }
+            Self::ProvisionDatabase => {
+                "Cria o banco Postgres da app, se ainda não existir. Nunca devolve a senha."
+            }
+            Self::ShowDatabase => "Mostra o banco da app: nome, papel, tamanho e último backup.",
+            Self::BackupDatabase => "Faz um backup manual do banco da app.",
+            Self::ListBackups => "Lista os backups do banco da app, do mais novo ao mais antigo.",
+            Self::RestoreDatabase => {
+                "Restaura o banco da app a partir de um backup, sobrescrevendo o estado atual (o daemon \
+                 guarda um backup de segurança antes). Destrutivo: exige confirm igual ao nome da app."
+            }
         }
     }
 
@@ -97,9 +132,15 @@ impl Tool {
             | Self::FleetStatus
             | Self::ListAudit
             | Self::VerifyAudit
-            | Self::Whoami => Kind::Read,
-            Self::StartApp => Kind::Write,
-            Self::StopApp | Self::RestartApp => Kind::Destructive,
+            | Self::Whoami
+            | Self::ShowDatabase
+            | Self::ListBackups => Kind::Read,
+            Self::StartApp | Self::SetDomain | Self::ProvisionDatabase | Self::BackupDatabase => {
+                Kind::Write
+            }
+            Self::StopApp | Self::RestartApp | Self::UnsetDomain | Self::RestoreDatabase => {
+                Kind::Destructive
+            }
         }
     }
 
@@ -108,8 +149,15 @@ impl Tool {
             Self::ListApps | Self::FleetStatus | Self::VerifyAudit | Self::Whoami => {
                 schema_of::<NoArgs>()
             }
-            Self::ShowApp | Self::StartApp => schema_of::<AppArgs>(),
-            Self::StopApp | Self::RestartApp => schema_of::<ConfirmedAppArgs>(),
+            Self::ShowApp
+            | Self::StartApp
+            | Self::ProvisionDatabase
+            | Self::ShowDatabase
+            | Self::BackupDatabase
+            | Self::ListBackups => schema_of::<AppArgs>(),
+            Self::StopApp | Self::RestartApp | Self::UnsetDomain => schema_of::<ConfirmedAppArgs>(),
+            Self::SetDomain => schema_of::<DomainArgs>(),
+            Self::RestoreDatabase => schema_of::<RestoreArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
         }
     }
@@ -143,6 +191,27 @@ struct ConfirmedAppArgs {
     /// Nome da app.
     app: String,
     /// Confirmação: repita aqui o nome da app. Sem ela a ação é recusada.
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DomainArgs {
+    /// Nome da app.
+    app: String,
+    /// Domínio público, como `blog.exemplo.com`.
+    domain: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RestoreArgs {
+    /// Nome da app.
+    app: String,
+    /// Id de um backup de `list_backups`.
+    backup: String,
+    /// Confirmação: repita aqui o nome da app. Sem ela a restauração é recusada.
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -247,6 +316,56 @@ pub async fn run<G: Gateway>(
             parse_args::<NoArgs>(args)?;
             fetch(gateway, origin, ApiRequest::get("/v1/whoami")).await
         }
+        Tool::SetDomain => {
+            let args: DomainArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/domain"),
+                Some(json!({ "domain": args.domain })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::UnsetDomain => {
+            let args: ConfirmedAppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "unset_domain")?;
+            let request = ApiRequest::delete(format!("/v1/apps/{app}/domain"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::ProvisionDatabase => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::post(format!("/v1/apps/{app}/database"), None);
+            fetch(gateway, origin, request).await
+        }
+        Tool::ShowDatabase => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/database"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::BackupDatabase => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::post(format!("/v1/apps/{app}/database/backups"), None);
+            fetch(gateway, origin, request).await
+        }
+        Tool::ListBackups => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/database/backups"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::RestoreDatabase => {
+            let args: RestoreArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "restore_database")?;
+            let request = ApiRequest::post(
+                format!("/v1/apps/{app}/database/restore"),
+                Some(json!({ "backup": args.backup, "confirm": app })),
+            );
+            fetch(gateway, origin, request).await
+        }
     }
 }
 
@@ -289,6 +408,18 @@ async fn control<G: Gateway>(
     let app = checked_app(app)?;
     let request = ApiRequest::post(format!("/v1/apps/{app}/{verb}"), None);
     fetch(gateway, origin, request).await
+}
+
+/// Recusa local de ação destrutiva sem `confirm`. O endpoint de recusas do daemon só conhece as
+/// ações de controle (`ControlAction`), então estas recusas não entram na trilha.
+fn require_confirm(app: &str, confirm: Option<&str>, tool: &str) -> Result<(), Failure> {
+    if confirm == Some(app) {
+        return Ok(());
+    }
+    Err(Failure::Failed(format!(
+        "recusado: {tool} é destrutivo e exige confirm igual ao nome da app. \
+         Reenvie com confirm: \"{app}\"."
+    )))
 }
 
 async fn confirmed_control<G: Gateway>(

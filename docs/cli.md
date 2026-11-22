@@ -19,6 +19,11 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `env list <nome>` | Nomes das variáveis. Os valores nunca saem pela API. |
 | `env set <nome> NOME=valor ... [--stdin] [--restart]` | Grava variáveis. `--stdin` lê um par por linha. |
 | `env unset <nome> NOME ... [--restart]` | Remove variáveis. |
+| `domain set <nome> <host>` / `domain unset <nome>` | Define ou remove o domínio público do app. Mostra o app depois da mudança. |
+| `db provision <nome>` | Cria o banco Postgres do app e o papel dele; se já existe, só mostra. A senha nunca sai pela API. |
+| `db show <nome>` | Nome, papel, tamanho e último backup. |
+| `db backup <nome>` / `db backups <nome>` | Faz um backup agora / lista os backups, do mais novo para o mais antigo. |
+| `db restore <nome> <backup> --confirm <nome>` | Restaura o banco a partir de um backup da listagem. Sobrescreve o banco: sem `--confirm` igual ao nome do app, a CLI recusa sem falar com o daemon (código 13). O daemon guarda um backup de segurança antes e o relatório diz o id dele e se o app voltou saudável. |
 | `logs <nome> [-n 100] [--since] [-f]` | Journal da unit. `--since` aceita RFC 3339 ou `90s`, `10m`, `2h`, `1d`. `-f` acompanha até Ctrl+C. |
 | `audit list` | Registros, do mais novo para o mais antigo (`--limit`, padrão 50). |
 | `audit export --format jsonl\|csv` | Trilha em ordem cronológica. |
@@ -60,5 +65,7 @@ Estáveis: o significado não muda, só ganham valores novos.
 | 10 | Resposta fora do contrato. |
 | 11 | `audit verify` achou a trilha adulterada. |
 | 12 | `deploy` ou `rollback` terminou, mas a release pedida não ficou ativa (rollback automático). O relatório sai normalmente. |
+
+| 13 | `db restore` sem `--confirm` igual ao nome do app (`confirmation_refused`); nada foi enviado ao daemon. |
 
 Código de erro desconhecido (daemon mais novo que a CLI) cai no código do status HTTP.
