@@ -1,10 +1,13 @@
 //! Configuração tipada, lida uma vez na subida. Arquivo ausente ou inválido derruba o processo com
 //! uma mensagem que diz o que consertar; não há valor padrão para segredo.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hephaestus_core::actor::Actor;
+use hephaestus_core::postgres::PostgresSettings;
+use hephaestus_core::postgres::backups::RetentionPolicy;
 use serde::Deserialize;
 
 use crate::auth::{TokenKind, parse_digest};
@@ -57,6 +60,74 @@ pub struct Config {
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
+    pub postgres: PostgresConfig,
+}
+
+/// Seção `[postgres]`: banco gerenciado nativo da máquina. Desligado por padrão.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PostgresConfig {
+    pub enabled: bool,
+    /// Superusuário de administração, acessado pelo socket local.
+    pub admin_user: String,
+    pub socket_dir: PathBuf,
+    /// Pasta de `psql`, `pg_dump` e `pg_restore`; ausente usa o `PATH`.
+    pub bin_dir: Option<PathBuf>,
+    pub backup_dir: PathBuf,
+    /// Hora (UTC) do backup agendado, padrão para todos os apps.
+    pub backup_hour_utc: u8,
+    /// Hora (UTC) por app, no lugar do padrão.
+    pub app_backup_hours: BTreeMap<String, u8>,
+    pub keep_daily: u32,
+    pub keep_weekly: u32,
+    /// Comando de cópia externa, com `{arquivo}`, `{app}` e `{nome}`.
+    pub offsite_command: Option<String>,
+    pub offsite_timeout_secs: u64,
+    /// Teto de cada `psql`, `pg_dump` e `pg_restore`.
+    pub command_timeout_secs: u64,
+    /// Tentativas (1 s cada) de conferir a saúde do app depois do restore.
+    pub health_attempts: u32,
+}
+
+impl Default for PostgresConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            admin_user: "hephaestus".to_string(),
+            socket_dir: PathBuf::from("/var/run/postgresql"),
+            bin_dir: None,
+            backup_dir: PathBuf::from("/var/lib/hephaestus/backups"),
+            backup_hour_utc: 3,
+            app_backup_hours: BTreeMap::new(),
+            keep_daily: RetentionPolicy::default().daily,
+            keep_weekly: RetentionPolicy::default().weekly,
+            offsite_command: None,
+            offsite_timeout_secs: 300,
+            command_timeout_secs: 3600,
+            health_attempts: 15,
+        }
+    }
+}
+
+impl PostgresConfig {
+    pub fn settings(&self) -> PostgresSettings {
+        PostgresSettings {
+            admin_user: self.admin_user.clone(),
+            socket_dir: self.socket_dir.clone(),
+            bin_dir: self.bin_dir.clone(),
+            backup_dir: self.backup_dir.clone(),
+            default_backup_hour_utc: self.backup_hour_utc,
+            app_backup_hours: self.app_backup_hours.clone(),
+            retention: RetentionPolicy {
+                daily: self.keep_daily,
+                weekly: self.keep_weekly,
+            },
+            offsite_command: self.offsite_command.clone(),
+            offsite_timeout: Duration::from_secs(self.offsite_timeout_secs),
+            command_timeout: Duration::from_secs(self.command_timeout_secs),
+            health_attempts: self.health_attempts,
+        }
+    }
 }
 
 impl Default for Config {
@@ -74,6 +145,7 @@ impl Default for Config {
             systemd_timeout_secs: 10,
             max_body_bytes: 64 * 1024,
             tokens: Vec::new(),
+            postgres: PostgresConfig::default(),
         }
     }
 }
@@ -138,6 +210,12 @@ impl Config {
             return Err(ConfigError::Invalid(
                 "socket_allowed_uids não pode ser vazio".to_string(),
             ));
+        }
+        if self.postgres.enabled {
+            self.postgres
+                .settings()
+                .validate()
+                .map_err(|error| ConfigError::Invalid(format!("[postgres] {error}")))?;
         }
         self.validate_tokens()
     }
@@ -280,6 +358,20 @@ mod tests {
     fn duplicate_token_is_rejected() {
         let entry = format!("[[tokens]]\nname = \"x\"\nkind = \"mcp\"\nsha256 = \"{DIGEST}\"\n");
         assert!(Config::parse(&format!("{entry}{entry}")).is_err());
+    }
+
+    #[test]
+    fn postgres_is_off_by_default_and_validated_only_when_enabled() {
+        assert!(!Config::parse("").unwrap().postgres.enabled);
+        assert!(Config::parse("[postgres]\nbackup_hour_utc = 99\n").is_ok());
+        let error =
+            Config::parse("[postgres]\nenabled = true\nbackup_hour_utc = 99\n").unwrap_err();
+        assert!(error.to_string().contains("[postgres]"), "{error}");
+    }
+
+    #[test]
+    fn postgres_unknown_field_is_rejected() {
+        assert!(Config::parse("[postgres]\nenabeld = true\n").is_err());
     }
 
     #[test]

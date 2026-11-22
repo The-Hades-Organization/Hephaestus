@@ -11,6 +11,7 @@ pub mod middleware;
 pub mod provision;
 pub mod router;
 pub mod routes;
+pub mod scheduler;
 pub mod server;
 pub mod state;
 pub mod systemd_dbus;
@@ -22,6 +23,7 @@ use std::time::Duration;
 
 use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::manager::{Manager, ManagerDeps};
+use hephaestus_core::postgres::service::PostgresService;
 use hephaestus_core::store::Db;
 use hephaestus_core::{CoreError, system_clock};
 use tokio::sync::watch;
@@ -108,7 +110,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         config.cgroup_root.clone(),
         config.systemd_timeout(),
     );
-    let manager = Manager::new(ManagerDeps {
+    let mut manager = Manager::new(ManagerDeps {
         db: open_state(&config)?,
         clock: system_clock(),
         apps_root: AppsRoot::open(&config.apps_root)?,
@@ -116,7 +118,13 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         users: Arc::new(UseraddProvisioner::new(config.passwd_file.clone())),
         reserved_ports: vec![config.http_port],
     })?;
+    let postgres_enabled = config.postgres.enabled;
+    if postgres_enabled {
+        let postgres = PostgresService::system(config.postgres.settings())?;
+        manager = manager.with_postgres(Arc::new(postgres));
+    }
     let state = AppState::new(manager);
+    let scheduler_state = state.clone();
     let limits = Limits {
         request_timeout: config.request_timeout(),
         max_body_bytes: config.max_body_bytes,
@@ -146,20 +154,31 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
 
     let (stop, stopped) = watch::channel(false);
     let mut http_task = tokio::spawn(server::serve_http(http, http_router, stopped.clone()));
-    let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped));
+    let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped.clone()));
+    let mut scheduler_task =
+        postgres_enabled.then(|| tokio::spawn(scheduler::run(scheduler_state, stopped)));
     wait_for_signal().await?;
     tracing::info!("desligando");
     if stop.send(true).is_err() {
         tracing::debug!("nenhum listener ouvindo o desligamento");
     }
     let drained = tokio::time::timeout(SHUTDOWN_GRACE, async {
-        tokio::join!(&mut http_task, &mut unix_task)
+        let scheduler = async {
+            match scheduler_task.as_mut() {
+                Some(task) => task.await.map(|_| ()),
+                None => Ok(()),
+            }
+        };
+        tokio::join!(&mut http_task, &mut unix_task, scheduler)
     })
     .await;
     if drained.is_err() {
         tracing::warn!("conexões abertas após o prazo de desligamento; encerrando");
         http_task.abort();
         unix_task.abort();
+        if let Some(task) = &scheduler_task {
+            task.abort();
+        }
     }
     if let Err(error) = std::fs::remove_file(&config.socket_path) {
         tracing::debug!(error = %error, "socket já removido");

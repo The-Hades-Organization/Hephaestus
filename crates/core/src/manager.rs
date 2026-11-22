@@ -23,10 +23,13 @@ use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
 use crate::layout::AppsRoot;
+use crate::postgres::service::PostgresService;
 use crate::store::Db;
 use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
 use crate::{Clock, authz};
 
+#[path = "postgres/ops.rs"]
+mod postgres_ops;
 mod refusal;
 
 /// Dependências do `Manager`: tudo que toca o mundo entra por aqui.
@@ -49,6 +52,7 @@ pub struct Manager {
     reserved_ports: Vec<u16>,
     authz: Authz,
     auditor: Arc<Auditor>,
+    postgres: Option<Arc<PostgresService>>,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -84,7 +88,14 @@ impl Manager {
             reserved_ports: deps.reserved_ports,
             authz,
             auditor,
+            postgres: None,
         })
+    }
+
+    /// Liga o banco gerenciado; sem isto as operações de banco respondem conflito.
+    pub fn with_postgres(mut self, postgres: Arc<PostgresService>) -> Self {
+        self.postgres = Some(postgres);
+        self
     }
 
     fn authorize(

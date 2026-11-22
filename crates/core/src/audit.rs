@@ -50,6 +50,10 @@ pub enum Operation {
     AppStart,
     AppStop,
     AppRestart,
+    DatabaseProvision,
+    DatabaseBackup,
+    DatabaseRestore,
+    DatabaseOffsite,
 }
 
 impl Operation {
@@ -59,6 +63,10 @@ impl Operation {
             Self::AppStart => "app.start",
             Self::AppStop => "app.stop",
             Self::AppRestart => "app.restart",
+            Self::DatabaseProvision => "database.provision",
+            Self::DatabaseBackup => "database.backup",
+            Self::DatabaseRestore => "database.restore",
+            Self::DatabaseOffsite => "database.offsite",
         }
     }
 

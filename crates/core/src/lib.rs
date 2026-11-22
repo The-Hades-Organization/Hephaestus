@@ -15,6 +15,7 @@ pub mod error;
 pub mod host;
 pub mod layout;
 pub mod manager;
+pub mod postgres;
 pub mod store;
 pub mod systemd;
 

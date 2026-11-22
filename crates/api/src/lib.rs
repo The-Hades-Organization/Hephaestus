@@ -9,6 +9,7 @@ mod audit;
 mod authz;
 mod error;
 pub mod mcp;
+mod postgres;
 
 pub use apps::{
     AppList, AppView, ControlAction, CreateAppRequest, DesiredState, Health, ObservedState,
@@ -19,6 +20,7 @@ pub use authz::{
     WhoAmI,
 };
 pub use error::{ErrorBody, ErrorCode};
+pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};
 
 /// Prefixo de todas as rotas desta versão.
 pub const API_PREFIX: &str = "/v1";
