@@ -138,3 +138,30 @@ Medidos numa VPS x86_64 de 1 GB com journal grande e disco lento.
   depois, só segue para a checagem de saúde quando a unit está `active` com um timestamp maior (a
   instância nova), com teto de 30 s. Supervisor que não informa o timestamp mantém o comportamento
   anterior. Vale também para o rollback manual e para o automático.
+
+## 14. Segunda rodada do ensaio na VPS
+Com a rodada anterior, `hephaestus logs ola --lines 3` ainda respondia "o daemon não respondeu a tempo"
+aos 10 s, e `restart` e `deploy` ainda deixavam a porta do app recusando conexão por um instante.
+
+- **Teto do cliente para logs.** A CLI e o gateway MCP cortavam a leitura em 10 s e 20 s, antes do
+  `[logs] read_timeout_secs` do daemon (até 120 s, mais 5 s de margem na requisição). Leituras de logs sem
+  `follow` agora esperam 130 s (`get_logs` na CLI; `ApiRequest::timeout` no MCP). Valor fixo, e não lido
+  do daemon: é o teto da faixa aceita, então o erro que aparece é o do daemon. As demais chamadas mantêm
+  os prazos de antes.
+- **Filtro do journalctl.** Passa a ser `_SYSTEMD_UNIT=<unit>`, match de campo que o journald resolve pelo
+  índice, no lugar de `--unit=`. `--unit` também casa mensagens do PID 1 sobre a unit (start, stop,
+  falha), o que obriga o journalctl a olhar mais campos e devolve linhas que não são do app. O efeito em
+  tempo precisa ser conferido na VPS.
+- **Sem janela `--since` padrão.** Não aplicamos 24 h quando só `lines` é pedido: um app quieto há mais de
+  um dia devolveria vazio, o que é pior que lento. Se a medição na VPS mostrar que o match de campo não
+  basta, a janela entra como valor configurável em `[logs]`.
+- **Porta do app depois de `restart` e de deploy.** A unit fica `active` antes de o app abrir a porta.
+  Depois de esperar a instância nova (`ActiveEnterTimestamp`), `restart` e a saúde do deploy e do rollback
+  sem `health_url` esperam a porta aceitar conexão TCP em 127.0.0.1, com teto de 30 s
+  (`Manager::with_port_wait`). No `restart`, estourar o teto responde `systemd_unavailable`; no deploy,
+  vira falha de saúde e dispara o rollback; no rollback automático, só registra aviso. Com `health_url` a
+  saúde continua sendo a sonda HTTP, que já só roda depois da instância nova. O `Manager` sem
+  `with_port_wait` não espera (útil em teste); o daemon sempre liga.
+- **Operação.** Limite o tamanho do journal com `SystemMaxUse=` em `/etc/systemd/journald.conf` (por
+  exemplo `SystemMaxUse=200M`) e `systemctl restart systemd-journald`; depois `journalctl --vacuum-size=200M`
+  para enxugar o que já existe. Journal menor deixa toda leitura mais rápida.

@@ -414,7 +414,7 @@ fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(
         query.push_str(&format!("&since={}", encode(since)));
     }
     if !args.follow {
-        let page: LogPage = client.get(&app_path(&args.app, &format!("/logs?{query}")))?;
+        let page: LogPage = client.get_logs(&app_path(&args.app, &format!("/logs?{query}")))?;
         let text: String = page
             .lines
             .iter()

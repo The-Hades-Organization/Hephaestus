@@ -54,7 +54,7 @@ auditoria.
 
 ## Saúde e rollback automático
 
-Sem `health_url` na app, a saúde é a unit estar `active` depois do reinício. Com `health_url`, é um `GET`
+Sem `health_url` na app, a saúde é a unit estar `active` e a porta da app aceitar conexão TCP em 127.0.0.1 depois do reinício (até 30 s). Com `health_url`, é um `GET`
 nessa URL, que tem de responder 2xx. O daemon tenta até `health_attempts` vezes, esperando
 `health_interval_secs` entre as tentativas, com `health_timeout_secs` em cada uma.
 
@@ -86,7 +86,9 @@ Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE`
 
 `deploy` e `rollback` só respondem "saúde: ok" quando a unit reiniciada é outra instância: o daemon espera
 o `ActiveEnterTimestamp` da unit mudar (até 30 s) antes de checar a saúde. Assim a checagem não acerta o
-processo antigo, que ainda serve enquanto o systemd o encerra.
+processo antigo, que ainda serve enquanto o systemd o encerra. Sem `health_url`, o daemon ainda espera a
+porta da app aceitar conexão (até 30 s), porque a unit fica `active` antes de o app abri-la; `restart` faz
+o mesmo e responde `systemd_unavailable` se a porta não abrir.
 
 ## Configuração
 

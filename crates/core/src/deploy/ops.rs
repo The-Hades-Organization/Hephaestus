@@ -383,7 +383,10 @@ impl Manager {
         if current.is_some() {
             let entered_before = self.services.details(&unit).active_since_ms;
             self.services.restart(&unit)?;
-            if let Err(reason) = self.await_new_instance(&unit, entered_before) {
+            let ready = self
+                .await_new_instance(&unit, entered_before)
+                .and_then(|()| self.await_port(app.port));
+            if let Err(reason) = ready {
                 tracing::warn!(app = %app.name, %reason, "release anterior sem confirmação de reinício");
             }
         } else {
@@ -432,6 +435,9 @@ impl Manager {
                 "não consegui gravar o estado desejado".to_string()
             })?;
         self.await_new_instance(&unit, entered_before)?;
+        if config.health_url.is_none() {
+            self.await_port(app.port)?;
+        }
         self.await_healthy(runtime, config, app)
     }
 
@@ -439,7 +445,11 @@ impl Manager {
     /// ainda está `active` e a porta ainda responde com a release velha. A instância nova é a que
     /// entrou em `active` depois de `entered_before` (`ActiveEnterTimestamp`). Sem esse dado
     /// (supervisor que não o informa) não há o que esperar.
-    fn await_new_instance(&self, unit: &str, entered_before: Option<i64>) -> Result<(), String> {
+    pub(crate) fn await_new_instance(
+        &self,
+        unit: &str,
+        entered_before: Option<i64>,
+    ) -> Result<(), String> {
         let Some(before) = entered_before else {
             return Ok(());
         };

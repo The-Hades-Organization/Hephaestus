@@ -38,6 +38,8 @@ use crate::state::AppState;
 use crate::systemd_dbus::DbusServiceManager;
 
 /// Folga entre o fim da leitura de logs e o corte da requisição.
+/// Teto da espera pela porta do app depois de `restart` e de deploy sem `health_url`.
+const PORT_WAIT: Duration = Duration::from_secs(30);
 const LOGS_REQUEST_MARGIN: Duration = Duration::from_secs(5);
 const BLOCKING_THREADS: usize = 4;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -160,7 +162,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         reserved_ports: vec![config.http_port],
     })?
     .with_deploy(config.deploy_runtime()?)
-    .with_log_read_timeout(config.logs_read_timeout());
+    .with_log_read_timeout(config.logs_read_timeout())
+    .with_port_wait(PORT_WAIT);
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;

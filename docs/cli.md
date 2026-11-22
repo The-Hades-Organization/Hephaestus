@@ -24,7 +24,7 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `db show <nome>` | Nome, papel, tamanho e último backup. |
 | `db backup <nome>` / `db backups <nome>` | Faz um backup agora / lista os backups, do mais novo para o mais antigo. |
 | `db restore <nome> <backup> --confirm <nome>` | Restaura o banco a partir de um backup da listagem. Sobrescreve o banco: sem `--confirm` igual ao nome do app, a CLI recusa sem falar com o daemon (código 13). O daemon guarda um backup de segurança antes e o relatório diz o id dele e se o app voltou saudável. |
-| `logs <nome> [-n 100] [--since] [-f]` | Journal da unit. `--since` aceita RFC 3339 ou `90s`, `10m`, `2h`, `1d`. `-f` acompanha até Ctrl+C. Sem `-f` a leitura vai do fim do journal e tem teto de `[logs] read_timeout_secs` (padrão 30 s, 1 a 120). |
+| `logs <nome> [-n 100] [--since] [-f]` | Journal da unit. `--since` aceita RFC 3339 ou `90s`, `10m`, `2h`, `1d`. `-f` acompanha até Ctrl+C. Sem `-f` a leitura vai do fim do journal e tem teto de `[logs] read_timeout_secs` (padrão 30 s, 1 a 120); a CLI espera até 130 s pela resposta. |
 | `audit list` | Registros, do mais novo para o mais antigo (`--limit`, padrão 50). |
 | `audit export --format jsonl\|csv` | Trilha em ordem cronológica. |
 | `audit verify` | Confere a cadeia de hashes. |

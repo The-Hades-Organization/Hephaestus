@@ -66,9 +66,12 @@ impl Gateway for UnixGateway {
         _origin: Option<&http::request::Parts>,
         request: ApiRequest,
     ) -> Result<ApiReply, String> {
-        let raw = tokio::time::timeout(IO_TIMEOUT, self.exchange(&request))
-            .await
-            .map_err(|_| "o daemon não respondeu a tempo".to_string())??;
+        let raw = tokio::time::timeout(
+            request.timeout().unwrap_or(IO_TIMEOUT),
+            self.exchange(&request),
+        )
+        .await
+        .map_err(|_| "o daemon não respondeu a tempo".to_string())??;
         parse_response(&raw)
     }
 }

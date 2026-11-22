@@ -13,7 +13,21 @@ pub struct ApiRequest {
     pub body: Option<Value>,
 }
 
+/// Leitura de logs: o daemon aceita até 120 s e mais 5 s de margem; o gateway espera um pouco além.
+pub const LOGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(130);
+
 impl ApiRequest {
+    /// Prazo próprio da chamada, quando o padrão do transporte não serve.
+    pub fn timeout(&self) -> Option<std::time::Duration> {
+        let reads_logs = self.method == http::Method::GET
+            && self
+                .path
+                .split('?')
+                .next()
+                .is_some_and(|path| path.ends_with("/logs"));
+        reads_logs.then_some(LOGS_TIMEOUT)
+    }
+
     pub fn get(path: impl Into<String>) -> Self {
         Self {
             method: http::Method::GET,
@@ -65,4 +79,19 @@ pub trait Gateway: Send + Sync + 'static {
         origin: Option<&http::request::Parts>,
         request: ApiRequest,
     ) -> impl Future<Output = Result<ApiReply, String>> + Send;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_log_reads_get_the_long_deadline() {
+        assert_eq!(
+            ApiRequest::get("/v1/apps/ola/logs?lines=3").timeout(),
+            Some(LOGS_TIMEOUT)
+        );
+        assert_eq!(ApiRequest::get("/v1/apps/ola").timeout(), None);
+        assert_eq!(ApiRequest::post("/v1/apps/ola/logs", None).timeout(), None);
+    }
 }

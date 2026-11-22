@@ -213,6 +213,10 @@ fn settings() -> DeploySettings {
 }
 
 fn fixture_with(settings: DeploySettings) -> Fixture {
+    fixture_on_port(settings, 8080)
+}
+
+fn fixture_on_port(settings: DeploySettings, port: u16) -> Fixture {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let root = std::env::temp_dir().join(format!(
         "hph-deploy-{}-{}",
@@ -249,7 +253,7 @@ fn fixture_with(settings: DeploySettings) -> Fixture {
         caddy,
         root,
     };
-    create_app(&fx, "loja", 8080);
+    create_app(&fx, "loja", port);
     fx
 }
 
@@ -495,6 +499,51 @@ fn without_a_health_url_the_unit_being_active_is_the_health() {
     assert_eq!(report.outcome, DeployOutcome::Activated);
     *fx.services.fail_restart.lock().unwrap() = true;
     assert!(publish_bytes(&fx, "2", &binary("2")).is_err());
+}
+
+/// Uma porta livre que só passa a aceitar conexão depois de `delay`, como um app lento para subir.
+fn port_opening_after(delay: Duration) -> u16 {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        std::thread::sleep(Duration::from_secs(10));
+        drop(listener);
+    });
+    port
+}
+
+#[test]
+fn without_a_health_url_the_deploy_waits_for_the_app_port() {
+    let mut settings = settings();
+    settings.apps.clear();
+    let port = port_opening_after(Duration::from_millis(600));
+    let mut fx = fixture_on_port(settings, port);
+    fx.manager.port_wait = Duration::from_secs(5);
+    let started = std::time::Instant::now();
+    let report = publish(&fx, "1");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert!(started.elapsed() >= Duration::from_millis(500));
+}
+
+#[test]
+fn without_a_health_url_a_port_that_never_opens_rolls_the_deploy_back() {
+    let mut settings = settings();
+    settings.apps.clear();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let mut fx = fixture_on_port(settings, port);
+    fx.manager.port_wait = Duration::from_millis(300);
+    let report = publish(&fx, "1");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert!(!report.health_ok);
 }
 
 #[test]

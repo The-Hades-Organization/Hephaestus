@@ -18,6 +18,9 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 const FOLLOW_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// Deploy espera migração e checagem de saúde no servidor antes de responder.
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(300);
+/// Leitura de logs sem `follow`: o daemon aceita até 120 s em `[logs] read_timeout_secs` e mais 5 s
+/// de margem na requisição; o cliente espera um pouco além disso, para o erro vir do daemon.
+const LOGS_TIMEOUT: Duration = Duration::from_secs(130);
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 const MAX_HEAD_LINE: u64 = 8 * 1024;
 const MAX_HEADERS: usize = 64;
@@ -43,6 +46,11 @@ impl Client {
         decode(&self.send("GET", path, None)?)
     }
 
+    /// GET com o prazo das leituras de logs, que podem varrer um journal grande.
+    pub fn get_logs<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        self.send_slow("GET", path, None, LOGS_TIMEOUT)
+    }
+
     /// POST sem corpo (`start`, `stop`, `restart`).
     pub fn post<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         decode(&self.send("POST", path, None)?)
@@ -55,7 +63,7 @@ impl Client {
 
     /// POST sem corpo, com o prazo longo de operações que dependem de dump ou restore do banco.
     pub fn post_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
-        self.send_slow("POST", path, None)
+        self.send_slow("POST", path, None, DEPLOY_TIMEOUT)
     }
 
     /// Como [`Client::send_json`], com o prazo longo de operações que esperam a saúde do app.
@@ -67,7 +75,7 @@ impl Client {
     ) -> Result<T, CliError> {
         let bytes = serde_json::to_vec(body)
             .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
-        self.send_slow(method, path, Some(&bytes))
+        self.send_slow(method, path, Some(&bytes), DEPLOY_TIMEOUT)
     }
 
     fn send_slow<T: DeserializeOwned>(
@@ -75,8 +83,9 @@ impl Client {
         method: &str,
         path: &str,
         body: Option<&[u8]>,
+        timeout: Duration,
     ) -> Result<T, CliError> {
-        let mut stream = self.connect(DEPLOY_TIMEOUT)?;
+        let mut stream = self.connect(timeout)?;
         write_request(&mut stream, method, path, body)?;
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader)?;
@@ -409,6 +418,17 @@ mod tests {
             String::from_utf8_lossy(&seen).to_string()
         });
         (path, handle)
+    }
+
+    #[test]
+    fn logs_reads_get_a_longer_deadline_than_ordinary_calls() {
+        assert!(LOGS_TIMEOUT > IO_TIMEOUT);
+        let (path, daemon) =
+            fake_daemon(b"HTTP/1.1 200 OK\r\ncontent-length: 15\r\n\r\n{\"status\":\"ok\"}");
+        let value: serde_json::Value = Client::new(&path).get_logs("/v1/apps/x/logs").unwrap();
+        assert_eq!(value["status"], "ok");
+        assert!(daemon.join().unwrap().starts_with("GET /v1/apps/x/logs "));
+        std::fs::remove_file(path).ok();
     }
 
     #[test]

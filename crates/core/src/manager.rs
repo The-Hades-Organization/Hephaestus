@@ -2,6 +2,7 @@
 //! recurso, e toda mutação termina na trilha de auditoria. Síncrona: o daemon a chama em
 //! `spawn_blocking`.
 
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,9 @@ pub struct ManagerDeps {
     pub reserved_ports: Vec<u16>,
 }
 
+const PORT_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
+const PORT_POLL: Duration = Duration::from_millis(100);
+
 pub struct Manager {
     pub(crate) db: Db,
     pub(crate) clock: Clock,
@@ -54,6 +58,8 @@ pub struct Manager {
     reserved_ports: Vec<u16>,
     pub(crate) logs: Arc<dyn LogSource>,
     pub(crate) log_read_timeout: Duration,
+    /// Teto da espera pela porta do app depois de `restart` ou deploy; zero desliga a espera.
+    pub(crate) port_wait: Duration,
     authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     deploy: Option<Arc<DeployRuntime>>,
@@ -93,6 +99,7 @@ impl Manager {
             reserved_ports: deps.reserved_ports,
             logs: Arc::new(JournalctlSource::default()),
             log_read_timeout: Duration::from_secs(logs::DEFAULT_READ_TIMEOUT_SECS),
+            port_wait: Duration::ZERO,
             authz,
             auditor,
             deploy: None,
@@ -105,6 +112,32 @@ impl Manager {
     pub fn with_deploy(mut self, runtime: Arc<DeployRuntime>) -> Self {
         self.deploy = Some(runtime);
         self
+    }
+
+    /// Quanto esperar a porta do app aceitar conexão depois de `restart` ou deploy sem `health_url`.
+    /// A unit fica `active` antes de o app abrir a porta; sem a espera, quem chega logo recebe recusa.
+    #[must_use]
+    pub const fn with_port_wait(mut self, timeout: Duration) -> Self {
+        self.port_wait = timeout;
+        self
+    }
+
+    /// Espera a porta do app aceitar conexão TCP em 127.0.0.1, até `port_wait`.
+    pub(crate) fn await_port(&self, port: u16) -> Result<(), String> {
+        if self.port_wait.is_zero() {
+            return Ok(());
+        }
+        let deadline = Instant::now() + self.port_wait;
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        loop {
+            if TcpStream::connect_timeout(&addr, PORT_CONNECT_TIMEOUT).is_ok() {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("o app não abriu a porta a tempo".to_string());
+            }
+            std::thread::sleep(PORT_POLL);
+        }
     }
 
     pub(crate) fn deploy_runtime(&self) -> Result<&Arc<DeployRuntime>, CoreError> {
@@ -333,7 +366,11 @@ impl Manager {
                 DesiredState::Running
             }
             ControlAction::Restart => {
+                let entered_before = self.services.details(&unit).active_since_ms;
                 self.services.restart(&unit)?;
+                self.await_new_instance(&unit, entered_before)
+                    .and_then(|()| self.await_port(app.port))
+                    .map_err(CoreError::Unavailable)?;
                 DesiredState::Running
             }
             ControlAction::Stop => {
@@ -749,6 +786,49 @@ mod tests {
                 "{expected} ausente em {ops:?}"
             );
         }
+    }
+
+    fn closed_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[test]
+    fn restart_waits_for_the_app_port_to_accept_connections() {
+        let mut fx = fixture();
+        let port = closed_port();
+        fx.manager.port_wait = Duration::from_secs(5);
+        fx.manager
+            .create_app(&root(), &request("loja", port))
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_secs(10));
+            drop(listener);
+        });
+        let started = Instant::now();
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn restart_fails_as_unavailable_when_the_port_never_opens() {
+        let mut fx = fixture();
+        fx.manager.port_wait = Duration::from_millis(300);
+        fx.manager
+            .create_app(&root(), &request("loja", closed_port()))
+            .unwrap();
+        let error = fx
+            .manager
+            .control_app(&root(), "loja", ControlAction::Restart)
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Unavailable(_)), "{error:?}");
     }
 
     #[test]

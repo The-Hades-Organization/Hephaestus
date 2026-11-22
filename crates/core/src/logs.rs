@@ -111,7 +111,9 @@ fn journalctl_args(unit: &str, query: &LogQuery, now_ms: i64) -> Vec<String> {
     let mut args = vec![
         "--no-pager".to_string(),
         "--output=json".to_string(),
-        format!("--unit={unit}"),
+        // Match de campo: o journald o resolve pelo índice. `--unit` também casa mensagens do PID 1
+        // sobre a unit e varre o journal inteiro.
+        format!("_SYSTEMD_UNIT={unit}"),
         format!("--lines={}", query.lines),
     ];
     if let Some(since) = query.since {
@@ -462,7 +464,7 @@ mod tests {
             follow: false,
         };
         let args = journalctl_args("hephaestus-loja.service", &query, 0);
-        assert!(args.contains(&"--unit=hephaestus-loja.service".to_string()));
+        assert!(args.contains(&"_SYSTEMD_UNIT=hephaestus-loja.service".to_string()));
         assert!(args.contains(&"--lines=50".to_string()));
         assert!(args.contains(&"--reverse".to_string()));
         assert!(!args.contains(&"--follow".to_string()));
@@ -475,6 +477,18 @@ mod tests {
         let args = journalctl_args("u", &relative, 1_700_000_060_000);
         assert!(args.contains(&"--since=2023-11-14 22:13:20 UTC".to_string()));
         assert!(!args.contains(&"--follow".to_string()));
+    }
+
+    #[test]
+    fn journalctl_filters_by_the_indexed_unit_field_and_never_by_unit_flag() {
+        let query = LogQuery {
+            lines: 3,
+            since: None,
+            follow: false,
+        };
+        let args = journalctl_args("hephaestus-ola.service", &query, 0);
+        assert!(args.contains(&"_SYSTEMD_UNIT=hephaestus-ola.service".to_string()));
+        assert!(!args.iter().any(|arg| arg.starts_with("--unit")));
     }
 
     #[test]
