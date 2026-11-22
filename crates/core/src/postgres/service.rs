@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -17,11 +18,14 @@ use super::backups::{BackupEntry, BackupId, BackupStore, expired, is_due};
 use super::envfile::{read_key, upsert_key};
 use super::offsite::{OffsiteCommand, OffsiteOutcome};
 use super::runner::{CommandRunner, ProcessRunner};
-use super::secret::{OsRandom, Password, RandomSource, database_url};
+use super::secret::{OsRandom, Password, RandomSource, database_url, upgrade_legacy_url};
 use super::{CliPgAdmin, DbIdent, DbStatus, HealthProbe, PgAdmin, PostgresSettings, TcpHealth};
 
 /// Chave do env do app que recebe a conexão.
 pub const DATABASE_URL_KEY: &str = "DATABASE_URL";
+
+/// O dump leva dados do app: só o dono lê.
+const BACKUP_FILE_MODE: u32 = 0o600;
 
 const MSG_BUSY: &str = "já existe uma operação de banco em andamento neste app";
 const MSG_RESTORE_ROLLED_BACK: &str = "o restore falhou; o estado anterior do banco foi restaurado";
@@ -139,9 +143,13 @@ impl PostgresService {
         let _guard = self.claim(name)?;
         let ident = DbIdent::for_app(name);
         let status = self.admin.status(&ident)?;
-        let has_url =
-            read_key(env_file, DATABASE_URL_KEY)?.is_some_and(|url| !url.trim().is_empty());
-        if has_url && status.role_exists && status.database_exists() {
+        let current_url =
+            read_key(env_file, DATABASE_URL_KEY)?.filter(|url| !url.trim().is_empty());
+        if current_url.is_some() && status.role_exists && status.database_exists() {
+            // App provisionado com a forma antiga da URL: regrava pela socket, com a mesma senha.
+            if let Some(upgraded) = current_url.as_deref().and_then(upgrade_legacy_url) {
+                upsert_key(env_file, DATABASE_URL_KEY, &upgraded)?;
+            }
             return Ok(false);
         }
         let password = Password::generate(self.random.as_ref())?;
@@ -239,6 +247,12 @@ impl PostgresService {
         if let Err(error) = self.admin.dump(ident, &partial) {
             discard_partial(&partial);
             return Err(error);
+        }
+        if let Err(error) =
+            fs::set_permissions(&partial, fs::Permissions::from_mode(BACKUP_FILE_MODE))
+        {
+            discard_partial(&partial);
+            return Err(error.into());
         }
         if let Err(error) = fs::rename(&partial, &target) {
             discard_partial(&partial);
@@ -635,6 +649,35 @@ mod tests {
 
         assert!(!rig.service.provision(&app(), &env).unwrap());
         assert_eq!(rig.admin.provisions.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn provision_upgrades_a_legacy_url_keeping_the_password() {
+        let rig = rig("legacy", None, true, true);
+        fs::create_dir_all(&rig.dir).unwrap();
+        let env = rig.dir.join("env");
+        fs::write(
+            &env,
+            "DATABASE_URL=postgresql://app_loja:s3nha@localhost/app_loja?host=%2Fvar%2Frun%2Fpostgresql\n",
+        )
+        .unwrap();
+
+        assert!(!rig.service.provision(&app(), &env).unwrap());
+        assert_eq!(
+            read_key(&env, DATABASE_URL_KEY).unwrap().as_deref(),
+            Some("postgresql://app_loja:s3nha@%2Fvar%2Frun%2Fpostgresql/app_loja")
+        );
+        assert_eq!(rig.admin.provisions.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn backup_file_is_readable_only_by_its_owner() {
+        let rig = rig("mode", None, true, true);
+        rig.service.backup(&app(), BackupKind::Manual, T0).unwrap();
+        let entry = rig.service.backups(&app()).unwrap().remove(0);
+        let path = rig.service.store.path_of(&app(), entry.id).unwrap();
+        let mode = fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
     }
 
     #[test]

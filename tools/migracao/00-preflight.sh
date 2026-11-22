@@ -37,8 +37,9 @@ docker inspect "${PG_CONTAINER}" >/dev/null 2>&1 && ok "container ${PG_CONTAINER
 [[ -f "${COMPOSE_DIR}/.env" ]] && ok ".env do compose existe" || fail "${COMPOSE_DIR}/.env não existe (o 30-app.sh o importa)"
 [[ -d "${COMPOSE_DIR}/files" ]] && ok "files/ existe" || fail "${COMPOSE_DIR}/files não existe"
 
-# Portas 80/443: só o nginx pode estar nelas (o Caddy assume no corte). Mostra quem escuta, sem mais nada.
-for port in 80 443; do
+# Portas 80/443: só o nginx pode estar nelas (o Caddy assume no corte); a 2019 é a API admin do Caddy: com outro
+# dono (o caddy do ensaio, por exemplo) o do Hephaestus não sobe; ele precisa sair antes do corte. Mostra quem escuta, sem mais nada.
+for port in 80 443 2019; do
   owners="$(ss -Hltnp "sport = :${port}" 2>/dev/null | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
   case "${owners// /}" in
     ""|nginx) ok "porta ${port}: ${owners:-livre}" ;;
@@ -48,12 +49,21 @@ done
 # A porta do app não pode estar ocupada pelo container se o app novo for subir em paralelo (ensaio isolado usa outra).
 ss -Hltn "sport = :${APP_PORT}" 2>/dev/null | grep -q . && log "aviso: porta ${APP_PORT} em uso (esperado: é o container atual; use APP_PORT diferente no ensaio)"
 
+# Porta 5432 TCP: se outro processo a usa (ex.: o container do banco antigo), clientes que caem em
+# localhost:5432 falariam com ele. A DATABASE_URL do Hephaestus usa a socket, então só informa.
+owners_pg="$(ss -Hltnp "sport = :5432" 2>/dev/null | grep -o 'users:(("[^"]*"' | sed 's/users:(("//; s/"$//' | sort -u | tr '\n' ' ')"
+[[ -z "${owners_pg// /}" ]] || log "aviso: porta 5432 TCP em uso por: ${owners_pg}(informativo: o banco novo é só por socket)"
+
+# Apps já existentes no Hephaestus além do da migração (restos de ensaio saem antes do corte).
+others="$("${HPH}" apps list 2>/dev/null | grep -oE '^[a-z][a-z0-9-]*' | grep -vxE "${APP}|NAME|name" | tr '\n' ' ' || true)"
+[[ -z "${others// /}" ]] || log "aviso: apps já existentes no Hephaestus além de ${APP}: ${others}"
+
 # Postgres gerenciado pelo Hephaestus (16) habilitado?
 "${HPH}" db show "${APP}" >/dev/null 2>&1 || log "aviso: banco do app ainda não existe (o 20-dados.sh faz o provision)"
 
 # Espaço para o dump: o banco atual cabe em WORK_DIR?
-db_mb="$(docker exec "${PG_CONTAINER}" sh -c 'psql -U "${POSTGRES_USER:-postgres}" -Atc "SELECT sum(pg_database_size(datname))/1048576 FROM pg_database"' 2>/dev/null | cut -d. -f1 || true)"
-[[ -n "${db_mb}" ]] && ok "bancos do container somam ~${db_mb} MB" || log "aviso: não consegui medir o tamanho do banco"
+db_mb="$(docker exec "${PG_CONTAINER}" sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-postgres}" -Atc "SELECT pg_database_size(current_database())/1048576"' 2>/dev/null | cut -d. -f1 || true)"
+[[ -n "${db_mb}" ]] && ok "banco do container tem ~${db_mb} MB" || log "aviso: não consegui medir o tamanho do banco"
 
 if [[ "${FAILS}" -gt 0 ]]; then
   die "${FAILS} verificação(ões) falharam"

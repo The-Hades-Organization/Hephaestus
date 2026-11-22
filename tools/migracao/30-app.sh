@@ -12,7 +12,7 @@ for ((i = 0; i < ${#ARGS_REST[@]}; i++)); do
   [[ "${ARGS_REST[i]}" == "--version" ]] && VERSION="${ARGS_REST[i + 1]:?--version pede um valor}"
 done
 
-need_cmd docker "${HPH}" python3 ldd
+need_cmd docker "${HPH}" python3 getconf
 [[ "${DRY_RUN}" == 1 ]] || need_root
 ensure_work_dir
 BIN="${WORK_DIR}/${APP}.bin"
@@ -26,21 +26,9 @@ else
   log "app ${APP} já existe"
 fi
 
-log "importando o .env do compose (valores não são impressos)"
-run "${HPH}" env import "${APP}" "${ENV_SRC}"
+log "montando o env do app a partir do .env do compose (valores não são impressos)"
 # Runtimes de /opt (10-runtimes.sh): o app executa código de usuário com go, zig e wasmtime no PATH.
-# PATH, WASMTIME_PATH, GO_PATH e ZIG_PATH do .env antigo apontavam para /usr/local e /root: reescritos.
-if [[ "${DRY_RUN}" == 1 ]]; then
-  log "dry-run: env set PATH/WASMTIME_PATH/GO_PATH/ZIG_PATH para ${RUNTIMES_DIR}/bin"
-else
-  printf '%s\n' \
-    "PATH=${RUNTIMES_DIR}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
-    "WASMTIME_PATH=${RUNTIMES_DIR}/bin/wasmtime" \
-    "GO_PATH=${RUNTIMES_DIR}/bin/go" \
-    "ZIG_PATH=${RUNTIMES_DIR}/bin/zig" |
-    "${HPH}" env set "${APP}" --stdin >/dev/null
-  log "variáveis de runtime gravadas"
-fi
+apply_app_env "${APP}" "${ENV_SRC}"
 
 log "extraindo o binário da imagem ${APP_IMAGE}"
 if [[ "${DRY_RUN}" != 1 ]]; then
@@ -52,7 +40,7 @@ if [[ "${DRY_RUN}" != 1 ]]; then
   chmod 0700 "${BIN}"
   log "binário: $(stat -c %s "${BIN}") bytes, sha256 $(sha256sum "${BIN}" | cut -c1-16)…"
   # glibc: o binário não pode pedir símbolo mais novo que o do host.
-  host_glibc="$(ldd --version | head -1 | grep -o '[0-9]\+\.[0-9]\+$')"
+  host_glibc="$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)"
   need_glibc="$(strings -a "${BIN}" 2>/dev/null | grep -o 'GLIBC_[0-9]\+\.[0-9]\+' | sed 's/GLIBC_//' | sort -V | tail -1 || true)"
   if [[ -n "${need_glibc}" ]]; then
     [[ "$(printf '%s\n%s\n' "${need_glibc}" "${host_glibc}" | sort -V | tail -1)" == "${host_glibc}" ]] ||

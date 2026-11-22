@@ -50,4 +50,12 @@ for volume in ${OLD_VOLUMES}; do
     log "volume ${volume} já não existe"
   fi
 done
+# Resíduos do nginx: só listados. O certificado do certbot e o site só saem por decisão sua, depois de conferir.
+: "${OLD_NGINX_SITE:=/etc/nginx/sites-enabled/rust-notebook}"
+[[ -e "${OLD_NGINX_SITE}" ]] && log "resíduo (não removido): ${OLD_NGINX_SITE}; o nginx não é mais usado"
+if command -v certbot >/dev/null 2>&1; then
+  log "certificados do certbot (não removidos; o de app.example.com deixou de ser usado):"
+  certbot certificates 2>/dev/null | grep -E 'Certificate Name|Domains' || true
+  log "para apagar um: certbot delete --cert-name <nome>"
+fi
 log "limpeza concluída"

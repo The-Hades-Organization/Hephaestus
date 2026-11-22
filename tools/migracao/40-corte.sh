@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Corte: para o nginx, sobe o Caddy com os domínios do app e confere o HTTPS. É o único passo com
-# indisponibilidade (alvo: minutos). `--voltar` religa o nginx e para o Caddy. Idempotente.
-# Antes: 20-dados.sh --final com o app antigo parado, 30-app.sh feito e o app novo respondendo.
+# Corte: para o nginx, sobe o Caddy (config base do 35-caddy.sh), registra os domínios do app pela API
+# admin do Caddy e confere o HTTPS. É o único passo com indisponibilidade (alvo: minutos). `--voltar` para o
+# Caddy e religa o nginx. Idempotente. DOMAINS (variável de ambiente, hosts separados por espaço) lista só
+# os hosts que devem entrar; todos precisam resolver para esta VPS.
+# Antes: 20-dados.sh --final com o app antigo parado, 30-app.sh e 35-caddy.sh feitos e o app novo respondendo.
 # Uso: 40-corte.sh [--dry-run] [--yes] | 40-corte.sh --voltar [--dry-run]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
@@ -17,8 +19,8 @@ MARK="${WORK_DIR}/corte.em"
 
 if [[ "${BACK}" == 1 ]]; then
   log "voltando: Caddy para, nginx religa"
-  run systemctl stop caddy
-  run systemctl start nginx
+  run systemctl disable --now caddy
+  run systemctl enable --now nginx
   if [[ "${DRY_RUN}" != 1 ]]; then
     systemctl is-active --quiet nginx || die "nginx não subiu (systemctl status nginx)"
     rm -f "${MARK}"
@@ -27,8 +29,9 @@ if [[ "${BACK}" == 1 ]]; then
   exit 0
 fi
 
-# Pré-condições: o app novo responde e os dois domínios têm DNS apontando para esta VPS.
+# Pré-condições: o app novo responde, o 35-caddy.sh rodou e cada domínio tem DNS (use DOMAINS só com os que resolvem).
 if [[ "${DRY_RUN}" != 1 ]]; then
+  [[ -f /etc/caddy/caddy.json ]] || die "falta a config base do Caddy: rode o 35-caddy.sh antes"
   curl -s -o /dev/null --max-time 5 "http://127.0.0.1:${APP_PORT}/" || die "o app novo não responde em ${APP_PORT}"
   for host in "${HOSTS[@]}"; do
     getent hosts "${host}" >/dev/null || die "sem DNS para ${host}"
@@ -37,16 +40,30 @@ fi
 confirm corte
 
 start_epoch="$(date +%s)"
+# O Hephaestus grava as rotas pela API admin do Caddy: ele tem de estar no ar antes do domain set.
+# O Caddy precisa das portas 80/443, então o nginx para primeiro.
 log "parando o nginx (início da indisponibilidade)"
 run systemctl stop nginx
 run systemctl disable nginx
+log "subindo o Caddy"
+run systemctl enable --now caddy
+if [[ "${DRY_RUN}" != 1 ]]; then
+  for _ in $(seq 1 30); do
+    curl -fs -o /dev/null --max-time 2 http://127.0.0.1:2019/config/ && break
+    sleep 1
+  done
+  curl -fs -o /dev/null --max-time 2 http://127.0.0.1:2019/config/ || {
+    log "API admin do Caddy não respondeu: voltando ao nginx"
+    "${BASH_SOURCE[0]}" --voltar || true
+    die "corte desfeito (Caddy sem API admin)"
+  }
+fi
 
 log "rotas do app: ${HOSTS[*]}"
 run "${HPH}" domain set "${APP}" "${PRIMARY}"
 for host in "${HOSTS[@]:1}"; do
   run "${HPH}" domain alias-add "${APP}" "${host}"
 done
-run systemctl enable --now caddy
 
 if [[ "${DRY_RUN}" != 1 ]]; then
   # O Caddy obtém os certificados na primeira requisição por host (ACME): dá tempo, com teto.

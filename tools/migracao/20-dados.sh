@@ -66,7 +66,7 @@ if [[ "${DRY_RUN}" != 1 ]]; then
   log "restore no Postgres 16 (--clean --if-exists --no-owner)"
   eval "$(pg_env_from_url <<<"${db_url}")"
   unset db_url
-  pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error "${DUMP}"
+  pg_restore --clean --if-exists --no-owner --no-acl --exit-on-error -d "${PGDATABASE}" "${DUMP}"
   new_psql() { psql -Atq; }
   rows_of new_psql > "${AFTER}"
   if diff -u "${BEFORE}" "${AFTER}" > "${WORK_DIR}/rows.diff"; then

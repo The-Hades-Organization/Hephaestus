@@ -77,15 +77,30 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// `DATABASE_URL` do app, pelo socket local do Postgres.
+/// `DATABASE_URL` do app, pelo socket local do Postgres. O diretório do socket vai codificado na
+/// autoridade (`@%2Fvar%2Frun%2Fpostgresql/`): clientes que ignoram parâmetros da query (tokio_postgres,
+/// por exemplo) iriam por TCP em `localhost`, que pode ser outro servidor.
 pub fn database_url(role: &str, password: &Password, database: &str, socket_dir: &Path) -> String {
     format!(
-        "postgresql://{}:{}@localhost/{}?host={}",
+        "postgresql://{}:{}@{}/{}",
         percent_encode(role),
         percent_encode(password.expose()),
-        percent_encode(database),
         percent_encode(&socket_dir.to_string_lossy()),
+        percent_encode(database),
     )
+}
+
+/// Converte a forma antiga (`@localhost/<banco>?host=<socket>`) para a atual, mantendo usuário e senha.
+/// `None` se a URL já está na forma atual ou não é a forma antiga.
+pub fn upgrade_legacy_url(url: &str) -> Option<String> {
+    let (userinfo, rest) = url
+        .strip_prefix("postgresql://")?
+        .split_once("@localhost/")?;
+    let (database, query) = rest.split_once('?')?;
+    let socket = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("host="))?;
+    Some(format!("postgresql://{userinfo}@{socket}/{database}"))
 }
 
 #[cfg(test)]
@@ -163,7 +178,28 @@ pub mod tests {
             Path::new("/var/run/postgresql"),
         );
         assert!(url.starts_with("postgresql://app_loja:"));
-        assert!(url.ends_with("@localhost/app_loja?host=%2Fvar%2Frun%2Fpostgresql"));
+        assert!(url.ends_with("@%2Fvar%2Frun%2Fpostgresql/app_loja"));
+        assert!(!url.contains('?'));
         assert!(url.contains(password.expose()));
+    }
+
+    #[test]
+    fn legacy_url_is_upgraded_keeping_credentials() {
+        let legacy =
+            "postgresql://app_loja:s3nha@localhost/app_loja?host=%2Fvar%2Frun%2Fpostgresql";
+        assert_eq!(
+            upgrade_legacy_url(legacy).as_deref(),
+            Some("postgresql://app_loja:s3nha@%2Fvar%2Frun%2Fpostgresql/app_loja")
+        );
+    }
+
+    #[test]
+    fn current_or_foreign_url_is_not_upgraded() {
+        assert_eq!(
+            upgrade_legacy_url("postgresql://u:p@%2Fvar%2Frun%2Fpostgresql/db"),
+            None
+        );
+        assert_eq!(upgrade_legacy_url("postgres://app@localhost/loja"), None);
+        assert_eq!(upgrade_legacy_url("postgresql://u:p@localhost/db"), None);
     }
 }

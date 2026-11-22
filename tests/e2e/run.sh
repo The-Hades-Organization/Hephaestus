@@ -88,11 +88,28 @@ passo "banco: provision, backup, backups, restore"
 hephaestus db provision "${APP}"
 hephaestus db show "${APP}"
 BANCO="app_${APP}"
+# A URL tem de funcionar para clientes que ignoram a query: o socket vai codificado no host.
+url_banco="$(grep -m1 '^DATABASE_URL=' "/srv/apps/${APP}/env" | cut -d= -f2- | sed 's/^"//; s/"$//')"
+[[ -n "${url_banco}" ]] || falha "DATABASE_URL ausente no env do app"
+[[ "${url_banco}" != *\?* ]] || falha "DATABASE_URL não deve depender de parâmetro de query"
+python3 -I -c '
+import sys
+from urllib.parse import urlsplit, unquote
+u = urlsplit(sys.stdin.read().strip())
+host = unquote(u.netloc.rpartition("@")[2])
+sys.exit(0 if host == "/var/run/postgresql" and u.port is None else 1)
+' <<<"${url_banco}" || falha "host da DATABASE_URL deveria ser o socket codificado"
+[[ "$(psql "${url_banco}" -qtAc 'SELECT 1')" == "1" ]] || falha "psql não conectou pela DATABASE_URL"
+unset url_banco
+printf 'ok: DATABASE_URL conecta pelo socket sem a query\n'
 psql -U hephaestus -d "${BANCO}" -qc 'CREATE TABLE e2e(x int); INSERT INTO e2e VALUES (1);'
 hephaestus db backup "${APP}"
 backup_id="$(hephaestus --json db backups "${APP}" | jq -r '(.backups // .)[0].id')"
 [[ -n "${backup_id}" && "${backup_id}" != "null" ]] || falha "db backups sem id"
 printf 'backup: %s\n' "${backup_id}"
+modo_backup="$(stat -c %a /var/lib/hephaestus/backups/"${APP}"/*.dump | sort -u)"
+[[ "${modo_backup}" == "600" ]] || falha "backups deveriam ter modo 600, vieram: ${modo_backup}"
+printf 'ok: backups com modo 600\n'
 psql -U hephaestus -d "${BANCO}" -qc 'INSERT INTO e2e VALUES (2);'
 set +e
 hephaestus db restore "${APP}" "${backup_id}"
@@ -182,6 +199,9 @@ afirma_nao "rota fora do Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-$
 [[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname = '${BANCO2}'")" == "0" ]] \
   || falha "papel ${BANCO2} deveria ter sido removido"
 printf 'ok: banco e papel removidos\n'
+
+passo "env do app da migração contra o hephaestus real"
+bash "${AQUI}/migracao-env.sh"
 
 passo "audit registra as remoções"
 hephaestus --json audit list --limit 20 | grep -q 'app.remove' || falha "trilha sem app.remove"
