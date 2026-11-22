@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/core", "crates/daemon", "crates/cli"]
+members = ["crates/api", "crates/core", "crates/daemon", "crates/cli", "crates/mcp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ publish = false
 hephaestus-api = { path = "crates/api" }
 hephaestus-core = { path = "crates/core" }
 hephaestus-daemon = { path = "crates/daemon" }
+hephaestus-mcp = { path = "crates/mcp" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio", "query"] }
 clap = { version = "4", features = ["derive"] }

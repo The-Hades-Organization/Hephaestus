@@ -32,6 +32,11 @@ enum Command {
         #[arg(long, default_value = DEFAULT_SOCKET)]
         socket: PathBuf,
     },
+    /// Serve o MCP em stdin/stdout, falando com o daemon pelo socket unix.
+    Mcp {
+        #[arg(long, default_value = DEFAULT_SOCKET)]
+        socket: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -49,6 +54,10 @@ fn main() -> ExitCode {
                 println!("{text}");
                 ExitCode::SUCCESS
             }
+            Err(message) => fail(&message),
+        },
+        Command::Mcp { socket } => match hephaestus_mcp::run_stdio(socket) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(message) => fail(&message),
         },
     }

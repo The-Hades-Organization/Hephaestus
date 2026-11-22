@@ -27,6 +27,8 @@ use crate::store::Db;
 use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
 use crate::{Clock, authz};
 
+mod refusal;
+
 /// Dependências do `Manager`: tudo que toca o mundo entra por aqui.
 pub struct ManagerDeps {
     pub db: Db,

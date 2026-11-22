@@ -11,6 +11,7 @@ publish.workspace = true
 axum.workspace = true
 hephaestus-api.workspace = true
 hephaestus-core.workspace = true
+hephaestus-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -19,7 +20,5 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-zbus.workspace = true
-
-[dev-dependencies]
 tower.workspace = true
+zbus.workspace = true

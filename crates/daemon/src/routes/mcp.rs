@@ -1,0 +1,146 @@
+//! Endpoint MCP (`/mcp`, transporte HTTP streamable) e o registro de recusas do servidor MCP.
+//!
+//! O MCP não tem caminho próprio até o `Manager`: cada ferramenta vira uma chamada às rotas `/v1`
+//! já existentes, em processo, com o ator que o Bearer autenticou (`mcp:<nome-do-token>`). Assim
+//! autorização, 404 para app oculta e auditoria são exatamente os das outras interfaces.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::extract::{Request, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{any, post};
+use hephaestus_api::ErrorCode;
+use hephaestus_api::mcp::McpRefusal;
+use hephaestus_core::actor::Actor;
+use hephaestus_mcp::{ApiReply, ApiRequest, Gateway, HttpService, http_service};
+use tower::ServiceExt;
+
+use crate::auth::Authenticated;
+use crate::error::ApiError;
+use crate::extract::{ApiJson, Authed};
+use crate::middleware::RequestId;
+use crate::state::AppState;
+
+/// Teto da resposta de uma chamada interna, antes de virar resultado de ferramenta.
+const MAX_REPLY_BYTES: usize = 1024 * 1024;
+
+pub fn routes() -> Router<AppState> {
+    let service = http_service(Arc::new(InProcessGateway));
+    Router::new().route("/v1/mcp/refusals", post(refuse)).route(
+        "/mcp",
+        any(move |State(state): State<AppState>, request: Request| {
+            let service = service.clone();
+            async move { entry(service, state, request).await }
+        }),
+    )
+}
+
+/// As rotas que as ferramentas chamam. Só leitura, controle de apps, trilha e a recusa.
+fn tool_api() -> Router<AppState> {
+    Router::new()
+        .merge(super::apps::routes())
+        .merge(super::audit::routes())
+        .merge(super::grants::routes())
+        .route("/v1/mcp/refusals", post(refuse))
+}
+
+async fn entry(
+    service: HttpService<InProcessGateway>,
+    state: AppState,
+    mut request: Request,
+) -> Response {
+    // Só token do tipo `mcp` fala MCP: o ator precisa ser `mcp:<nome>` na trilha.
+    let is_mcp = matches!(
+        request.extensions().get::<Authenticated>(),
+        Some(Authenticated(Actor::Mcp(_)))
+    );
+    if !is_mcp {
+        return ApiError::new(
+            ErrorCode::Forbidden,
+            "este endpoint exige um token do tipo mcp",
+        )
+        .into_response();
+    }
+    request.extensions_mut().insert(state);
+    match service.oneshot(request).await {
+        Ok(response) => response.into_response(),
+        Err(never) => match never {},
+    }
+}
+
+async fn refuse(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    ApiJson(refusal): ApiJson<McpRefusal>,
+) -> Result<StatusCode, ApiError> {
+    // Só o servidor MCP registra recusa: outro ator forjaria entradas na trilha.
+    if !matches!(caller.actor, Actor::Mcp(_)) {
+        return Err(ApiError::new(
+            ErrorCode::Forbidden,
+            "este endpoint exige um token do tipo mcp",
+        ));
+    }
+    state
+        .blocking(move |manager| manager.record_refusal(&caller, &refusal.app, refusal.action))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Chama as rotas `/v1` em processo, com a identidade já autenticada da requisição MCP.
+struct InProcessGateway;
+
+impl Gateway for InProcessGateway {
+    async fn call(
+        &self,
+        origin: Option<&axum::http::request::Parts>,
+        request: ApiRequest,
+    ) -> Result<ApiReply, String> {
+        let parts = origin.ok_or("chamada sem contexto de requisição")?;
+        let state = parts
+            .extensions
+            .get::<AppState>()
+            .cloned()
+            .ok_or("estado do daemon indisponível")?;
+        let authenticated = parts
+            .extensions
+            .get::<Authenticated>()
+            .cloned()
+            .ok_or("chamada sem identidade")?;
+        let request_id = parts
+            .extensions
+            .get::<RequestId>()
+            .cloned()
+            .ok_or("chamada sem identificador de requisição")?;
+
+        let body = request
+            .body
+            .as_ref()
+            .map_or_else(Body::empty, |value| Body::from(value.to_string()));
+        let mut inner = axum::http::Request::builder()
+            .method(request.method)
+            .uri(&request.path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .map_err(|_| "requisição interna inválida".to_string())?;
+        inner.extensions_mut().insert(authenticated);
+        inner.extensions_mut().insert(request_id);
+
+        let response = match tool_api().with_state(state).oneshot(inner).await {
+            Ok(response) => response,
+            Err(never) => match never {},
+        };
+        let status = response.status().as_u16();
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_REPLY_BYTES)
+            .await
+            .map_err(|_| "resposta interna acima do teto".to_string())?;
+        let body = if bytes.is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_slice(&bytes).map_err(|_| "resposta interna não é JSON".to_string())?
+        };
+        Ok(ApiReply { status, body })
+    }
+}

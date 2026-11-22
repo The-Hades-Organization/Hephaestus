@@ -85,3 +85,19 @@ não existe, para não revelar nomes. Decisão que não pode ser avaliada nega.
   sem checagem.
 - **Dependência do Themis fixada por commit** (`rev = "ddc2364"`), porque a governança de papéis está na
   `main` do Themis e ainda não tem tag. Volta para tag na próxima versão publicada.
+
+## 12. Servidor MCP
+Ferramentas para agentes sem caminho próprio até o `Manager`: cada ferramenta vira uma chamada às rotas
+`/v1`, então autorização, 404 para app oculta e auditoria são as das outras interfaces.
+
+- **Ator:** no stdio (`hephaestus mcp`) o gateway fala pelo socket unix e o ator é o do socket (`cli:`).
+  No HTTP (`/mcp`) o ator é `mcp:<nome-do-token>`; token de painel recebe 403 em `/mcp`.
+- **Confirmação:** `stop_app` e `restart_app` exigem `confirm` igual ao nome da app. Sem ele, o MCP chama
+  `POST /v1/mcp/refusals`, que grava a recusa com a operação tentada e `result` `invalid_request`
+  (não existe `Operation` própria para recusa) e devolve ao agente um erro de ferramenta.
+- **Stateless:** o transporte HTTP não guarda sessão (`NeverSessionManager`, resposta em JSON). Cada
+  requisição é independente e autenticada pelo Bearer.
+- **Filtros de `list_audit`** (`actor`, `operation`, `outcome`) valem sobre a página devolvida; a API só
+  tem `limit` e `before_id`.
+- **Fora desta entrega:** `env`, `logs`, `releases`, `rollback`, `deploy` e `restore` não viraram
+  ferramentas porque os comandos correspondentes da CLI ainda não existem.

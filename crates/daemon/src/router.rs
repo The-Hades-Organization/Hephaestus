@@ -40,6 +40,7 @@ fn authenticated_routes() -> Router<AppState> {
         .merge(routes::apps::routes())
         .merge(routes::audit::routes())
         .merge(routes::grants::routes())
+        .merge(routes::mcp::routes())
 }
 
 pub fn build(state: AppState, authenticator: Authenticator, limits: Limits) -> Router {

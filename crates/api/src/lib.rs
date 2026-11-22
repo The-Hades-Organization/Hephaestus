@@ -8,6 +8,7 @@ mod apps;
 mod audit;
 mod authz;
 mod error;
+pub mod mcp;
 
 pub use apps::{
     AppList, AppView, ControlAction, CreateAppRequest, DesiredState, Health, ObservedState,

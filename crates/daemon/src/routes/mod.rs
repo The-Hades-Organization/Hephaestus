@@ -4,3 +4,4 @@ pub mod apps;
 pub mod audit;
 pub mod grants;
 pub mod health;
+pub mod mcp;

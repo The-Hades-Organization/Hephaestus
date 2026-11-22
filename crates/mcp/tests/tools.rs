@@ -1,0 +1,196 @@
+//! As ferramentas contra um gateway falso: o que é listado, o que cada ferramenta pede à API e
+//! quando uma ação destrutiva é recusada.
+
+use std::sync::{Arc, Mutex};
+
+use hephaestus_mcp::{
+    ApiReply, ApiRequest, Failure, Gateway, TOOLS, Tool, outcome_to_result, run_tool,
+    tool_definitions,
+};
+use serde_json::{Value, json};
+
+/// Grava o que recebeu e responde sempre a mesma coisa.
+struct Fake {
+    seen: Mutex<Vec<ApiRequest>>,
+    reply: Result<ApiReply, String>,
+}
+
+impl Fake {
+    fn ok(body: Value) -> Arc<Self> {
+        Arc::new(Self {
+            seen: Mutex::default(),
+            reply: Ok(ApiReply { status: 200, body }),
+        })
+    }
+
+    fn answering(status: u16, body: Value) -> Arc<Self> {
+        Arc::new(Self {
+            seen: Mutex::default(),
+            reply: Ok(ApiReply { status, body }),
+        })
+    }
+
+    fn calls(&self) -> Vec<(String, String)> {
+        self.seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| (request.method.to_string(), request.path.clone()))
+            .collect()
+    }
+}
+
+impl Gateway for Fake {
+    async fn call(
+        &self,
+        _origin: Option<&http::request::Parts>,
+        request: ApiRequest,
+    ) -> Result<ApiReply, String> {
+        self.seen.lock().unwrap().push(request);
+        self.reply.clone()
+    }
+}
+
+async fn run(fake: &Fake, tool: Tool, args: Value) -> Result<Value, Failure> {
+    run_tool(fake, None, tool, args).await
+}
+
+#[test]
+fn lists_every_tool_with_a_closed_schema() {
+    let definitions = tool_definitions();
+    assert_eq!(definitions.len(), TOOLS.len());
+    let names: Vec<_> = definitions
+        .iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    for expected in [
+        "list_apps",
+        "show_app",
+        "fleet_status",
+        "start_app",
+        "stop_app",
+        "restart_app",
+        "list_audit",
+        "verify_audit",
+        "whoami",
+    ] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "falta {expected}"
+        );
+    }
+    for tool in definitions {
+        let schema = Value::Object((*tool.input_schema).clone());
+        assert_eq!(schema["type"], "object", "{}", tool.name);
+        assert_eq!(schema["additionalProperties"], false, "{}", tool.name);
+    }
+}
+
+#[tokio::test]
+async fn unknown_arguments_are_a_protocol_error() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(&fake, Tool::ListApps, json!({"extra": 1})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
+    assert!(outcome_to_result(outcome).is_err());
+}
+
+#[tokio::test]
+async fn invalid_app_names_never_reach_the_api() {
+    let fake = Fake::ok(json!({}));
+    for bad in ["../etc", "a/b", "", "a?x=1"] {
+        let outcome = run(&fake, Tool::ShowApp, json!({ "app": bad })).await;
+        assert!(matches!(outcome, Err(Failure::BadArguments(_))), "{bad:?}");
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn show_app_reads_the_app_route() {
+    let fake = Fake::ok(json!({"name": "web"}));
+    let value = run(&fake, Tool::ShowApp, json!({"app": "web"}))
+        .await
+        .unwrap();
+    assert_eq!(value["name"], "web");
+    assert_eq!(
+        fake.calls(),
+        [("GET".to_string(), "/v1/apps/web".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn destructive_tool_without_confirm_is_refused_and_recorded() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(&fake, Tool::StopApp, json!({"app": "web"})).await;
+    let Err(Failure::Failed(message)) = outcome else {
+        panic!("esperava recusa");
+    };
+    assert!(message.starts_with("recusado:"), "{message}");
+    assert!(message.contains("confirm: \"web\""), "{message}");
+    // A única chamada é o registro da recusa; nada para/reinicia a app.
+    let calls = fake.calls();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "POST");
+    assert_eq!(calls[0].1, "/v1/mcp/refusals");
+    assert!(fake.seen.lock().unwrap()[0].body.is_some());
+}
+
+#[tokio::test]
+async fn wrong_confirm_is_refused_too() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(
+        &fake,
+        Tool::RestartApp,
+        json!({"app": "web", "confirm": "outra"}),
+    )
+    .await;
+    assert!(matches!(outcome, Err(Failure::Failed(_))));
+    assert_eq!(fake.calls()[0].1, "/v1/mcp/refusals");
+}
+
+#[tokio::test]
+async fn matching_confirm_runs_the_action() {
+    let fake = Fake::ok(json!({"ok": true}));
+    run(
+        &fake,
+        Tool::StopApp,
+        json!({"app": "web", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fake.calls(),
+        [("POST".to_string(), "/v1/apps/web/stop".to_string())]
+    );
+}
+
+#[tokio::test]
+async fn api_errors_surface_code_and_message() {
+    let fake = Fake::answering(
+        404,
+        json!({"code": "not_found", "message": "app inexistente"}),
+    );
+    let outcome = run(&fake, Tool::ShowApp, json!({"app": "web"})).await;
+    let Err(Failure::Failed(message)) = &outcome else {
+        panic!("esperava falha");
+    };
+    assert_eq!(message, "not_found: app inexistente");
+    // Falha de operação é erro de ferramenta, não de protocolo.
+    assert!(
+        outcome_to_result(outcome)
+            .unwrap()
+            .is_error
+            .unwrap_or(false)
+    );
+}
+
+#[tokio::test]
+async fn fleet_status_summarizes_the_app_list() {
+    let fake = Fake::ok(json!({"apps": [
+        {"name": "a", "observed_state": "running"},
+        {"name": "b", "observed_state": "failed"},
+    ]}));
+    let value = run(&fake, Tool::FleetStatus, json!({})).await.unwrap();
+    assert_eq!(value["total"], 2);
+    assert_eq!(value["running"], 1);
+}

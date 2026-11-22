@@ -1,0 +1,436 @@
+//! As ferramentas: nome, descrição, esquema de entrada estrito e a chamada à API que cada uma faz.
+//!
+//! Toda entrada tem `deny_unknown_fields`: campo desconhecido é recusado, não ignorado. As ações
+//! destrutivas exigem `confirm` igual ao nome da app; sem ele a ferramenta recusa e registra a
+//! recusa na trilha de auditoria (pelo daemon, com o ator de quem pediu).
+
+use hephaestus_api::ControlAction;
+use hephaestus_api::mcp::McpRefusal;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use crate::gateway::{ApiReply, ApiRequest, Gateway};
+
+const MAX_APP_NAME: usize = 64;
+const DEFAULT_AUDIT_LIMIT: u32 = 50;
+const MAX_AUDIT_LIMIT: u32 = 200;
+const REFUSAL_PATH: &str = "/v1/mcp/refusals";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tool {
+    ListApps,
+    ShowApp,
+    FleetStatus,
+    StartApp,
+    StopApp,
+    RestartApp,
+    ListAudit,
+    VerifyAudit,
+    Whoami,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Read,
+    Write,
+    Destructive,
+}
+
+pub const ALL: [Tool; 9] = [
+    Tool::ListApps,
+    Tool::ShowApp,
+    Tool::FleetStatus,
+    Tool::StartApp,
+    Tool::StopApp,
+    Tool::RestartApp,
+    Tool::ListAudit,
+    Tool::VerifyAudit,
+    Tool::Whoami,
+];
+
+impl Tool {
+    pub fn parse(name: &str) -> Option<Self> {
+        ALL.into_iter().find(|tool| tool.name() == name)
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ListApps => "list_apps",
+            Self::ShowApp => "show_app",
+            Self::FleetStatus => "fleet_status",
+            Self::StartApp => "start_app",
+            Self::StopApp => "stop_app",
+            Self::RestartApp => "restart_app",
+            Self::ListAudit => "list_audit",
+            Self::VerifyAudit => "verify_audit",
+            Self::Whoami => "whoami",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::ListApps => "Lista as apps que o chamador pode ver, com estado e versão atual.",
+            Self::ShowApp => {
+                "Mostra uma app: porta, limites, estado desejado e observado, release atual."
+            }
+            Self::FleetStatus => {
+                "Resume a frota: quantas apps rodam, pararam ou falharam, e o estado de cada uma."
+            }
+            Self::StartApp => "Inicia uma app parada.",
+            Self::StopApp => "Para uma app. Destrutivo: exige confirm igual ao nome da app.",
+            Self::RestartApp => "Reinicia uma app. Destrutivo: exige confirm igual ao nome da app.",
+            Self::ListAudit => {
+                "Lista a trilha de auditoria, do mais novo ao mais antigo, com filtros opcionais aplicados à página."
+            }
+            Self::VerifyAudit => {
+                "Reconfere a cadeia de hash da trilha de auditoria e acusa registro alterado ou removido."
+            }
+            Self::Whoami => "Mostra o ator e os papéis com que este servidor age.",
+        }
+    }
+
+    pub const fn kind(self) -> Kind {
+        match self {
+            Self::ListApps
+            | Self::ShowApp
+            | Self::FleetStatus
+            | Self::ListAudit
+            | Self::VerifyAudit
+            | Self::Whoami => Kind::Read,
+            Self::StartApp => Kind::Write,
+            Self::StopApp | Self::RestartApp => Kind::Destructive,
+        }
+    }
+
+    pub fn input_schema(self) -> Map<String, Value> {
+        match self {
+            Self::ListApps | Self::FleetStatus | Self::VerifyAudit | Self::Whoami => {
+                schema_of::<NoArgs>()
+            }
+            Self::ShowApp | Self::StartApp => schema_of::<AppArgs>(),
+            Self::StopApp | Self::RestartApp => schema_of::<ConfirmedAppArgs>(),
+            Self::ListAudit => schema_of::<AuditArgs>(),
+        }
+    }
+}
+
+fn schema_of<T: JsonSchema>() -> Map<String, Value> {
+    let mut schema = match serde_json::to_value(schemars::schema_for!(T)) {
+        Ok(Value::Object(map)) => map,
+        _ => Map::new(),
+    };
+    schema.remove("$schema");
+    schema.remove("title");
+    schema
+}
+
+/// Esta ferramenta não recebe argumentos.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct NoArgs {}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AppArgs {
+    /// Nome da app.
+    app: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ConfirmedAppArgs {
+    /// Nome da app.
+    app: String,
+    /// Confirmação: repita aqui o nome da app. Sem ela a ação é recusada.
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct AuditArgs {
+    /// Registros por página, de 1 a 200. Padrão 50.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 200))]
+    limit: Option<u32>,
+    /// Devolve só registros com id menor que este (próxima página).
+    #[serde(default)]
+    before_id: Option<i64>,
+    /// Filtra por ator exato, como `mcp:agente` ou `cli:root`.
+    #[serde(default)]
+    actor: Option<String>,
+    /// Filtra por operação, como `app.stop`.
+    #[serde(default)]
+    operation: Option<String>,
+    /// Filtra por resultado: `applied`, `rejected`, `allowed` ou `denied`.
+    #[serde(default)]
+    outcome: Option<String>,
+}
+
+/// Falha de uma ferramenta, com texto para o agente. Não é falha de protocolo.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Argumentos que não cabem no esquema.
+    BadArguments(String),
+    /// A ferramenta executou e não deu certo.
+    Failed(String),
+}
+
+fn parse_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, Failure> {
+    serde_json::from_value(args).map_err(|error| Failure::BadArguments(error.to_string()))
+}
+
+/// Nome de app vira segmento de caminho: só um conjunto fechado de caracteres passa, para que
+/// `/`, `?`, `#` e `..` nunca cheguem à URL.
+pub fn valid_app_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_APP_NAME
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn checked_app(name: &str) -> Result<&str, Failure> {
+    if valid_app_name(name) {
+        Ok(name)
+    } else {
+        Err(Failure::BadArguments(
+            "app deve ter de 1 a 64 caracteres entre letras, números, '-' e '_'".to_string(),
+        ))
+    }
+}
+
+pub async fn run<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    tool: Tool,
+    args: Value,
+) -> Result<Value, Failure> {
+    match tool {
+        Tool::ListApps => {
+            parse_args::<NoArgs>(args)?;
+            fetch(gateway, origin, ApiRequest::get("/v1/apps")).await
+        }
+        Tool::ShowApp => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            fetch(gateway, origin, ApiRequest::get(format!("/v1/apps/{app}"))).await
+        }
+        Tool::FleetStatus => {
+            parse_args::<NoArgs>(args)?;
+            let apps = fetch(gateway, origin, ApiRequest::get("/v1/apps")).await?;
+            Ok(summarize_fleet(&apps))
+        }
+        Tool::StartApp => {
+            let args: AppArgs = parse_args(args)?;
+            control(gateway, origin, &args.app, "start").await
+        }
+        Tool::StopApp | Tool::RestartApp => {
+            let args: ConfirmedAppArgs = parse_args(args)?;
+            let (verb, action) = if tool == Tool::StopApp {
+                ("stop", ControlAction::Stop)
+            } else {
+                ("restart", ControlAction::Restart)
+            };
+            confirmed_control(gateway, origin, args, verb, action).await
+        }
+        Tool::ListAudit => {
+            let args: AuditArgs = parse_args(args)?;
+            list_audit(gateway, origin, args).await
+        }
+        Tool::VerifyAudit => {
+            parse_args::<NoArgs>(args)?;
+            fetch(gateway, origin, ApiRequest::get("/v1/audit/verify")).await
+        }
+        Tool::Whoami => {
+            parse_args::<NoArgs>(args)?;
+            fetch(gateway, origin, ApiRequest::get("/v1/whoami")).await
+        }
+    }
+}
+
+async fn fetch<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    request: ApiRequest,
+) -> Result<Value, Failure> {
+    let reply = gateway
+        .call(origin, request)
+        .await
+        .map_err(Failure::Failed)?;
+    into_result(reply)
+}
+
+fn into_result(reply: ApiReply) -> Result<Value, Failure> {
+    if (200..300).contains(&reply.status) {
+        return Ok(reply.body);
+    }
+    Err(Failure::Failed(describe_error(&reply)))
+}
+
+/// `codigo: mensagem`, do corpo de erro da API; o código estável vem primeiro para o agente
+/// ramificar por ele.
+fn describe_error(reply: &ApiReply) -> String {
+    let code = reply.body.get("code").and_then(Value::as_str);
+    let message = reply.body.get("message").and_then(Value::as_str);
+    match (code, message) {
+        (Some(code), Some(message)) => format!("{code}: {message}"),
+        _ => format!("o daemon respondeu {}", reply.status),
+    }
+}
+
+async fn control<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    app: &str,
+    verb: &str,
+) -> Result<Value, Failure> {
+    let app = checked_app(app)?;
+    let request = ApiRequest::post(format!("/v1/apps/{app}/{verb}"), None);
+    fetch(gateway, origin, request).await
+}
+
+async fn confirmed_control<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    args: ConfirmedAppArgs,
+    verb: &str,
+    action: ControlAction,
+) -> Result<Value, Failure> {
+    let app = checked_app(&args.app)?;
+    if args.confirm.as_deref() == Some(app) {
+        return control(gateway, origin, app, verb).await;
+    }
+    let refusal = McpRefusal {
+        app: app.to_string(),
+        action,
+    };
+    let body = serde_json::to_value(&refusal)
+        .map_err(|_| Failure::Failed("falha ao montar a recusa".to_string()))?;
+    // Só uma recusa gravada na trilha chega ao agente como recusa; se a app não é visível ou a
+    // auditoria falhou, o agente recebe o erro real da API.
+    fetch(gateway, origin, ApiRequest::post(REFUSAL_PATH, Some(body))).await?;
+    Err(Failure::Failed(format!(
+        "recusado: {verb} é destrutivo e exige confirm igual ao nome da app. \
+         Reenvie com confirm: \"{app}\"."
+    )))
+}
+
+async fn list_audit<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    args: AuditArgs,
+) -> Result<Value, Failure> {
+    let limit = args.limit.unwrap_or(DEFAULT_AUDIT_LIMIT);
+    if !(1..=MAX_AUDIT_LIMIT).contains(&limit) {
+        return Err(Failure::BadArguments(format!(
+            "limit deve estar entre 1 e {MAX_AUDIT_LIMIT}"
+        )));
+    }
+    let mut path = format!("/v1/audit?limit={limit}");
+    if let Some(before) = args.before_id {
+        path.push_str(&format!("&before_id={before}"));
+    }
+    let mut page = fetch(gateway, origin, ApiRequest::get(path)).await?;
+    filter_entries(&mut page, &args);
+    Ok(page)
+}
+
+fn filter_entries(page: &mut Value, args: &AuditArgs) {
+    let Some(entries) = page.get_mut("entries").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let matches = |entry: &Value, field: &str, wanted: &Option<String>| {
+        wanted
+            .as_deref()
+            .is_none_or(|wanted| entry.get(field).and_then(Value::as_str) == Some(wanted))
+    };
+    entries.retain(|entry| {
+        matches(entry, "actor", &args.actor)
+            && matches(entry, "operation", &args.operation)
+            && matches(entry, "outcome", &args.outcome)
+    });
+}
+
+fn summarize_fleet(apps: &Value) -> Value {
+    let list = apps
+        .get("apps")
+        .and_then(Value::as_array)
+        .map_or(&[][..], Vec::as_slice);
+    let count = |state: &str| {
+        list.iter()
+            .filter(|app| app.get("observed_state").and_then(Value::as_str) == Some(state))
+            .count()
+    };
+    let summary: Vec<Value> = list
+        .iter()
+        .map(|app| {
+            json!({
+                "name": app.get("name"),
+                "desired_state": app.get("desired_state"),
+                "observed_state": app.get("observed_state"),
+                "current_release": app.get("current_release"),
+                "memory_bytes": app.get("memory_bytes"),
+            })
+        })
+        .collect();
+    json!({
+        "total": list.len(),
+        "running": count("running"),
+        "stopped": count("stopped"),
+        "failed": count("failed"),
+        "apps": summary,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_names_cannot_escape_the_path() {
+        assert!(valid_app_name("minha-app_2"));
+        for bad in ["", "a/b", "..", "a?x=1", "a#b", "a b", &"x".repeat(65)] {
+            assert!(!valid_app_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn every_tool_round_trips_by_name() {
+        for tool in ALL {
+            assert_eq!(Tool::parse(tool.name()), Some(tool));
+        }
+        assert_eq!(Tool::parse("rm_rf"), None);
+    }
+
+    #[test]
+    fn fleet_summary_counts_states() {
+        let apps = json!({"apps": [
+            {"name": "a", "observed_state": "running"},
+            {"name": "b", "observed_state": "failed"},
+            {"name": "c", "observed_state": "stopped"},
+        ]});
+        let summary = summarize_fleet(&apps);
+        assert_eq!(summary["total"], 3);
+        assert_eq!(summary["running"], 1);
+        assert_eq!(summary["failed"], 1);
+    }
+
+    #[test]
+    fn audit_filters_apply_to_the_page() {
+        let mut page = json!({"entries": [
+            {"actor": "mcp:a", "operation": "app.stop", "outcome": "applied"},
+            {"actor": "cli:root", "operation": "app.stop", "outcome": "applied"},
+        ]});
+        let args = AuditArgs {
+            limit: None,
+            before_id: None,
+            actor: Some("mcp:a".into()),
+            operation: None,
+            outcome: None,
+        };
+        filter_entries(&mut page, &args);
+        assert_eq!(page["entries"].as_array().unwrap().len(), 1);
+    }
+}
