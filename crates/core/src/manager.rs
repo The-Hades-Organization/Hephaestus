@@ -3,7 +3,7 @@
 //! `spawn_blocking`.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hephaestus_api::{
     AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
@@ -24,7 +24,7 @@ use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
 use crate::layout::AppsRoot;
-use crate::logs::{JournalctlSource, LogSource};
+use crate::logs::{self, JournalctlSource, LogSource};
 use crate::postgres::service::PostgresService;
 use crate::store::Db;
 use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
@@ -53,6 +53,7 @@ pub struct Manager {
     users: Arc<dyn UserProvisioner>,
     reserved_ports: Vec<u16>,
     pub(crate) logs: Arc<dyn LogSource>,
+    pub(crate) log_read_timeout: Duration,
     authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     deploy: Option<Arc<DeployRuntime>>,
@@ -91,6 +92,7 @@ impl Manager {
             users: deps.users,
             reserved_ports: deps.reserved_ports,
             logs: Arc::new(JournalctlSource::default()),
+            log_read_timeout: Duration::from_secs(logs::DEFAULT_READ_TIMEOUT_SECS),
             authz,
             auditor,
             deploy: None,

@@ -31,6 +31,9 @@ use crate::systemd::{observed_from, unit_name};
 
 const PART_SUFFIX: &str = ".part";
 const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
+/// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
+const NEW_INSTANCE_TIMEOUT: Duration = Duration::from_secs(30);
+const NEW_INSTANCE_POLL: Duration = Duration::from_millis(100);
 
 /// Cabeçalhos do upload, ainda como texto.
 pub struct ReleaseHeaders<'a> {
@@ -378,7 +381,11 @@ impl Manager {
         let unit = unit_name(&app.name);
         let current = undo.old_current.clone();
         if current.is_some() {
+            let entered_before = self.services.details(&unit).active_since_ms;
             self.services.restart(&unit)?;
+            if let Err(reason) = self.await_new_instance(&unit, entered_before) {
+                tracing::warn!(app = %app.name, %reason, "release anterior sem confirmação de reinício");
+            }
         } else {
             self.services.stop(&unit)?;
             self.set_desired_state(&app.name, DesiredState::Stopped)?;
@@ -412,19 +419,45 @@ impl Manager {
         config: &AppDeployConfig,
         app: &App,
     ) -> Result<(), String> {
-        self.services
-            .restart(&unit_name(&app.name))
-            .map_err(|error| {
-                tracing::warn!(app = %app.name, error = %error, "reinício falhou no deploy");
-                "o reinício da unit falhou".to_string()
-            })?;
+        let unit = unit_name(&app.name);
+        let entered_before = self.services.details(&unit).active_since_ms;
+        self.services.restart(&unit).map_err(|error| {
+            tracing::warn!(app = %app.name, error = %error, "reinício falhou no deploy");
+            "o reinício da unit falhou".to_string()
+        })?;
         self.db
             .set_desired(&app.name, DesiredState::Running)
             .map_err(|error| {
                 tracing::warn!(app = %app.name, error = %error, "não consegui gravar o estado desejado");
                 "não consegui gravar o estado desejado".to_string()
             })?;
+        self.await_new_instance(&unit, entered_before)?;
         self.await_healthy(runtime, config, app)
+    }
+
+    /// `RestartUnit` volta assim que o job entra na fila: até o processo antigo terminar, a unit
+    /// ainda está `active` e a porta ainda responde com a release velha. A instância nova é a que
+    /// entrou em `active` depois de `entered_before` (`ActiveEnterTimestamp`). Sem esse dado
+    /// (supervisor que não o informa) não há o que esperar.
+    fn await_new_instance(&self, unit: &str, entered_before: Option<i64>) -> Result<(), String> {
+        let Some(before) = entered_before else {
+            return Ok(());
+        };
+        let deadline = Instant::now() + NEW_INSTANCE_TIMEOUT;
+        loop {
+            let entered = self.services.details(unit).active_since_ms;
+            let active = matches!(
+                self.services.status(unit),
+                Ok(status) if observed_from(&status) == ObservedState::Running
+            );
+            if active && entered.is_some_and(|at| at > before) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err("a unit não trocou de processo a tempo".to_string());
+            }
+            std::thread::sleep(NEW_INSTANCE_POLL);
+        }
     }
 
     fn await_healthy(

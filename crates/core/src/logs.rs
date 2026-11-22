@@ -24,8 +24,8 @@ pub const DEFAULT_LINES: usize = 100;
 pub const MAX_LINES: usize = 1000;
 /// Mensagem acima disto é cortada, para uma linha não estourar a memória do daemon.
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
-/// Teto de tempo de uma leitura sem `follow`.
-pub const READ_DEADLINE: Duration = Duration::from_secs(10);
+/// Teto padrão de tempo de uma leitura sem `follow`, em segundos (`[logs] read_timeout_secs`).
+pub const DEFAULT_READ_TIMEOUT_SECS: u64 = 30;
 const JOURNALCTL: &str = "journalctl";
 const QUEUE_DEPTH: usize = 256;
 const MAX_SINCE_SECONDS: u64 = 365 * 86_400;
@@ -119,6 +119,10 @@ fn journalctl_args(unit: &str, query: &LogQuery, now_ms: i64) -> Vec<String> {
     }
     if query.follow {
         args.push("--follow".to_string());
+    } else {
+        // Sem `--reverse` o journalctl varre o journal desde o começo para achar as últimas
+        // linhas; com ele, lê do fim e para ao juntar `--lines`. `read_logs` desfaz a inversão.
+        args.push("--reverse".to_string());
     }
     args
 }
@@ -281,6 +285,13 @@ impl Manager {
         self
     }
 
+    /// Teto de tempo de uma leitura de logs sem `follow`.
+    #[must_use]
+    pub const fn with_log_read_timeout(mut self, timeout: Duration) -> Self {
+        self.log_read_timeout = timeout;
+        self
+    }
+
     fn open_logs(
         &self,
         caller: &Caller,
@@ -316,7 +327,7 @@ impl Manager {
         query: &LogQuery,
     ) -> Result<LogPage, CoreError> {
         let opened = self.open_logs(caller, name, query)?;
-        collect_page(opened, query.lines)
+        self.collect_page(opened, query.lines)
     }
 
     /// Continuação de uma sessão de leitura já registrada (o stream do painel): confere
@@ -334,7 +345,7 @@ impl Manager {
         }
         let now_ms = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
         let stream = self.logs.open(&unit_name(&name), query, now_ms)?;
-        collect_page(OpenedLogs { stream }, query.lines)
+        self.collect_page(OpenedLogs { stream }, query.lines)
     }
 
     /// Abre o fluxo de `follow`. Exige `app.logs`; a abertura entra na trilha.
@@ -346,26 +357,28 @@ impl Manager {
     ) -> Result<OpenedLogs, CoreError> {
         self.open_logs(caller, name, query)
     }
-}
 
-/// Lê até `lines` linhas do fluxo, no prazo de `READ_DEADLINE`.
-fn collect_page(mut opened: OpenedLogs, lines: usize) -> Result<LogPage, CoreError> {
-    let deadline = Instant::now() + READ_DEADLINE;
-    let mut out = Vec::new();
-    while out.len() < lines {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Err(CoreError::Unavailable(
-                "journald não respondeu a tempo".into(),
-            ));
+    /// Lê até `lines` linhas do fluxo, no prazo configurado. A leitura veio da mais nova para a
+    /// mais antiga (`--reverse`); a página é cronológica.
+    fn collect_page(&self, mut opened: OpenedLogs, lines: usize) -> Result<LogPage, CoreError> {
+        let deadline = Instant::now() + self.log_read_timeout;
+        let mut out = Vec::new();
+        while out.len() < lines {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(CoreError::Unavailable(
+                    "journald não respondeu a tempo".into(),
+                ));
+            }
+            match opened.next(left)? {
+                Next::Line(line) => out.push(line),
+                Next::Idle => {}
+                Next::End => break,
+            }
         }
-        match opened.next(left)? {
-            Next::Line(line) => out.push(line),
-            Next::Idle => {}
-            Next::End => break,
-        }
+        out.reverse();
+        Ok(LogPage { lines: out })
     }
-    Ok(LogPage { lines: out })
 }
 
 #[cfg(test)]
@@ -446,13 +459,14 @@ mod tests {
         let query = LogQuery {
             lines: 50,
             since: Some(Since::At(1_700_000_000_000)),
-            follow: true,
+            follow: false,
         };
         let args = journalctl_args("hephaestus-loja.service", &query, 0);
         assert!(args.contains(&"--unit=hephaestus-loja.service".to_string()));
         assert!(args.contains(&"--lines=50".to_string()));
+        assert!(args.contains(&"--reverse".to_string()));
+        assert!(!args.contains(&"--follow".to_string()));
         assert!(args.contains(&"--since=2023-11-14 22:13:20 UTC".to_string()));
-        assert!(args.contains(&"--follow".to_string()));
         let relative = LogQuery {
             lines: 1,
             since: Some(Since::Ago(Duration::from_secs(60))),
@@ -461,5 +475,19 @@ mod tests {
         let args = journalctl_args("u", &relative, 1_700_000_060_000);
         assert!(args.contains(&"--since=2023-11-14 22:13:20 UTC".to_string()));
         assert!(!args.contains(&"--follow".to_string()));
+    }
+
+    #[test]
+    fn follow_tails_from_the_end_without_reverse() {
+        let query = LogQuery {
+            lines: 20,
+            since: None,
+            follow: true,
+        };
+        let args = journalctl_args("u", &query, 0);
+        assert!(args.contains(&"--follow".to_string()));
+        assert!(args.contains(&"--lines=20".to_string()));
+        assert!(!args.contains(&"--reverse".to_string()));
+        assert!(!args.iter().any(|arg| arg.starts_with("--since")));
     }
 }

@@ -353,10 +353,22 @@ struct AppPage {
 }
 
 fn format_memory(bytes: Option<u64>) -> String {
-    bytes.map_or_else(
-        || "indisponível".to_string(),
-        |bytes| format!("{} MB", bytes / (1024 * 1024)),
-    )
+    bytes.map_or_else(|| "indisponível".to_string(), format_memory_bytes)
+}
+
+/// Memória em uso com unidade legível: KB abaixo de 1 MB, MB com uma casa abaixo de 10 MB e
+/// MB inteiro daí em diante (truncado, sem arredondar para cima).
+fn format_memory_bytes(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    if bytes < MB {
+        return format!("{} KB", bytes / KB);
+    }
+    if bytes < 10 * MB {
+        let tenths = bytes * 10 / MB;
+        return format!("{},{} MB", tenths / 10, tenths % 10);
+    }
+    format!("{} MB", bytes / MB)
 }
 
 pub async fn app(
@@ -709,8 +721,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn memory_is_shown_in_megabytes_or_marked_unavailable() {
-        assert_eq!(format_memory(Some(3 * 1024 * 1024)), "3 MB");
+    fn memory_is_shown_with_a_fitting_unit_or_marked_unavailable() {
+        assert_eq!(format_memory(Some(3 * 1024 * 1024)), "3,0 MB");
+        assert_eq!(format_memory(Some(266_240)), "260 KB");
         assert_eq!(format_memory(None), "indisponível");
     }
 

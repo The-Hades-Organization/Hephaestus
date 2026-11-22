@@ -76,7 +76,7 @@ pub fn app_detail(app: &AppView) -> String {
         format!("criado em: {}", app.created_at),
     ];
     if let Some(bytes) = app.memory_bytes {
-        lines.push(format!("memória em uso: {} MB", bytes / (1024 * 1024)));
+        lines.push(format!("memória em uso: {}", human_size(bytes)));
     }
     lines.join("\n")
 }
@@ -291,16 +291,22 @@ pub fn restore_view(view: &RestoreView) -> String {
     .join("\n")
 }
 
+/// Tamanho com unidade legível: bytes abaixo de 1 KB, KB abaixo de 1 MB, MB com uma casa abaixo
+/// de 10 MB e MB inteiro daí em diante (truncado, sem arredondar para cima).
 fn human_size(bytes: u64) -> String {
     const KB: u64 = 1024;
-    const MB: u64 = KB * 1024;
-    if bytes >= MB {
-        format!("{} MB", bytes / MB)
-    } else if bytes >= KB {
-        format!("{} KB", bytes / KB)
-    } else {
-        format!("{bytes} B")
+    const MB: u64 = 1024 * KB;
+    if bytes < KB {
+        return format!("{bytes} B");
     }
+    if bytes < MB {
+        return format!("{} KB", bytes / KB);
+    }
+    if bytes < 10 * MB {
+        let tenths = bytes * 10 / MB;
+        return format!("{},{} MB", tenths / 10, tenths % 10);
+    }
+    format!("{} MB", bytes / MB)
 }
 
 #[cfg(test)]
@@ -400,5 +406,19 @@ mod tests {
             "{text}"
         );
         assert!(text.ends_with("PAPÉIS\n  nenhum"), "{text}");
+    }
+
+    #[test]
+    fn size_picks_a_unit_that_does_not_round_to_zero() {
+        assert_eq!(human_size(0), "0 B");
+        assert_eq!(human_size(1023), "1023 B");
+        assert_eq!(human_size(1024), "1 KB");
+        assert_eq!(human_size(266_240), "260 KB");
+        assert_eq!(human_size(1024 * 1024 - 1), "1023 KB");
+        assert_eq!(human_size(1024 * 1024), "1,0 MB");
+        assert_eq!(human_size(3 * 1024 * 1024 + 600 * 1024), "3,5 MB");
+        assert_eq!(human_size(10 * 1024 * 1024 - 1), "9,9 MB");
+        assert_eq!(human_size(10 * 1024 * 1024), "10 MB");
+        assert_eq!(human_size(300 * 1024 * 1024), "300 MB");
     }
 }

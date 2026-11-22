@@ -82,6 +82,12 @@ pediu decide o que fazer.
 minúsculas, sem esquema nem porta, com rótulos DNS válidos. Domínio já usado por outra app responde 409.
 Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE` remove a rota e limpa o campo.
 
+## Depois do reinício
+
+`deploy` e `rollback` só respondem "saúde: ok" quando a unit reiniciada é outra instância: o daemon espera
+o `ActiveEnterTimestamp` da unit mudar (até 30 s) antes de checar a saúde. Assim a checagem não acerta o
+processo antigo, que ainda serve enquanto o systemd o encerra.
+
 ## Configuração
 
 Tudo em `[deploy]` é opcional. Os valores abaixo são os padrões, com a faixa aceita; a subida do daemon

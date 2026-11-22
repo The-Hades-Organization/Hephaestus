@@ -112,3 +112,24 @@ Ferramentas para agentes sem caminho próprio até o `Manager`: cada ferramenta 
   tem `limit` e `before_id`.
 - **Fora desta entrega:** `env`, `logs`, `releases`, `rollback`, `deploy` e `restore` não viraram
   ferramentas porque os comandos correspondentes da CLI ainda não existem.
+
+## 13. Ajustes do ensaio na VPS
+Medidos numa VPS x86_64 de 1 GB com journal grande e disco lento.
+
+- **Logs.** `journalctl --lines=3` levava 12 a 20 s (11,8 s mesmo com `--since=-1h`) e estourava o teto de
+  10 s. A leitura sem `follow` agora usa `--reverse --lines=N`: o journalctl lê do fim e para ao juntar as
+  linhas, em vez de varrer o journal desde o começo; `read_logs` desfaz a inversão e a página sai em ordem
+  cronológica. O teto de tempo passou a `[logs] read_timeout_secs` (padrão 30, faixa 1 a 120). O teto da
+  requisição HTTP sobe junto (`max(request_timeout_secs, read_timeout_secs + 5)`), senão ele cortaria a
+  leitura antes. Os argumentos têm teste de unidade (`journalctl_args`); o ganho em tempo foi pensado a
+  partir da medição acima e precisa ser conferido na VPS.
+- **Follow** é um único `journalctl --follow --lines=N` por seguidor: lê o fim uma vez e depois só recebe
+  o que chega, sem reler o journal. Não precisa de `--cursor`.
+- **Memória em uso** aparece em KB abaixo de 1 MB, em MB com uma casa (vírgula) abaixo de 10 MB e em MB
+  inteiro daí em diante, sempre truncado. A API segue em bytes.
+- **Corrida após deploy e rollback.** `RestartUnit` responde quando o job entra na fila; até o processo
+  antigo morrer, a unit continua `active` e a porta responde com a release velha, então a saúde "ok"
+  podia vir do processo que estava saindo. Antes de reiniciar, o daemon guarda o `ActiveEnterTimestamp`;
+  depois, só segue para a checagem de saúde quando a unit está `active` com um timestamp maior (a
+  instância nova), com teto de 30 s. Supervisor que não informa o timestamp mantém o comportamento
+  anterior. Vale também para o rollback manual e para o automático.

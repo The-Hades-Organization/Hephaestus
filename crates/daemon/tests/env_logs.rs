@@ -99,8 +99,13 @@ impl LogSource for FakeLogs {
         self.units.lock().unwrap().push(unit.to_string());
         self.open_streams.fetch_add(1, Ordering::AcqRel);
         let skip = self.lines.len().saturating_sub(query.lines);
+        let mut tail: VecDeque<LogLine> = self.lines.iter().skip(skip).cloned().collect();
+        if !query.follow {
+            // Como o journalctl com `--reverse`: leitura sem follow vem da mais nova para a mais antiga.
+            tail = tail.into_iter().rev().collect();
+        }
         Ok(Box::new(FakeStream {
-            pending: self.lines.iter().skip(skip).cloned().collect(),
+            pending: tail,
             follow: query.follow,
             open_streams: Arc::clone(&self.open_streams),
         }))

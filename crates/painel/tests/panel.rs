@@ -81,15 +81,19 @@ impl LogSource for FakeLogs {
             ("2023-11-14T22:13:22.000Z", "atendendo"),
         ];
         let skip = all.len().saturating_sub(query.lines);
-        Ok(Box::new(FakeStream(
-            all.iter()
-                .skip(skip)
-                .map(|(at, message)| LogLine {
-                    at: (*at).into(),
-                    message: (*message).into(),
-                })
-                .collect(),
-        )))
+        let mut tail: std::collections::VecDeque<LogLine> = all
+            .iter()
+            .skip(skip)
+            .map(|(at, message)| LogLine {
+                at: (*at).into(),
+                message: (*message).into(),
+            })
+            .collect();
+        if !query.follow {
+            // Como o journalctl com `--reverse`: leitura sem follow vem da mais nova para a mais antiga.
+            tail = tail.into_iter().rev().collect();
+        }
+        Ok(Box::new(FakeStream(tail)))
     }
 }
 

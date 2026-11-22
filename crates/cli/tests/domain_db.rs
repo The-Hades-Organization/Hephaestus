@@ -156,7 +156,7 @@ fn db_provision_posts_and_prints_the_database() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.contains("banco: blog"), "{text}");
-    assert!(text.contains("tamanho: 8 MB"), "{text}");
+    assert!(text.contains("tamanho: 8,0 MB"), "{text}");
     assert!(text.contains("último backup: b1"), "{text}");
     let seen = daemon.finish();
     assert_eq!(

@@ -37,6 +37,8 @@ use crate::router::Limits;
 use crate::state::AppState;
 use crate::systemd_dbus::DbusServiceManager;
 
+/// Folga entre o fim da leitura de logs e o corte da requisição.
+const LOGS_REQUEST_MARGIN: Duration = Duration::from_secs(5);
 const BLOCKING_THREADS: usize = 4;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 const STATE_DIR_MODE: u32 = 0o700;
@@ -157,7 +159,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         users: Arc::new(UseraddProvisioner::new(config.passwd_file.clone())),
         reserved_ports: vec![config.http_port],
     })?
-    .with_deploy(config.deploy_runtime()?);
+    .with_deploy(config.deploy_runtime()?)
+    .with_log_read_timeout(config.logs_read_timeout());
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;
@@ -166,7 +169,10 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     let state = AppState::new(manager);
     let scheduler_state = state.clone();
     let limits = Limits {
-        request_timeout: config.request_timeout(),
+        // A leitura de logs pode durar `read_timeout`; a requisição não pode cortá-la antes.
+        request_timeout: config
+            .request_timeout()
+            .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN),
         max_body_bytes: config.max_body_bytes,
     };
     let unix_router = router::build(

@@ -16,6 +16,7 @@ use hephaestus_core::deploy::migrate::CommandMigration;
 use hephaestus_core::deploy::{
     AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, host_arch,
 };
+use hephaestus_core::logs::DEFAULT_READ_TIMEOUT_SECS;
 use hephaestus_core::postgres::PostgresSettings;
 use hephaestus_core::postgres::backups::RetentionPolicy;
 use serde::Deserialize;
@@ -89,6 +90,23 @@ pub struct Config {
     pub panel_demo: bool,
     pub deploy: DeployConfig,
     pub postgres: PostgresConfig,
+    pub logs: LogsConfig,
+}
+
+/// Seção `[logs]`: leitura do journald.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct LogsConfig {
+    /// Teto de tempo de uma leitura de logs sem `follow`.
+    pub read_timeout_secs: u64,
+}
+
+impl Default for LogsConfig {
+    fn default() -> Self {
+        Self {
+            read_timeout_secs: DEFAULT_READ_TIMEOUT_SECS,
+        }
+    }
 }
 
 /// Seção `[postgres]`: banco gerenciado nativo da máquina. Desligado por padrão.
@@ -179,6 +197,7 @@ impl Default for Config {
             panel_demo: false,
             deploy: DeployConfig::default(),
             postgres: PostgresConfig::default(),
+            logs: LogsConfig::default(),
         }
     }
 }
@@ -205,6 +224,10 @@ impl Config {
 
     pub fn request_timeout(&self) -> Duration {
         Duration::from_secs(self.request_timeout_secs)
+    }
+
+    pub const fn logs_read_timeout(&self) -> Duration {
+        Duration::from_secs(self.logs.read_timeout_secs)
     }
 
     pub fn systemd_timeout(&self) -> Duration {
@@ -253,6 +276,11 @@ impl Config {
                 "socket_allowed_uids não pode ser vazio".to_string(),
             ));
         }
+        require_range(
+            "[logs] read_timeout_secs",
+            self.logs.read_timeout_secs,
+            &TIMEOUT_SECS_RANGE,
+        )?;
         self.deploy.validate()?;
         if self.postgres.enabled {
             self.postgres
@@ -534,6 +562,14 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn logs_read_timeout_has_a_range() {
+        assert_eq!(Config::default().logs.read_timeout_secs, 30);
+        assert!(Config::parse("[logs]\nread_timeout_secs = 0").is_err());
+        assert!(Config::parse("[logs]\nread_timeout_secs = 121").is_err());
+        assert!(Config::parse("[logs]\nread_timeout_secs = 120").is_ok());
+    }
 
     #[test]
     fn empty_file_gives_defaults() {

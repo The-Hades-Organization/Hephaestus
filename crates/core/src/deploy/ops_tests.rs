@@ -26,12 +26,24 @@ use crate::host::UserProvisioner;
 use crate::layout::AppsRoot;
 use crate::manager::{Manager, ManagerDeps};
 use crate::store::tests::{fixed_clock, memory_db};
-use crate::systemd::{ResourceUsage, ServiceManager, UnitStatus};
+use crate::systemd::{ResourceUsage, ServiceManager, UnitDetails, UnitStatus};
 
 #[derive(Default)]
 struct FakeServices {
     active: Mutex<HashMap<String, bool>>,
     fail_restart: Mutex<bool>,
+    /// `ActiveEnterTimestamp` da unit; muda quando a instância nova entra em `active`.
+    entered_ms: Mutex<i64>,
+    /// Consultas de `details` que faltam até a instância nova entrar em `active` depois de um
+    /// `restart`: o processo antigo segue de pé nesse intervalo, como no systemd real.
+    old_instance_polls: Mutex<Option<u32>>,
+    restart_lag_polls: Mutex<u32>,
+}
+
+impl FakeServices {
+    fn old_instance_is_serving(&self) -> bool {
+        self.old_instance_polls.lock().unwrap().is_some()
+    }
 }
 
 impl ServiceManager for FakeServices {
@@ -50,7 +62,28 @@ impl ServiceManager for FakeServices {
         if *self.fail_restart.lock().unwrap() {
             return Err(CoreError::Unavailable("dbus fora".into()));
         }
+        let lag = *self.restart_lag_polls.lock().unwrap();
+        if lag == 0 {
+            *self.entered_ms.lock().unwrap() += 1;
+        } else {
+            *self.old_instance_polls.lock().unwrap() = Some(lag);
+        }
         self.start(unit)
+    }
+    fn details(&self, _unit: &str) -> UnitDetails {
+        let mut pending = self.old_instance_polls.lock().unwrap();
+        match pending.as_mut() {
+            Some(0) => {
+                *pending = None;
+                *self.entered_ms.lock().unwrap() += 1;
+            }
+            Some(left) => *left -= 1,
+            None => {}
+        }
+        UnitDetails {
+            active_since_ms: Some(*self.entered_ms.lock().unwrap()),
+            ..UnitDetails::default()
+        }
     }
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
         let active = self.active.lock().unwrap().get(unit).copied() == Some(true);
@@ -77,6 +110,9 @@ impl UserProvisioner for FakeUsers {
 #[derive(Default)]
 struct ScriptedProbe {
     replies: Mutex<VecDeque<Result<u16, String>>>,
+    watched: Mutex<Option<Arc<FakeServices>>>,
+    /// Quantas sondas chegaram enquanto o processo antigo ainda servia.
+    answered_by_old: AtomicU32,
 }
 
 impl ScriptedProbe {
@@ -87,6 +123,11 @@ impl ScriptedProbe {
 
 impl HealthProbe for ScriptedProbe {
     fn get(&self, _url: &LoopbackUrl, _timeout: Duration) -> Result<u16, String> {
+        if let Some(services) = self.watched.lock().unwrap().as_ref()
+            && services.old_instance_is_serving()
+        {
+            self.answered_by_old.fetch_add(1, Ordering::Relaxed);
+        }
         self.replies.lock().unwrap().pop_front().unwrap_or(Ok(200))
     }
 }
@@ -180,6 +221,7 @@ fn fixture_with(settings: DeploySettings) -> Fixture {
     ));
     let services = Arc::new(FakeServices::default());
     let probe = Arc::new(ScriptedProbe::default());
+    *probe.watched.lock().unwrap() = Some(services.clone());
     let migration = Arc::new(FakeMigration::default());
     let caddy = Arc::new(FakeCaddy::default());
     let runtime = DeployRuntime {
@@ -420,6 +462,28 @@ fn a_failed_first_deploy_leaves_no_current_and_the_app_stopped() {
         Some(&false)
     );
     assert!(operations(&fx).contains(&"deploy.auto_rollback".to_string()));
+}
+
+#[test]
+fn the_health_check_waits_for_the_new_process_after_a_restart() {
+    let fx = fixture();
+    publish(&fx, "1");
+    *fx.services.restart_lag_polls.lock().unwrap() = 3;
+    let report = publish(&fx, "2");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert!(report.health_ok);
+    assert_eq!(fx.probe.answered_by_old.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn a_rollback_also_waits_for_the_restored_process() {
+    let fx = fixture();
+    publish(&fx, "1");
+    publish(&fx, "2");
+    *fx.services.restart_lag_polls.lock().unwrap() = 3;
+    let report = rollback(&fx, Some("1")).unwrap();
+    assert!(report.health_ok);
+    assert_eq!(fx.probe.answered_by_old.load(Ordering::Relaxed), 0);
 }
 
 #[test]
