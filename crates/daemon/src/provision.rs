@@ -1,5 +1,6 @@
 //! Cria e remove o usuário Linux de cada app com `useradd` e `userdel`, sem shell e sem home.
 
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -42,12 +43,31 @@ impl UserProvisioner for UseraddProvisioner {
         )
     }
 
+    fn own_dir(&self, user: &LinuxUser, dir: &Path) -> Result<(), CoreError> {
+        let passwd = std::fs::read_to_string(&self.passwd_file)?;
+        let (uid, gid) = passwd_ids(&passwd, user.as_str())
+            .ok_or_else(|| CoreError::Internal(format!("usuário {user} não está no passwd")))?;
+        std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
+        Ok(())
+    }
+
     fn remove_user(&self, user: &LinuxUser) -> Result<(), CoreError> {
         if !self.exists(user)? {
             return Ok(());
         }
         run_with_timeout(Command::new("userdel").arg(user.as_str()), "userdel")
     }
+}
+
+/// `uid` e `gid` primário do usuário numa linha `nome:x:uid:gid:...` do passwd.
+fn passwd_ids(passwd: &str, user: &str) -> Option<(u32, u32)> {
+    let line = passwd
+        .lines()
+        .find(|line| line.split(':').next() == Some(user))?;
+    let mut fields = line.split(':').skip(2);
+    let uid = fields.next()?.parse().ok()?;
+    let gid = fields.next()?.parse().ok()?;
+    Some((uid, gid))
 }
 
 fn run_with_timeout(command: &mut Command, what: &str) -> Result<(), CoreError> {
@@ -99,5 +119,16 @@ mod tests {
         // Remover quem já não existe não chama `userdel` e não falha.
         assert!(provisioner.remove_user(&absent).is_ok());
         std::fs::remove_file(path).ok();
+    }
+
+    #[test]
+    fn passwd_ids_reads_uid_and_gid_of_the_exact_user() {
+        let passwd = "hph-api2:x:901:901::/n:/bin/false\nhph-api:x:900:899::/n:/bin/false\n";
+        assert_eq!(passwd_ids(passwd, "hph-api"), Some((900, 899)));
+        assert_eq!(passwd_ids(passwd, "hph-web"), None);
+        assert_eq!(
+            passwd_ids("hph-api:x:abc:1::/n:/bin/false", "hph-api"),
+            None
+        );
     }
 }

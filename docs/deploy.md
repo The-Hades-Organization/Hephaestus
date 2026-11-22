@@ -13,7 +13,9 @@ HTTP (`crates/daemon/src/routes/deploy.rs`).
 | `POST /v1/apps/{nome}/releases` | `app.deploy` | `201` com `DeployReport`. |
 | `POST /v1/apps/{nome}/rollback` | `app.deploy` | `200` com `DeployReport`. Corpo `{ "release": "<versão>" }`; `null` volta para a anterior. |
 | `PUT /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
-| `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. |
+| `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Remove também os aliases. |
+| `POST /v1/apps/{nome}/aliases` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
+| `DELETE /v1/apps/{nome}/aliases/{host}` | `app.manage` | `AppView`. |
 
 Quem não enxerga a app recebe 404; quem a enxerga mas não tem a permissão recebe 403. O papel `leitor` só
 lista; `operador` e `admin` fazem o resto.
@@ -82,6 +84,11 @@ pediu decide o que fazer.
 minúsculas, sem esquema nem porta, com rótulos DNS válidos. Domínio já usado por outra app responde 409.
 Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE` remove a rota e limpa o campo.
 
+**Aliases.** Um app pode atender outros hosts além do principal (até 8): `POST .../aliases` acrescenta e
+`DELETE .../aliases/{host}` remove. O alias exige o domínio principal e entra na mesma rota do Caddy (`match.host`
+com todos os hosts). Repetir um alias, ou remover um que não existe, não muda nada. O host é único entre
+principais e aliases de todos os apps (409). `DELETE .../domain` apaga a rota inteira, aliases incluídos.
+
 ## Depois do reinício
 
 `deploy` e `rollback` só respondem "saúde: ok" quando a unit reiniciada é outra instância: o daemon espera
@@ -143,7 +150,14 @@ app e `PORT`. O argv não passa por shell. Um caminho relativo é resolvido dent
   releases/<versão>/release.json    # { "size_bytes": ..., "published_by": ... }
   .incoming/<versão>.part           # upload em andamento (0700 no diretório)
   env                               # variáveis da app (0600)
+  data/                             # dados persistentes (0750, dono hph-<app>), fora de releases/
 ```
+
+`data/` não é tocado por deploy nem por rollback. A unit o libera para escrita (`ReadWritePaths`), exporta
+`HEPHAESTUS_DATA_DIR` e `HOME` apontando para ele e, com `apps create --workdir-data`, usa-o como
+`WorkingDirectory` (padrão: `current/`), criando `data/files` e `data/logs`. O `ExecStart` segue sendo o
+binário da release. `apps remove` apaga o diretório do app, `data/` incluído. Só apps criados depois desta
+versão têm a unit com essas linhas: a unit é escrita no `create`.
 
 `release.json` guarda o tamanho e o ator que publicou, porque a tabela `releases` não tem essas colunas. A
 listagem lê de lá; se o arquivo falta, usa o tamanho do binário no disco e deixa o autor vazio.

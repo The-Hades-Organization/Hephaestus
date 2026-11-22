@@ -286,6 +286,7 @@ fn create_app(h: &Harness, name: &str, port: u16) {
         memory_max_mb: 64,
         cpu_quota_percent: 50,
         domain: None,
+        workdir_data: false,
         linux_user: None,
     };
     h.manager.create_app(&root(), &spec).unwrap();

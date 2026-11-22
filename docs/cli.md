@@ -11,7 +11,7 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `whoami` | Ator, interface e papéis que o daemon enxerga. |
 | `version` | Versão da CLI. |
 | `apps list` / `apps show <nome>` | Apps que você pode ver. |
-| `apps create <nome> --port --memory-mb --cpu-percent ...` | Cria um app. Padrões: 128 MB, 50% de CPU, usuário `hph-<nome>`. |
+| `apps create <nome> --port --memory-mb --cpu-percent [--workdir-data] ...` | Cria um app. Padrões: 128 MB, 50% de CPU, usuário `hph-<nome>`. `--workdir-data` roda o processo com `data/` como diretório de trabalho (cria `data/files` e `data/logs`), para apps que gravam em caminhos relativos. |
 | `apps remove <nome> --confirm <nome> [--drop-database]` | Remove o app: para e remove a unit, a rota do Caddy, as releases, o env, os diretórios e o usuário `hph-<nome>`. O banco fica, salvo com `--drop-database`, que faz um backup final e então remove banco e papel (o relatório diz o id do backup). Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). Pode ser repetido se uma remoção foi interrompida. Exige `app.create` (só o admin). |
 | `start` / `stop` / `restart <nome>` | Controla a unit do app. O daemon limpa o estado `failed` (`reset-failed`) antes de iniciar; `restart` e `env set --restart` só voltam com a porta do app aberta (até o teto de `restart`). |
 | `deploy <nome> <binário> --version <v>` | Calcula o sha256 e a arquitetura (pelo cabeçalho ELF), envia em fluxo e ativa. Espera migração e checagem de saúde (até 5 min); se a release não sobe, o servidor volta para a anterior e o resultado diz `rolled_back`. |
@@ -20,7 +20,9 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `env list <nome>` | Nomes das variáveis. Os valores nunca saem pela API. |
 | `env set <nome> NOME=valor ... [--stdin] [--restart]` | Grava variáveis. `--stdin` lê um par por linha. |
 | `env unset <nome> NOME ... [--restart]` | Remove variáveis. |
-| `domain set <nome> <host>` / `domain unset <nome>` | Define ou remove o domínio público do app. Mostra o app depois da mudança. |
+| `env import <nome> <arquivo> [--restart]` | Grava as variáveis de um `.env` (`NOME=valor`, `export`, aspas simples ou duplas, `#`). Sem interpolação de `$`; valor em várias linhas é recusado. Os erros dizem a linha e o motivo, nunca o conteúdo; os valores não saem na saída. Envia em lotes de 100. |
+| `domain set <nome> <host>` / `domain unset <nome>` | Define ou remove o domínio público do app (o `unset` remove os aliases junto). Mostra o app depois da mudança. |
+| `domain alias-add <nome> <host>` / `domain alias-remove <nome> <host>` | Acrescenta ou remove um alias: outro host para o mesmo app. Exige o domínio principal; até 8 aliases. |
 | `db provision <nome>` | Cria o banco Postgres do app e o papel dele; se já existe, só mostra. A senha nunca sai pela API. |
 | `db show <nome>` | Nome, papel, tamanho e último backup. |
 | `db backup <nome>` / `db backups <nome>` | Faz um backup agora / lista os backups, do mais novo para o mais antigo. |

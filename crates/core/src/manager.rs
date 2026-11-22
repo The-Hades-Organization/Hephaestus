@@ -25,6 +25,7 @@ use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
 use crate::layout::AppsRoot;
+use crate::layout::{FILES_DIR_NAME, LOGS_DIR_NAME};
 use crate::logs::{self, JournalctlSource, LogSource};
 use crate::postgres::service::PostgresService;
 use crate::store::Db;
@@ -271,6 +272,7 @@ impl Manager {
             memory_max_mb: app.limits.memory_max_mb,
             cpu_quota_percent: app.limits.cpu_quota_percent,
             domain: app.domain.as_ref().map(ToString::to_string),
+            aliases: app.aliases.iter().map(ToString::to_string).collect(),
             desired_state: app.desired,
             observed_state,
             current_release,
@@ -344,6 +346,8 @@ impl Manager {
             linux_user: new.linux_user,
             limits: new.limits,
             domain: new.domain,
+            aliases: Vec::new(),
+            workdir_data: new.workdir_data,
             desired: DesiredState::Stopped,
             created_at_ms,
         };
@@ -360,6 +364,17 @@ impl Manager {
         self.users.ensure_user(&app.linux_user)?;
         let layout = self.apps_root.layout(&app.name)?;
         layout.create()?;
+        let mut owned = vec![layout.data_dir.clone()];
+        if app.workdir_data {
+            for sub in [FILES_DIR_NAME, LOGS_DIR_NAME] {
+                let dir = layout.data_dir.join(sub);
+                std::fs::create_dir_all(&dir)?;
+                owned.push(dir);
+            }
+        }
+        for dir in &owned {
+            self.users.own_dir(&app.linux_user, dir)?;
+        }
         self.services
             .install_unit(&unit_name(&app.name), &render_unit(app, &layout))
     }
@@ -563,6 +578,7 @@ mod tests {
     struct FakeServices {
         active: Mutex<HashMap<String, bool>>,
         installed: Mutex<Vec<String>>,
+        unit_texts: Mutex<Vec<String>>,
         fail_install: Mutex<bool>,
         removed: Mutex<Vec<String>>,
         resets: Mutex<Vec<String>>,
@@ -570,11 +586,12 @@ mod tests {
     }
 
     impl ServiceManager for FakeServices {
-        fn install_unit(&self, unit: &str, _contents: &str) -> Result<(), CoreError> {
+        fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError> {
             if *self.fail_install.lock().unwrap() {
                 return Err(CoreError::Unavailable("dbus fora".into()));
             }
             self.installed.lock().unwrap().push(unit.to_string());
+            self.unit_texts.lock().unwrap().push(contents.to_string());
             Ok(())
         }
         fn start(&self, unit: &str) -> Result<(), CoreError> {
@@ -694,6 +711,7 @@ mod tests {
             memory_max_mb: 64,
             cpu_quota_percent: 50,
             domain: None,
+            workdir_data: false,
         }
     }
 
@@ -747,6 +765,31 @@ mod tests {
         assert_eq!(entry.request_id.as_deref(), Some("req-1"));
         assert!(entry.duration_ms.is_some());
         assert_eq!(entry.params.as_ref().unwrap()["name"], "loja");
+    }
+
+    #[test]
+    fn workdir_data_creates_files_and_logs_and_keeps_the_unit_there() {
+        let fx = fixture();
+        let mut spec = request("notebook", 8081);
+        spec.workdir_data = true;
+        fx.manager.create_app(&root(), &spec).unwrap();
+        let data = fx.root.join("notebook/data");
+        assert!(data.join("files").is_dir());
+        assert!(data.join("logs").is_dir());
+        let units = fx.services.unit_texts.lock().unwrap();
+        let unit = units.last().unwrap();
+        assert!(unit.contains("WorkingDirectory="), "{unit}");
+        assert!(unit.contains("/notebook/data\n"), "{unit}");
+    }
+
+    #[test]
+    fn default_app_has_no_files_or_logs_dir() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        assert!(fx.root.join("loja/data").is_dir());
+        assert!(!fx.root.join("loja/data/files").exists());
     }
 
     #[test]

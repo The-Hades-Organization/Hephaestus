@@ -29,6 +29,8 @@ use crate::layout::AppLayout;
 use crate::manager::{Manager, now_ms, settle};
 use crate::systemd::{observed_from, unit_name};
 
+/// Teto de aliases por app: a rota do Caddy cresce com eles.
+const MAX_ALIASES: usize = 8;
 const PART_SUFFIX: &str = ".part";
 const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
 /// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
@@ -644,63 +646,132 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
+    /// Acrescenta um alias (outro host para o mesmo app). Exige o domínio principal; repetir um
+    /// alias que já existe não muda nada.
+    pub fn add_alias(
+        &self,
+        caller: &Caller,
+        name: &str,
+        request: &DomainRequest,
+    ) -> Result<AppView, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
+        let params = serde_json::json!({ "app": name.as_str(), "domain": request.domain });
+        self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::DomainAliasAdd,
+            params,
+            || {
+                let alias = Domain::parse(&request.domain)?;
+                let app = self.load_app(&name)?;
+                let Some(primary) = app.domain.clone() else {
+                    return Err(CoreError::Conflict(
+                        "defina o domínio principal antes de acrescentar um alias".to_string(),
+                    ));
+                };
+                if alias == primary {
+                    return Err(CoreError::invalid("o alias é o próprio domínio principal"));
+                }
+                if app.aliases.contains(&alias) {
+                    return Ok(());
+                }
+                if app.aliases.len() >= MAX_ALIASES {
+                    return Err(CoreError::invalid("alias demais para este app"));
+                }
+                let mut aliases = app.aliases.clone();
+                aliases.push(alias);
+                self.change_hosts(&app, Some(primary), aliases)
+            },
+        )?;
+        Ok(self.view(&self.load_app(&name)?))
+    }
+
+    /// Remove um alias; o que não existe não é erro.
+    pub fn remove_alias(
+        &self,
+        caller: &Caller,
+        name: &str,
+        host: &str,
+    ) -> Result<AppView, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
+        let params = serde_json::json!({ "app": name.as_str(), "domain": host });
+        self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::DomainAliasRemove,
+            params,
+            || {
+                let alias = Domain::parse(host)?;
+                let app = self.load_app(&name)?;
+                if !app.aliases.contains(&alias) {
+                    return Ok(());
+                }
+                let aliases = app
+                    .aliases
+                    .iter()
+                    .filter(|a| **a != alias)
+                    .cloned()
+                    .collect();
+                self.change_hosts(&app, app.domain.clone(), aliases)
+            },
+        )?;
+        Ok(self.view(&self.load_app(&name)?))
+    }
+
+    /// Troca o principal e mantém os aliases; `None` remove o principal e os aliases junto.
     fn change_domain(&self, name: &AppName, domain: Option<&Domain>) -> Result<(), CoreError> {
+        let app = self.load_app(name)?;
+        let aliases = match domain {
+            Some(domain) => app
+                .aliases
+                .iter()
+                .filter(|alias| *alias != domain)
+                .cloned()
+                .collect(),
+            None => Vec::new(),
+        };
+        self.change_hosts(&app, domain.cloned(), aliases)
+    }
+
+    /// Grava os hosts no banco e refaz a rota no Caddy; se o Caddy recusa, desfaz o banco.
+    fn change_hosts(
+        &self,
+        app: &App,
+        primary: Option<Domain>,
+        aliases: Vec<Domain>,
+    ) -> Result<(), CoreError> {
         let runtime = self.deploy_runtime()?;
         let caddy = runtime
             .caddy
             .as_ref()
             .ok_or_else(|| CoreError::Unavailable("Caddy não configurado".to_string()))?;
-        let app = self.load_app(name)?;
-        if let Some(domain) = domain
-            && self.domain_taken_by_other(name, domain)?
-        {
-            return Err(CoreError::Conflict(
-                "domínio já usado por outra app".to_string(),
-            ));
+        for host in primary.iter().chain(&aliases) {
+            if self.db.host_taken_by_other(&app.name, host)? {
+                return Err(CoreError::Conflict(
+                    "domínio já usado por outra app".to_string(),
+                ));
+            }
         }
-        self.store_domain(name, domain)?;
-        let applied = match domain {
-            Some(domain) => caddy.set_route(name, domain, app.port),
-            None => caddy.remove_route(name),
+        let now = now_ms(&self.clock)?;
+        self.db
+            .replace_hosts(&app.name, primary.as_ref(), &aliases, now)?;
+        let applied = match &primary {
+            Some(primary) => {
+                let hosts: Vec<Domain> = std::iter::once(primary.clone()).chain(aliases).collect();
+                caddy.set_route(&app.name, &hosts, app.port)
+            }
+            None => caddy.remove_route(&app.name),
         };
         if let Err(error) = applied {
-            if let Err(revert) = self.store_domain(name, app.domain.as_ref()) {
-                tracing::error!(app = %name, error = %revert, "não consegui desfazer o domínio");
+            if let Err(revert) =
+                self.db
+                    .replace_hosts(&app.name, app.domain.as_ref(), &app.aliases, now)
+            {
+                tracing::error!(app = %app.name, error = %revert, "não consegui desfazer o domínio");
             }
             return Err(error);
         }
         Ok(())
-    }
-
-    fn domain_taken_by_other(&self, name: &AppName, domain: &Domain) -> Result<bool, CoreError> {
-        self.db.with(|conn| {
-            let taken = conn
-                .query_row(
-                    "SELECT 1 FROM apps WHERE domain = ?1 AND name != ?2",
-                    rusqlite::params![domain.as_str(), name.as_str()],
-                    |_| Ok(()),
-                )
-                .map(|()| true)
-                .or_else(|error| match error {
-                    rusqlite::Error::QueryReturnedNoRows => Ok(false),
-                    other => Err(other),
-                })?;
-            Ok(taken)
-        })
-    }
-
-    fn store_domain(&self, name: &AppName, domain: Option<&Domain>) -> Result<(), CoreError> {
-        self.db.with(|conn| {
-            let changed = conn.execute(
-                "UPDATE apps SET domain = ?2 WHERE name = ?1",
-                rusqlite::params![name.as_str(), domain.map(Domain::as_str)],
-            )?;
-            if changed == 1 {
-                Ok(())
-            } else {
-                Err(CoreError::NotFound)
-            }
-        })
     }
 }
 

@@ -205,3 +205,30 @@ aos 10 s, e `restart` e `deploy` ainda deixavam a porta do app recusando conexã
   linhas quando são regeradas (próximo deploy ou mudança de configuração); até lá valem os padrões do host.
 - **`env set --restart` usa a mesma espera de `restart` e de deploy** (instância nova mais porta aberta,
   mesmo teto), em vez de voltar assim que o systemd aceita o job.
+
+## 15. Migração de um app em Docker Compose
+Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `docs/migracao.md`.
+
+- **glibc dinâmico.** O deploy confere só o cabeçalho ELF (classe, endianness, tipo, máquina), então um binário
+  dinâmico com glibc passa. A unit não restringe o carregador nem `/usr`: `ProtectSystem=strict` deixa o
+  sistema legível. Binário de Debian 12 (glibc 2.36, símbolos até `GLIBC_2.34`) roda no Ubuntu 24.04 (2.39),
+  porque a glibc é compatível para cima. O `30-app.sh` compara o maior `GLIBC_x.y` do binário com o do host e
+  recusa se o host for mais velho.
+- **Aliases.** Tabela `app_aliases` (migração 5, `domain` único) em vez de lista no campo `domain`, para o banco
+  garantir a unicidade. A unicidade contra os domínios principais é conferida no código, com um trigger que
+  barra alias igual a um principal. A rota do Caddy continua uma por app, com todos os hosts em `match.host`;
+  `CaddyAdmin::set_route` passou a receber a lista (o primeiro é o principal). Alias exige o principal (sem
+  ele não há rota); `domain unset` remove os dois; teto de 8. Operações auditadas: `app.alias_add` e `app.alias_remove`.
+- **Dados persistentes.** `<app>/data`, 0750, dono `hph-<app>` (`UserProvisioner::own_dir`, com padrão que não
+  faz nada para os dublês), fora de `releases/`. A unit ganha `ReadWritePaths`, `HEPHAESTUS_DATA_DIR` e `HOME`
+  (o `HOME` do usuário de sistema não existe e `ProtectHome` o esconderia; Go, por exemplo, precisa de um para o
+  cache). Valores do `EnvironmentFile` prevalecem sobre `Environment=`, então o app pode trocá-los.
+- **Diretório de trabalho por app.** O app migrado abre `./files` e `./logs` relativos ao cwd e não tem variável
+  de caminho. Em vez de symlinks dentro de cada release, `workdir_data` (coluna da migração 6, `--workdir-data`)
+  troca o `WorkingDirectory` de `current/` para `data/` e cria `data/files` e `data/logs`; o `ExecStart` fica
+  absoluto na release. O padrão não muda.
+- **PATH e runtimes.** Sem recurso novo no produto: `PATH` e as variáveis de caminho dos runtimes entram pelo
+  env do app (`env import`/`env set`). Os runtimes ficam em `/opt/hephaestus-runtimes`, legível sob
+  `ProtectSystem=strict`; o `/root/.wasmtime` do container não serviria, porque `ProtectHome=true` esconde `/root`.
+- **`env import`.** Lê o arquivo na CLI e usa o `PUT /env` existente, em lotes de 100 (o daemon aceita 128 por
+  pedido). Sem endpoint novo, sem contrato novo. A edição pelo painel segue para `env-painel`.

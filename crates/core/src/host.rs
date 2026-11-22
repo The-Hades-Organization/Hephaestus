@@ -9,4 +9,9 @@ pub trait UserProvisioner: Send + Sync {
     fn remove_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
         Ok(())
     }
+    /// Passa a posse de `dir` ao usuário (e ao grupo primário dele). Implementação padrão: nada a
+    /// fazer (os dublês de teste não têm usuário real).
+    fn own_dir(&self, _user: &LinuxUser, _dir: &std::path::Path) -> Result<(), CoreError> {
+        Ok(())
+    }
 }

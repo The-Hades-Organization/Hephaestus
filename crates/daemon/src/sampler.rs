@@ -155,6 +155,7 @@ mod tests {
             port,
             limits: Limits::new(64, 50).unwrap(),
             domain: None,
+            workdir_data: false,
         };
         db.insert_app(&app, DesiredState::Running, 0).unwrap();
         (db, name)

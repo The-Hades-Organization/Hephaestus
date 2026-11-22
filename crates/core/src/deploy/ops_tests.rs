@@ -161,13 +161,14 @@ impl CaddyAdmin for FakeCaddy {
     fn set_route(
         &self,
         app: &crate::app::AppName,
-        domain: &crate::app::Domain,
+        domains: &[crate::app::Domain],
         _port: u16,
     ) -> Result<(), CoreError> {
+        let hosts: Vec<&str> = domains.iter().map(|d| d.as_str()).collect();
         self.calls
             .lock()
             .unwrap()
-            .push(format!("set {app} {domain}"));
+            .push(format!("set {app} {}", hosts.join(",")));
         if *self.refuse.lock().unwrap() {
             return Err(CoreError::Unavailable("caddy recusou".into()));
         }
@@ -283,6 +284,7 @@ fn create_app(fx: &Fixture, name: &str, port: u16) {
                 memory_max_mb: 64,
                 cpu_quota_percent: 50,
                 domain: None,
+                workdir_data: false,
             },
         )
         .unwrap();
@@ -876,6 +878,135 @@ fn readers_cannot_change_domains() {
     let error = fx
         .manager
         .set_domain(&caller("cli:ana"), "loja", &domain("a.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Forbidden));
+}
+
+#[test]
+fn an_alias_joins_the_primary_in_one_route_and_can_be_removed() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    let view = fx
+        .manager
+        .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+        .unwrap();
+    assert_eq!(view.aliases, ["www.exemplo.com"]);
+    assert_eq!(
+        fx.caddy.calls.lock().unwrap().last().unwrap(),
+        "set loja loja.exemplo.com,www.exemplo.com"
+    );
+    let view = fx
+        .manager
+        .remove_alias(&root(), "loja", "www.exemplo.com")
+        .unwrap();
+    assert!(view.aliases.is_empty());
+    assert_eq!(
+        fx.caddy.calls.lock().unwrap().last().unwrap(),
+        "set loja loja.exemplo.com"
+    );
+    let ops = operations(&fx);
+    assert!(ops.contains(&"app.alias_add".to_string()));
+    assert!(ops.contains(&"app.alias_remove".to_string()));
+}
+
+#[test]
+fn an_alias_needs_a_primary_and_cannot_be_the_primary() {
+    let fx = fixture();
+    let error = fx
+        .manager
+        .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    let error = fx
+        .manager
+        .add_alias(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)));
+}
+
+#[test]
+fn an_alias_used_by_another_app_conflicts_and_changes_nothing() {
+    let fx = fixture();
+    create_app(&fx, "blog", 8081);
+    fx.manager
+        .set_domain(&root(), "blog", &domain("blog.exemplo.com"))
+        .unwrap();
+    fx.manager
+        .add_alias(&root(), "blog", &domain("www.exemplo.com"))
+        .unwrap();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    for host in ["www.exemplo.com", "blog.exemplo.com"] {
+        let error = fx
+            .manager
+            .add_alias(&root(), "loja", &domain(host))
+            .unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)), "{host}");
+    }
+    assert!(
+        fx.manager
+            .get_app(&root(), "loja")
+            .unwrap()
+            .aliases
+            .is_empty()
+    );
+}
+
+#[test]
+fn adding_the_same_alias_twice_and_removing_a_missing_one_are_no_ops() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    for _ in 0..2 {
+        fx.manager
+            .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+            .unwrap();
+    }
+    let sets = fx.caddy.calls.lock().unwrap().len();
+    assert_eq!(sets, 2);
+    let view = fx
+        .manager
+        .remove_alias(&root(), "loja", "outro.exemplo.com")
+        .unwrap();
+    assert_eq!(view.aliases, ["www.exemplo.com"]);
+}
+
+#[test]
+fn clearing_the_domain_drops_the_aliases_and_caddy_refusal_restores_them() {
+    let fx = fixture();
+    fx.manager
+        .set_domain(&root(), "loja", &domain("loja.exemplo.com"))
+        .unwrap();
+    fx.manager
+        .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+        .unwrap();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    let error = fx
+        .manager
+        .add_alias(&root(), "loja", &domain("outro.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Unavailable(_)));
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.aliases, ["www.exemplo.com"]);
+    *fx.caddy.refuse.lock().unwrap() = false;
+    let view = fx.manager.clear_domain(&root(), "loja").unwrap();
+    assert!(view.aliases.is_empty());
+}
+
+#[test]
+fn readers_cannot_manage_aliases() {
+    let fx = fixture();
+    give_reader(&fx, "cli:ana");
+    let error = fx
+        .manager
+        .add_alias(&caller("cli:ana"), "loja", &domain("a.exemplo.com"))
         .unwrap_err();
     assert!(matches!(error, CoreError::Forbidden));
 }

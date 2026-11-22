@@ -124,6 +124,9 @@ pub struct CreateArgs {
     pub cpu_percent: u32,
     #[arg(long)]
     pub domain: Option<String>,
+    /// Roda o processo com `data/` como diretório de trabalho (cria `data/files` e `data/logs`).
+    #[arg(long)]
+    pub workdir_data: bool,
     /// Usuário Linux do app; padrão `hph-<nome>`.
     #[arg(long)]
     pub linux_user: Option<String>,
@@ -137,6 +140,18 @@ pub enum EnvCommand {
     Set(EnvSetArgs),
     /// Remove variáveis.
     Unset(EnvUnsetArgs),
+    /// Grava as variáveis de um arquivo `.env`. Os valores não aparecem na saída nem nos erros.
+    Import(EnvImportArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EnvImportArgs {
+    pub app: String,
+    /// Arquivo `.env` (`NOME=valor`, aspas simples ou duplas, `#` de comentário).
+    pub file: std::path::PathBuf,
+    /// Reinicia o app depois de gravar.
+    #[arg(long)]
+    pub restart: bool,
 }
 
 #[derive(Debug, Args)]
@@ -166,8 +181,12 @@ pub struct EnvUnsetArgs {
 pub enum DomainCommand {
     /// Define o domínio do app.
     Set { app: String, host: String },
-    /// Remove o domínio do app.
+    /// Remove o domínio do app, e os aliases junto.
     Unset { app: String },
+    /// Acrescenta um alias: outro host para o mesmo app (exige o domínio principal).
+    AliasAdd { app: String, host: String },
+    /// Remove um alias.
+    AliasRemove { app: String, host: String },
 }
 
 #[derive(Debug, Subcommand)]

@@ -19,7 +19,7 @@ chamadas são negadas e a negação fica na trilha.
 | Ferramenta | Tipo | Argumentos | Faz |
 |---|---|---|---|
 | `list_apps` | leitura | nenhum | lista as apps visíveis |
-| `show_app` | leitura | `app` | detalhe de uma app |
+| `show_app` | leitura | `app` | detalhe de uma app (inclui `aliases`) |
 | `fleet_status` | leitura | nenhum | contagem de apps por estado |
 | `start_app` | escrita | `app` | inicia a app |
 | `stop_app` | destrutiva | `app`, `confirm` | para a app |

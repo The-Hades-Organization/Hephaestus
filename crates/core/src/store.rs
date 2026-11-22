@@ -109,6 +109,31 @@ pub const MIGRATIONS: &[Migration] = &[
         ",
         down: "DROP TABLE metric_samples; perde o histórico de métricas (as amostras voltam a ser coletadas).",
     },
+    Migration {
+        version: 5,
+        name: "aliases_de_dominio",
+        up: "
+            CREATE TABLE app_aliases (
+                domain TEXT PRIMARY KEY,
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                created_at_ms INTEGER NOT NULL
+            ) STRICT;
+            CREATE INDEX app_aliases_by_app ON app_aliases (app);
+            CREATE TRIGGER app_aliases_not_a_primary BEFORE INSERT ON app_aliases
+            WHEN EXISTS (SELECT 1 FROM apps WHERE domain = NEW.domain)
+            BEGIN SELECT RAISE(ABORT, 'domínio já é o principal de um app'); END;
+        ",
+        down: "DROP TABLE app_aliases (o trigger cai junto); perde os aliases de domínio, e o código \
+               anterior só roteia o domínio principal.",
+    },
+    Migration {
+        version: 6,
+        name: "workdir_data",
+        up: "ALTER TABLE apps ADD COLUMN workdir_data INTEGER NOT NULL DEFAULT 0 \
+             CHECK (workdir_data IN (0, 1));",
+        down: "ALTER TABLE apps DROP COLUMN workdir_data; o app volta a rodar em current/ \
+               (perde só a escolha; data/ no disco fica).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -158,7 +183,7 @@ impl Db {
         self.with(|conn| {
             conn.execute(
                 "INSERT INTO apps (name, port, linux_user, memory_max_mb, cpu_quota_percent, domain, \
-                 desired_state, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 desired_state, created_at_ms, workdir_data) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 params![
                     app.name.as_str(),
                     app.port,
@@ -168,6 +193,7 @@ impl Db {
                     app.domain.as_ref().map(Domain::as_str),
                     desired_str(desired),
                     created_at_ms,
+                    app.workdir_data,
                 ],
             )?;
             Ok(())
@@ -184,14 +210,15 @@ impl Db {
 
     pub fn get_app(&self, name: &AppName) -> Result<Option<App>, CoreError> {
         self.with(|conn| {
-            conn.query_row(
-                &format!("{APP_SELECT} WHERE name = ?1"),
-                params![name.as_str()],
-                read_app,
-            )
-            .optional()?
-            .map(App::try_from_row)
-            .transpose()
+            let row = conn
+                .query_row(
+                    &format!("{APP_SELECT} WHERE name = ?1"),
+                    params![name.as_str()],
+                    read_app,
+                )
+                .optional()?;
+            row.map(|row| App::try_from_row(row, aliases_of(conn, name.as_str())?))
+                .transpose()
         })
     }
 
@@ -201,7 +228,58 @@ impl Db {
             let rows = statement
                 .query_map([], read_app)?
                 .collect::<Result<Vec<_>, _>>()?;
-            rows.into_iter().map(App::try_from_row).collect()
+            rows.into_iter()
+                .map(|row| {
+                    let aliases = aliases_of(conn, &row.name)?;
+                    App::try_from_row(row, aliases)
+                })
+                .collect()
+        })
+    }
+
+    /// Grava, numa transação, o domínio principal e os aliases do app (substitui os anteriores).
+    /// `NotFound` se o app não existe.
+    pub fn replace_hosts(
+        &self,
+        name: &AppName,
+        primary: Option<&Domain>,
+        aliases: &[Domain],
+        at_ms: i64,
+    ) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "DELETE FROM app_aliases WHERE app = ?1",
+                params![name.as_str()],
+            )?;
+            let changed = tx.execute(
+                "UPDATE apps SET domain = ?2 WHERE name = ?1",
+                params![name.as_str(), primary.map(Domain::as_str)],
+            )?;
+            if changed != 1 {
+                return Err(CoreError::NotFound);
+            }
+            for alias in aliases {
+                tx.execute(
+                    "INSERT INTO app_aliases (domain, app, created_at_ms) VALUES (?1, ?2, ?3)",
+                    params![alias.as_str(), name.as_str(), at_ms],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// O host é o principal ou alias de outro app.
+    pub fn host_taken_by_other(&self, name: &AppName, host: &Domain) -> Result<bool, CoreError> {
+        self.with(|conn| {
+            let taken: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM apps WHERE domain = ?1 AND name != ?2) \
+                 OR EXISTS (SELECT 1 FROM app_aliases WHERE domain = ?1 AND app != ?2)",
+                params![host.as_str(), name.as_str()],
+                |row| row.get(0),
+            )?;
+            Ok(taken)
         })
     }
 
@@ -263,7 +341,7 @@ impl Db {
 }
 
 const APP_SELECT: &str = "SELECT name, port, linux_user, memory_max_mb, cpu_quota_percent, domain, \
-                          desired_state, created_at_ms FROM apps";
+                          desired_state, created_at_ms, workdir_data FROM apps";
 
 struct AppRow {
     name: String,
@@ -274,6 +352,7 @@ struct AppRow {
     domain: Option<String>,
     desired_state: String,
     created_at_ms: i64,
+    workdir_data: bool,
 }
 
 fn read_app(row: &rusqlite::Row<'_>) -> rusqlite::Result<AppRow> {
@@ -286,7 +365,15 @@ fn read_app(row: &rusqlite::Row<'_>) -> rusqlite::Result<AppRow> {
         domain: row.get(5)?,
         desired_state: row.get(6)?,
         created_at_ms: row.get(7)?,
+        workdir_data: row.get(8)?,
     })
+}
+
+fn aliases_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn
+        .prepare("SELECT domain FROM app_aliases WHERE app = ?1 ORDER BY created_at_ms, domain")?;
+    let rows = statement.query_map(params![app], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Linha do banco que não passa mais na validação: dado corrompido, é erro interno, não um padrão.
@@ -295,7 +382,7 @@ fn corrupt(error: CoreError) -> CoreError {
 }
 
 impl App {
-    fn try_from_row(row: AppRow) -> Result<Self, CoreError> {
+    fn try_from_row(row: AppRow, aliases: Vec<String>) -> Result<Self, CoreError> {
         Ok(Self {
             name: AppName::parse(&row.name).map_err(corrupt)?,
             port: row.port,
@@ -307,6 +394,11 @@ impl App {
                 .map(Domain::parse)
                 .transpose()
                 .map_err(corrupt)?,
+            aliases: aliases
+                .iter()
+                .map(|alias| Domain::parse(alias).map_err(corrupt))
+                .collect::<Result<_, _>>()?,
+            workdir_data: row.workdir_data,
             desired: desired_parse(&row.desired_state)?,
             created_at_ms: row.created_at_ms,
         })
@@ -367,6 +459,7 @@ pub(crate) mod tests {
             port,
             limits: Limits::new(64, 50).unwrap(),
             domain: None,
+            workdir_data: false,
         }
     }
 
@@ -425,6 +518,87 @@ pub(crate) mod tests {
         assert_eq!(
             db.get_app(&name).unwrap().unwrap().desired,
             DesiredState::Running
+        );
+    }
+
+    fn host(text: &str) -> Domain {
+        Domain::parse(text).unwrap()
+    }
+
+    #[test]
+    fn workdir_data_is_stored_and_defaults_to_false() {
+        let db = memory_db();
+        let mut data_app = new_app("notebook", 8081);
+        data_app.workdir_data = true;
+        db.insert_app(&data_app, DesiredState::Stopped, 1).unwrap();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let get = |n: &str| db.get_app(&AppName::parse(n).unwrap()).unwrap().unwrap();
+        assert!(get("notebook").workdir_data);
+        assert!(!get("loja").workdir_data);
+    }
+
+    #[test]
+    fn replace_hosts_stores_primary_and_aliases_and_replaces_them() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        db.replace_hosts(
+            &name,
+            Some(&host("a.exemplo.com")),
+            &[host("b.exemplo.com")],
+            9,
+        )
+        .unwrap();
+        let app = db.get_app(&name).unwrap().unwrap();
+        assert_eq!(app.domain, Some(host("a.exemplo.com")));
+        assert_eq!(app.aliases, vec![host("b.exemplo.com")]);
+        db.replace_hosts(&name, None, &[], 10).unwrap();
+        let app = db.list_apps().unwrap().remove(0);
+        assert_eq!((app.domain, app.aliases), (None, vec![]));
+    }
+
+    #[test]
+    fn an_alias_cannot_repeat_a_primary_or_another_alias() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        db.insert_app(&new_app("blog", 8081), DesiredState::Stopped, 5)
+            .unwrap();
+        let loja = AppName::parse("loja").unwrap();
+        let blog = AppName::parse("blog").unwrap();
+        db.replace_hosts(
+            &loja,
+            Some(&host("a.exemplo.com")),
+            &[host("b.exemplo.com")],
+            1,
+        )
+        .unwrap();
+        assert!(
+            db.host_taken_by_other(&blog, &host("a.exemplo.com"))
+                .unwrap()
+        );
+        assert!(
+            db.host_taken_by_other(&blog, &host("b.exemplo.com"))
+                .unwrap()
+        );
+        assert!(
+            !db.host_taken_by_other(&loja, &host("b.exemplo.com"))
+                .unwrap()
+        );
+        assert!(
+            db.replace_hosts(
+                &blog,
+                Some(&host("c.exemplo.com")),
+                &[host("b.exemplo.com")],
+                2
+            )
+            .is_err()
+        );
+        assert!(
+            db.replace_hosts(&blog, None, &[host("a.exemplo.com")], 2)
+                .is_err()
         );
     }
 

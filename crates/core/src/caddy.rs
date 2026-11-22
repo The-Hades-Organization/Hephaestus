@@ -17,8 +17,9 @@ const STATUS_MISSING: u16 = 404;
 
 /// Contrato com o Caddy. Atrás de trait para testar sem ele.
 pub trait CaddyAdmin: Send + Sync {
-    /// Idempotente: deixa uma única rota `domain → 127.0.0.1:port` para o app.
-    fn set_route(&self, app: &AppName, domain: &Domain, port: u16) -> Result<(), CoreError>;
+    /// Idempotente: deixa uma única rota `domains → 127.0.0.1:port` para o app (o primeiro host é
+    /// o principal, os demais são aliases).
+    fn set_route(&self, app: &AppName, domains: &[Domain], port: u16) -> Result<(), CoreError>;
     /// Idempotente: sem rota, não é erro.
     fn remove_route(&self, app: &AppName) -> Result<(), CoreError>;
 }
@@ -27,10 +28,10 @@ pub fn route_id(app: &AppName) -> String {
     format!("{ROUTE_ID_PREFIX}{app}")
 }
 
-pub fn route_json(app: &AppName, domain: &Domain, port: u16) -> serde_json::Value {
+pub fn route_json(app: &AppName, domains: &[Domain], port: u16) -> serde_json::Value {
     json!({
         "@id": route_id(app),
-        "match": [{ "host": [domain.as_str()] }],
+        "match": [{ "host": domains.iter().map(Domain::as_str).collect::<Vec<_>>() }],
         "handle": [{
             "handler": "reverse_proxy",
             "upstreams": [{ "dial": format!("{LOCAL_UPSTREAM_HOST}:{port}") }],
@@ -83,9 +84,9 @@ impl HttpCaddy {
 }
 
 impl CaddyAdmin for HttpCaddy {
-    fn set_route(&self, app: &AppName, domain: &Domain, port: u16) -> Result<(), CoreError> {
+    fn set_route(&self, app: &AppName, domains: &[Domain], port: u16) -> Result<(), CoreError> {
         self.delete_by_id(app)?;
-        let body = serde_json::to_vec(&route_json(app, domain, port))?;
+        let body = serde_json::to_vec(&route_json(app, domains, port))?;
         let path = format!("/config/apps/http/servers/{}/routes", self.server);
         match self.call("POST", &path, Some(&body))? {
             STATUS_OK => Ok(()),
@@ -116,11 +117,20 @@ mod tests {
     #[test]
     fn route_proxies_the_host_to_the_app_port() {
         let (app, domain) = names();
-        let route = route_json(&app, &domain, 8080);
+        let route = route_json(&app, &[domain], 8080);
         assert_eq!(route["@id"], "hephaestus-loja");
         assert_eq!(route["match"][0]["host"][0], "loja.example.com");
         assert_eq!(route["handle"][0]["handler"], "reverse_proxy");
         assert_eq!(route["handle"][0]["upstreams"][0]["dial"], "127.0.0.1:8080");
+    }
+
+    #[test]
+    fn route_matches_the_primary_and_every_alias() {
+        let (app, domain) = names();
+        let alias = Domain::parse("www.example.com").unwrap();
+        let route = route_json(&app, &[domain, alias], 8080);
+        assert_eq!(route["match"][0]["host"][0], "loja.example.com");
+        assert_eq!(route["match"][0]["host"][1], "www.example.com");
     }
 
     #[test]
@@ -182,7 +192,7 @@ mod tests {
         let admin = LoopbackUrl::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let caddy = HttpCaddy::new(admin, "srv0", Duration::from_secs(2)).unwrap();
         let (app, domain) = names();
-        caddy.set_route(&app, &domain, 8080).unwrap();
+        caddy.set_route(&app, &[domain], 8080).unwrap();
         let seen = server.join().unwrap();
         assert!(
             seen[0].starts_with("DELETE /id/hephaestus-loja HTTP/1.1"),

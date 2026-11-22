@@ -214,6 +214,10 @@ pub struct App {
     pub linux_user: LinuxUser,
     pub limits: Limits,
     pub domain: Option<Domain>,
+    /// Outros hosts que levam ao mesmo app; só existem com `domain` definido.
+    pub aliases: Vec<Domain>,
+    /// Diretório de trabalho do processo é `data/` em vez de `current/`.
+    pub workdir_data: bool,
     pub desired: DesiredState,
     pub created_at_ms: i64,
 }
@@ -226,6 +230,7 @@ pub struct NewApp {
     pub linux_user: LinuxUser,
     pub limits: Limits,
     pub domain: Option<Domain>,
+    pub workdir_data: bool,
 }
 
 impl NewApp {
@@ -249,6 +254,7 @@ impl NewApp {
             name,
             port: request.port,
             linux_user,
+            workdir_data: request.workdir_data,
         })
     }
 }
@@ -355,6 +361,7 @@ mod tests {
             memory_max_mb: 64,
             cpu_quota_percent: 50,
             domain: None,
+            workdir_data: false,
         };
         let app = NewApp::from_request(&request, &[7070]).unwrap();
         assert_eq!(app.linux_user.as_str(), "hph-api");

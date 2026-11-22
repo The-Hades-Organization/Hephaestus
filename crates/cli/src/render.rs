@@ -72,6 +72,14 @@ pub fn app_detail(app: &AppView) -> String {
         format!("memória máx.: {} MB", app.memory_max_mb),
         format!("CPU máx.: {}%", app.cpu_quota_percent),
         format!("domínio: {}", dash(app.domain.as_deref())),
+        format!(
+            "aliases: {}",
+            dash(
+                (!app.aliases.is_empty())
+                    .then(|| app.aliases.join(", "))
+                    .as_deref()
+            )
+        ),
         format!("release: {}", dash(app.current_release.as_deref())),
         format!("criado em: {}", app.created_at),
     ];
@@ -336,6 +344,7 @@ mod tests {
             memory_max_mb: 128,
             cpu_quota_percent: 50,
             domain: None,
+            aliases: Vec::new(),
             desired_state: DesiredState::Running,
             observed_state: ObservedState::Failed,
             current_release: release.map(str::to_string),

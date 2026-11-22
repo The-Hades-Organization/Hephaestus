@@ -114,6 +114,7 @@ pub fn apps() -> Vec<AppView> {
                 memory_max_mb: 256,
                 cpu_quota_percent: 100,
                 domain: None,
+                aliases: Vec::new(),
                 desired_state: DesiredState::Running,
                 observed_state: seed.state,
                 current_release: Some(seed.release.to_string()),

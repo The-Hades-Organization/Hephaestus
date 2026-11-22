@@ -21,8 +21,8 @@ use time::OffsetDateTime;
 
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
-    DeployArgs, DomainCommand, EnvCommand, EnvSetArgs, EnvUnsetArgs, ExportFormat, GrantsAdd,
-    GrantsCommand, GrantsRemove, LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
+    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvSetArgs, EnvUnsetArgs, ExportFormat,
+    GrantsAdd, GrantsCommand, GrantsRemove, LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -164,6 +164,7 @@ fn create_request(args: &CreateArgs) -> CreateAppRequest {
         memory_max_mb: args.memory_mb,
         cpu_quota_percent: args.cpu_percent,
         domain: args.domain.clone(),
+        workdir_data: args.workdir_data,
     }
 }
 
@@ -300,6 +301,7 @@ fn env(client: &Client, command: &EnvCommand, printer: &mut Printer<'_>) -> Resu
         EnvCommand::Unset(args) => {
             send_env_change(client, &args.app, &env_unset_change(args), printer)
         }
+        EnvCommand::Import(args) => env_import(client, args, printer),
     }
 }
 
@@ -353,6 +355,70 @@ fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange,
     })
 }
 
+/// Variáveis por pedido: abaixo do teto de alterações do daemon.
+const IMPORT_CHUNK: usize = 100;
+
+fn env_import(
+    client: &Client,
+    args: &EnvImportArgs,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let text = read_import_file(&args.file)?;
+    let vars = crate::dotenv::parse(&text).map_err(|error| {
+        CliError::Usage(format!(
+            "{}, linha {}: {}",
+            args.file.display(),
+            error.line,
+            error.reason.text()
+        ))
+    })?;
+    if vars.is_empty() {
+        return Err(CliError::Usage(format!(
+            "{} não tem nenhuma variável",
+            args.file.display()
+        )));
+    }
+    let entries: Vec<(String, String)> = vars.into_iter().collect();
+    let chunks = entries.chunks(IMPORT_CHUNK).collect::<Vec<_>>();
+    let last = chunks.len() - 1;
+    let mut view = None;
+    for (index, chunk) in chunks.into_iter().enumerate() {
+        let change = EnvChange {
+            set: chunk.iter().cloned().collect(),
+            unset: Vec::new(),
+            restart: args.restart && index == last,
+        };
+        view = Some(client.send_json::<EnvView>("PUT", &app_path(&args.app, "/env"), &change)?);
+    }
+    match view {
+        Some(view) => printer.show(&view, &render::env_view(&view)),
+        None => Ok(()),
+    }
+}
+
+fn read_import_file(path: &std::path::Path) -> Result<String, CliError> {
+    let unreadable = |error: std::io::Error| {
+        CliError::Usage(format!(
+            "não consegui ler {}: {}",
+            path.display(),
+            error.kind()
+        ))
+    };
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .map_err(unreadable)?
+        .take(MAX_STDIN_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(unreadable)?;
+    if text.len() as u64 > MAX_STDIN_BYTES {
+        return Err(CliError::Usage(format!(
+            "{} passa de {MAX_STDIN_BYTES} bytes",
+            path.display()
+        )));
+    }
+    Ok(text)
+}
+
 fn split_pair(pair: &str) -> Result<(String, String), CliError> {
     pair.split_once('=')
         .map(|(key, value)| (key.to_string(), value.to_string()))
@@ -380,6 +446,15 @@ fn domain(
             client.send_json("PUT", &app_path(app, "/domain"), &request)?
         }
         DomainCommand::Unset { app } => client.delete(&app_path(app, "/domain"))?,
+        DomainCommand::AliasAdd { app, host } => {
+            let request = DomainRequest {
+                domain: host.clone(),
+            };
+            client.send_json("POST", &app_path(app, "/aliases"), &request)?
+        }
+        DomainCommand::AliasRemove { app, host } => {
+            client.delete(&app_path(app, &format!("/aliases/{}", encode(host))))?
+        }
     };
     printer.show(&view, &render::app_detail(&view))
 }

@@ -3,6 +3,7 @@
 mod cli;
 mod client;
 mod commands;
+mod dotenv;
 mod error;
 mod render;
 mod trail;

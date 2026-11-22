@@ -11,6 +11,14 @@ use crate::error::CoreError;
 
 pub const ENV_FILE_MODE: u32 = 0o600;
 const DIR_MODE: u32 = 0o755;
+/// Dados do app: só o dono (`hph-<app>`) e o grupo entram.
+const DATA_DIR_MODE: u32 = 0o750;
+/// Nome do diretório de dados dentro do diretório do app; fica fora de `releases/`, então um deploy
+/// ou rollback não o toca.
+pub const DATA_DIR_NAME: &str = "data";
+/// Subdiretórios de `data/` para apps com `workdir_data` (caminhos relativos `./files`, `./logs`).
+pub const FILES_DIR_NAME: &str = "files";
+pub const LOGS_DIR_NAME: &str = "logs";
 
 /// Raiz dos apps, já absoluta e canônica.
 #[derive(Debug, Clone)]
@@ -39,6 +47,7 @@ impl AppsRoot {
             releases_dir: app_dir.join("releases"),
             current: app_dir.join("current"),
             env_file: app_dir.join("env"),
+            data_dir: app_dir.join(DATA_DIR_NAME),
             app_dir,
         })
     }
@@ -51,6 +60,8 @@ pub struct AppLayout {
     pub releases_dir: PathBuf,
     pub current: PathBuf,
     pub env_file: PathBuf,
+    /// Diretório persistente do app, gravável por ele e preservado entre deploys.
+    pub data_dir: PathBuf,
 }
 
 impl AppLayout {
@@ -58,9 +69,11 @@ impl AppLayout {
         contain(&self.root, &self.releases_dir.join(version.as_str()))
     }
 
-    /// Cria `releases/` e o arquivo `env` (0600, vazio) se ainda não existirem.
+    /// Cria `releases/`, `data/` (0750) e o arquivo `env` (0600, vazio) se ainda não existirem.
     pub fn create(&self) -> Result<(), CoreError> {
         fs::create_dir_all(&self.releases_dir)?;
+        fs::create_dir_all(&self.data_dir)?;
+        fs::set_permissions(&self.data_dir, fs::Permissions::from_mode(DATA_DIR_MODE))?;
         for dir in [&self.app_dir, &self.releases_dir] {
             fs::set_permissions(dir, fs::Permissions::from_mode(DIR_MODE))?;
         }
@@ -137,6 +150,19 @@ mod tests {
         let mode = fs::metadata(&layout.env_file).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, ENV_FILE_MODE);
         assert!(layout.releases_dir.is_dir());
+    }
+
+    #[test]
+    fn create_makes_a_private_data_dir_outside_releases_and_keeps_its_content() {
+        let root = AppsRoot::open(&temp_root("data")).unwrap();
+        let layout = root.layout(&AppName::parse("api").unwrap()).unwrap();
+        layout.create().unwrap();
+        let mode = fs::metadata(&layout.data_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, DATA_DIR_MODE);
+        assert!(!layout.data_dir.starts_with(&layout.releases_dir));
+        fs::write(layout.data_dir.join("keep"), "x").unwrap();
+        layout.create().unwrap();
+        assert!(layout.data_dir.join("keep").is_file());
     }
 
     #[test]

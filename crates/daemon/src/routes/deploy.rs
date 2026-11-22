@@ -35,6 +35,11 @@ pub fn routes() -> Router<AppState> {
             "/v1/apps/{name}/domain",
             axum::routing::put(set_domain).delete(clear_domain),
         )
+        .route("/v1/apps/{name}/aliases", axum::routing::post(add_alias))
+        .route(
+            "/v1/apps/{name}/aliases/{host}",
+            axum::routing::delete(remove_alias),
+        )
 }
 
 async fn list(
@@ -58,6 +63,29 @@ async fn rollback(
         .blocking(move |manager| manager.rollback_release(&caller, &name, &request))
         .await?;
     Ok(Json(report))
+}
+
+async fn add_alias(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<DomainRequest>,
+) -> Result<Json<AppView>, ApiError> {
+    let app = state
+        .blocking(move |manager| manager.add_alias(&caller, &name, &request))
+        .await?;
+    Ok(Json(app))
+}
+
+async fn remove_alias(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path((name, host)): Path<(String, String)>,
+) -> Result<Json<AppView>, ApiError> {
+    let app = state
+        .blocking(move |manager| manager.remove_alias(&caller, &name, &host))
+        .await?;
+    Ok(Json(app))
 }
 
 async fn set_domain(

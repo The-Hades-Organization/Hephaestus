@@ -92,6 +92,12 @@ pub trait ServiceManager: Send + Sync {
 pub fn render_unit(app: &App, layout: &AppLayout) -> String {
     let name = &app.name;
     let app_dir = layout.app_dir.display();
+    let data_dir = layout.data_dir.display();
+    let workdir = if app.workdir_data {
+        data_dir.to_string()
+    } else {
+        format!("{app_dir}/current")
+    };
     format!(
         "[Unit]\n\
          Description=Hephaestus app {name}\n\
@@ -102,10 +108,12 @@ pub fn render_unit(app: &App, layout: &AppLayout) -> String {
          [Service]\n\
          Type=simple\n\
          User={user}\n\
-         WorkingDirectory={app_dir}/current\n\
+         WorkingDirectory={workdir}\n\
          ExecStart={app_dir}/current/{name}\n\
          EnvironmentFile={env}\n\
          Environment=PORT={port}\n\
+         Environment=HEPHAESTUS_DATA_DIR={data_dir}\n\
+         Environment=HOME={data_dir}\n\
          Restart=on-failure\n\
          RestartSec=2\n\
          MemoryMax={memory}M\n\
@@ -115,6 +123,7 @@ pub fn render_unit(app: &App, layout: &AppLayout) -> String {
          NoNewPrivileges=true\n\
          PrivateTmp=true\n\
          PrivateDevices=true\n\
+         ReadWritePaths={data_dir}\n\
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
@@ -220,6 +229,8 @@ mod tests {
             port: 8080,
             limits: Limits::new(64, 50).unwrap(),
             domain: Some(Domain::parse("api.example.com").unwrap()),
+            aliases: Vec::new(),
+            workdir_data: false,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -235,10 +246,48 @@ mod tests {
             "PrivateTmp=true",
             "EnvironmentFile=",
             "Environment=PORT=8080",
+            "Environment=HEPHAESTUS_DATA_DIR=",
+            "Environment=HOME=",
+            "ReadWritePaths=",
+            "/data\n",
             "/current/api\n",
         ] {
             assert!(unit.contains(needle), "faltou {needle}");
         }
+    }
+
+    #[test]
+    fn working_directory_is_current_unless_the_app_asks_for_data() {
+        let dir = std::env::temp_dir().join(format!("hephaestus-unit-wd-{}", std::process::id()));
+        let root = AppsRoot::open(&dir).unwrap();
+        let name = AppName::parse("api").unwrap();
+        let layout = root.layout(&name).unwrap();
+        let mut app = App {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port: 8080,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+            aliases: Vec::new(),
+            workdir_data: false,
+            desired: DesiredState::Stopped,
+            created_at_ms: 0,
+        };
+        let line = |unit: &str| {
+            unit.lines()
+                .find(|l| l.starts_with("WorkingDirectory="))
+                .unwrap()
+                .to_string()
+        };
+        let default = line(&render_unit(&app, &layout));
+        assert!(default.ends_with("/api/current"), "{default}");
+        app.workdir_data = true;
+        let unit = render_unit(&app, &layout);
+        assert!(line(&unit).ends_with("/api/data"), "{}", line(&unit));
+        assert!(
+            unit.contains("/current/api\n"),
+            "ExecStart segue na release"
+        );
     }
 
     #[test]

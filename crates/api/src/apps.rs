@@ -44,6 +44,9 @@ pub struct AppView {
     pub cpu_quota_percent: u32,
     #[serde(default)]
     pub domain: Option<String>,
+    /// Outros hosts que levam ao app (além de `domain`).
+    #[serde(default)]
+    pub aliases: Vec<String>,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
     /// Versão apontada pelo symlink `current`, se houver.
@@ -83,6 +86,10 @@ pub struct CreateAppRequest {
     pub cpu_quota_percent: u32,
     #[serde(default)]
     pub domain: Option<String>,
+    /// O processo roda com `data/` como diretório de trabalho (o padrão é `current/`), para apps que
+    /// gravam em caminhos relativos (`./files`, `./logs`). `data/files` e `data/logs` são criados.
+    #[serde(default)]
+    pub workdir_data: bool,
 }
 
 /// Corpo de `DELETE /v1/apps/{nome}`.
