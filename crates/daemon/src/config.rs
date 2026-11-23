@@ -605,6 +605,9 @@ const HEALTH_INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=30;
 const MIGRATION_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
 const GITHUB_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
 const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
+/// Drenagem da release antiga e vigia da nova depois da troca da rota (azul/verde).
+const DRAIN_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=300;
+const SWITCH_WATCH_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=120;
 const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 
 /// `[deploy]`: limites do ciclo de deploy e o endereço da API admin do Caddy.
@@ -620,6 +623,10 @@ pub struct DeployConfig {
     pub caddy_admin_url: String,
     pub caddy_server: String,
     pub caddy_timeout_secs: u64,
+    /// Tempo que a release antiga segue de pé depois da troca da rota (azul/verde).
+    pub drain_secs: u64,
+    /// Quanto a release nova é vigiada depois da troca; se a saúde cai, a rota volta.
+    pub switch_watch_secs: u64,
     /// Timeout das chamadas à API do GitHub e do download do asset.
     pub github_api_timeout_secs: u64,
     pub github_download_timeout_secs: u64,
@@ -639,6 +646,8 @@ impl Default for DeployConfig {
             caddy_admin_url: "http://127.0.0.1:2019".to_string(),
             caddy_server: "srv0".to_string(),
             caddy_timeout_secs: 5,
+            drain_secs: 10,
+            switch_watch_secs: 5,
             github_api_timeout_secs: 15,
             github_download_timeout_secs: 300,
             apps: HashMap::new(),
@@ -660,6 +669,11 @@ pub struct AppDeployFile {
     /// Balanceamento no Caddy entre as instâncias: `round_robin` (padrão), `least_conn`, `random`,
     /// `ip_hash` ou `first`.
     pub lb_policy: Option<String>,
+    /// Estratégia de deploy: `blue_green` ou `restart`. Sem ela, vale `blue_green` quando há
+    /// `health_url` e `restart` quando não há.
+    pub strategy: Option<String>,
+    /// Drenagem própria deste app, em segundos.
+    pub drain_secs: Option<u64>,
 }
 
 /// Fonte de releases de uma app. Os segredos ficam em arquivos 0600, nunca no TOML.
@@ -791,6 +805,12 @@ impl DeployConfig {
             self.github_download_timeout_secs,
             &GITHUB_DOWNLOAD_SECS_RANGE,
         )?;
+        require_range("deploy.drain_secs", self.drain_secs, &DRAIN_SECS_RANGE)?;
+        require_range(
+            "deploy.switch_watch_secs",
+            self.switch_watch_secs,
+            &SWITCH_WATCH_SECS_RANGE,
+        )?;
         require_range(
             "deploy.caddy_timeout_secs",
             self.caddy_timeout_secs,
@@ -873,6 +893,20 @@ impl DeployConfig {
         {
             return Err(invalid("migrate"));
         }
+        if let Some(secs) = file.drain_secs {
+            require_range(
+                &format!("deploy.apps.{name}.drain_secs"),
+                secs,
+                &DRAIN_SECS_RANGE,
+            )?;
+        }
+        let strategy = file
+            .strategy
+            .as_deref()
+            .map(|text| {
+                hephaestus_api::DeployStrategy::parse(text).ok_or_else(|| invalid("strategy"))
+            })
+            .transpose()?;
         let overrides_health = file.health_timeout_secs.is_some() || file.health_attempts.is_some();
         let health = overrides_health.then(|| HealthPolicy {
             timeout: Duration::from_secs(
@@ -890,6 +924,8 @@ impl DeployConfig {
             .unwrap_or_default();
         Ok(AppDeployConfig {
             lb_policy,
+            strategy,
+            drain: file.drain_secs.map(Duration::from_secs),
             health_url,
             health,
             migrate: file.migrate.clone(),
@@ -934,6 +970,8 @@ impl Config {
             interval: Duration::from_secs(deploy.health_interval_secs),
         };
         settings.migration_timeout = Duration::from_secs(deploy.migration_timeout_secs);
+        settings.drain = Duration::from_secs(deploy.drain_secs);
+        settings.switch_watch = Duration::from_secs(deploy.switch_watch_secs);
         for (name, file) in &deploy.apps {
             settings
                 .apps
@@ -1154,6 +1192,17 @@ mod tests {
         assert!(Config::parse(remote).is_err());
         let https = "[deploy.apps.loja]\nhealth_url = \"https://127.0.0.1/saude\"";
         assert!(Config::parse(https).is_err());
+    }
+
+    #[test]
+    fn deploy_strategy_and_drain_are_validated() {
+        let ok =
+            "[deploy]\ndrain_secs = 20\n[deploy.apps.loja]\nstrategy = \"restart\"\ndrain_secs = 0";
+        assert!(Config::parse(ok).is_ok());
+        assert!(Config::parse("[deploy.apps.loja]\nstrategy = \"canario\"").is_err());
+        assert!(Config::parse("[deploy]\ndrain_secs = 301").is_err());
+        assert!(Config::parse("[deploy.apps.loja]\ndrain_secs = 301").is_err());
+        assert!(Config::parse("[deploy]\nswitch_watch_secs = 121").is_err());
     }
 
     #[test]

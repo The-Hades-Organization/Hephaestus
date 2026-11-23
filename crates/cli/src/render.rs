@@ -334,6 +334,12 @@ pub fn deploy_report(report: &DeployReport) -> String {
         "saúde: {}",
         if report.health_ok { "ok" } else { "falhou" }
     ));
+    if let Some(strategy) = report.strategy {
+        lines.push(format!("estratégia: {}", strategy.as_str()));
+    }
+    if let Some(notice) = &report.notice {
+        lines.push(format!("aviso: {notice}"));
+    }
     if let Some(reason) = &report.reason {
         lines.push(format!("motivo: {reason}"));
     }
@@ -341,6 +347,19 @@ pub fn deploy_report(report: &DeployReport) -> String {
         lines.push(format!("migração:\n{output}"));
     }
     lines.join("\n")
+}
+
+pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
+    use hephaestus_api::StrategySource;
+    let source = match view.source {
+        StrategySource::Chosen => "escolhida",
+        StrategySource::Config => "do arquivo de configuração",
+        _ => "padrão",
+    };
+    format!(
+        "estratégia de deploy: {} ({source})",
+        view.strategy.as_str()
+    )
 }
 
 pub fn log_line(line: &LogLine) -> String {
@@ -631,6 +650,24 @@ mod tests {
     use hephaestus_api::{DesiredState, EnvOrigin, EnvVarView, EnvVersionView, ObservedState};
 
     use super::*;
+
+    #[test]
+    fn strategy_view_names_the_strategy_and_where_it_came_from() {
+        use hephaestus_api::{DeployStrategy, DeployStrategyView, StrategySource};
+        let view = |strategy, source| DeployStrategyView { strategy, source };
+        assert_eq!(
+            strategy_view(&view(DeployStrategy::BlueGreen, StrategySource::Chosen)),
+            "estratégia de deploy: blue_green (escolhida)"
+        );
+        assert_eq!(
+            strategy_view(&view(DeployStrategy::Restart, StrategySource::Config)),
+            "estratégia de deploy: restart (do arquivo de configuração)"
+        );
+        assert_eq!(
+            strategy_view(&view(DeployStrategy::Restart, StrategySource::Default)),
+            "estratégia de deploy: restart (padrão)"
+        );
+    }
 
     fn daemon(peak: u64, ratio: f64, warning: bool) -> DaemonStatus {
         DaemonStatus {

@@ -37,6 +37,9 @@ pub enum Shape {
     Diamond,
     Cross,
     Plus,
+    Dash,
+    Chevron,
+    Pipe,
 }
 
 /// Como um tipo de evento aparece: glifo e rótulo no texto, forma e tom no gráfico.
@@ -82,6 +85,13 @@ pub const fn look(kind: EventKind) -> Look {
         EventKind::EnvChanged => look_of("□", "Ambiente alterado", Shape::Square, true, "ev-idle"),
         EventKind::RestartBurst => {
             look_of("✚", "Reinícios em sequência", Shape::Plus, false, "ev-warn")
+        }
+        EventKind::DeployStaged => {
+            look_of("▭", "Release nova em teste", Shape::Dash, false, "ev-idle")
+        }
+        EventKind::DeploySwitched => look_of("›", "Rota trocada", Shape::Chevron, false, "ev-ok"),
+        EventKind::DeployDrained => {
+            look_of("¦", "Release antiga drenada", Shape::Pipe, false, "ev-idle")
         }
         // O enum cresce; um tipo novo ainda aparece, sem forma própria.
         _ => look_of("•", "Evento", Shape::Circle, true, "ev-idle"),

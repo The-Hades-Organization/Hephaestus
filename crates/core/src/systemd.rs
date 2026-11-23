@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::app::{App, ObservedState};
 use crate::error::CoreError;
@@ -37,6 +37,12 @@ pub fn instance_unit_name(app: &crate::app::AppName, index: usize) -> String {
     } else {
         format!("{UNIT_PREFIX}{app}@{index}.service")
     }
+}
+
+/// Unit temporária do deploy azul/verde (`hephaestus-<app>-next.service`): roda a release nova na
+/// porta temporária enquanto a unit do app segue servindo a antiga.
+pub fn candidate_unit_name(app: &crate::app::AppName) -> String {
+    format!("{UNIT_PREFIX}{app}-next.service")
 }
 
 /// Subdiretório do app com um arquivo `<i>.env` por instância 1.., que leva só `PORT=`.
@@ -132,42 +138,77 @@ pub trait ServiceManager: Send + Sync {
 /// raiz da configuração, que rejeita espaço, `%`, `$`, `"` e `\` na subida.
 /// `with_database`: o app tem banco gerenciado, então a unit espera o PostgreSQL do host no boot.
 pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
-    render(app, layout, with_database, false)
+    render(app, layout, with_database, &UnitKind::Main)
 }
 
 /// Texto do template `hephaestus-<app>@.service`: o mesmo da unit do app (usuário, limites por
 /// instância e hardening), com a porta vinda de `instances/%i.env` em vez de `Environment=PORT`.
 pub fn render_template_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
-    render(app, layout, with_database, true)
+    render(app, layout, with_database, &UnitKind::Template)
 }
 
-fn render(app: &App, layout: &AppLayout, with_database: bool, template: bool) -> String {
+/// Texto da unit temporária do deploy azul/verde: usuário, limites e hardening do app, mas o
+/// binário é o da release nova (sem passar pelo link `current`) e a porta é a temporária. Sem
+/// `[Install]`: ela nunca sobe no boot.
+pub fn render_candidate_unit(
+    app: &App,
+    layout: &AppLayout,
+    with_database: bool,
+    release_dir: &Path,
+    port: u16,
+) -> String {
+    render(
+        app,
+        layout,
+        with_database,
+        &UnitKind::Candidate { release_dir, port },
+    )
+}
+
+enum UnitKind<'a> {
+    Main,
+    Template,
+    Candidate { release_dir: &'a Path, port: u16 },
+}
+
+fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_>) -> String {
     let name = &app.name;
     let app_dir = layout.app_dir.display();
     let data_dir = layout.data_dir.display();
+    let exec_dir = match kind {
+        UnitKind::Candidate { release_dir, .. } => release_dir.display().to_string(),
+        UnitKind::Main | UnitKind::Template => format!("{app_dir}/current"),
+    };
     let workdir = if app.workdir_data {
         data_dir.to_string()
     } else {
-        format!("{app_dir}/current")
+        exec_dir.clone()
     };
     let ordering = if with_database {
         format!("After=network.target {DATABASE_SERVICE}\nWants={DATABASE_SERVICE}\n")
     } else {
         "After=network.target\n".to_string()
     };
-    let (description, port_lines) = if template {
-        (
+    let (description, port_lines) = match kind {
+        UnitKind::Template => (
             format!("Hephaestus app {name} (instância %i)"),
             format!(
                 "EnvironmentFile={app_dir}/{INSTANCE_ENV_DIR}/%i.env\n\
                  Environment=HEPHAESTUS_INSTANCE=%i\n"
             ),
-        )
-    } else {
-        (
+        ),
+        UnitKind::Main => (
             format!("Hephaestus app {name}"),
             format!("Environment=PORT={}\n", app.port),
-        )
+        ),
+        UnitKind::Candidate { port, .. } => (
+            format!("Hephaestus app {name} (release candidata)"),
+            format!("Environment=PORT={port}\n"),
+        ),
+    };
+    let install = match kind {
+        UnitKind::Candidate { .. } => "",
+        UnitKind::Main | UnitKind::Template => "\n[Install]\nWantedBy=multi-user.target\n",
     };
     format!(
         "[Unit]\n\
@@ -180,7 +221,7 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, template: bool) ->
          Type=simple\n\
          User={user}\n\
          WorkingDirectory={workdir}\n\
-         ExecStart={app_dir}/current/{name}\n\
+         ExecStart={exec_dir}/{name}\n\
          EnvironmentFile={env}\n\
          {port_lines}\
          Environment=HEPHAESTUS_DATA_DIR={data_dir}\n\
@@ -195,9 +236,7 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, template: bool) ->
          PrivateTmp=true\n\
          PrivateDevices=true\n\
          ReadWritePaths={data_dir}\n\
-         \n\
-         [Install]\n\
-         WantedBy=multi-user.target\n",
+         {install}",
         user = app.linux_user,
         env = layout.env_file.display(),
         memory = app.limits.memory_max_mb,
@@ -389,6 +428,43 @@ mod tests {
             assert!(unit.contains(needle), "faltou {needle}");
         }
         assert!(!unit.contains("Environment=PORT="), "{unit}");
+    }
+
+    #[test]
+    fn candidate_unit_runs_the_new_release_on_the_temporary_port_without_install() {
+        let dir = std::env::temp_dir().join(format!("hephaestus-unit-cand-{}", std::process::id()));
+        let root = AppsRoot::open(&dir).unwrap();
+        let name = AppName::parse("api").unwrap();
+        let app = App {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port: 8080,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+            aliases: Vec::new(),
+            workdir_data: false,
+            extra_ports: Vec::new(),
+            desired: DesiredState::Stopped,
+            created_at_ms: 0,
+        };
+        let layout = root.layout(&name).unwrap();
+        let release = layout.app_dir.join("releases/r2");
+        let unit = render_candidate_unit(&app, &layout, false, &release, 20007);
+        for needle in [
+            "release candidata",
+            "Environment=PORT=20007\n",
+            "MemoryMax=64M",
+            "CPUQuota=50%",
+            "ProtectSystem=strict",
+            "NoNewPrivileges=true",
+            "User=hph-api",
+        ] {
+            assert!(unit.contains(needle), "faltou {needle}");
+        }
+        assert!(unit.contains(&release.display().to_string()), "{unit}");
+        assert!(!unit.contains("/current"), "{unit}");
+        assert!(!unit.contains("[Install]"), "{unit}");
+        assert!(!unit.contains("Environment=PORT=8080"), "{unit}");
     }
 
     #[test]

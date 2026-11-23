@@ -11,6 +11,9 @@ permissão nova no catálogo e ler não gera registro na trilha.
 | --- | --- | --- |
 | `deploy` | release nova ativa | ação do Hephaestus |
 | `deploy_failed` | release recusada ou revertida sozinha | ação do Hephaestus |
+| `deploy_staged` | azul/verde: a release nova subiu na porta temporária e passou na saúde | ação do Hephaestus |
+| `deploy_switched` | azul/verde: a rota do Caddy passou a apontar para a release nova | ação do Hephaestus |
+| `deploy_drained` | azul/verde: a release antiga foi drenada e parada | ação do Hephaestus |
 | `rollback` | volta para uma release anterior, manual ou automática | ação do Hephaestus |
 | `start`, `stop`, `restart` | controle do app | ação do Hephaestus |
 | `env_changed` | variáveis alteradas (só os nomes no detalhe) | ação do Hephaestus |

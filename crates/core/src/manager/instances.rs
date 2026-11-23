@@ -80,7 +80,7 @@ impl Manager {
     }
 
     /// Memória que os outros apps reservam (instâncias × `MemoryMax`), em MiB.
-    fn other_apps_memory_mb(&self, name: &AppName) -> Result<u64, CoreError> {
+    pub(crate) fn other_apps_memory_mb(&self, name: &AppName) -> Result<u64, CoreError> {
         Ok(self
             .db
             .list_apps()?
@@ -145,9 +145,15 @@ impl Manager {
     fn scale_up(&self, app: &App, target: usize) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(&app.name)?;
         let missing = target - app.instance_count();
-        let fresh = self
-            .instance_limits
-            .allocate_ports(&self.db.used_ports()?, missing)?;
+        let mut used = self.db.used_ports()?;
+        used.extend(
+            self.staging_ports
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .iter()
+                .copied(),
+        );
+        let fresh = self.instance_limits.allocate_ports(&used, missing)?;
         let mut ports = app.extra_ports.clone();
         ports.extend(&fresh);
         self.write_instance_files(app, &layout, &ports)?;
@@ -239,7 +245,7 @@ impl Manager {
     }
 
     /// O template espera o PostgreSQL do host no boot quando o app tem banco gerenciado.
-    fn has_database(&self, name: &AppName) -> Result<bool, CoreError> {
+    pub(crate) fn has_database(&self, name: &AppName) -> Result<bool, CoreError> {
         let Some(postgres) = &self.postgres else {
             return Ok(false);
         };
@@ -252,6 +258,12 @@ impl Manager {
 
     /// Refaz a rota do Caddy com todas as instâncias; sem domínio ou sem Caddy não há o que fazer.
     pub(crate) fn sync_route(&self, app: &App) -> Result<(), CoreError> {
+        self.sync_route_to(app, &app.ports())
+    }
+
+    /// Como `sync_route`, mas apontando para as portas dadas. O Caddy troca a rota no lugar
+    /// (PATCH no `@id`), então não há instante sem rota.
+    pub(crate) fn sync_route_to(&self, app: &App, ports: &[u16]) -> Result<(), CoreError> {
         let Some(primary) = &app.domain else {
             return Ok(());
         };
@@ -266,16 +278,25 @@ impl Manager {
             .chain(app.aliases.iter().cloned())
             .collect();
         let headers = self.db.list_headers(&app.name)?;
-        caddy.set_route(&app.name, &hosts, &self.upstreams_of(app), &headers)
+        caddy.set_route(
+            &app.name,
+            &hosts,
+            &self.upstreams_with(app, ports),
+            &headers,
+        )
     }
 
     pub(crate) fn upstreams_of(&self, app: &App) -> Upstreams {
+        self.upstreams_with(app, &app.ports())
+    }
+
+    fn upstreams_with(&self, app: &App, ports: &[u16]) -> Upstreams {
         let config = self
             .deploy
             .as_ref()
             .and_then(|runtime| runtime.settings.apps.get(app.name.as_str()));
         Upstreams {
-            ports: app.ports(),
+            ports: ports.to_vec(),
             policy: config.map(|config| config.lb_policy).unwrap_or_default(),
             health_uri: config
                 .and_then(|config| config.health_url.as_ref())

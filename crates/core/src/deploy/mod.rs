@@ -1,6 +1,7 @@
 //! Ciclo de deploy: receber o artefato, instalar como release, trocar `current`, conferir a
 //! saúde e voltar sozinho se a release nova não subir. As operações do `Manager` ficam em `ops`.
 
+pub mod blue_green;
 pub mod elf;
 pub mod github;
 pub mod hooks;
@@ -13,6 +14,7 @@ mod ops_tests;
 mod pull;
 #[cfg(test)]
 mod pull_tests;
+mod staged;
 pub mod upload;
 
 use std::collections::{HashMap, HashSet};
@@ -29,6 +31,10 @@ use self::migrate::MigrationRunner;
 
 pub const DEFAULT_MAX_RELEASE_BYTES: u64 = 128 * 1024 * 1024;
 pub const DEFAULT_RETAIN_RELEASES: usize = 5;
+/// Quanto a release antiga segue no ar depois da troca da rota, para as conexões em curso acabarem.
+pub const DEFAULT_DRAIN: Duration = Duration::from_secs(10);
+/// Quanto a release nova é vigiada depois da troca da rota antes de a antiga ser drenada.
+pub const DEFAULT_SWITCH_WATCH: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthPolicy {
@@ -61,6 +67,10 @@ pub struct AppDeployConfig {
     pub github: Option<GithubSource>,
     /// Política de balanceamento do Caddy entre as instâncias (padrão `round_robin`).
     pub lb_policy: crate::caddy::LbPolicy,
+    /// Estratégia do arquivo de configuração; a escolhida pela API tem precedência.
+    pub strategy: Option<hephaestus_api::DeployStrategy>,
+    /// Tempo de drenagem da release antiga no deploy azul/verde.
+    pub drain: Option<Duration>,
 }
 
 #[derive(Debug, Clone)]
@@ -71,6 +81,10 @@ pub struct DeploySettings {
     pub host_arch: Arch,
     pub health: HealthPolicy,
     pub migration_timeout: Duration,
+    /// Drenagem padrão da release antiga (azul/verde).
+    pub drain: Duration,
+    /// Vigia da release nova depois da troca da rota (azul/verde).
+    pub switch_watch: Duration,
     pub apps: HashMap<String, AppDeployConfig>,
 }
 
@@ -82,6 +96,8 @@ impl DeploySettings {
             host_arch,
             health: HealthPolicy::default(),
             migration_timeout: Duration::from_secs(120),
+            drain: DEFAULT_DRAIN,
+            switch_watch: DEFAULT_SWITCH_WATCH,
             apps: HashMap::new(),
         }
     }
@@ -92,6 +108,10 @@ impl DeploySettings {
 
     pub fn health_for(&self, config: &AppDeployConfig) -> HealthPolicy {
         config.health.unwrap_or(self.health)
+    }
+
+    pub fn drain_for(&self, config: &AppDeployConfig) -> Duration {
+        config.drain.unwrap_or(self.drain)
     }
 
     pub fn migration_timeout_for(&self, config: &AppDeployConfig) -> Duration {

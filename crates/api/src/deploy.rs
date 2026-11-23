@@ -69,6 +69,68 @@ pub struct DeployReport {
     /// Resumo da saída do comando de migração, se o app declara um.
     #[serde(default)]
     pub migration_output: Option<String>,
+    /// Como a release foi posta no ar. Ausente em servidor anterior à estratégia de deploy.
+    #[serde(default)]
+    pub strategy: Option<DeployStrategy>,
+    /// Aviso quando a estratégia pedida não pôde ser usada (por exemplo, memória) e o deploy
+    /// seguiu pelo reinício.
+    #[serde(default)]
+    pub notice: Option<String>,
+}
+
+/// Como o deploy troca a release de um app de uma instância.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum DeployStrategy {
+    /// A release nova sobe numa porta temporária e a rota do Caddy só muda depois de a saúde ok.
+    BlueGreen,
+    /// Troca o `current`, reinicia a unit e espera a saúde: há uma janela curta sem resposta.
+    Restart,
+}
+
+impl DeployStrategy {
+    pub const ALL: [Self; 2] = [Self::BlueGreen, Self::Restart];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::BlueGreen => "blue_green",
+            Self::Restart => "restart",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.as_str() == text)
+    }
+}
+
+/// De onde vem a estratégia efetiva de um app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum StrategySource {
+    /// Escolhida pela API, CLI, MCP ou painel.
+    Chosen,
+    /// Do arquivo de configuração (`[deploy.apps.<app>] strategy`).
+    Config,
+    /// Padrão: `blue_green` com `health_url`, senão `restart`.
+    Default,
+}
+
+/// `GET` e `PUT /v1/apps/{nome}/deploy-strategy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployStrategyView {
+    /// A estratégia que o próximo deploy vai tentar.
+    pub strategy: DeployStrategy,
+    pub source: StrategySource,
+}
+
+/// Corpo de `PUT /v1/apps/{nome}/deploy-strategy`. `strategy: null` volta à configuração ou ao
+/// padrão.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployStrategyRequest {
+    #[serde(default)]
+    pub strategy: Option<DeployStrategy>,
 }
 
 /// Corpo de `POST /v1/apps/{nome}/releases/pull`: puxa uma release da fonte GitHub da app.

@@ -980,3 +980,94 @@ async fn scale_is_denied_to_the_reader_and_hidden_from_the_unprivileged() {
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
     assert_eq!(hidden.body, absent.body);
 }
+
+async fn put(h: &Harness, who: As<'_>, path: &str, body: &Value) -> Reply {
+    call(
+        h,
+        who,
+        Method::PUT,
+        path,
+        Some(serde_json::to_vec(body).unwrap()),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn deploy_strategy_defaults_then_follows_the_choice_and_clears() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let operator = || As::Bearer("segredo-operador");
+    let first = get(&h, operator(), "/v1/apps/loja/deploy-strategy").await;
+    assert_eq!(first.status, StatusCode::OK, "{:?}", first.body);
+    assert_eq!(first.body["strategy"], "restart");
+    assert_eq!(first.body["source"], "default");
+    let chosen = put(
+        &h,
+        operator(),
+        "/v1/apps/loja/deploy-strategy",
+        &json!({ "strategy": "blue_green" }),
+    )
+    .await;
+    assert_eq!(chosen.status, StatusCode::OK, "{:?}", chosen.body);
+    assert_eq!(chosen.body["strategy"], "blue_green");
+    assert_eq!(chosen.body["source"], "chosen");
+    let read = get(&h, operator(), "/v1/apps/loja/deploy-strategy").await;
+    assert_eq!(read.body["strategy"], "blue_green");
+    let cleared = put(
+        &h,
+        operator(),
+        "/v1/apps/loja/deploy-strategy",
+        &json!({ "strategy": null }),
+    )
+    .await;
+    assert_eq!(cleared.body["source"], "default");
+}
+
+#[tokio::test]
+async fn deploy_strategy_is_readable_by_the_reader_but_only_changed_by_deployers() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let reader = || As::Bearer("segredo-leitor");
+    let read = get(&h, reader(), "/v1/apps/loja/deploy-strategy").await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    let denied = put(
+        &h,
+        reader(),
+        "/v1/apps/loja/deploy-strategy",
+        &json!({ "strategy": "restart" }),
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        denied.code(),
+        Some(error_code(ErrorCode::Forbidden).as_str())
+    );
+}
+
+#[tokio::test]
+async fn deploy_strategy_hides_unreachable_apps_and_rejects_an_unknown_value() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let hidden = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/loja/deploy-strategy",
+    )
+    .await;
+    let absent = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/nada/deploy-strategy",
+    )
+    .await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.body, absent.body);
+    let invalid = put(
+        &h,
+        As::Bearer("segredo-operador"),
+        "/v1/apps/loja/deploy-strategy",
+        &json!({ "strategy": "canario" }),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+}

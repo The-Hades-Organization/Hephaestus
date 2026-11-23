@@ -93,6 +93,8 @@ fn lists_every_tool_with_a_closed_schema() {
         "list_headers",
         "set_header",
         "unset_header",
+        "deploy_strategy",
+        "set_deploy_strategy",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -362,6 +364,38 @@ async fn unset_domain_needs_a_matching_confirm_and_calls_nothing_without_it() {
         fake.calls(),
         [("DELETE".to_string(), "/v1/apps/web/domain".to_string())]
     );
+}
+
+#[tokio::test]
+async fn strategy_tools_map_to_the_strategy_route() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::DeployStrategy, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::SetDeployStrategy,
+        json!({"app": "web", "strategy": "restart"}),
+    )
+    .await
+    .unwrap();
+    run(&fake, Tool::SetDeployStrategy, json!({"app": "web"}))
+        .await
+        .unwrap();
+    let bad = run(
+        &fake,
+        Tool::SetDeployStrategy,
+        json!({"app": "web", "strategy": "canario"}),
+    )
+    .await;
+    assert!(matches!(bad, Err(Failure::BadArguments(_))));
+    let calls = calls_with_bodies(&fake);
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0].0, "GET");
+    assert_eq!(calls[0].1, "/v1/apps/web/deploy-strategy");
+    assert_eq!(calls[1].0, "PUT");
+    assert_eq!(calls[1].2, Some(json!({"strategy": "restart"})));
+    assert_eq!(calls[2].2, Some(json!({"strategy": null})));
 }
 
 #[tokio::test]

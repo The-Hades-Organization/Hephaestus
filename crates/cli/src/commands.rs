@@ -11,12 +11,12 @@ use std::path::Path;
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
     ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
-    DomainRequest, EffectView, EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest,
-    EnvRollbackView, EnvView, EventKind, EventPage, GrantChange, GrantList, GrantSubject,
-    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,
-    Health, LogLine, LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
-    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport,
-    WhoAmI,
+    DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest, EffectView,
+    EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest, EnvRollbackView, EnvView,
+    EventKind, EventPage, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
+    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health, LogLine,
+    LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport, RemoveAppRequest,
+    RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -70,6 +70,9 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Restart { app } => control(&client, app, ControlAction::Restart, &mut printer),
         Command::Deploy(args) => deploy(&client, args, &mut printer),
         Command::Rollback(args) => rollback(&client, args, &mut printer),
+        Command::DeployStrategy { app, strategy } => {
+            deploy_strategy(&client, app, strategy.as_deref(), &mut printer)
+        }
         Command::Releases { app, remote } => releases(&client, app, *remote, &mut printer),
         Command::Env(command) => env(&client, command, &mut printer),
         Command::Domain(command) => domain(&client, command, &mut printer),
@@ -393,6 +396,28 @@ fn rollback(
     let report: DeployReport =
         client.send_json_slow("POST", &app_path(&args.app, "/rollback"), &request)?;
     show_deploy(&report, printer)
+}
+
+fn deploy_strategy(
+    client: &Client,
+    app: &str,
+    chosen: Option<&str>,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let path = app_path(app, "/deploy-strategy");
+    let view: DeployStrategyView = match chosen {
+        None => client.get(&path)?,
+        Some(text) => {
+            let strategy = match text {
+                "default" => None,
+                other => Some(DeployStrategy::parse(other).ok_or_else(|| {
+                    CliError::Usage("estratégia: blue_green, restart ou default".to_string())
+                })?),
+            };
+            client.send_json("PUT", &path, &DeployStrategyRequest { strategy })?
+        }
+    };
+    printer.show(&view, &render::strategy_view(&view))
 }
 
 /// Mostra o relatório e, se a release pedida não ficou ativa, sai com erro: script e CI não

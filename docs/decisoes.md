@@ -352,3 +352,20 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **Teto de memória total** (`memory_ceiling_mb`) recusa escalar além do que cabe na VPS.
 - **Série de métricas agregada.** Guardar histórico por instância multiplicaria o SQLite; o detalhe é ao vivo.
 - **Contrato aditivo.** `instances` em `AppView`, rota `scale`, permissão `app.scale`, ferramenta `scale_app`.
+
+## 23. Deploy sem downtime
+
+- **Azul/verde só com uma instância.** Com várias, o deploy em sequência (#27) já mantém instâncias no ar.
+- **Volta à porta oficial.** A release nova sobe numa porta temporária e leva a rota; depois a unit oficial
+  reinicia nela, a rota volta para `apps.port` e a candidata para. Alternativa descartada: deixar o app na porta
+  temporária, o que muda a porta de quem depende dela (firewall, `health_url`, outros serviços). Custo da
+  escolha: duas drenagens e um reinício a mais, tudo com o usuário atendido pela release que está de pé.
+- **Troca atômica com `PATCH` no `@id`.** Nunca remover e criar: não há instante sem rota. O mesmo vale para
+  `domain set`: a rota nova existe antes de a antiga sair e o banco volta ao valor anterior se o Caddy recusa.
+- **Memória conferida antes.** A janela soma dois `MemoryMax`; se `memory_ceiling_mb` não comporta, o deploy cai
+  no reinício e o resultado diz por quê (`notice`).
+- **Estratégia por app, sem permissão nova.** `deploy.strategy` ganha a escolha por API, CLI, MCP e painel
+  (tabela `app_deploy_options`, migração 15), com `app.read` para ler e `app.deploy` para mudar; o padrão é
+  `blue_green` com `health_url`, senão `restart`.
+- **Contrato aditivo.** `strategy` e `notice` no resultado do deploy, três tipos de evento
+  (`deploy_staged`, `deploy_switched`, `deploy_drained`), rota `deploy-strategy`.

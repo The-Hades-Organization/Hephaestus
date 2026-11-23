@@ -334,6 +334,33 @@ pub async fn header_remove(
     Ok(redirect(format!("/apps/{name}")))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StrategyForm {
+    #[serde(default)]
+    strategy: String,
+}
+
+pub async fn strategy_set(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<StrategyForm>,
+) -> Result<Response, PanelError> {
+    let strategy = match form.strategy.as_str() {
+        "default" => None,
+        other => Some(hephaestus_api::DeployStrategy::parse(other).ok_or(PanelError::Invalid)?),
+    };
+    writable(&state)?;
+    let caller = session.caller()?;
+    let target = name.clone();
+    let request = hephaestus_api::DeployStrategyRequest { strategy };
+    state
+        .blocking(move |manager| manager.set_deploy_strategy(&caller, &target, &request))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
 // ---- nova app ----
 
 #[derive(Template)]

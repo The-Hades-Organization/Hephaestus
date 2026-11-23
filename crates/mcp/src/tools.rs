@@ -50,6 +50,8 @@ pub enum Tool {
     ListHeaders,
     SetHeader,
     UnsetHeader,
+    DeployStrategy,
+    SetDeployStrategy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +61,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 29] = [
+pub const ALL: [Tool; 31] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -89,6 +91,8 @@ pub const ALL: [Tool; 29] = [
     Tool::ListHeaders,
     Tool::SetHeader,
     Tool::UnsetHeader,
+    Tool::DeployStrategy,
+    Tool::SetDeployStrategy,
 ];
 
 impl Tool {
@@ -127,6 +131,8 @@ impl Tool {
             Self::ListHeaders => "list_headers",
             Self::SetHeader => "set_header",
             Self::UnsetHeader => "unset_header",
+            Self::DeployStrategy => "deploy_strategy",
+            Self::SetDeployStrategy => "set_deploy_strategy",
         }
     }
 
@@ -186,6 +192,12 @@ impl Tool {
             Self::SetHeader => {
                 "Define um cabeçalho de resposta num domínio da app (ou, sem `value`, remove o que a app enviar). Só nomes da lista permitida (Access-Control-Allow-*, Cache-Control, Content-Security-Policy, Permissions-Policy, Referrer-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options); valor em uma linha ASCII de até 1024 bytes."
             }
+            Self::DeployStrategy => {
+                "Mostra a estratégia de deploy da app (blue_green ou restart) e de onde ela vem: escolhida, do arquivo de configuração ou padrão."
+            }
+            Self::SetDeployStrategy => {
+                "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova numa porta temporária e só troca a rota do Caddy depois da saúde (sem janela de erro; precisa de domínio, de uma instância e de memória para duas versões, senão o deploy segue pelo reinício e avisa); `restart` troca e reinicia. Sem `strategy`, volta ao arquivo de configuração ou ao padrão."
+            }
             Self::UnsetHeader => {
                 "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a sair como a app a envia."
             }
@@ -229,6 +241,7 @@ impl Tool {
             | Self::ListRemoteReleases
             | Self::EnvHistory
             | Self::EnvDiff
+            | Self::DeployStrategy
             | Self::ListHeaders => Kind::Read,
             Self::StartApp
             | Self::SetDomain
@@ -237,6 +250,7 @@ impl Tool {
             | Self::ScaleApp
             | Self::SetHeader
             | Self::UnsetHeader
+            | Self::SetDeployStrategy
             | Self::DeployFromRelease => Kind::Write,
             Self::StopApp
             | Self::RestartApp
@@ -260,6 +274,7 @@ impl Tool {
             | Self::ListBackups
             | Self::ListRemoteReleases
             | Self::EnvHistory
+            | Self::DeployStrategy
             | Self::ListHeaders => schema_of::<AppArgs>(),
             Self::EnvDiff => schema_of::<EnvDiffArgs>(),
             Self::EnvRollback => schema_of::<EnvRollbackArgs>(),
@@ -272,6 +287,7 @@ impl Tool {
             Self::RemoveApp => schema_of::<RemoveArgs>(),
             Self::ScaleApp => schema_of::<ScaleArgs>(),
             Self::SetHeader => schema_of::<SetHeaderArgs>(),
+            Self::SetDeployStrategy => schema_of::<SetStrategyArgs>(),
             Self::UnsetHeader => schema_of::<UnsetHeaderArgs>(),
             Self::DeployFromRelease => schema_of::<DeployReleaseArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
@@ -320,7 +336,7 @@ struct EventsArgs {
     /// Desde quando: instante RFC 3339 em UTC (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).
     #[serde(default)]
     since: Option<String>,
-    /// Só estes tipos: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst.
+    /// Só estes tipos: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst, deploy_staged, deploy_switched, deploy_drained.
     #[serde(default)]
     types: Vec<String>,
     /// Quantos eventos (1 a 200; padrão 50).
@@ -420,6 +436,23 @@ struct ScaleArgs {
     /// Repita o nome da app; obrigatório para reduzir o número de instâncias (o daemon confere).
     #[serde(default)]
     confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetStrategyArgs {
+    /// Nome da app.
+    app: String,
+    /// `blue_green` ou `restart`; sem ele, volta ao arquivo de configuração ou ao padrão.
+    #[serde(default)]
+    strategy: Option<StrategyChoice>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum StrategyChoice {
+    BlueGreen,
+    Restart,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -691,6 +724,21 @@ pub async fn run<G: Gateway>(
             let request = ApiRequest::post(
                 format!("/v1/apps/{app}/scale"),
                 Some(json!({ "instances": args.instances, "confirm": args.confirm })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::DeployStrategy => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/deploy-strategy"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::SetDeployStrategy => {
+            let args: SetStrategyArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/deploy-strategy"),
+                Some(json!({ "strategy": args.strategy })),
             );
             fetch(gateway, origin, request).await
         }

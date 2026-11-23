@@ -6,17 +6,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hephaestus_api::{
-    AppView, DeployOutcome, DeployReport, DesiredState, DomainRequest, ErrorCode, ObservedState,
-    ReleaseList, ReleaseView, RollbackRequest,
+    AppView, DeployOutcome, DeployReport, DeployStrategy, DesiredState, DomainRequest, ErrorCode,
+    ObservedState, ReleaseList, ReleaseView, RollbackRequest,
 };
 use themis::Explanation;
 
+use super::blue_green::Plan;
 use super::elf::elf_arch;
 use super::install::{
     ReleaseMeta, SwitchUndo, ensure_incoming_dir, install_release, point_links, previous_link,
     read_meta, read_undo, remove_release, restore_links, retention_victims,
 };
 use super::migrate::MigrationRun;
+use super::staged::Stage;
 use super::upload::Received;
 use super::{AppDeployConfig, AppGuard, DeployRuntime};
 use crate::actor::Caller;
@@ -97,11 +99,21 @@ impl Drop for UploadTicket {
 }
 
 /// Saída da ativação de uma release, antes de virar `DeployReport`.
-struct Activation {
-    outcome: DeployOutcome,
-    current: Option<Version>,
-    health_ok: bool,
-    reason: Option<String>,
+pub(super) struct Activation {
+    pub(super) outcome: DeployOutcome,
+    pub(super) current: Option<Version>,
+    pub(super) health_ok: bool,
+    pub(super) reason: Option<String>,
+    /// Há volta automática a registrar na auditoria (só o reinício a faz; no azul/verde a
+    /// release antiga nunca saiu do ar).
+    pub(super) audit_rollback: bool,
+}
+
+/// Fatos do deploy que só aparecem durante a ativação e entram na auditoria e no relatório.
+#[derive(Default)]
+struct DeployExtras {
+    migration_output: Option<String>,
+    audit_rollback: bool,
 }
 
 impl Manager {
@@ -200,17 +212,19 @@ impl Manager {
         ticket: UploadTicket,
         received: &Received,
     ) -> Result<DeployReport, CoreError> {
-        let mut migration_output = None;
-        let outcome = self.activate_upload(&ticket, received, &mut migration_output);
+        let mut extras = DeployExtras::default();
+        let outcome = self.activate_upload(&ticket, received, &mut extras);
         let mut params = ticket.params();
         params["size_bytes"] = received.size_bytes.into();
-        if let Some(output) = &migration_output {
+        if let Some(output) = &extras.migration_output {
             params["migration_output"] = output.clone().into();
         }
         if let Ok(report) = &outcome {
             params["outcome"] = serde_json::to_value(report.outcome)?;
             params["health_ok"] = report.health_ok.into();
             params["reason"] = report.reason.clone().into();
+            params["strategy"] = serde_json::to_value(report.strategy)?;
+            params["notice"] = report.notice.clone().into();
         }
         let audit = self.record_operation(
             &ticket.caller,
@@ -221,11 +235,11 @@ impl Manager {
             outcome.as_ref().map(|_| ()).map_err(CoreError::code),
         );
         let report = settle(outcome, audit)?;
-        if report.outcome == DeployOutcome::RolledBack {
+        if report.outcome == DeployOutcome::RolledBack && extras.audit_rollback {
             self.audit_auto_rollback(&ticket, &report)?;
         }
         Ok(DeployReport {
-            migration_output,
+            migration_output: extras.migration_output,
             ..report
         })
     }
@@ -252,7 +266,7 @@ impl Manager {
         &self,
         ticket: &UploadTicket,
         received: &Received,
-        migration_output: &mut Option<String>,
+        extras: &mut DeployExtras,
     ) -> Result<DeployReport, CoreError> {
         if received.sha256 != ticket.sha256.as_str() {
             return Err(CoreError::invalid("sha256 do corpo diverge do informado"));
@@ -267,8 +281,24 @@ impl Manager {
         let layout = self.apps_root.layout(&app.name)?;
         let release = self.install_new_release(ticket, received, &layout)?;
         let config = runtime.settings.app(&app.name);
-        *migration_output = self.migrate_or_remove(&runtime, &config, &app, &layout, &release)?;
-        let activation = self.activate(&runtime, &config, &app, &layout, &release.version)?;
+        extras.migration_output =
+            self.migrate_or_remove(&runtime, &config, &app, &layout, &release)?;
+        let plan = self.plan_deploy(&runtime, &config, &app, &layout)?;
+        let mut notice = None;
+        let activation = match &plan {
+            Plan::BlueGreen => {
+                let stage = Stage {
+                    version: release.version.clone(),
+                    actor: ticket.caller.actor.to_string(),
+                };
+                self.activate_blue_green(&runtime, &config, &app, &layout, &stage)?
+            }
+            Plan::Restart { notice: text } => {
+                notice.clone_from(text);
+                self.activate(&runtime, &config, &app, &layout, &release.version)?
+            }
+        };
+        extras.audit_rollback = activation.audit_rollback;
         if activation.outcome == DeployOutcome::Activated {
             self.apply_retention(&runtime, &layout, &app.name);
         }
@@ -279,6 +309,8 @@ impl Manager {
             health_ok: activation.health_ok,
             reason: activation.reason,
             migration_output: None,
+            strategy: Some(plan.strategy()),
+            notice,
         })
     }
 
@@ -374,6 +406,7 @@ impl Manager {
                     current: Some(version.clone()),
                     health_ok: true,
                     reason: None,
+                    audit_rollback: false,
                 });
             }
             Err(reason) => reason,
@@ -414,6 +447,7 @@ impl Manager {
             current,
             health_ok: false,
             reason: Some(reason),
+            audit_rollback: true,
         })
     }
 
@@ -452,7 +486,7 @@ impl Manager {
         Ok(())
     }
 
-    fn restart_instance_and_check(
+    pub(super) fn restart_instance_and_check(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
@@ -533,7 +567,7 @@ impl Manager {
         Err(last)
     }
 
-    fn probe_once(
+    pub(super) fn probe_once(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
@@ -643,6 +677,8 @@ impl Manager {
             health_ok: health.is_ok(),
             reason: health.err(),
             migration_output: None,
+            strategy: Some(DeployStrategy::Restart),
+            notice: None,
         })
     }
 

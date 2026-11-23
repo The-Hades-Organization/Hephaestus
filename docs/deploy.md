@@ -60,6 +60,40 @@ A ordem importa:
 Se a conexão cai ou o teto estoura no meio do corpo, o arquivo parcial é apagado e a recusa fica na
 auditoria.
 
+## Deploy azul/verde
+
+App de uma instância com domínio no Caddy troca de release sem janela de erro. Cada passo vira um evento
+na linha do tempo do app:
+
+1. A release nova sobe como unit temporária `hephaestus-<app>-next.service`, com os mesmos limites e hardening
+   da unit do app, numa porta temporária da faixa `[instances]`. A unit não tem `[Install]`: não sobe no boot.
+2. Roda a migração (se declarada) e a checagem de saúde na porta temporária. Passou: evento `deploy_staged`.
+3. O Caddy troca o upstream da rota (`PATCH` no `@id`, nunca remover-e-criar) para a porta temporária.
+   O daemon vigia a candidata por `switch_watch_secs`; se a saúde cai, a rota volta para a release antiga, que
+   segue viva, e a resposta é `rolled_back`. Evento `deploy_switched` quando a troca fica.
+4. A release antiga é drenada por `drain_secs` (padrão 10 s). O `current` aponta para a release nova, a unit
+   oficial reinicia nela e a rota volta para a porta oficial; passada a drenagem, a candidata para.
+   Evento `deploy_drained`.
+
+A porta oficial do app (`apps.port`) não muda: quem depende dela (outro serviço, firewall, `health_url`)
+continua achando o app onde sempre achou. O custo é uma segunda drenagem e um reinício a mais da unit oficial,
+descritos em `decisoes.md` §23.
+
+Falha antes da troca (candidata não sobe, migração ou saúde falham, Caddy recusa): a unit temporária é
+removida, o usuário não vê nada e a resposta é `rolled_back` com o motivo e evento `deploy_failed`.
+
+**Estratégia por app.** `deploy.strategy` é `blue_green` ou `restart`. Padrão: `blue_green` quando o app tem
+`health_url`, senão `restart`. A ordem de decisão é: escolha feita pela API, CLI, MCP ou painel
+(`hephaestus deploy-strategy <app> [blue_green|restart|default]`; `GET`/`PUT /v1/apps/{app}/deploy-strategy`;
+ferramentas `deploy_strategy` e `set_deploy_strategy`), depois `[deploy.apps.<app>] strategy`, depois o padrão.
+`default` apaga a escolha. Ler pede `app.read`; mudar pede `app.deploy`.
+
+**Quando o daemon cai no reinício.** Azul/verde exige uma instância, domínio com Caddy, uma release em
+execução e memória para duas versões: durante a janela somam-se dois `MemoryMax`, e o daemon recusa o modo se
+isso passa de `[instances] memory_ceiling_mb`. Nesses casos o deploy segue pelo reinício e o resultado traz
+`notice` dizendo o porquê (o aviso só aparece se a estratégia foi pedida ou se a memória não comporta). O
+resultado traz também `strategy`, a que de fato rodou.
+
 ## Saúde e rollback automático
 
 Sem `health_url` na app, a saúde é a unit estar `active` e a porta da app aceitar conexão TCP em 127.0.0.1 depois do reinício (até 30 s). Com `health_url`, é um `GET`
@@ -168,12 +202,16 @@ migration_timeout_secs = 120    # 1 até 3600
 caddy_admin_url = "http://127.0.0.1:2019"   # só loopback
 caddy_server = "srv0"
 caddy_timeout_secs = 5          # 1 até 60
+drain_secs = 10                 # drenagem da release antiga no azul/verde; faixa validada na subida
+switch_watch_secs = 5           # vigia da candidata depois da troca da rota
 
 # Por app; o nome tem de ser um nome de app válido.
 [deploy.apps.loja]
 health_url = "http://127.0.0.1:8080/saude"  # só http em loopback
 health_timeout_secs = 3
 health_attempts = 20
+strategy = "blue_green"         # ou "restart"; sem isso, blue_green com health_url
+drain_secs = 10                 # sobrepõe [deploy] drain_secs neste app
 migrate = ["./migrar", "up"]    # argv, sem shell; não pode ser vazio
 migration_timeout_secs = 300
 ```
@@ -376,8 +414,17 @@ memory_ceiling_mb = 640
 - **Sem `health_url`, a saúde é instantânea.** A unit `active` logo após o reinício conta como saudável; um
   binário que cai meio segundo depois não dispara o rollback automático. Declare `health_url` nas apps que
   importam.
-- **Troca de domínio entre apps não é atômica.** `set_route` troca a rota do app no lugar (`PATCH`), mas mover
-  um domínio de um app para outro é da unidade de troca de domínio.
+- **Troca de domínio do mesmo app é atômica.** `set_route` troca a rota no lugar (`PATCH` no `@id`): a nova
+  existe antes de a antiga sair, e se o Caddy recusa o banco volta ao valor anterior. Mover um domínio
+  *entre* apps segue 409 (pediria permissão nos dois).
+- **Azul/verde só com uma instância.** App com várias instâncias usa o deploy em sequência. Sem domínio, sem
+  Caddy ou sem release em execução, o deploy é o reinício.
+- **Rollback manual é por reinício.** Depois de um azul/verde bem-sucedido, `rollback` volta a release pelo
+  caminho do reinício (janela curta), não pelo azul/verde.
+- **Candidata que fica viva.** Se a unit oficial não volta, ou o Caddy recusa a volta da rota à porta oficial,
+  depois da troca, a release nova segue servindo pela porta temporária e `reason` diz isso. A porta temporária
+  não é gravada no banco; o próximo deploy limpa a unit `-next`.
+- **Memória.** A janela do azul/verde soma dois `MemoryMax`; o `memory_ceiling_mb` é conferido antes.
 - **Instâncias: histórico só do agregado.** A série de métricas e a disponibilidade são do app (soma de
   CPU e memória; app no ar se ao menos uma instância responde, com "k/n instâncias saudáveis" no detalhe). O
   estado por instância só existe ao vivo (`AppView.instances`); eventos levam "instância N" no detalhe. Logs ao

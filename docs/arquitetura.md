@@ -65,6 +65,13 @@ template `hephaestus-<app>@.service`. Portas extras ficam em `app_instances` (mi
 por instância (migração 13). O estado do app é o agregado das instâncias; o Caddy balanceia entre todas.
 Ver [deploy.md](deploy.md).
 
+## Deploy azul/verde
+
+Para app de uma instância com domínio, `core/deploy/staged.rs` sobe a release nova como unit temporária
+(`hephaestus-<app>-next.service`) numa porta da faixa de instâncias, confere a saúde, troca o upstream do Caddy
+com `PATCH` e só então drena e para a antiga. O planejador puro (`deploy/blue_green.rs`) decide entre azul/verde
+e reinício; a escolha por app mora em `app_deploy_options` (migração 15). Ver [deploy.md](deploy.md).
+
 ## Layout no disco
 
 ```

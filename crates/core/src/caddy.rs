@@ -1,5 +1,5 @@
 //! Rotas de domínio no Caddy pela API admin dele (loopback). Cada app tem uma rota com `@id`
-//! `hephaestus-<app>`: ligar um domínio troca a rota inteira (apaga e acrescenta), desligar a apaga.
+//! `hephaestus-<app>`: ligar um domínio troca a rota no lugar (`PATCH` no `@id`; só se ela não existe é que se acrescenta), desligar a apaga.
 //! O Caddy cuida do TLS; o servidor HTTP alvo (`srv0` por padrão) precisa existir na config dele.
 
 use std::time::Duration;

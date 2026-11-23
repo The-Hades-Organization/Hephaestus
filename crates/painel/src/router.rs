@@ -43,6 +43,10 @@ pub fn router(state: PanelState) -> Router {
             "/apps/{name}/aliases/remover",
             post(app_screens::alias_remove),
         )
+        .route(
+            "/apps/{name}/deploy-strategy",
+            post(app_screens::strategy_set),
+        )
         .route("/apps/{name}/headers", post(app_screens::header_set))
         .route(
             "/apps/{name}/headers/remover",

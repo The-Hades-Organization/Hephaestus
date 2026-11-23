@@ -1582,3 +1582,85 @@ async fn an_action_from_a_page_showing_another_host_is_forbidden() {
     let stale = post(&h, &cookie, Some(&csrf), "/apps/web/stop").await;
     assert_eq!(stale.status, StatusCode::FORBIDDEN, "{}", stale.body);
 }
+
+#[tokio::test]
+async fn deploy_strategy_section_saves_through_the_manager() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(page.body.contains("Estratégia de deploy"), "{}", page.body);
+    let saved = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/deploy-strategy",
+        "strategy=blue_green",
+    )
+    .await;
+    assert!(
+        saved.status.is_success() || saved.status.is_redirection(),
+        "{}",
+        saved.body
+    );
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(page.body.contains("escolhida aqui"), "{}", page.body);
+    let back = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/deploy-strategy",
+        "strategy=default",
+    )
+    .await;
+    assert!(back.status.is_success() || back.status.is_redirection());
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(!page.body.contains("escolhida aqui"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn deploy_strategy_refuses_an_unknown_value_and_a_reader() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let invalid = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/deploy-strategy",
+        "strategy=canario",
+    )
+    .await;
+    assert!(invalid.status.is_client_error(), "{}", invalid.status);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/apps/loja/deploy-strategy",
+        "strategy=restart",
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn deploy_strategy_in_demo_mode_is_shown_but_never_written() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let page = get(&h, Some(&cookie), "/apps/api-rust").await;
+    assert!(page.body.contains("Estratégia de deploy"), "{}", page.body);
+    let write = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/api-rust/deploy-strategy",
+        "strategy=restart",
+    )
+    .await;
+    assert_eq!(write.status, StatusCode::NOT_IMPLEMENTED);
+}

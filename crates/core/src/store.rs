@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use hephaestus_api::DeployStrategy;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Clock;
@@ -324,6 +325,18 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE domain_headers; perde os cabeçalhos de resposta por domínio (a rota do \
                Caddy volta a ter só o reverse_proxy na próxima vez que for refeita).",
     },
+    Migration {
+        version: 15,
+        name: "estrategia_de_deploy",
+        up: "
+            CREATE TABLE app_deploy_options (
+                app TEXT PRIMARY KEY REFERENCES apps(name) ON DELETE CASCADE,
+                strategy TEXT NOT NULL CHECK (strategy IN ('blue_green', 'restart'))
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE app_deploy_options; perde a estratégia de deploy escolhida por app (cada app \
+               volta à configuração ou ao padrão: azul/verde com `health_url`, senão reinício).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -514,6 +527,57 @@ impl Db {
                 params![name.as_str()],
             )?;
             tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Estratégia de deploy escolhida para o app; `None` se ninguém escolheu.
+    pub fn get_deploy_strategy(&self, app: &AppName) -> Result<Option<DeployStrategy>, CoreError> {
+        let text: Option<String> = self.with(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT strategy FROM app_deploy_options WHERE app = ?1",
+                    params![app.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })?;
+        text.map(|text| {
+            DeployStrategy::parse(&text).ok_or_else(|| {
+                CoreError::Internal(format!(
+                    "estratégia de deploy desconhecida no banco: {text}"
+                ))
+            })
+        })
+        .transpose()
+    }
+
+    /// Grava a escolha (`Some`) ou volta à configuração e ao padrão (`None`).
+    pub fn set_deploy_strategy(
+        &self,
+        app: &AppName,
+        strategy: Option<DeployStrategy>,
+    ) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM apps WHERE name = ?1)",
+                params![app.as_str()],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(CoreError::NotFound);
+            }
+            match strategy {
+                Some(strategy) => conn.execute(
+                    "INSERT INTO app_deploy_options (app, strategy) VALUES (?1, ?2) \
+                     ON CONFLICT (app) DO UPDATE SET strategy = excluded.strategy",
+                    params![app.as_str(), strategy.as_str()],
+                )?,
+                None => conn.execute(
+                    "DELETE FROM app_deploy_options WHERE app = ?1",
+                    params![app.as_str()],
+                )?,
+            };
             Ok(())
         })
     }
@@ -890,6 +954,55 @@ pub(crate) mod tests {
 
     fn host(text: &str) -> Domain {
         Domain::parse(text).unwrap()
+    }
+
+    #[test]
+    fn deploy_strategy_is_stored_replaced_and_cleared() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        assert_eq!(db.get_deploy_strategy(&name).unwrap(), None);
+        db.set_deploy_strategy(&name, Some(DeployStrategy::Restart))
+            .unwrap();
+        assert_eq!(
+            db.get_deploy_strategy(&name).unwrap(),
+            Some(DeployStrategy::Restart)
+        );
+        db.set_deploy_strategy(&name, Some(DeployStrategy::BlueGreen))
+            .unwrap();
+        assert_eq!(
+            db.get_deploy_strategy(&name).unwrap(),
+            Some(DeployStrategy::BlueGreen)
+        );
+        db.set_deploy_strategy(&name, None).unwrap();
+        assert_eq!(db.get_deploy_strategy(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn deploy_strategy_of_a_missing_app_is_not_found() {
+        let db = memory_db();
+        let name = AppName::parse("fantasma").unwrap();
+        assert!(matches!(
+            db.set_deploy_strategy(&name, Some(DeployStrategy::Restart)),
+            Err(CoreError::NotFound)
+        ));
+        assert!(matches!(
+            db.set_deploy_strategy(&name, None),
+            Err(CoreError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn deleting_an_app_drops_its_deploy_strategy() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        db.set_deploy_strategy(&name, Some(DeployStrategy::Restart))
+            .unwrap();
+        db.delete_app(&name).unwrap();
+        assert_eq!(db.get_deploy_strategy(&name).unwrap(), None);
     }
 
     #[test]

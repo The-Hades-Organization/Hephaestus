@@ -758,6 +758,15 @@ struct AppPage {
     instance_rows: Vec<InstanceRow>,
     events: Vec<crate::event_screens::EventRow>,
     header_hosts: Vec<HeaderHost>,
+    /// Estratégia de deploy; `None` em host remoto (a escolha vive no banco do daemon local).
+    strategy: Option<StrategyPanel>,
+}
+
+/// Estado do seletor de estratégia de deploy.
+struct StrategyPanel {
+    current: &'static str,
+    source: &'static str,
+    chosen: &'static str,
 }
 
 /// Cabeçalhos de resposta de um domínio da app, para a seção "Domínio e aliases".
@@ -857,6 +866,43 @@ async fn header_hosts(
         .collect())
 }
 
+/// Estratégia de deploy do app para a seção "Deploy"; em host remoto fica de fora.
+async fn strategy_panel(
+    state: &PanelState,
+    session: &Session,
+    name: &str,
+) -> Result<Option<StrategyPanel>, PanelError> {
+    if session.info.host.is_some() {
+        return Ok(None);
+    }
+    let view = if state.demo {
+        hephaestus_api::DeployStrategyView {
+            strategy: hephaestus_api::DeployStrategy::BlueGreen,
+            source: hephaestus_api::StrategySource::Default,
+        }
+    } else {
+        let caller = session.caller()?;
+        let name = name.to_string();
+        state
+            .blocking(move |manager| manager.deploy_strategy(&caller, &name))
+            .await?
+    };
+    let source = match view.source {
+        hephaestus_api::StrategySource::Chosen => "escolhida aqui",
+        hephaestus_api::StrategySource::Config => "do arquivo de configuração",
+        _ => "padrão",
+    };
+    Ok(Some(StrategyPanel {
+        current: view.strategy.as_str(),
+        source,
+        chosen: if view.source == hephaestus_api::StrategySource::Chosen {
+            view.strategy.as_str()
+        } else {
+            "default"
+        },
+    }))
+}
+
 pub async fn app(
     State(state): State<PanelState>,
     session: Session,
@@ -874,6 +920,7 @@ pub async fn app(
         &crate::event_screens::recent_events(&state, &session, &view.name).await,
     );
     let header_hosts = header_hosts(&state, &session, &view).await?;
+    let strategy = strategy_panel(&state, &session, &view.name).await?;
     render(&AppPage {
         chrome: state.chrome(&session.info),
         name: view.name.clone(),
@@ -897,6 +944,7 @@ pub async fn app(
         instance_rows: instance_rows(&view),
         events,
         header_hosts,
+        strategy,
         app: view,
     })
 }

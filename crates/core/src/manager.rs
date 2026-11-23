@@ -2,8 +2,9 @@
 //! recurso, e toda mutação termina na trilha de auditoria. Síncrona: o daemon a chama em
 //! `spawn_blocking`.
 
+use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hephaestus_api::{
@@ -44,6 +45,7 @@ mod headers;
 mod instances;
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
+mod strategy;
 pub use events::EventsQuery;
 mod refusal;
 mod remove;
@@ -89,6 +91,9 @@ pub struct Manager {
     /// Quem é este daemon: versão, pid e instante da subida.
     daemon_info: DaemonInfo,
     pub(crate) instance_limits: crate::instances::InstanceLimits,
+    /// Portas temporárias do deploy azul/verde em uso agora; fora do banco porque só existem durante
+    /// o deploy.
+    pub(crate) staging_ports: Arc<Mutex<HashSet<u16>>>,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -135,6 +140,7 @@ impl Manager {
                 crate::availability::DEFAULT_RETENTION_DAYS * 86_400,
             ),
             instance_limits: crate::instances::InstanceLimits::default(),
+            staging_ports: Arc::default(),
             daemon_info: DaemonInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 pid: std::process::id(),

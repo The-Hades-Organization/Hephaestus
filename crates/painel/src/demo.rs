@@ -663,6 +663,30 @@ pub fn events(name: &str) -> Vec<EventView> {
             ),
         ],
         "assessor" => vec![
+            event(
+                13,
+                EventKind::DeployDrained,
+                20,
+                Some("cli:ana"),
+                Some("a release antiga foi drenada (10s) e parada"),
+                Some("r10"),
+            ),
+            event(
+                12,
+                EventKind::DeploySwitched,
+                21,
+                Some("cli:ana"),
+                Some("a rota passou para a release nova"),
+                Some("r10"),
+            ),
+            event(
+                11,
+                EventKind::DeployStaged,
+                22,
+                Some("cli:ana"),
+                Some("subiu na porta temporária 8201 e passou na saúde"),
+                Some("r10"),
+            ),
             event(3, EventKind::Stop, 360, Some("panel:ana"), None, None),
             event(
                 2,

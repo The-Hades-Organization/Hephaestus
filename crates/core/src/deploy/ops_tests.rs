@@ -6,8 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hephaestus_api::{
-    AuditEntryView, CreateAppRequest, DeployOutcome, DeployReport, DesiredState, DomainRequest,
-    GrantChange, RollbackRequest,
+    AuditEntryView, CreateAppRequest, DeployOutcome, DeployReport, DeployStrategy,
+    DeployStrategyRequest, DesiredState, DomainRequest, GrantChange, RollbackRequest,
+    StrategySource,
 };
 use sha2::{Digest, Sha256};
 
@@ -38,6 +39,10 @@ struct FakeServices {
     /// `restart`: o processo antigo segue de pé nesse intervalo, como no systemd real.
     old_instance_polls: Mutex<Option<u32>>,
     restart_lag_polls: Mutex<u32>,
+    /// `install <unit>` e `remove <unit>`, na ordem, e o texto da última unit instalada.
+    unit_log: Mutex<Vec<String>>,
+    last_unit: Mutex<String>,
+    fail_start: Mutex<Option<String>>,
 }
 
 impl FakeServices {
@@ -47,10 +52,22 @@ impl FakeServices {
 }
 
 impl ServiceManager for FakeServices {
-    fn install_unit(&self, _unit: &str, _contents: &str) -> Result<(), CoreError> {
+    fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError> {
+        self.unit_log
+            .lock()
+            .unwrap()
+            .push(format!("install {unit}"));
+        *self.last_unit.lock().unwrap() = contents.to_string();
+        Ok(())
+    }
+    fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
+        self.unit_log.lock().unwrap().push(format!("remove {unit}"));
         Ok(())
     }
     fn start(&self, unit: &str) -> Result<(), CoreError> {
+        if self.fail_start.lock().unwrap().as_deref() == Some(unit) {
+            return Err(CoreError::Unavailable("não iniciou".into()));
+        }
         self.active.lock().unwrap().insert(unit.to_string(), true);
         Ok(())
     }
@@ -154,7 +171,11 @@ impl MigrationRunner for FakeMigration {
 #[derive(Default)]
 struct FakeCaddy {
     refuse: Mutex<bool>,
+    /// Recusa só a `n`-ésima chamada a `set_route` (1 é a primeira), contada a partir de agora.
+    refuse_nth: Mutex<Option<usize>>,
     calls: Mutex<Vec<String>>,
+    /// Portas de cada `set_route`, na ordem.
+    ports: Mutex<Vec<Vec<u16>>>,
 }
 
 impl CaddyAdmin for FakeCaddy {
@@ -162,7 +183,7 @@ impl CaddyAdmin for FakeCaddy {
         &self,
         app: &crate::app::AppName,
         domains: &[crate::app::Domain],
-        _upstreams: &crate::caddy::Upstreams,
+        upstreams: &crate::caddy::Upstreams,
         headers: &[crate::headers::ResponseHeader],
     ) -> Result<(), CoreError> {
         let hosts: Vec<&str> = domains.iter().map(|d| d.as_str()).collect();
@@ -176,6 +197,13 @@ impl CaddyAdmin for FakeCaddy {
             ));
         }
         self.calls.lock().unwrap().push(call);
+        self.ports.lock().unwrap().push(upstreams.ports.clone());
+        if let Some(nth) = self.refuse_nth.lock().unwrap().as_mut() {
+            *nth -= 1;
+            if *nth == 0 {
+                return Err(CoreError::Unavailable("caddy recusou".into()));
+            }
+        }
         if *self.refuse.lock().unwrap() {
             return Err(CoreError::Unavailable("caddy recusou".into()));
         }
@@ -210,6 +238,8 @@ pub(super) fn settings() -> DeploySettings {
         attempts: 1,
         interval: Duration::ZERO,
     };
+    settings.drain = Duration::ZERO;
+    settings.switch_watch = Duration::ZERO;
     settings.apps.insert(
         "loja".to_string(),
         AppDeployConfig {
@@ -1247,4 +1277,255 @@ fn an_app_holds_at_most_the_header_limit() {
             &header("media.exemplo.com", "Access-Control-Allow-X0", Some("2")),
         )
         .unwrap();
+}
+
+// ---- deploy azul/verde ----
+
+const HOST: &str = "loja.exemplo.com";
+
+/// App no ar com a release `r1` e domínio: o próximo deploy é azul/verde.
+fn live_with_domain() -> Fixture {
+    let fx = fixture();
+    assert_eq!(publish(&fx, "r1").current.as_deref(), Some("r1"));
+    fx.manager
+        .set_domain(&root(), "loja", &domain(HOST))
+        .unwrap();
+    fx.caddy.calls.lock().unwrap().clear();
+    fx.caddy.ports.lock().unwrap().clear();
+    fx.services.unit_log.lock().unwrap().clear();
+    fx
+}
+
+fn event_kinds(fx: &Fixture) -> Vec<String> {
+    fx.manager
+        .app_events(&root(), "loja", &crate::manager::EventsQuery::default())
+        .unwrap()
+        .events
+        .into_iter()
+        .map(|event| event.kind.as_str().to_string())
+        .collect()
+}
+
+#[test]
+fn a_blue_green_deploy_moves_the_route_to_the_candidate_and_back() {
+    let fx = live_with_domain();
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert_eq!(report.strategy, Some(DeployStrategy::BlueGreen));
+    assert_eq!(report.notice, None);
+    assert_eq!(current_of(&fx).as_deref(), Some("r2"));
+    let ports = fx.caddy.ports.lock().unwrap().clone();
+    assert_eq!(ports.len(), 2, "{ports:?}");
+    assert_ne!(ports[0], vec![8080], "primeiro a porta temporária");
+    assert_eq!(ports[1], vec![8080], "depois a porta oficial");
+    assert_eq!(
+        fx.services.unit_log.lock().unwrap().as_slice(),
+        [
+            "remove hephaestus-loja-next.service",
+            "install hephaestus-loja-next.service",
+            "remove hephaestus-loja-next.service"
+        ]
+    );
+    let kinds = event_kinds(&fx);
+    for kind in ["deploy_staged", "deploy_switched", "deploy_drained"] {
+        assert!(kinds.contains(&kind.to_string()), "{kind} em {kinds:?}");
+    }
+    assert!(!operations(&fx).contains(&"deploy.auto_rollback".to_string()));
+}
+
+#[test]
+fn the_candidate_unit_has_the_temporary_port_and_no_install_section() {
+    let fx = live_with_domain();
+    publish(&fx, "r2");
+    let unit = fx.services.last_unit.lock().unwrap().clone();
+    let staging = fx.caddy.ports.lock().unwrap()[0][0];
+    assert!(unit.contains(&format!("PORT={staging}")), "{unit}");
+    assert!(
+        unit.contains("/r2/") || unit.contains("releases/r2"),
+        "{unit}"
+    );
+    assert!(!unit.contains("[Install]"), "{unit}");
+    assert!(unit.contains("MemoryMax=64M"), "{unit}");
+}
+
+#[test]
+fn a_failing_candidate_health_changes_nothing_for_the_user() {
+    let fx = live_with_domain();
+    fx.probe.push(Err("recusou a conexão".to_string()));
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(report.strategy, Some(DeployStrategy::BlueGreen));
+    assert_eq!(report.current.as_deref(), Some("r1"));
+    assert_eq!(current_of(&fx).as_deref(), Some("r1"));
+    assert!(
+        fx.caddy.ports.lock().unwrap().is_empty(),
+        "a rota não mudou"
+    );
+    assert_eq!(
+        fx.services
+            .unit_log
+            .lock()
+            .unwrap()
+            .last()
+            .map(String::as_str),
+        Some("remove hephaestus-loja-next.service")
+    );
+    assert!(!operations(&fx).contains(&"deploy.auto_rollback".to_string()));
+    assert!(!event_kinds(&fx).contains(&"deploy_switched".to_string()));
+}
+
+#[test]
+fn a_candidate_that_does_not_start_changes_nothing_for_the_user() {
+    let fx = live_with_domain();
+    *fx.services.fail_start.lock().unwrap() = Some("hephaestus-loja-next.service".to_string());
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(current_of(&fx).as_deref(), Some("r1"));
+    assert!(fx.caddy.ports.lock().unwrap().is_empty());
+}
+
+#[test]
+fn when_caddy_refuses_the_switch_the_links_and_the_route_stay() {
+    let fx = live_with_domain();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(current_of(&fx).as_deref(), Some("r1"));
+    assert_eq!(fx.caddy.ports.lock().unwrap().len(), 1);
+    assert!(!event_kinds(&fx).contains(&"deploy_switched".to_string()));
+}
+
+#[test]
+fn a_health_failure_after_the_switch_puts_the_route_back_on_the_old_release() {
+    let mut settings = settings();
+    settings.switch_watch = Duration::from_millis(1);
+    let fx = fixture_with(settings);
+    publish(&fx, "r1");
+    fx.manager
+        .set_domain(&root(), "loja", &domain(HOST))
+        .unwrap();
+    fx.caddy.ports.lock().unwrap().clear();
+    // Sonda 1 (antes da troca) passa; a do vigia falha.
+    fx.probe.push(Ok(200));
+    fx.probe.push(Err("caiu".to_string()));
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::RolledBack);
+    assert_eq!(report.current.as_deref(), Some("r1"));
+    assert_eq!(current_of(&fx).as_deref(), Some("r1"));
+    let ports = fx.caddy.ports.lock().unwrap().clone();
+    assert_eq!(ports.len(), 2, "{ports:?}");
+    assert_eq!(ports[1], vec![8080], "a rota voltou para a release antiga");
+    assert!(operations(&fx).contains(&"deploy.auto_rollback".to_string()));
+}
+
+#[test]
+fn without_room_for_two_versions_the_deploy_restarts_and_says_why() {
+    let fx = live_with_domain();
+    // 530 + 2 x 64 passa do teto de 640 MiB; 530 + 64 ainda cabe.
+    fx.manager
+        .create_app(
+            &root(),
+            &CreateAppRequest {
+                name: "gordo".to_string(),
+                port: 8081,
+                linux_user: None,
+                memory_max_mb: 530,
+                cpu_quota_percent: 50,
+                domain: None,
+                workdir_data: false,
+            },
+        )
+        .unwrap();
+    let report = publish(&fx, "r2");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert_eq!(report.strategy, Some(DeployStrategy::Restart));
+    let notice = report.notice.expect("aviso de memória");
+    assert!(notice.contains("memória"), "{notice}");
+    assert!(fx.caddy.ports.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_first_deploy_and_an_app_without_domain_restart_without_a_notice() {
+    let fx = fixture();
+    let first = publish(&fx, "r1");
+    assert_eq!(first.strategy, Some(DeployStrategy::Restart));
+    assert_eq!(first.notice, None);
+    let second = publish(&fx, "r2");
+    assert_eq!(second.strategy, Some(DeployStrategy::Restart));
+    assert_eq!(second.notice, None);
+}
+
+#[test]
+fn a_chosen_restart_strategy_skips_blue_green() {
+    let fx = live_with_domain();
+    let view = fx
+        .manager
+        .set_deploy_strategy(
+            &root(),
+            "loja",
+            &DeployStrategyRequest {
+                strategy: Some(DeployStrategy::Restart),
+            },
+        )
+        .unwrap();
+    assert_eq!(view.strategy, DeployStrategy::Restart);
+    assert_eq!(view.source, StrategySource::Chosen);
+    let report = publish(&fx, "r2");
+    assert_eq!(report.strategy, Some(DeployStrategy::Restart));
+    assert!(fx.caddy.ports.lock().unwrap().is_empty());
+    assert!(operations(&fx).contains(&"deploy.strategy_set".to_string()));
+}
+
+#[test]
+fn the_strategy_defaults_by_health_url_and_clearing_returns_to_the_default() {
+    let fx = fixture();
+    let view = fx.manager.deploy_strategy(&root(), "loja").unwrap();
+    assert_eq!(view.strategy, DeployStrategy::BlueGreen);
+    assert_eq!(view.source, StrategySource::Default);
+    fx.manager
+        .set_deploy_strategy(
+            &root(),
+            "loja",
+            &DeployStrategyRequest {
+                strategy: Some(DeployStrategy::Restart),
+            },
+        )
+        .unwrap();
+    let cleared = fx
+        .manager
+        .set_deploy_strategy(&root(), "loja", &DeployStrategyRequest { strategy: None })
+        .unwrap();
+    assert_eq!(cleared.source, StrategySource::Default);
+}
+
+#[test]
+fn only_a_deployer_changes_the_strategy_and_the_audit_has_no_extras() {
+    let fx = fixture();
+    give_reader(&fx, "cli:ana");
+    let reader = caller("cli:ana");
+    assert!(fx.manager.deploy_strategy(&reader, "loja").is_ok());
+    let error = fx
+        .manager
+        .set_deploy_strategy(
+            &reader,
+            "loja",
+            &DeployStrategyRequest {
+                strategy: Some(DeployStrategy::Restart),
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Forbidden), "{error:?}");
+}
+
+#[test]
+fn a_domain_change_that_caddy_refuses_keeps_the_old_domain_and_route() {
+    let fx = live_with_domain();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    let error = fx
+        .manager
+        .set_domain(&root(), "loja", &domain("novo.exemplo.com"))
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Unavailable(_)), "{error:?}");
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.domain.as_deref(), Some(HOST));
 }

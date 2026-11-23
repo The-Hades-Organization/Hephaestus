@@ -40,6 +40,18 @@
 <button class="btn" type="submit">Aplicar</button>
 </form>
 <p class="legend">Subir espera a saúde de cada instância antes de entrar no balanceador. Reduzir tira do balanceador primeiro.</p>
+{% if let Some(strategy) = strategy %}
+<section aria-labelledby="dpl"><h2 id="dpl">Estratégia de deploy</h2>
+<form hx-post="/apps/{{ name }}/deploy-strategy">
+<label>Como a release nova entra no ar <select name="strategy">
+<option value="blue_green"{% if strategy.chosen == "blue_green" %} selected{% endif %}>Azul/verde (sem janela de erro)</option>
+<option value="restart"{% if strategy.chosen == "restart" %} selected{% endif %}>Reinício (janela curta sem resposta)</option>
+<option value="default"{% if strategy.chosen == "default" %} selected{% endif %}>Padrão do daemon</option>
+</select></label>
+<button class="btn" type="submit">Salvar</button>
+</form>
+<p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}). Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa.</p></section>
+{% endif %}
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
 {% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
 <p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>

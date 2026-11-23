@@ -11,8 +11,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hephaestus_api::{
-    AppView, DeployReport, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
-    HeaderList, HeaderRequest, PullReleaseRequest, ReleaseList, RemoteReleaseList, RollbackRequest,
+    AppView, DeployReport, DeployStrategyRequest, DeployStrategyView, DomainRequest, ErrorCode,
+    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, PullReleaseRequest,
+    ReleaseList, RemoteReleaseList, RollbackRequest,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::deploy::ops::{ReleaseHeaders, UploadTicket};
@@ -36,6 +37,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/v1/apps/{name}/domain",
             axum::routing::put(set_domain).delete(clear_domain),
+        )
+        .route(
+            "/v1/apps/{name}/deploy-strategy",
+            get(get_strategy).put(set_strategy),
         )
         .route("/v1/apps/{name}/headers", get(list_headers).put(set_header))
         .route(
@@ -304,4 +309,27 @@ async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
             BodyOutcome::Failed(CoreError::Internal("gravação do upload".to_string()))
         }
     }
+}
+
+async fn get_strategy(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<DeployStrategyView>, ApiError> {
+    let view = state
+        .blocking(move |manager| manager.deploy_strategy(&caller, &name))
+        .await?;
+    Ok(Json(view))
+}
+
+async fn set_strategy(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<DeployStrategyRequest>,
+) -> Result<Json<DeployStrategyView>, ApiError> {
+    let view = state
+        .blocking(move |manager| manager.set_deploy_strategy(&caller, &name, &request))
+        .await?;
+    Ok(Json(view))
 }

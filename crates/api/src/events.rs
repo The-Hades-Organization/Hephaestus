@@ -34,11 +34,17 @@ pub enum EventKind {
     EnvChanged,
     /// O systemd reiniciou o app várias vezes entre duas amostras.
     RestartBurst,
+    /// Deploy azul/verde: a release nova subiu na porta temporária e passou na saúde.
+    DeployStaged,
+    /// Deploy azul/verde: a rota do Caddy passou para a release nova.
+    DeploySwitched,
+    /// Deploy azul/verde: a release antiga foi drenada e parada; a nova está na porta oficial.
+    DeployDrained,
 }
 
 impl EventKind {
     /// Todos os tipos, na ordem do enum.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 15] = [
         Self::Deploy,
         Self::DeployFailed,
         Self::Rollback,
@@ -51,6 +57,9 @@ impl EventKind {
         Self::HealthUp,
         Self::EnvChanged,
         Self::RestartBurst,
+        Self::DeployStaged,
+        Self::DeploySwitched,
+        Self::DeployDrained,
     ];
 
     /// Forma textual do fio e do banco.
@@ -68,6 +77,9 @@ impl EventKind {
             Self::HealthUp => "health_up",
             Self::EnvChanged => "env_changed",
             Self::RestartBurst => "restart_burst",
+            Self::DeployStaged => "deploy_staged",
+            Self::DeploySwitched => "deploy_switched",
+            Self::DeployDrained => "deploy_drained",
         }
     }
 
@@ -86,7 +98,13 @@ impl EventKind {
             | Self::HealthDown
             | Self::HealthUp
             | Self::RestartBurst => true,
-            Self::Start | Self::Stop | Self::Restart | Self::EnvChanged => false,
+            Self::Start
+            | Self::Stop
+            | Self::Restart
+            | Self::EnvChanged
+            | Self::DeployStaged
+            | Self::DeploySwitched
+            | Self::DeployDrained => false,
         }
     }
 }

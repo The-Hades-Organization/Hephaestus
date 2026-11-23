@@ -54,6 +54,14 @@ pub enum Command {
     Deploy(DeployArgs),
     /// Volta para uma release anterior.
     Rollback(RollbackArgs),
+    /// Estratégia de deploy do app: sem valor, mostra; `blue_green` ou `restart` escolhe;
+    /// `default` volta ao arquivo de configuração ou ao padrão.
+    DeployStrategy {
+        app: String,
+        /// `blue_green`, `restart` ou `default`.
+        #[arg(value_parser = ["blue_green", "restart", "default"])]
+        strategy: Option<String>,
+    },
     /// Releases instaladas de um app; com `--remote`, as publicadas na fonte GitHub dele.
     Releases {
         app: String,
@@ -460,6 +468,24 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("hephaestus").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn deploy_strategy_takes_an_app_and_an_optional_known_value() {
+        let cli = parse(&["deploy-strategy", "loja"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::DeployStrategy { ref app, strategy: None } if app == "loja"
+        ));
+        for value in ["blue_green", "restart", "default"] {
+            let cli = parse(&["deploy-strategy", "loja", value]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Command::DeployStrategy { strategy: Some(ref s), .. } if s == value
+            ));
+        }
+        assert!(parse(&["deploy-strategy", "loja", "canario"]).is_err());
+        assert!(parse(&["deploy-strategy"]).is_err());
     }
 
     #[test]

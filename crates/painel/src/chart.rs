@@ -293,6 +293,24 @@ fn marker(look: Look, percent: f64, title: &str) -> String {
             x - r * 0.8,
             y + r * 0.8
         ),
+        Shape::Dash => format!(
+            "<path class=\"{class} ev-line\" d=\"M{:.1} {y}L{:.1} {y}\"/>",
+            x - r,
+            x + r
+        ),
+        Shape::Chevron => format!(
+            "<path class=\"{class} ev-line\" d=\"M{:.1} {:.1}L{:.1} {y}L{:.1} {:.1}\"/>",
+            x - r * 0.5,
+            y - r,
+            x + r * 0.5,
+            x - r * 0.5,
+            y + r
+        ),
+        Shape::Pipe => format!(
+            "<path class=\"{class} ev-line\" d=\"M{x:.1} {:.1}L{x:.1} {:.1}\"/>",
+            y - r,
+            y + r
+        ),
         Shape::Plus => format!(
             "<path class=\"{class} ev-line\" d=\"M{x:.1} {:.1}L{x:.1} {:.1}M{:.1} {y}L{:.1} {y}\"/>",
             y - r,
