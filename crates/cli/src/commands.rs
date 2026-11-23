@@ -11,10 +11,10 @@ use std::path::Path;
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
     ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
-    DomainRequest, EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject,
-    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage,
-    ReleaseList, RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest,
-    VerifyReport, WhoAmI,
+    DomainRequest, EffectView, EnvChange, EnvView, EventKind, EventPage, GrantChange, GrantList,
+    GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health,
+    LogLine, LogPage, ReleaseList, RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView,
+    RollbackRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,9 +22,9 @@ use time::OffsetDateTime;
 
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
-    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvSetArgs, EnvUnsetArgs, ExportFormat,
-    GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs, LogsArgs, RemoveArgs, RestoreArgs,
-    RollbackArgs,
+    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvSetArgs, EnvUnsetArgs, EventsArgs,
+    ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs, LogsArgs, RemoveArgs,
+    RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -61,6 +61,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Db(command) => db(&client, command, &mut printer),
         Command::Logs(args) => logs(&client, args, &mut printer),
         Command::Health(args) => health(&client, args, &mut printer),
+        Command::Events(args) => events(&client, args, &mut printer),
         Command::Audit(command) => audit(&client, command, &mut printer),
         Command::Grants(command) => grants(&client, command, &mut printer),
     }
@@ -525,6 +526,31 @@ fn health(client: &Client, args: &HealthArgs, printer: &mut Printer<'_>) -> Resu
         &format!("/availability?range={}", args.range),
     ))?;
     printer.show(&report, &render::availability(&report))
+}
+
+fn events(client: &Client, args: &EventsArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    for kind in &args.types {
+        if EventKind::parse(kind).is_none() {
+            let known: Vec<&str> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
+            return Err(CliError::Usage(format!(
+                "--type desconhecido: {kind} (use {})",
+                known.join(", ")
+            )));
+        }
+    }
+    let mut query = format!("limit={}", args.limit);
+    if let Some(since) = &args.since {
+        query.push_str(&format!("&since={}", encode(since)));
+    }
+    if !args.types.is_empty() {
+        query.push_str(&format!("&types={}", encode(&args.types.join(","))));
+    }
+    let path = match &args.app {
+        Some(app) => app_path(app, &format!("/events?{query}")),
+        None => format!("/v1/events?{query}"),
+    };
+    let page: EventPage = client.get(&path)?;
+    printer.show(&page, &render::events(&page, args.app.is_none()))
 }
 
 fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {

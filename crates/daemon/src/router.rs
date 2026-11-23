@@ -42,6 +42,7 @@ fn authenticated_routes() -> Router<AppState> {
         .merge(routes::availability::routes())
         .merge(routes::daemon::routes())
         .merge(routes::env::routes())
+        .merge(routes::events::routes())
         .merge(routes::grants::routes())
         .merge(routes::logs::routes())
         .merge(routes::deploy::routes())

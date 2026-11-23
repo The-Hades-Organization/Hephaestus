@@ -53,6 +53,7 @@ como ator derruba a subida do daemon.
 | `/apps/{nome}/logs` | Logs ao vivo por SSE |
 | `/apps/{nome}/metricas?range=1h\|24h\|7d` | Gráficos SVG de memória, CPU e health |
 | `/apps/{nome}/saude?range=24h\|7d\|30d` | Disponibilidade: estado com rótulo e glifo, porcentagens de 24 h/7 d/30 d, barras por hora, latência média, incidentes e últimas checagens |
+| `/apps/{nome}/eventos` | Linha do tempo do app (paginada). A Visão mostra os 10 últimos; as abas Métricas e Saúde têm a faixa de marcadores e a Frota o último evento relevante. Ver [eventos.md](eventos.md) |
 | `/apps/{nome}/releases` | Releases e rollback. O envio do binário não é feito no navegador: segue pelo CLI ou por `POST /v1/apps/{nome}/releases` (o painel tem teto de corpo de 16 KB) |
 | `/apps/{nome}/env` | Variáveis (valores sempre redigidos) |
 | `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |

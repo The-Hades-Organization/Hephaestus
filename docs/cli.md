@@ -32,6 +32,7 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `audit list` | Registros, do mais novo para o mais antigo (`--limit`, padrão 50). |
 | `audit export --format jsonl\|csv` | Trilha em ordem cronológica. |
 | `audit verify` | Confere a cadeia de hashes. |
+| `events [<app>] [--since 1d] [--type crash,deploy] [-n 50] [--json]` | Linha do tempo de eventos (sem `<app>`, o feed de todos). Ver [eventos.md](eventos.md). |
 | `grants list` | Grants e papéis. |
 | `grants add grant <id> <subject> <permissão> [--on global\|app\|app:<nome>] [--deny]` | Acrescenta grant. |
 | `grants add role <ator> <papel>` / `grants remove grant <id>` / `grants remove role <ator> <papel>` | Papéis e remoção. |

@@ -219,6 +219,19 @@ pub fn last_hash(db: &Db) -> Result<Option<String>, CoreError> {
     })
 }
 
+/// Id da linha da trilha com este hash, para ligar um evento ao registro que o originou.
+pub fn id_of_hash(db: &Db, hash: &str) -> Result<Option<i64>, CoreError> {
+    db.with(|conn| {
+        Ok(conn
+            .query_row(
+                "SELECT id FROM audit_log WHERE hash = ?1",
+                params![hash],
+                |row| row.get(0),
+            )
+            .optional()?)
+    })
+}
+
 /// O `Auditor` do processo: nível forensic, relógio injetado, cadeia retomada do banco.
 pub fn new_auditor(db: &Db, clock: &Clock) -> Result<Auditor, CoreError> {
     let sink = Arc::new(SqliteAuditSink::new(db.clone()));

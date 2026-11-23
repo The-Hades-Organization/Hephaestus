@@ -206,6 +206,34 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE daemon_samples; perde o histórico de uso do daemon (o amostrador volta a \
                coletar do zero).",
     },
+    Migration {
+        version: 9,
+        name: "linha_do_tempo_de_eventos",
+        up: "
+            CREATE TABLE app_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                kind TEXT NOT NULL CHECK (length(kind) > 0),
+                at_ms INTEGER NOT NULL,
+                actor TEXT,
+                detail TEXT,
+                audit_id INTEGER,
+                release TEXT,
+                dedup TEXT NOT NULL,
+                UNIQUE (app, kind, dedup)
+            ) STRICT;
+            CREATE INDEX app_events_by_app ON app_events (app, at_ms);
+            CREATE INDEX app_events_by_time ON app_events (at_ms);
+            CREATE TABLE event_cursors (
+                app TEXT PRIMARY KEY REFERENCES apps(name) ON DELETE CASCADE,
+                observed TEXT,
+                restarts INTEGER,
+                oom_kills INTEGER
+            ) STRICT;
+        ",
+        down: "DROP TABLE de event_cursors e app_events; perde a linha do tempo de eventos (o \
+               amostrador volta a registrar só o que acontecer dali em diante).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

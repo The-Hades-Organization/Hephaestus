@@ -114,6 +114,21 @@ fn the_peak_ignores_samples_from_before_this_boot() {
 }
 
 #[test]
+fn the_peak_is_never_below_the_process_memory_shown_as_current() {
+    let db = db();
+    let mut low_cgroup = sample(NOW_MS);
+    low_cgroup.rss_bytes = Some(6 * MIB);
+    low_cgroup.cgroup_memory_bytes = Some(2 * MIB);
+    low_cgroup.cgroup_peak_bytes = Some(2 * MIB);
+    db.insert_daemon_sample(&low_cgroup).unwrap();
+    let status =
+        daemon_status(&db, &info(NOW_MS - minute_ms()), MetricsRange::Hour, NOW_MS).unwrap();
+    let current = status.current.unwrap().rss_bytes.unwrap();
+    assert_eq!(status.memory_peak_bytes, Some(6 * MIB));
+    assert!(status.memory_peak_bytes.unwrap() >= current);
+}
+
+#[test]
 fn without_a_ceiling_or_samples_there_is_no_ratio_and_no_warning() {
     let db = db();
     let status = daemon_status(&db, &info(NOW_MS), MetricsRange::Hour, NOW_MS).unwrap();

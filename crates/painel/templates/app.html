@@ -27,6 +27,9 @@
 {% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
 <button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
 </div>
+<section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
+{% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
+<p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>
 <h2>Domínio e aliases</h2>
 <form hx-post="/apps/{{ name }}/domain">
 <label>Domínio principal <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>

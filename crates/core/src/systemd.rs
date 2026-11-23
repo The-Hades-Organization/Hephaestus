@@ -94,6 +94,11 @@ pub trait ServiceManager: Send + Sync {
     fn disable(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
+    /// Contador `oom_kill` da cgroup da unit (`memory.events`); `None` se não dá para ler.
+    /// Implementação padrão: nada disponível.
+    fn oom_kills(&self, _unit: &str) -> Option<u64> {
+        None
+    }
     /// Reinícios, código de saída e "ativa desde". Implementação padrão: nada disponível.
     fn details(&self, _unit: &str) -> UnitDetails {
         UnitDetails::default()
@@ -178,6 +183,22 @@ impl CgroupReader {
     }
 }
 
+impl CgroupReader {
+    /// Contador `oom_kill` do `memory.events` da cgroup da unit.
+    pub fn oom_kills(&self, unit: &str) -> Option<u64> {
+        let dir = self.root.join("system.slice").join(unit);
+        read_small(&dir.join("memory.events")).and_then(|text| parse_oom_kills(&text))
+    }
+}
+
+/// Extrai `oom_kill` de um `memory.events`.
+pub fn parse_oom_kills(events: &str) -> Option<u64> {
+    events
+        .lines()
+        .find_map(|line| line.strip_prefix("oom_kill "))
+        .and_then(|value| value.trim().parse().ok())
+}
+
 pub(crate) fn read_small(path: &std::path::Path) -> Option<String> {
     let mut text = String::new();
     fs::File::open(path)
@@ -208,6 +229,13 @@ mod tests {
             active_state: active.into(),
             sub_state: String::new(),
         }
+    }
+
+    #[test]
+    fn oom_kill_counter_is_read_from_memory_events() {
+        let events = "low 0\nhigh 0\nmax 3\noom 2\noom_kill 1\noom_group_kill 0\n";
+        assert_eq!(parse_oom_kills(events), Some(1));
+        assert_eq!(parse_oom_kills("low 0\nmax 3\n"), None);
     }
 
     #[test]

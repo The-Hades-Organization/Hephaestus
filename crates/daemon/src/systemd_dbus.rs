@@ -289,6 +289,10 @@ impl ServiceManager for DbusServiceManager {
         self.cgroups.usage(unit)
     }
 
+    fn oom_kills(&self, unit: &str) -> Option<u64> {
+        self.cgroups.oom_kills(unit)
+    }
+
     fn details(&self, unit: &str) -> UnitDetails {
         let unit_props = self.unit_properties(unit, UNIT_INTERFACE);
         let service_props = self.unit_properties(unit, SERVICE_INTERFACE);

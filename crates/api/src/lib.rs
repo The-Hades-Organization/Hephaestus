@@ -12,6 +12,7 @@ mod daemon;
 mod deploy;
 mod env;
 mod error;
+mod events;
 mod logs;
 pub mod mcp;
 mod metrics;
@@ -38,6 +39,10 @@ pub use deploy::{
 };
 pub use env::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
 pub use error::{ErrorBody, ErrorCode};
+pub use events::{
+    DEFAULT_EVENTS_PAGE, EventKind, EventPage, EventSummary, EventSummaryRow, EventView,
+    MAX_EVENTS_PAGE,
+};
 pub use logs::{LogLine, LogPage};
 pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries, MetricsSummary};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};

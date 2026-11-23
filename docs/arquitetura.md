@@ -19,6 +19,8 @@ O `core` depende de `api` (os tipos de visão ficam no contrato). O `daemon` dep
 `tokio` de uma thread só, com no máximo quatro threads de bloqueio: o `Manager` é síncrono e roda em
 `spawn_blocking`, porque SQLite e systemd bloqueiam.
 
+A linha do tempo de eventos (`core/events`, tabela `app_events`, migração 9) junta o que o Hephaestus faz com o que o amostrador observa; ver [eventos.md](eventos.md).
+
 O daemon também amostra a si mesmo e avisa o systemd (`sd_notify`); ver `docs/daemon.md`.
 
 ## Entradas

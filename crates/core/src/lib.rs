@@ -17,6 +17,7 @@ pub mod daemon_metrics;
 pub mod deploy;
 pub mod env;
 pub mod error;
+pub mod events;
 pub mod host;
 pub mod layout;
 pub mod logs;

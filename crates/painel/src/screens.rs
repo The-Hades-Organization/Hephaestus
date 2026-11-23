@@ -5,8 +5,8 @@ use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use hephaestus_api::{
-    AppView, AuditEntryView, AuditPage, ControlAction, DesiredState, MetricsRange, ObservedState,
-    VerifyReport,
+    AppView, AuditEntryView, AuditPage, ControlAction, DesiredState, EventView, MetricsRange,
+    ObservedState, VerifyReport,
 };
 use serde::Deserialize;
 use time::OffsetDateTime;
@@ -109,6 +109,7 @@ struct FleetRow {
     avail: Option<crate::availability_screens::AvailCell>,
     domain: String,
     alert: Option<RowAlert>,
+    last_event: Option<crate::event_screens::EventRow>,
 }
 
 /// Um item da linha de resumo da Frota; `strong` ganha a cor de erro e `warn` o sublinhado ondulado.
@@ -241,6 +242,7 @@ fn fleet_row(
     app: &AppView,
     spark: Option<chart::Spark>,
     avail: Option<crate::availability_screens::AvailCell>,
+    last_event: Option<&EventView>,
     now: OffsetDateTime,
 ) -> FleetRow {
     let class = row_class(app);
@@ -307,6 +309,8 @@ fn fleet_row(
         avail,
         domain: app.domain.clone().unwrap_or_default(),
         alert,
+        last_event: last_event
+            .and_then(|event| crate::event_screens::rows(std::slice::from_ref(event)).pop()),
     }
 }
 
@@ -638,6 +642,7 @@ pub async fn fleet(
             .await
             .ok()
     };
+    let mut last_events = crate::event_screens::fleet_summary(&state, &session).await;
     let strip = health_strip(&crate::host::HostInfo::read(), services.as_deref(), &chain);
     let now = OffsetDateTime::now_utc();
     let classes: Vec<RowClass> = apps.iter().map(row_class).collect();
@@ -683,7 +688,15 @@ pub async fn fleet(
             "paradas" => *class == RowClass::Stopped,
             _ => true,
         })
-        .map(|(_, app)| fleet_row(app, sparks.remove(&app.name), cells.remove(&app.name), now))
+        .map(|(_, app)| {
+            fleet_row(
+                app,
+                sparks.remove(&app.name),
+                cells.remove(&app.name),
+                last_events.remove(&app.name).as_ref(),
+                now,
+            )
+        })
         .collect();
     render(&FleetPage {
         chrome: state.chrome(&session.info.csrf),
@@ -717,6 +730,7 @@ struct AppPage {
     active_since: String,
     can_start: bool,
     can_stop: bool,
+    events: Vec<crate::event_screens::EventRow>,
 }
 
 fn format_memory(bytes: Option<u64>) -> String {
@@ -751,6 +765,9 @@ pub async fn app(
             .blocking(move |manager| manager.get_app(&caller, &name))
             .await?
     };
+    let events = crate::event_screens::rows(
+        &crate::event_screens::recent_events(&state, &session, &view.name).await,
+    );
     render(&AppPage {
         chrome: state.chrome(&session.info.csrf),
         name: view.name.clone(),
@@ -770,6 +787,7 @@ pub async fn app(
             .map_or_else(|| UNKNOWN.into(), crate::global_screens::when_text),
         can_start: view.observed_state != ObservedState::Running,
         can_stop: view.observed_state != ObservedState::Stopped,
+        events,
         app: view,
     })
 }
@@ -1017,6 +1035,7 @@ struct MetricsPage {
     tab: &'static str,
     range: &'static str,
     charts: Charts,
+    events: chart::EventStrip,
 }
 
 #[derive(Deserialize)]
@@ -1048,12 +1067,18 @@ pub async fn metrics(
             })
             .await?
     };
+    let window = range.duration_secs();
+    let events = crate::event_screens::strip(
+        &crate::event_screens::window_events(&state, &session, &series.app, window).await,
+        window,
+    );
     render(&MetricsPage {
         chrome: state.chrome(&session.info.csrf),
         name: series.app.clone(),
         tab: "metricas",
         range: range.as_str(),
         charts: chart::render(&series, limit.into()),
+        events,
     })
 }
 

@@ -36,8 +36,10 @@ use crate::{Clock, authz};
 /// Override nomeado da decisão de acesso da reconciliação no start: o ator `system` não tem papel.
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
+mod events;
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
+pub use events::EventsQuery;
 mod refusal;
 mod remove;
 
@@ -662,9 +664,18 @@ impl Manager {
             result,
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
+        let (event_params, event_result) = (report.params.clone(), report.result);
         self.auditor
             .explained(explanation, &report.into_meta())
-            .map(|_| ())
+            .map(|record| {
+                self.record_event_of(
+                    caller,
+                    operation,
+                    &event_params,
+                    event_result,
+                    record.hash.as_deref(),
+                );
+            })
             .map_err(|error| {
                 tracing::error!(
                     request_id = %caller.request_id,

@@ -268,3 +268,20 @@ td .aviso{color:var(--erro);font-weight:600}
  .rolagem:has(.restaurar) tr{padding:10px 0;border-bottom:1px solid var(--verniz)}
  .rolagem:has(.restaurar) td{border:0;padding:2px 0}
 }
+
+.chart-events{position:relative;height:26px;margin:6px 0 4px}
+.chart-events::before{content:"";position:absolute;left:.67%;right:.67%;top:50%;border-top:1px solid var(--linha)}
+.ev-m{position:absolute;top:6px;width:14px;height:14px;margin-left:-7px;overflow:visible}
+.ev{stroke-width:2;vector-effect:non-scaling-stroke}
+.ev-ok{fill:var(--verde);stroke:var(--verde)}.ev-bad{fill:var(--erro);stroke:var(--erro)}
+.ev-warn{fill:var(--terracota-2);stroke:var(--terracota-2)}.ev-idle{fill:var(--barro);stroke:var(--barro)}
+.ev-hollow{fill:var(--argila)}.ev-line{fill:none}
+.ev-legenda{display:flex;flex-wrap:wrap;gap:4px 16px;list-style:none;padding:0;margin:4px 0;font-size:13px;color:var(--barro)}
+.ev-legenda b{display:inline-block;min-width:1.1em}
+.ev-legenda .ev-ok b,.eventos-lista .ev-ok .ev-glifo,.ev-ultimo.ev-ok b{color:var(--verde)}
+.ev-legenda .ev-bad b,.eventos-lista .ev-bad .ev-glifo,.ev-ultimo.ev-bad b{color:var(--erro)}
+.ev-legenda .ev-warn b,.eventos-lista .ev-warn .ev-glifo,.ev-ultimo.ev-warn b{color:var(--terracota-2)}
+.eventos-lista li{display:block;padding:8px 0}
+.ev-rotulo{font-weight:700}
+.ev-detalhe{margin:2px 0 0 1.6em;font-size:13px;color:var(--barro);overflow-wrap:anywhere}
+.ev-ultimo{display:flex;gap:8px;grid-column:1/-1;margin:4px 0 0;font-size:13px;color:var(--barro)}

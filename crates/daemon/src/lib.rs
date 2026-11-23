@@ -237,16 +237,19 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
             config.cgroup_root.clone(),
         )),
         Arc::clone(&clock),
+        config.events.retention(),
         stopped.clone(),
     ));
     let health_task = config.health.enabled.then(|| {
-        let monitor = health_monitor::Monitor::network(
+        let events = Arc::new(hephaestus_core::events::HealthEvents::new(db.clone()));
+        let mut monitor = health_monitor::Monitor::network(
             db,
             services,
             clock,
             config.health.clone(),
             config.deploy.health_urls(),
         );
+        monitor.observers.push(events);
         tokio::spawn(health_monitor::run(Arc::new(monitor), stopped.clone()))
     });
     let mut scheduler_task =

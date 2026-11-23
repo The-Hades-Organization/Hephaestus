@@ -1,0 +1,3 @@
+<ul class="lista eventos-lista">
+{% for event in events %}<li class="{{ event.tone }}"><b class="ev-glifo" aria-hidden="true">{{ event.glyph }}</b> <span class="ev-rotulo">{{ event.label }}</span> <time>{{ event.at }}</time>{% if !event.release.is_empty() %} <span class="mono">{{ event.release }}</span>{% endif %}{% if !event.actor.is_empty() %} <small>por {{ event.actor }}</small>{% endif %}{% if !event.detail.is_empty() %}<p class="ev-detalhe">{{ event.detail }}</p>{% endif %}</li>
+{% endfor %}</ul>

@@ -48,6 +48,7 @@
 {% endif %}
 {% if let Some(avail) = app.avail %}<span class="disp disp-m {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }}</span>{% endif %}
 <span class="dom">{% if app.domain.is_empty() %}<span class="mut">sem domínio</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
+{% if let Some(last) = app.last_event %}<p class="ev-ultimo {{ last.tone }}"><b aria-hidden="true">{{ last.glyph }}</b> <span>Último evento: {{ last.label }}, {{ last.at }}. <a href="/apps/{{ app.name }}/eventos">Ver eventos</a></span></p>{% endif %}
 {% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">Ver logs</a>{% endif %}</span></p>{% endif %}
 </li>
 {% else %}

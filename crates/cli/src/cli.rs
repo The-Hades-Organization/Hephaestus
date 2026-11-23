@@ -63,6 +63,8 @@ pub enum Command {
     Logs(LogsArgs),
     /// Disponibilidade de um app: estado, porcentagens, incidentes.
     Health(HealthArgs),
+    /// Linha do tempo de eventos: deploys, quedas, reinícios, saúde.
+    Events(EventsArgs),
     /// Trilha de auditoria.
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -224,6 +226,21 @@ pub struct HealthArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct EventsArgs {
+    /// App; sem ele, os eventos de todos os apps que você pode ler.
+    pub app: Option<String>,
+    /// Desde quando: instante RFC 3339 ou janela (`90s`, `10m`, `2h`, `1d`).
+    #[arg(long)]
+    pub since: Option<String>,
+    /// Só estes tipos (repita ou separe por vírgula): `deploy`, `crash`, `oom_kill`…
+    #[arg(long = "type", value_delimiter = ',')]
+    pub types: Vec<String>,
+    /// Quantos eventos trazer (1 a 200).
+    #[arg(short = 'n', long, default_value_t = 50)]
+    pub limit: usize,
+}
+
+#[derive(Debug, Args)]
 pub struct LogsArgs {
     pub app: String,
     /// Quantas linhas finais trazer.
@@ -334,6 +351,29 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("hephaestus").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn events_take_an_optional_app_since_and_types() {
+        let cli = parse(&["events"]).unwrap();
+        assert!(matches!(cli.command, Command::Events(ref a) if a.app.is_none() && a.limit == 50));
+        let cli = parse(&[
+            "events",
+            "loja",
+            "--since",
+            "24h",
+            "--type",
+            "crash,oom_kill",
+        ])
+        .unwrap();
+        match cli.command {
+            Command::Events(args) => {
+                assert_eq!(args.app.as_deref(), Some("loja"));
+                assert_eq!(args.since.as_deref(), Some("24h"));
+                assert_eq!(args.types, ["crash", "oom_kill"]);
+            }
+            other => panic!("comando inesperado: {other:?}"),
+        }
     }
 
     #[test]

@@ -2,8 +2,8 @@
 
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
-    DatabaseView, DeployOutcome, DeployReport, EffectView, EnvView, GrantList, GrantSubject,
-    Health, LogLine, ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
+    DatabaseView, DeployOutcome, DeployReport, EffectView, EnvView, EventPage, GrantList,
+    GrantSubject, Health, LogLine, ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -396,6 +396,37 @@ fn duration(secs: u64) -> String {
         3_600..=86_399 => format!("{}h{:02}min", secs / 3_600, secs % 3_600 / 60),
         _ => format!("{}d{:02}h", secs / 86_400, secs % 86_400 / 3_600),
     }
+}
+
+/// Linha do tempo: um evento por linha, do mais novo para o mais antigo.
+pub fn events(page: &EventPage, with_app: bool) -> String {
+    if page.events.is_empty() {
+        return "nenhum evento no período".to_string();
+    }
+    let mut out = String::new();
+    for event in &page.events {
+        out.push_str(&event.at);
+        if with_app {
+            out.push_str(&format!("  {}", event.app));
+        }
+        out.push_str(&format!("  {}", event.kind.as_str()));
+        if let Some(release) = &event.release {
+            out.push_str(&format!("  {release}"));
+        }
+        if let Some(detail) = &event.detail {
+            out.push_str(&format!("  {detail}"));
+        }
+        if let Some(actor) = &event.actor {
+            out.push_str(&format!("  [{actor}]"));
+        }
+        out.push('\n');
+    }
+    if let Some(next) = page.next_before_id {
+        out.push_str(&format!(
+            "há mais eventos: use --limit maior ou estreite com --since (próximo id: {next})"
+        ));
+    }
+    out.trim_end().to_string()
 }
 
 /// Disponibilidade de um app: o estado atual, as três janelas e os últimos incidentes.

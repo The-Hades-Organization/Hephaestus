@@ -4,9 +4,10 @@
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityPercent, AvailabilityPoint, AvailabilityRange,
     AvailabilityReport, AvailabilityState, AvailabilitySummaryRow, BackupKind, BackupView,
-    CheckResult, CheckView, DatabaseView, DesiredState, EffectView, GrantList, GrantSubject,
-    GrantTarget, GrantView, HealthResult, Incident, MetricPoint, MetricsRange, MetricsSeries,
-    ObservedState, ProbeKind, RoleAssignmentView, VerifyReport, WhoAmI,
+    CheckResult, CheckView, DatabaseView, DesiredState, EffectView, EventKind, EventSummary,
+    EventSummaryRow, EventView, GrantList, GrantSubject, GrantTarget, GrantView, HealthResult,
+    Incident, MetricPoint, MetricsRange, MetricsSeries, ObservedState, ProbeKind,
+    RoleAssignmentView, VerifyReport, WhoAmI,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
@@ -549,6 +550,129 @@ pub fn daemon(range: MetricsRange) -> hephaestus_api::DaemonStatus {
         step_secs: step,
         points,
     }
+}
+
+/// Linha do tempo do esboço, do mais novo para o mais antigo: o que cada app viveu nos últimos dias.
+pub fn events(name: &str) -> Vec<EventView> {
+    let now = OffsetDateTime::now_utc();
+    let ago = |minutes: i64| iso(now - Duration::minutes(minutes));
+    let event = |id: i64,
+                 kind: EventKind,
+                 minutes: i64,
+                 actor: Option<&str>,
+                 detail: Option<&str>,
+                 release: Option<&str>| EventView {
+        id,
+        app: name.to_string(),
+        kind,
+        at: ago(minutes),
+        actor: actor.map(str::to_string),
+        detail: detail.map(str::to_string),
+        audit_id: None,
+        release: release.map(str::to_string),
+    };
+    match name {
+        "api-rust" => vec![
+            event(9, EventKind::Crash, 8, None, Some("saída 101"), None),
+            event(
+                8,
+                EventKind::RestartBurst,
+                9,
+                None,
+                Some("5 reinícios em 1 min"),
+                None,
+            ),
+            event(
+                7,
+                EventKind::HealthDown,
+                12,
+                None,
+                Some("conexão recusada"),
+                None,
+            ),
+            event(
+                6,
+                EventKind::OomKill,
+                31,
+                None,
+                Some("1 processo morto pela falta de memória"),
+                None,
+            ),
+            event(5, EventKind::Restart, 95, Some("panel:ana"), None, None),
+            event(
+                4,
+                EventKind::DeployFailed,
+                190,
+                Some("cli:ana"),
+                Some("a checagem de saúde não passou"),
+                Some("r8"),
+            ),
+            event(
+                3,
+                EventKind::Rollback,
+                188,
+                None,
+                Some("de r8 para r7"),
+                Some("r7"),
+            ),
+        ],
+        "assessor" => vec![
+            event(3, EventKind::Stop, 360, Some("panel:ana"), None, None),
+            event(
+                2,
+                EventKind::Deploy,
+                2900,
+                Some("cli:ana"),
+                None,
+                Some("r9"),
+            ),
+        ],
+        _ => vec![
+            event(6, EventKind::HealthUp, 41, None, None, None),
+            event(
+                5,
+                EventKind::HealthDown,
+                44,
+                None,
+                Some("tempo esgotado"),
+                None,
+            ),
+            event(
+                4,
+                EventKind::EnvChanged,
+                380,
+                Some("panel:ana"),
+                Some("LOG_LEVEL"),
+                None,
+            ),
+            event(3, EventKind::Restart, 381, Some("panel:ana"), None, None),
+            event(
+                2,
+                EventKind::Deploy,
+                4300,
+                Some("cli:ana"),
+                None,
+                Some("r17"),
+            ),
+        ],
+    }
+}
+
+/// Último evento relevante de cada app do esboço.
+pub fn events_summary() -> EventSummary {
+    let apps = apps()
+        .iter()
+        .filter_map(|app| {
+            let last = events(&app.name)
+                .into_iter()
+                .find(|event| event.kind.is_notable())?;
+            Some(EventSummaryRow {
+                app: app.name.clone(),
+                last,
+            })
+        })
+        .collect();
+    EventSummary { apps }
 }
 
 #[cfg(test)]

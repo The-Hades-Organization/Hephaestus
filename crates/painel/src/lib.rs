@@ -6,6 +6,7 @@ pub mod availability_screens;
 pub mod chart;
 pub mod demo;
 pub mod error;
+pub mod event_screens;
 pub mod global_screens;
 pub mod host;
 pub mod manager_ops;

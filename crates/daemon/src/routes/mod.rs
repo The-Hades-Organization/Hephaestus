@@ -6,6 +6,7 @@ pub mod availability;
 pub mod daemon;
 pub mod deploy;
 pub mod env;
+pub mod events;
 pub mod grants;
 pub mod health;
 pub mod logs;

@@ -14,7 +14,9 @@ use axum::routing::{get, post};
 use crate::auth::{cookie_token, csrf_guard, login, login_form, logout};
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
 use crate::state::PanelState;
-use crate::{app_screens, availability_screens, global_screens, ops_screens, screens};
+use crate::{
+    app_screens, availability_screens, event_screens, global_screens, ops_screens, screens,
+};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -45,6 +47,7 @@ pub fn router(state: PanelState) -> Router {
             "/apps/{name}/saude",
             get(availability_screens::availability),
         )
+        .route("/apps/{name}/eventos", get(event_screens::events))
         .route("/apps/{name}/logs", get(ops_screens::logs_page))
         .route("/apps/{name}/logs/stream", get(ops_screens::logs_stream))
         .route("/apps/{name}/releases", get(ops_screens::releases))

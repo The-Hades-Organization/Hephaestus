@@ -1,0 +1,13 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Eventos de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+<section aria-labelledby="ev"><h2 id="ev">Eventos</h2>
+{% if events.is_empty() %}<p role="status">Nenhum evento guardado para este app.</p>{% else %}
+{% include "event_list.html" %}
+{% if let Some(before) = next_before_id %}<p><a class="btn" href="?before_id={{ before }}">Eventos mais antigos</a></p>{% endif %}
+{% endif %}
+<p class="legend">O Hephaestus guarda os eventos por tempo limitado (30 dias, salvo configuração). Uma queda entre duas amostras do daemon pode não aparecer.</p></section>
+{% endblock %}

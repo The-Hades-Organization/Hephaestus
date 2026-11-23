@@ -68,6 +68,7 @@ fn lists_every_tool_with_a_closed_schema() {
         "show_app",
         "fleet_status",
         "app_health",
+        "list_events",
         "daemon_status",
         "start_app",
         "stop_app",
@@ -142,6 +143,39 @@ async fn app_health_reads_the_availability_route_with_a_range() {
             "/v1/apps/web/availability?range=7d".to_string()
         )]
     );
+}
+
+#[tokio::test]
+async fn list_events_builds_the_app_and_feed_paths_and_validates_arguments() {
+    let fake = Fake::ok(json!({"events": []}));
+    run(
+        &fake,
+        Tool::ListEvents,
+        json!({"app": "web", "since": "24h", "types": ["crash", "oom_kill"], "limit": 10}),
+    )
+    .await
+    .unwrap();
+    run(&fake, Tool::ListEvents, json!({})).await.unwrap();
+    assert_eq!(
+        fake.calls(),
+        [
+            (
+                "GET".to_string(),
+                "/v1/apps/web/events?limit=10&since=24h&types=crash,oom_kill".to_string()
+            ),
+            ("GET".to_string(), "/v1/events?limit=50".to_string()),
+        ]
+    );
+    for bad in [
+        json!({"limit": 0}),
+        json!({"limit": 201}),
+        json!({"since": "1d&x=1"}),
+        json!({"types": ["a b"]}),
+        json!({"nope": 1}),
+    ] {
+        assert!(run(&fake, Tool::ListEvents, bad).await.is_err());
+    }
+    assert_eq!(fake.calls().len(), 2, "argumento inválido não chega à API");
 }
 
 #[tokio::test]

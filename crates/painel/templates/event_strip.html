@@ -1,0 +1,5 @@
+<div class="eventos-faixa">
+{% if events.count == 0 %}<p class="legend">{{ events.label }}.</p>{% else %}{{ events.svg|safe }}
+<ul class="ev-legenda" aria-label="Tipos de evento na janela">{% for item in events.legend %}<li class="{{ item.tone }}"><b aria-hidden="true">{{ item.glyph }}</b> {{ item.label }}</li>{% endfor %}</ul>
+<p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}
+</div>

@@ -140,12 +140,15 @@ impl Db {
         })
     }
 
-    /// O maior valor de memória da cgroup desde `since_ms`: `memory.peak` quando o kernel o dá,
-    /// senão o maior `memory.current` amostrado.
+    /// O maior valor de memória desde `since_ms`: o maior entre `memory.peak` da cgroup (ou, sem ele,
+    /// o `memory.current` amostrado) e o RSS do processo. O RSS entra porque conta páginas
+    /// mapeadas que a cgroup pode não cobrar; sem ele o pico saía menor que a "memória do
+    /// processo" exibida ao lado.
     pub fn daemon_peak_since(&self, since_ms: i64) -> Result<Option<u64>, CoreError> {
         self.with(|conn| {
             let peak: Option<i64> = conn.query_row(
-                "SELECT MAX(COALESCE(cgroup_peak_bytes, cgroup_memory_bytes)) \
+                "SELECT MAX(MAX(COALESCE(cgroup_peak_bytes, cgroup_memory_bytes, 0), \
+                                COALESCE(rss_bytes, 0))) \
                  FROM daemon_samples WHERE at_ms >= ?1",
                 params![since_ms],
                 |row| row.get(0),
@@ -342,7 +345,11 @@ pub fn daemon_status(
         view(sample.at_ms, cpu, sample)
     });
     let limit = latest.and_then(|sample| sample.memory_limit_bytes);
-    let peak = db.daemon_peak_since(info.started_at_ms)?;
+    // O pico nunca fica abaixo do que o próprio status mostra como atual.
+    let peak = db
+        .daemon_peak_since(info.started_at_ms)?
+        .filter(|peak| *peak > 0)
+        .max(current.as_ref().and_then(|view| view.rss_bytes));
     let ratio = peak_ratio(peak, limit);
     Ok(DaemonStatus {
         version: info.version.clone(),

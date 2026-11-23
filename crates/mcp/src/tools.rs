@@ -23,6 +23,7 @@ pub enum Tool {
     ShowApp,
     FleetStatus,
     AppHealth,
+    ListEvents,
     DaemonStatus,
     StartApp,
     StopApp,
@@ -47,11 +48,12 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 19] = [
+pub const ALL: [Tool; 20] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
     Tool::AppHealth,
+    Tool::ListEvents,
     Tool::DaemonStatus,
     Tool::StartApp,
     Tool::StopApp,
@@ -80,6 +82,7 @@ impl Tool {
             Self::ShowApp => "show_app",
             Self::FleetStatus => "fleet_status",
             Self::AppHealth => "app_health",
+            Self::ListEvents => "list_events",
             Self::DaemonStatus => "daemon_status",
             Self::StartApp => "start_app",
             Self::StopApp => "stop_app",
@@ -109,6 +112,9 @@ impl Tool {
             }
             Self::AppHealth => {
                 "Disponibilidade da app: estado atual, porcentagem em 24 h, 7 d e 30 d, série por hora e incidentes."
+            }
+            Self::ListEvents => {
+                "Linha do tempo de eventos (deploy, rollback, queda, falta de memória, saúde, reinícios), do mais novo ao mais antigo; de uma app ou de todas as que você lê."
             }
             Self::DaemonStatus => {
                 "O próprio Hephaestus: versão, uptime, memória e CPU do processo e da cgroup, picos desde a subida e aviso acima de 80% do teto."
@@ -151,6 +157,7 @@ impl Tool {
             | Self::ShowApp
             | Self::FleetStatus
             | Self::AppHealth
+            | Self::ListEvents
             | Self::DaemonStatus
             | Self::ListAudit
             | Self::VerifyAudit
@@ -180,6 +187,7 @@ impl Tool {
             | Self::BackupDatabase
             | Self::ListBackups => schema_of::<AppArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
+            Self::ListEvents => schema_of::<EventsArgs>(),
             Self::DaemonStatus => schema_of::<DaemonArgs>(),
             Self::StopApp | Self::RestartApp | Self::UnsetDomain => schema_of::<ConfirmedAppArgs>(),
             Self::SetDomain => schema_of::<DomainArgs>(),
@@ -220,6 +228,26 @@ struct HealthArgs {
     /// Janela da série e dos incidentes: `24h` (padrão), `7d` ou `30d`.
     #[serde(default)]
     range: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EventsArgs {
+    /// Nome da app; sem ele, o feed de todas as apps que o chamador lê.
+    #[serde(default)]
+    app: Option<String>,
+    /// Desde quando: instante RFC 3339 em UTC (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).
+    #[serde(default)]
+    since: Option<String>,
+    /// Só estes tipos: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst.
+    #[serde(default)]
+    types: Vec<String>,
+    /// Quantos eventos (1 a 200; padrão 50).
+    #[serde(default)]
+    limit: Option<usize>,
+    /// Página seguinte: o `next_before_id` da resposta anterior.
+    #[serde(default)]
+    before_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -363,6 +391,10 @@ pub async fn run<G: Gateway>(
             };
             let request = ApiRequest::get(format!("/v1/apps/{app}/availability?range={range}"));
             fetch(gateway, origin, request).await
+        }
+        Tool::ListEvents => {
+            let args: EventsArgs = parse_args(args)?;
+            list_events(gateway, origin, args).await
         }
         Tool::DaemonStatus => {
             let args: DaemonArgs = parse_args(args)?;
@@ -547,6 +579,52 @@ async fn confirmed_control<G: Gateway>(
         "recusado: {verb} é destrutivo e exige confirm igual ao nome da app. \
          Reenvie com confirm: \"{app}\"."
     )))
+}
+
+/// Um valor de query só com caracteres que não precisam de escape (sem `+`, `&`, `#`, espaço).
+fn plain_query_value(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b':'))
+}
+
+async fn list_events<G: Gateway>(
+    gateway: &G,
+    origin: Option<&http::request::Parts>,
+    args: EventsArgs,
+) -> Result<Value, Failure> {
+    let limit = args.limit.unwrap_or(50);
+    if !(1..=200).contains(&limit) {
+        return Err(Failure::BadArguments(
+            "limit deve estar entre 1 e 200".to_string(),
+        ));
+    }
+    let mut path = match args.app.as_deref() {
+        Some(app) => format!("/v1/apps/{}/events?limit={limit}", checked_app(app)?),
+        None => format!("/v1/events?limit={limit}"),
+    };
+    if let Some(since) = &args.since {
+        if !plain_query_value(since) {
+            return Err(Failure::BadArguments(
+                "since deve ser uma janela (10m, 2h, 1d) ou um instante RFC 3339 em UTC"
+                    .to_string(),
+            ));
+        }
+        path.push_str(&format!("&since={since}"));
+    }
+    if !args.types.is_empty() {
+        if !args.types.iter().all(|t| plain_query_value(t)) {
+            return Err(Failure::BadArguments(
+                "types com valor inválido".to_string(),
+            ));
+        }
+        path.push_str(&format!("&types={}", args.types.join(",")));
+    }
+    if let Some(before) = args.before_id {
+        path.push_str(&format!("&before_id={before}"));
+    }
+    fetch(gateway, origin, ApiRequest::get(path)).await
 }
 
 async fn list_audit<G: Gateway>(

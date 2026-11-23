@@ -113,6 +113,7 @@ struct AvailabilityPage {
     empty: bool,
     incidents: Vec<IncidentRow>,
     checks: Vec<CheckRow>,
+    events: chart::EventStrip,
 }
 
 #[derive(Deserialize)]
@@ -121,7 +122,11 @@ pub struct Params {
     range: Option<String>,
 }
 
-fn build(chrome: Chrome, report: &AvailabilityReport) -> AvailabilityPage {
+fn build(
+    chrome: Chrome,
+    report: &AvailabilityReport,
+    events: chart::EventStrip,
+) -> AvailabilityPage {
     let incidents = report
         .incidents
         .iter()
@@ -171,6 +176,7 @@ fn build(chrome: Chrome, report: &AvailabilityReport) -> AvailabilityPage {
         empty: report.points.iter().all(|point| point.checks == 0),
         incidents,
         checks,
+        events,
     }
 }
 
@@ -192,7 +198,12 @@ pub async fn availability(
             .blocking(move |manager| manager.app_availability(&caller, &name, range))
             .await?
     };
-    let page = build(state.chrome(&session.info.csrf), &report);
+    let window = report.points.len() as u64 * report.step_secs;
+    let events = crate::event_screens::strip(
+        &crate::event_screens::window_events(&state, &session, &report.app, window).await,
+        window,
+    );
+    let page = build(state.chrome(&session.info.csrf), &report, events);
     page.render().map(Html).map_err(|error| {
         tracing::error!(%error, "falha ao renderizar o template");
         PanelError::Internal

@@ -4,7 +4,11 @@
 
 use std::fmt::Write as _;
 
-use hephaestus_api::{HealthResult, MetricsSeries};
+use hephaestus_api::{EventKind, EventView, HealthResult, MetricsSeries};
+use time::OffsetDateTime;
+
+use crate::event_screens::{Look, Shape, look};
+use crate::global_screens::when_text;
 
 const WIDTH: f64 = 600.0;
 const HEIGHT: f64 = 120.0;
@@ -210,6 +214,150 @@ fn health_strip(series: &MetricsSeries) -> String {
     }
     svg.push_str("</svg>");
     svg
+}
+
+/// Lado do quadro de cada marcador e meia-largura da forma, em unidades do `viewBox` (14 px).
+const MARK_BOX: f64 = 14.0;
+const MARK: f64 = 5.5;
+
+/// Item da legenda: só os tipos que aparecem na janela.
+pub struct LegendItem {
+    pub glyph: &'static str,
+    pub label: &'static str,
+    pub tone: &'static str,
+}
+
+/// Marcadores de eventos sobre o eixo de tempo de um gráfico.
+pub struct EventStrip {
+    pub svg: String,
+    pub count: usize,
+    pub legend: Vec<LegendItem>,
+    pub label: String,
+}
+
+fn window_text(secs: u64) -> String {
+    match secs {
+        s if s < 7200 => format!("{} min", (s / 60).max(1)),
+        s if s < 172_800 => format!("{} h", s / 3600),
+        s => format!("{} d", s / 86_400),
+    }
+}
+
+/// Um marcador: um SVG pequeno de tamanho fixo, posicionado por `left` em % da largura do eixo,
+/// para que a forma não deforme quando o gráfico estica.
+fn marker(look: Look, percent: f64, title: &str) -> String {
+    let (x, y) = (MARK_BOX / 2.0, MARK_BOX / 2.0);
+    let fill = if look.hollow { " ev-hollow" } else { "" };
+    let class = format!("ev {}{fill}", look.tone);
+    let r = MARK;
+    let shape = match look.shape {
+        Shape::TriUp => format!(
+            "<polygon class=\"{class}\" points=\"{x:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/>",
+            y - r,
+            x + r,
+            y + r,
+            x - r,
+            y + r
+        ),
+        Shape::TriDown => format!(
+            "<polygon class=\"{class}\" points=\"{x:.1},{:.1} {:.1},{:.1} {:.1},{:.1}\"/>",
+            y + r,
+            x + r,
+            y - r,
+            x - r,
+            y - r
+        ),
+        Shape::Circle => format!("<circle class=\"{class}\" cx=\"{x:.1}\" cy=\"{y}\" r=\"{r}\"/>"),
+        Shape::Square => format!(
+            "<rect class=\"{class}\" x=\"{:.1}\" y=\"{:.1}\" width=\"{}\" height=\"{}\"/>",
+            x - r * 0.85,
+            y - r * 0.85,
+            r * 1.7,
+            r * 1.7
+        ),
+        Shape::Diamond => format!(
+            "<polygon class=\"{class}\" points=\"{x:.1},{:.1} {:.1},{y} {x:.1},{:.1} {:.1},{y}\"/>",
+            y - r,
+            x + r,
+            y + r,
+            x - r
+        ),
+        Shape::Cross => format!(
+            "<path class=\"{class} ev-line\" d=\"M{:.1} {:.1}L{:.1} {:.1}M{:.1} {:.1}L{:.1} {:.1}\"/>",
+            x - r * 0.8,
+            y - r * 0.8,
+            x + r * 0.8,
+            y + r * 0.8,
+            x + r * 0.8,
+            y - r * 0.8,
+            x - r * 0.8,
+            y + r * 0.8
+        ),
+        Shape::Plus => format!(
+            "<path class=\"{class} ev-line\" d=\"M{x:.1} {:.1}L{x:.1} {:.1}M{:.1} {y}L{:.1} {y}\"/>",
+            y - r,
+            y + r,
+            x - r,
+            x + r
+        ),
+    };
+    format!(
+        "<svg class=\"ev-m\" style=\"left:{percent:.2}%\" viewBox=\"0 0 {MARK_BOX} {MARK_BOX}\" \
+         aria-hidden=\"true\" focusable=\"false\"><title>{title}</title>{shape}</svg>"
+    )
+}
+
+/// Marcadores dos eventos na janela `[now - window_secs, now]`, alinhados ao eixo dos gráficos de
+/// cima. O SVG leva só rótulo e hora (o detalhe fica na lista, escapado); fora da janela, nada.
+pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) -> EventStrip {
+    let window = window_secs.max(1) as f64;
+    let start = now - time::Duration::seconds(i64::try_from(window_secs).unwrap_or(i64::MAX));
+    let mut body = String::new();
+    let mut count = 0;
+    let mut present: Vec<EventKind> = Vec::new();
+    for event in events {
+        let Some(at) = crate::screens::parse_time(&event.at) else {
+            continue;
+        };
+        let fraction = (at - start).as_seconds_f64() / window;
+        if !(0.0..=1.0).contains(&fraction) {
+            continue;
+        }
+        let look = look(event.kind);
+        // Mesma margem dos gráficos de cima (PAD de WIDTH), para o x alinhar com o eixo deles.
+        let percent = 100.0 * (PAD + (WIDTH - 2.0 * PAD) * fraction) / WIDTH;
+        let title = format!("{} · {}", look.label, when_text(&event.at));
+        body.push_str(&marker(look, percent, &title));
+        count += 1;
+        if !present.contains(&event.kind) {
+            present.push(event.kind);
+        }
+    }
+    let label = match count {
+        0 => format!("Nenhum evento nos últimos {}", window_text(window_secs)),
+        1 => format!("1 evento nos últimos {}", window_text(window_secs)),
+        n => format!("{n} eventos nos últimos {}", window_text(window_secs)),
+    };
+    let svg =
+        format!("<div class=\"chart-events\" role=\"img\" aria-label=\"{label}\">{body}</div>");
+    let legend = EventKind::ALL
+        .into_iter()
+        .filter(|kind| present.contains(kind))
+        .map(|kind| {
+            let look = look(kind);
+            LegendItem {
+                glyph: look.glyph,
+                label: look.label,
+                tone: look.tone,
+            }
+        })
+        .collect();
+    EventStrip {
+        svg: if count == 0 { String::new() } else { svg },
+        count,
+        legend,
+        label,
+    }
 }
 
 const SPARK_W: f64 = 120.0;
@@ -505,5 +653,95 @@ mod availability_tests {
         assert_eq!(availability_class(Some(100.0)), "chart-ok");
         assert_eq!(availability_class(Some(95.0)), "chart-warn");
         assert_eq!(availability_class(Some(10.0)), "chart-bad");
+    }
+
+    fn event(kind: EventKind, at: &str, detail: Option<&str>) -> EventView {
+        EventView {
+            id: 1,
+            app: "loja".into(),
+            kind,
+            at: at.into(),
+            actor: None,
+            detail: detail.map(Into::into),
+            audit_id: None,
+            release: None,
+        }
+    }
+
+    fn noon() -> OffsetDateTime {
+        OffsetDateTime::parse(
+            "2026-01-01T12:00:00Z",
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn event_markers_sit_at_their_share_of_the_window() {
+        // Janela de 1 h: 11:30 fica na metade do eixo.
+        let strip = event_strip(
+            &[event(EventKind::Deploy, "2026-01-01T11:30:00Z", None)],
+            3600,
+            noon(),
+        );
+        assert!(strip.svg.contains("left:50.00%"), "{}", strip.svg);
+        assert_eq!(strip.count, 1);
+    }
+
+    #[test]
+    fn events_outside_the_window_are_not_drawn() {
+        let strip = event_strip(
+            &[
+                event(EventKind::Crash, "2026-01-01T09:00:00Z", None),
+                event(EventKind::Crash, "2026-01-01T13:00:00Z", None),
+            ],
+            3600,
+            noon(),
+        );
+        assert_eq!(strip.count, 0);
+        assert!(strip.svg.is_empty());
+        assert_eq!(strip.label, "Nenhum evento nos últimos 60 min");
+    }
+
+    #[test]
+    fn the_strip_is_labelled_with_the_count() {
+        let events = [
+            event(EventKind::Crash, "2026-01-01T11:50:00Z", None),
+            event(EventKind::HealthUp, "2026-01-01T11:55:00Z", None),
+        ];
+        let strip = event_strip(&events, 86_400, noon());
+        assert!(strip.svg.contains("role=\"img\""));
+        assert!(
+            strip
+                .svg
+                .contains("aria-label=\"2 eventos nos últimos 24 h\"")
+        );
+        assert_eq!(strip.legend.len(), 2);
+    }
+
+    #[test]
+    fn each_kind_draws_a_distinct_marker() {
+        let mut seen = std::collections::HashSet::new();
+        for kind in EventKind::ALL {
+            let strip = event_strip(&[event(kind, "2026-01-01T11:30:00Z", None)], 3600, noon());
+            // O instante é o mesmo, então o x é igual: o que difere é a geometria e a classe.
+            let shape = strip.svg.split("</title>").nth(1).unwrap().to_string();
+            assert!(seen.insert(shape), "marcador repetido em {kind:?}");
+        }
+    }
+
+    #[test]
+    fn the_svg_never_carries_the_detail() {
+        let strip = event_strip(
+            &[event(
+                EventKind::Crash,
+                "2026-01-01T11:30:00Z",
+                Some("<script>alert(1)</script> segredo"),
+            )],
+            3600,
+            noon(),
+        );
+        assert!(!strip.svg.contains("segredo") && !strip.svg.contains("<script"));
+        assert!(strip.svg.contains("<title>Queda · "));
     }
 }

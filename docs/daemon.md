@@ -45,6 +45,12 @@ senha do painel (argon2 aloca a memória inteira do hash): um hash fictício cal
 simultâneos somavam acima do teto. Agora não há hash fictício na subida e só uma verificação de senha roda
 por vez. Antes e depois estão no report da entrega.
 
+## Eventos observados
+
+A cada amostra o daemon também compara o estado de cada app com a leitura anterior e grava os eventos
+observados (queda, reinícios em sequência, falta de memória). Retenção em `[events] retention_days`
+(1 a 365, padrão 30), podada a cada amostra; ver [eventos.md](eventos.md).
+
 ## Limites conhecidos
 
 - `memory.peak` exige kernel 5.19 ou mais novo; sem ele o pico é o maior `memory.current` amostrado

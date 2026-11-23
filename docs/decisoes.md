@@ -253,3 +253,17 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **App parado não é queda.** Estado desejado parado vira `stopped`: não é checado e não entra na porcentagem.
 - **Só leitura, sem permissão nova.** As rotas reusam `app.read`; não mutam estado, então não geram auditoria.
 - **Sonda.** HTTP GET no `health_url` do deploy (2xx = ok); sem `health_url`, conexão TCP na porta do app.
+
+## 18. Linha do tempo de eventos
+
+- **Tabela própria.** `app_events` (migração 9, reversível; `down` perde o histórico) e `event_cursors`, com a
+  última leitura de cada app, para o amostrador comparar estado, `NRestarts` e `oom_kill` entre amostras.
+- **Dois pontos de nascimento.** Eventos de ações nascem onde a ação é auditada e guardam o `audit_id`; os
+  observados nascem no amostrador. Idempotente por (app, tipo, instante/ref).
+- **Retenção explícita.** 30 dias, configurável em `[events] retention_days` (1 a 365); poda a cada amostra.
+- **Só leitura, sem permissão nova.** As rotas reusam `app.read`; o feed e o resumo só trazem apps legíveis.
+- **Forma, não só cor.** No painel cada tipo tem forma, glifo e rótulo; o detalhe livre só aparece em listas
+  HTML escapadas, nunca no SVG.
+- **Contrato aditivo.** O enum de tipos só cresce (`non_exhaustive`).
+- **Pico de memória.** `hephaestus status` mostrava um pico menor que o uso atual; o pico agora nunca fica
+  abaixo da leitura atual (`docs/daemon.md`).

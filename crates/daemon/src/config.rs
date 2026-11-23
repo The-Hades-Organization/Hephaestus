@@ -92,6 +92,7 @@ pub struct Config {
     pub postgres: PostgresConfig,
     pub logs: LogsConfig,
     pub health: HealthConfig,
+    pub events: EventsConfig,
 }
 
 /// Seção `[logs]`: leitura do journald.
@@ -107,6 +108,39 @@ impl Default for LogsConfig {
         Self {
             read_timeout_secs: DEFAULT_READ_TIMEOUT_SECS,
         }
+    }
+}
+
+/// Seção `[events]`: linha do tempo de eventos por app.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EventsConfig {
+    /// Quanto tempo ficam os eventos no SQLite.
+    pub retention_days: u64,
+}
+
+impl Default for EventsConfig {
+    fn default() -> Self {
+        Self {
+            retention_days: hephaestus_core::events::DEFAULT_RETENTION_DAYS,
+        }
+    }
+}
+
+const EVENTS_RETENTION_DAYS_RANGE: std::ops::RangeInclusive<u64> =
+    1..=hephaestus_core::events::MAX_RETENTION_DAYS;
+
+impl EventsConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        require_range(
+            "[events] retention_days",
+            self.retention_days,
+            &EVENTS_RETENTION_DAYS_RANGE,
+        )
+    }
+
+    pub const fn retention(&self) -> Duration {
+        Duration::from_secs(self.retention_days * 86_400)
     }
 }
 
@@ -289,6 +323,7 @@ impl Default for Config {
             postgres: PostgresConfig::default(),
             logs: LogsConfig::default(),
             health: HealthConfig::default(),
+            events: EventsConfig::default(),
         }
     }
 }
@@ -373,6 +408,7 @@ impl Config {
             &TIMEOUT_SECS_RANGE,
         )?;
         self.health.validate()?;
+        self.events.validate()?;
         self.deploy.validate()?;
         if self.postgres.enabled {
             self.postgres
@@ -677,6 +713,10 @@ mod tests {
         assert!(Config::parse("[health]\nconcurrency = 5").is_err());
         assert!(Config::parse("[health]\ntimeout_secs = 30\ninterval_secs = 30").is_err());
         assert!(Config::parse("[health]\nretention_days = 366").is_err());
+        assert_eq!(Config::default().events.retention_days, 30);
+        assert!(Config::parse("[events]\nretention_days = 0").is_err());
+        assert!(Config::parse("[events]\nretention_days = 366").is_err());
+        assert!(Config::parse("[events]\nretention_days = 7").is_ok());
         assert!(Config::parse("[health]\ninterval_secs = 60\nretention_days = 7").is_ok());
         assert!(Config::parse("[health]\nfoo = 1").is_err());
     }

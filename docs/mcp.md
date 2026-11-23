@@ -35,6 +35,7 @@ chamadas são negadas e a negação fica na trilha.
 | `list_backups` | leitura | `app` | backups do banco, do mais novo ao mais antigo |
 | `restore_database` | destrutiva | `app`, `backup`, `confirm` | restaura o banco a partir de um backup |
 | `app_health` | leitura | `app`, `range` (opcional: `24h`, `7d`, `30d`; padrão `24h`) | disponibilidade da app: estado, porcentagens, incidentes e últimas checagens |
+| `list_events` | leitura | `app` (opcional), `since`, `types`, `limit` (1 a 200), `before_id` | eventos da linha do tempo de uma app ou de todas; ver `docs/eventos.md` |
 | `daemon_status` | leitura | `range` (opcional: `1h`, `24h`, `7d`; padrão `1h`) | o próprio daemon: uptime, versão, memória, picos, CPU e série de amostras |
 | `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
 

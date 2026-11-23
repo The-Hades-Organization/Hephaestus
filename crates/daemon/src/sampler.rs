@@ -10,6 +10,7 @@ use std::time::Duration;
 use hephaestus_api::{HealthResult, ObservedState};
 use hephaestus_core::Clock;
 use hephaestus_core::daemon_metrics::{self, SelfProbe};
+use hephaestus_core::events;
 use hephaestus_core::metrics::{SAMPLE_INTERVAL_SECS, Sample};
 use hephaestus_core::store::Db;
 use hephaestus_core::systemd::{ServiceManager, observed_from, unit_name};
@@ -49,6 +50,10 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
                 health: HealthResult::NotRunning,
             }
         };
+        // Eventos observados (queda, falta de memória, reinício do systemd) saem da mesma rodada.
+        if let Err(error) = events::observe::record_observation(db, services, &app.name, now_ms) {
+            tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei eventos");
+        }
         match db.insert_sample(&app.name, &sample) {
             Ok(()) => written += 1,
             Err(error) => {
@@ -73,6 +78,7 @@ pub async fn run(
     services: Arc<dyn ServiceManager>,
     probe: Arc<SelfProbe>,
     clock: Clock,
+    events_retention: Duration,
     mut stopped: watch::Receiver<bool>,
 ) {
     let mut ticker = tokio::time::interval(Duration::from_secs(SAMPLE_INTERVAL_SECS));
@@ -102,6 +108,8 @@ pub async fn run(
             let db_prune = db.clone();
             let pruned = tokio::task::spawn_blocking(move || {
                 db_prune.prune_daemon_samples(now_ms)?;
+                let retention_ms = i64::try_from(events_retention.as_millis()).unwrap_or(i64::MAX);
+                db_prune.prune_events(now_ms, retention_ms)?;
                 db_prune.prune_samples(now_ms)
             })
             .await;
