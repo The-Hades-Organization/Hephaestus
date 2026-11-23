@@ -265,6 +265,41 @@ pub enum DomainCommand {
         #[arg(id = "domain_host", value_name = "HOST")]
         host: String,
     },
+    /// Cabeçalhos de resposta de um domínio do app (principal ou alias).
+    #[command(subcommand)]
+    Header(HeaderCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HeaderCommand {
+    /// Define um cabeçalho na resposta do domínio (só nomes da lista permitida).
+    Set {
+        app: String,
+        #[arg(id = "header_host", value_name = "HOST")]
+        host: String,
+        #[arg(value_name = "NOME")]
+        name: String,
+        #[arg(value_name = "VALOR")]
+        value: String,
+    },
+    /// Manda remover o cabeçalho da resposta que o app devolve.
+    Strip {
+        app: String,
+        #[arg(id = "header_host", value_name = "HOST")]
+        host: String,
+        #[arg(value_name = "NOME")]
+        name: String,
+    },
+    /// Tira a regra do cabeçalho: ele volta a vir do app.
+    Unset {
+        app: String,
+        #[arg(id = "header_host", value_name = "HOST")]
+        host: String,
+        #[arg(value_name = "NOME")]
+        name: String,
+    },
+    /// Lista os cabeçalhos configurados do app.
+    List { app: String },
 }
 
 #[derive(Debug, Subcommand)]
@@ -567,6 +602,53 @@ mod tests {
         assert!(parse(&["domain", "set", "blog"]).is_err());
         assert!(parse(&["domain", "unset", "blog"]).is_ok());
         assert!(parse(&["domain", "unset"]).is_err());
+    }
+
+    #[test]
+    fn domain_header_subcommands_take_app_host_name_and_value() {
+        let cli = parse(&[
+            "domain",
+            "header",
+            "set",
+            "media",
+            "m.exemplo.com",
+            "Cache-Control",
+            "no-store",
+        ])
+        .unwrap();
+        let Command::Domain(DomainCommand::Header(HeaderCommand::Set { name, value, .. })) =
+            cli.command
+        else {
+            panic!("esperava domain header set");
+        };
+        assert_eq!(
+            (name.as_str(), value.as_str()),
+            ("Cache-Control", "no-store")
+        );
+        assert!(parse(&["domain", "header", "set", "media", "m.exemplo.com", "X"]).is_err());
+        assert!(
+            parse(&[
+                "domain",
+                "header",
+                "strip",
+                "media",
+                "m.exemplo.com",
+                "X-Frame-Options"
+            ])
+            .is_ok()
+        );
+        assert!(
+            parse(&[
+                "domain",
+                "header",
+                "unset",
+                "media",
+                "m.exemplo.com",
+                "X-Frame-Options"
+            ])
+            .is_ok()
+        );
+        assert!(parse(&["domain", "header", "list", "media"]).is_ok());
     }
 
     #[test]

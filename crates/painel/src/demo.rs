@@ -175,6 +175,28 @@ fn demo_instances(seed: &Seed) -> Vec<InstanceView> {
         .collect()
 }
 
+/// Cabeçalhos de exemplo: libera CORS, nega moldura e remove o `Cache-Control` que a app envia.
+pub fn headers(name: &str) -> hephaestus_api::HeaderList {
+    let rule = |host: &str, name: &str, value: Option<&str>| hephaestus_api::HeaderView {
+        host: host.to_string(),
+        name: name.to_string(),
+        value: value.map(str::to_string),
+    };
+    let headers = match name {
+        "notebook" => vec![
+            rule(
+                "notebook.example.com",
+                "access-control-allow-origin",
+                Some("*"),
+            ),
+            rule("notebook.example.com", "x-frame-options", Some("DENY")),
+            rule("notebook.example.com", "cache-control", None),
+        ],
+        _ => Vec::new(),
+    };
+    hephaestus_api::HeaderList { headers }
+}
+
 pub fn app(name: &str) -> Option<AppView> {
     apps().into_iter().find(|app| app.name == name)
 }

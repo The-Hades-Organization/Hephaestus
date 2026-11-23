@@ -28,6 +28,8 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `env rollback <nome> <versão> --confirm <nome> [--restart]` | Grava de novo o env daquela versão como uma versão nova (`rollback`), sem reescrever o histórico. Exige `app.env`, é auditado (`app.env.rollback`) e emite `env_changed`. Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). |
 | `domain set <nome> <host>` / `domain unset <nome>` | Define ou remove o domínio público do app (o `unset` remove os aliases junto). Mostra o app depois da mudança. |
 | `domain alias-add <nome> <host>` / `domain alias-remove <nome> <host>` | Acrescenta ou remove um alias: outro host para o mesmo app. Exige o domínio principal; até 8 aliases. |
+| `domain header set <nome> <host> <Nome> <valor>` / `domain header strip <nome> <host> <Nome>` | Define um cabeçalho na resposta do domínio (principal ou alias), ou manda removê-lo da resposta que o app devolve. Só nomes da lista permitida e valor de uma linha ASCII até 1024 bytes; recusa sai com código 4 e `header_not_allowed` ou `header_value_invalid` no `--json`. Exige `app.manage` e é auditado. |
+| `domain header unset <nome> <host> <Nome>` / `domain header list <nome>` | Tira a regra (o cabeçalho volta a vir do app) ou lista as regras de todos os domínios do app. |
 | `db provision <nome>` | Cria o banco Postgres do app e o papel dele; se já existe, só mostra. A senha nunca sai pela API. |
 | `db show <nome>` | Nome, papel, tamanho e último backup. |
 | `db backup <nome>` / `db backups <nome>` | Faz um backup agora / lista os backups, do mais novo para o mais antigo. |

@@ -43,6 +43,9 @@ chamadas são negadas e a negação fica na trilha.
 | `env_rollback` | destrutiva | `app`, `version`, `confirm`, `restart` (opcional, padrão `false`) | volta o env a uma versão, gravando uma versão nova |
 | `deploy_from_release` | escrita | `app`, `release` (opcional: tag ou `latest`; padrão `latest`) | deploy de uma release do GitHub configurada para a app: baixa, confere sha256 e assinatura e segue o fluxo normal (saúde, rollback); ver `docs/deploy.md` |
 | `scale_app` | escrita | `app`, `instances`, `confirm` (obrigatório ao reduzir) | muda quantas instâncias a app roda; subir espera a saúde antes de entrar no balanceador, reduzir tira do balanceador primeiro; o daemon confere o `confirm` e o teto de instâncias e de memória |
+| `list_headers` | leitura | `app` | cabeçalhos de resposta definidos ou removidos na rota de cada domínio da app |
+| `set_header` | escrita | `app`, `domain`, `name`, `value` (opcional) | define um cabeçalho de resposta no domínio; sem `value`, remove o que a app enviar. Só nomes da lista fechada e valor ASCII de uma linha até 1024 bytes; o daemon recusa com `header_not_allowed` ou `header_value_invalid` |
+| `unset_header` | escrita | `app`, `domain`, `name` | tira a regra; a resposta volta a sair como a app a envia |
 | `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de

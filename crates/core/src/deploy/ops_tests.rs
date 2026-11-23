@@ -163,12 +163,19 @@ impl CaddyAdmin for FakeCaddy {
         app: &crate::app::AppName,
         domains: &[crate::app::Domain],
         _upstreams: &crate::caddy::Upstreams,
+        headers: &[crate::headers::ResponseHeader],
     ) -> Result<(), CoreError> {
         let hosts: Vec<&str> = domains.iter().map(|d| d.as_str()).collect();
-        self.calls
-            .lock()
-            .unwrap()
-            .push(format!("set {app} {}", hosts.join(",")));
+        let mut call = format!("set {app} {}", hosts.join(","));
+        for header in headers {
+            call.push_str(&format!(
+                " [{} {}={}]",
+                header.host,
+                header.name,
+                header.value.as_deref().unwrap_or("-")
+            ));
+        }
+        self.calls.lock().unwrap().push(call);
         if *self.refuse.lock().unwrap() {
             return Err(CoreError::Unavailable("caddy recusou".into()));
         }
@@ -1022,4 +1029,222 @@ fn readers_cannot_manage_aliases() {
         .add_alias(&caller("cli:ana"), "loja", &domain("a.exemplo.com"))
         .unwrap_err();
     assert!(matches!(error, CoreError::Forbidden));
+}
+
+fn header(host: &str, name: &str, value: Option<&str>) -> hephaestus_api::HeaderRequest {
+    hephaestus_api::HeaderRequest {
+        host: host.to_string(),
+        name: name.to_string(),
+        value: value.map(str::to_string),
+    }
+}
+
+fn app_with_domain(fx: &Fixture) {
+    fx.manager
+        .set_domain(&root(), "loja", &domain("media.exemplo.com"))
+        .unwrap();
+}
+
+#[test]
+fn setting_a_header_stores_it_audits_it_and_rebuilds_the_route_with_it() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    let list = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header(
+                "media.exemplo.com",
+                "Access-Control-Allow-Origin",
+                Some("*"),
+            ),
+        )
+        .unwrap();
+    assert_eq!(list.headers.len(), 1);
+    assert_eq!(list.headers[0].name, "access-control-allow-origin");
+    assert_eq!(
+        fx.caddy.calls.lock().unwrap().last().unwrap(),
+        "set loja media.exemplo.com [media.exemplo.com access-control-allow-origin=*]"
+    );
+    assert!(operations(&fx).contains(&"app.header_set".to_string()));
+}
+
+#[test]
+fn a_header_outside_the_list_is_refused_with_its_stable_code_and_changes_nothing() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    let calls = fx.caddy.calls.lock().unwrap().len();
+    let error = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Set-Cookie", Some("a=b")),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), hephaestus_api::ErrorCode::HeaderNotAllowed);
+    let error = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Cache-Control", Some("a\r\nX: y")),
+        )
+        .unwrap_err();
+    assert_eq!(error.code(), hephaestus_api::ErrorCode::HeaderValueInvalid);
+    assert_eq!(fx.caddy.calls.lock().unwrap().len(), calls);
+    assert!(
+        fx.manager
+            .list_headers(&root(), "loja")
+            .unwrap()
+            .headers
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_header_for_a_host_the_app_does_not_own_conflicts() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    let error = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("outro.exemplo.com", "Cache-Control", Some("no-store")),
+        )
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Conflict(_)));
+}
+
+#[test]
+fn a_caddy_refusal_restores_the_previous_headers() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    fx.manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Cache-Control", Some("no-store")),
+        )
+        .unwrap();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    let error = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Cache-Control", Some("public")),
+        )
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Unavailable(_)));
+    let list = fx.manager.list_headers(&root(), "loja").unwrap();
+    assert_eq!(list.headers[0].value.as_deref(), Some("no-store"));
+}
+
+#[test]
+fn unsetting_a_header_drops_the_rule_and_is_idempotent() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    fx.manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "X-Frame-Options", None),
+        )
+        .unwrap();
+    let list = fx
+        .manager
+        .unset_header(&root(), "loja", "media.exemplo.com", "x-frame-options")
+        .unwrap();
+    assert!(list.headers.is_empty());
+    let calls = fx.caddy.calls.lock().unwrap().len();
+    fx.manager
+        .unset_header(&root(), "loja", "media.exemplo.com", "x-frame-options")
+        .unwrap();
+    assert_eq!(fx.caddy.calls.lock().unwrap().len(), calls);
+    assert!(operations(&fx).contains(&"app.header_unset".to_string()));
+}
+
+#[test]
+fn removing_an_alias_drops_its_headers_and_a_returning_alias_starts_clean() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    fx.manager
+        .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+        .unwrap();
+    fx.manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("www.exemplo.com", "Cache-Control", Some("no-store")),
+        )
+        .unwrap();
+    fx.manager
+        .remove_alias(&root(), "loja", "www.exemplo.com")
+        .unwrap();
+    fx.manager
+        .add_alias(&root(), "loja", &domain("www.exemplo.com"))
+        .unwrap();
+    assert!(
+        fx.manager
+            .list_headers(&root(), "loja")
+            .unwrap()
+            .headers
+            .is_empty()
+    );
+}
+
+#[test]
+fn readers_can_list_headers_but_not_change_them() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    give_reader(&fx, "cli:ana");
+    let ana = caller("cli:ana");
+    assert!(fx.manager.list_headers(&ana, "loja").is_ok());
+    let error = fx
+        .manager
+        .set_header(
+            &ana,
+            "loja",
+            &header("media.exemplo.com", "Cache-Control", Some("x")),
+        )
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Forbidden));
+}
+
+#[test]
+fn an_app_holds_at_most_the_header_limit() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    for index in 0..crate::headers::MAX_HEADERS_PER_APP {
+        fx.manager
+            .set_header(
+                &root(),
+                "loja",
+                &header(
+                    "media.exemplo.com",
+                    &format!("Access-Control-Allow-X{index}"),
+                    Some("1"),
+                ),
+            )
+            .unwrap();
+    }
+    let error = fx
+        .manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Cache-Control", Some("x")),
+        )
+        .unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)));
+    fx.manager
+        .set_header(
+            &root(),
+            "loja",
+            &header("media.exemplo.com", "Access-Control-Allow-X0", Some("2")),
+        )
+        .unwrap();
 }

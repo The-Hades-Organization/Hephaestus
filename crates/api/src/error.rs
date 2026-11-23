@@ -28,6 +28,10 @@ pub enum ErrorCode {
     UpstreamUnavailable,
     /// Limite de taxa da rota de par; o `Retry-After` diz quando tentar de novo.
     RateLimited,
+    /// O cabeçalho de resposta não está na lista permitida.
+    HeaderNotAllowed,
+    /// O valor do cabeçalho de resposta é inválido (vazio, grande demais, CR/LF ou fora de ASCII).
+    HeaderValueInvalid,
 }
 
 impl ErrorCode {
@@ -50,6 +54,8 @@ impl ErrorCode {
             Self::SignatureInvalid => "signature_invalid",
             Self::UpstreamUnavailable => "upstream_unavailable",
             Self::RateLimited => "rate_limited",
+            Self::HeaderNotAllowed => "header_not_allowed",
+            Self::HeaderValueInvalid => "header_value_invalid",
         }
     }
 }
@@ -85,6 +91,8 @@ mod tests {
             ErrorCode::SignatureInvalid,
             ErrorCode::UpstreamUnavailable,
             ErrorCode::RateLimited,
+            ErrorCode::HeaderNotAllowed,
+            ErrorCode::HeaderValueInvalid,
         ];
         for code in all {
             let wire = serde_json::to_string(&code).unwrap();

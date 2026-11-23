@@ -13,6 +13,8 @@ use serde_json::{Map, Value, json};
 use crate::gateway::{ApiReply, ApiRequest, Gateway};
 
 const MAX_APP_NAME: usize = 64;
+const MAX_HOST: usize = 253;
+const MAX_HEADER_NAME: usize = 64;
 const DEFAULT_AUDIT_LIMIT: u32 = 50;
 const MAX_AUDIT_LIMIT: u32 = 200;
 const REFUSAL_PATH: &str = "/v1/mcp/refusals";
@@ -45,6 +47,9 @@ pub enum Tool {
     EnvDiff,
     EnvRollback,
     ScaleApp,
+    ListHeaders,
+    SetHeader,
+    UnsetHeader,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,7 +59,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 26] = [
+pub const ALL: [Tool; 29] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -81,6 +86,9 @@ pub const ALL: [Tool; 26] = [
     Tool::EnvDiff,
     Tool::EnvRollback,
     Tool::ScaleApp,
+    Tool::ListHeaders,
+    Tool::SetHeader,
+    Tool::UnsetHeader,
 ];
 
 impl Tool {
@@ -116,6 +124,9 @@ impl Tool {
             Self::EnvDiff => "env_diff",
             Self::EnvRollback => "env_rollback",
             Self::ScaleApp => "scale_app",
+            Self::ListHeaders => "list_headers",
+            Self::SetHeader => "set_header",
+            Self::UnsetHeader => "unset_header",
         }
     }
 
@@ -169,6 +180,15 @@ impl Tool {
             Self::ScaleApp => {
                 "Muda quantas instâncias a app roda (1 ao teto do daemon). Subir espera a saúde antes de entrar no balanceador; reduzir tira do balanceador primeiro e exige confirm igual ao nome da app."
             }
+            Self::ListHeaders => {
+                "Lista os cabeçalhos de resposta que a rota de cada domínio da app define ou remove."
+            }
+            Self::SetHeader => {
+                "Define um cabeçalho de resposta num domínio da app (ou, sem `value`, remove o que a app enviar). Só nomes da lista permitida (Access-Control-Allow-*, Cache-Control, Content-Security-Policy, Permissions-Policy, Referrer-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options); valor em uma linha ASCII de até 1024 bytes."
+            }
+            Self::UnsetHeader => {
+                "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a sair como a app a envia."
+            }
             Self::DeployFromRelease => {
                 "Faz o deploy de uma release publicada no GitHub da app (tag ou `latest`): o daemon \
                  baixa o asset, confere sha256 e assinatura, e segue o fluxo normal de deploy com \
@@ -208,12 +228,15 @@ impl Tool {
             | Self::ListBackups
             | Self::ListRemoteReleases
             | Self::EnvHistory
-            | Self::EnvDiff => Kind::Read,
+            | Self::EnvDiff
+            | Self::ListHeaders => Kind::Read,
             Self::StartApp
             | Self::SetDomain
             | Self::ProvisionDatabase
             | Self::BackupDatabase
             | Self::ScaleApp
+            | Self::SetHeader
+            | Self::UnsetHeader
             | Self::DeployFromRelease => Kind::Write,
             Self::StopApp
             | Self::RestartApp
@@ -236,7 +259,8 @@ impl Tool {
             | Self::BackupDatabase
             | Self::ListBackups
             | Self::ListRemoteReleases
-            | Self::EnvHistory => schema_of::<AppArgs>(),
+            | Self::EnvHistory
+            | Self::ListHeaders => schema_of::<AppArgs>(),
             Self::EnvDiff => schema_of::<EnvDiffArgs>(),
             Self::EnvRollback => schema_of::<EnvRollbackArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
@@ -247,6 +271,8 @@ impl Tool {
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
             Self::RemoveApp => schema_of::<RemoveArgs>(),
             Self::ScaleApp => schema_of::<ScaleArgs>(),
+            Self::SetHeader => schema_of::<SetHeaderArgs>(),
+            Self::UnsetHeader => schema_of::<UnsetHeaderArgs>(),
             Self::DeployFromRelease => schema_of::<DeployReleaseArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
         }
@@ -398,6 +424,31 @@ struct ScaleArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct SetHeaderArgs {
+    /// Nome da app.
+    app: String,
+    /// Domínio da app (principal ou alias) a que o cabeçalho se aplica.
+    domain: String,
+    /// Nome do cabeçalho de resposta, como `Access-Control-Allow-Origin`.
+    name: String,
+    /// Valor a definir; sem ele, o cabeçalho é removido da resposta.
+    #[serde(default)]
+    value: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct UnsetHeaderArgs {
+    /// Nome da app.
+    app: String,
+    /// Domínio da app a que a regra pertence.
+    domain: String,
+    /// Nome do cabeçalho de resposta.
+    name: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct DeployReleaseArgs {
     /// Nome da app.
     app: String,
@@ -448,6 +499,37 @@ pub fn valid_app_name(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Domínio vira segmento de caminho: só letras, números, `.` e `-`.
+fn checked_host(host: &str) -> Result<&str, Failure> {
+    let valid = !host.is_empty()
+        && host.len() <= MAX_HOST
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    if valid {
+        Ok(host)
+    } else {
+        Err(Failure::BadArguments(
+            "domain deve ter de 1 a 253 caracteres entre letras, números, '.' e '-'".to_string(),
+        ))
+    }
+}
+
+/// Nome de cabeçalho vira segmento de caminho: só letras, números e `-`. A lista permitida
+/// é conferida pelo daemon.
+fn checked_header_name(name: &str) -> Result<&str, Failure> {
+    let valid = !name.is_empty()
+        && name.len() <= MAX_HEADER_NAME
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    if valid {
+        Ok(name)
+    } else {
+        Err(Failure::BadArguments(
+            "name deve ter de 1 a 64 caracteres entre letras, números e '-'".to_string(),
+        ))
+    }
 }
 
 fn checked_app(name: &str) -> Result<&str, Failure> {
@@ -610,6 +692,31 @@ pub async fn run<G: Gateway>(
                 format!("/v1/apps/{app}/scale"),
                 Some(json!({ "instances": args.instances, "confirm": args.confirm })),
             );
+            fetch(gateway, origin, request).await
+        }
+        Tool::ListHeaders => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/headers"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::SetHeader => {
+            let args: SetHeaderArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let host = checked_host(&args.domain)?;
+            let name = checked_header_name(&args.name)?;
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/headers"),
+                Some(json!({ "host": host, "name": name, "value": args.value })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::UnsetHeader => {
+            let args: UnsetHeaderArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let host = checked_host(&args.domain)?;
+            let name = checked_header_name(&args.name)?;
+            let request = ApiRequest::delete(format!("/v1/apps/{app}/headers/{host}/{name}"));
             fetch(gateway, origin, request).await
         }
         Tool::DeployFromRelease => {
@@ -857,6 +964,18 @@ mod tests {
         assert!(valid_app_name("minha-app_2"));
         for bad in ["", "a/b", "..", "a?x=1", "a#b", "a b", &"x".repeat(65)] {
             assert!(!valid_app_name(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn hosts_and_header_names_cannot_escape_the_path() {
+        assert!(checked_host("media.exemplo.com").is_ok());
+        assert!(checked_header_name("Access-Control-Allow-Origin").is_ok());
+        for bad in ["", "a/b", "..x/", "a?x=1", "a#b", "a b", &"x".repeat(254)] {
+            assert!(checked_host(bad).is_err(), "{bad:?}");
+        }
+        for bad in ["", "a/b", "a.b", "a:b", "a b", &"x".repeat(65)] {
+            assert!(checked_header_name(bad).is_err(), "{bad:?}");
         }
     }
 

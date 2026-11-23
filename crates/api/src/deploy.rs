@@ -99,3 +99,28 @@ pub struct RemoteReleaseList {
     pub repo: String,
     pub releases: Vec<RemoteReleaseView>,
 }
+
+/// Um cabeçalho de resposta de um domínio do app. `value: null` manda remover o cabeçalho da
+/// resposta do app (`delete` no Caddy).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderView {
+    pub host: String,
+    /// Nome em minúsculas.
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderList {
+    pub headers: Vec<HeaderView>,
+}
+
+/// Corpo de `PUT /v1/apps/{nome}/headers`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeaderRequest {
+    pub host: String,
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<String>,
+}

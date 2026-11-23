@@ -265,7 +265,8 @@ impl Manager {
         let hosts: Vec<_> = std::iter::once(primary.clone())
             .chain(app.aliases.iter().cloned())
             .collect();
-        caddy.set_route(&app.name, &hosts, &self.upstreams_of(app))
+        let headers = self.db.list_headers(&app.name)?;
+        caddy.set_route(&app.name, &hosts, &self.upstreams_of(app), &headers)
     }
 
     pub(crate) fn upstreams_of(&self, app: &App) -> Upstreams {

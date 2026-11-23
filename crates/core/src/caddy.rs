@@ -9,6 +9,7 @@ use serde_json::json;
 use crate::app::{AppName, Domain};
 use crate::deploy::http::{LoopbackUrl, exchange};
 use crate::error::CoreError;
+use crate::headers::{ResponseHeader, caddy_handlers};
 
 const ROUTE_ID_PREFIX: &str = "hephaestus-";
 const LOCAL_UPSTREAM_HOST: &str = "127.0.0.1";
@@ -85,11 +86,13 @@ impl Upstreams {
 pub trait CaddyAdmin: Send + Sync {
     /// Idempotente: deixa uma única rota `domains → upstreams` para o app (o primeiro host é o
     /// principal, os demais são aliases). Troca a rota no lugar: o domínio nunca fica sem rota.
+    /// `headers` são os cabeçalhos de resposta por host, aplicados antes do `reverse_proxy`.
     fn set_route(
         &self,
         app: &AppName,
         domains: &[Domain],
         upstreams: &Upstreams,
+        headers: &[ResponseHeader],
     ) -> Result<(), CoreError>;
     /// Idempotente: sem rota, não é erro.
     fn remove_route(&self, app: &AppName) -> Result<(), CoreError>;
@@ -99,7 +102,12 @@ pub fn route_id(app: &AppName) -> String {
     format!("{ROUTE_ID_PREFIX}{app}")
 }
 
-pub fn route_json(app: &AppName, domains: &[Domain], upstreams: &Upstreams) -> serde_json::Value {
+pub fn route_json(
+    app: &AppName,
+    domains: &[Domain],
+    upstreams: &Upstreams,
+    headers: &[ResponseHeader],
+) -> serde_json::Value {
     let dials: Vec<_> = upstreams
         .ports
         .iter()
@@ -127,10 +135,12 @@ pub fn route_json(app: &AppName, domains: &[Domain], upstreams: &Upstreams) -> s
             "timeout": ACTIVE_TIMEOUT,
         });
     }
+    let mut handlers = caddy_handlers(headers);
+    handlers.push(proxy);
     json!({
         "@id": route_id(app),
         "match": [{ "host": domains.iter().map(Domain::as_str).collect::<Vec<_>>() }],
-        "handle": [proxy],
+        "handle": handlers,
         "terminal": true,
     })
 }
@@ -184,8 +194,9 @@ impl CaddyAdmin for HttpCaddy {
         app: &AppName,
         domains: &[Domain],
         upstreams: &Upstreams,
+        headers: &[ResponseHeader],
     ) -> Result<(), CoreError> {
-        let body = serde_json::to_vec(&route_json(app, domains, upstreams))?;
+        let body = serde_json::to_vec(&route_json(app, domains, upstreams, headers))?;
         // PATCH no `@id` troca a rota existente no lugar; só se ela não existe é que se acrescenta.
         let by_id = format!("/id/{}", route_id(app));
         let status = match self.call("PATCH", &by_id, Some(&body))? {
@@ -224,7 +235,7 @@ mod tests {
     #[test]
     fn route_proxies_the_host_to_the_app_port() {
         let (app, domain) = names();
-        let route = route_json(&app, &[domain], &Upstreams::single(8080));
+        let route = route_json(&app, &[domain], &Upstreams::single(8080), &[]);
         assert_eq!(route["@id"], "hephaestus-loja");
         assert_eq!(route["match"][0]["host"][0], "loja.example.com");
         assert_eq!(route["handle"][0]["handler"], "reverse_proxy");
@@ -235,7 +246,7 @@ mod tests {
     fn route_matches_the_primary_and_every_alias() {
         let (app, domain) = names();
         let alias = Domain::parse("www.example.com").unwrap();
-        let route = route_json(&app, &[domain, alias], &Upstreams::single(8080));
+        let route = route_json(&app, &[domain, alias], &Upstreams::single(8080), &[]);
         assert_eq!(route["match"][0]["host"][0], "loja.example.com");
         assert_eq!(route["match"][0]["host"][1], "www.example.com");
     }
@@ -300,7 +311,7 @@ mod tests {
         let caddy = HttpCaddy::new(admin, "srv0", Duration::from_secs(2)).unwrap();
         let (app, domain) = names();
         caddy
-            .set_route(&app, &[domain], &Upstreams::single(8080))
+            .set_route(&app, &[domain], &Upstreams::single(8080), &[])
             .unwrap();
         let seen = server.join().unwrap();
         assert!(
@@ -324,7 +335,7 @@ mod tests {
             policy: LbPolicy::LeastConn,
             health_uri: Some("/saude".into()),
         };
-        let route = route_json(&app, &[domain], &upstreams);
+        let route = route_json(&app, &[domain], &upstreams, &[]);
         let proxy = &route["handle"][0];
         assert_eq!(proxy["upstreams"][1]["dial"], "127.0.0.1:20000");
         assert_eq!(
@@ -343,7 +354,7 @@ mod tests {
             policy: LbPolicy::default(),
             health_uri: None,
         };
-        let route = route_json(&app, &[domain], &upstreams);
+        let route = route_json(&app, &[domain], &upstreams, &[]);
         let balancing = &route["handle"][0]["load_balancing"];
         assert_eq!(balancing["try_duration"], RETRY_TRY_DURATION);
         assert_eq!(balancing["try_interval"], RETRY_TRY_INTERVAL);
@@ -352,9 +363,27 @@ mod tests {
     #[test]
     fn a_single_instance_route_has_no_balancing_block() {
         let (app, domain) = names();
-        let route = route_json(&app, &[domain], &Upstreams::single(8080));
+        let route = route_json(&app, &[domain], &Upstreams::single(8080), &[]);
         assert!(route["handle"][0].get("load_balancing").is_none());
         assert!(route["handle"][0].get("health_checks").is_none());
+    }
+
+    #[test]
+    fn headers_go_before_the_proxy_and_the_proxy_stays_last() {
+        let (app, domain) = names();
+        let rule = ResponseHeader::parse(domain.clone(), "Access-Control-Allow-Origin", Some("*"))
+            .unwrap();
+        let route = route_json(&app, &[domain], &Upstreams::single(8080), &[rule]);
+        let handle = route["handle"].as_array().unwrap();
+        assert_eq!(handle.len(), 2);
+        assert_eq!(handle[0]["handler"], "subroute");
+        assert_eq!(
+            handle[0]["routes"][0]["handle"][0]["response"]["set"]["access-control-allow-origin"]
+                [0],
+            "*"
+        );
+        assert_eq!(handle[1]["handler"], "reverse_proxy");
+        assert_eq!(route["terminal"], true);
     }
 
     #[test]

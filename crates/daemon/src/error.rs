@@ -57,6 +57,7 @@ impl ApiError {
             ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid => {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
+            ErrorCode::HeaderNotAllowed | ErrorCode::HeaderValueInvalid => StatusCode::BAD_REQUEST,
             ErrorCode::UpstreamUnavailable => StatusCode::BAD_GATEWAY,
             ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             // `ErrorCode` é `non_exhaustive`: um código novo sem status explícito é falha do servidor.
@@ -138,6 +139,8 @@ mod tests {
                 ErrorCode::SystemdUnavailable,
                 StatusCode::SERVICE_UNAVAILABLE,
             ),
+            (ErrorCode::HeaderNotAllowed, StatusCode::BAD_REQUEST),
+            (ErrorCode::HeaderValueInvalid, StatusCode::BAD_REQUEST),
             (ErrorCode::ReleaseNotFound, StatusCode::NOT_FOUND),
             (
                 ErrorCode::ChecksumMismatch,

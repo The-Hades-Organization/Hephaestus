@@ -4,6 +4,7 @@ use askama::Template;
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
+use hephaestus_api::ErrorCode;
 use hephaestus_core::CoreError;
 
 use crate::state::Chrome;
@@ -125,6 +126,9 @@ impl From<CoreError> for PanelError {
             CoreError::NotFound => Self::NotFound,
             CoreError::Forbidden | CoreError::GrantRejected(_) => Self::Forbidden,
             CoreError::Invalid(_) | CoreError::Conflict(_) => Self::Invalid,
+            CoreError::Source(ErrorCode::HeaderNotAllowed | ErrorCode::HeaderValueInvalid, _) => {
+                Self::Invalid
+            }
             CoreError::Unavailable(_) | CoreError::Source(..) | CoreError::StartLimitHit => {
                 Self::Unavailable
             }

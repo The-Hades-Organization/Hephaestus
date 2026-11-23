@@ -102,7 +102,12 @@ impl CliError {
 fn server_exit_code(status: u16, code: &str) -> u8 {
     let known: Option<ErrorCode> = serde_json::from_value(serde_json::Value::from(code)).ok();
     match known {
-        Some(ErrorCode::InvalidRequest | ErrorCode::PayloadTooLarge) => EXIT_INVALID_REQUEST,
+        Some(
+            ErrorCode::InvalidRequest
+            | ErrorCode::PayloadTooLarge
+            | ErrorCode::HeaderNotAllowed
+            | ErrorCode::HeaderValueInvalid,
+        ) => EXIT_INVALID_REQUEST,
         Some(ErrorCode::Unauthorized | ErrorCode::Forbidden) => EXIT_DENIED,
         Some(ErrorCode::NotFound | ErrorCode::ReleaseNotFound) => EXIT_NOT_FOUND,
         Some(ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid) => EXIT_VERIFICATION_FAILED,
@@ -181,6 +186,8 @@ mod tests {
             ("checksum_mismatch", EXIT_VERIFICATION_FAILED),
             ("signature_invalid", EXIT_VERIFICATION_FAILED),
             ("upstream_unavailable", EXIT_UNAVAILABLE),
+            ("header_not_allowed", EXIT_INVALID_REQUEST),
+            ("header_value_invalid", EXIT_INVALID_REQUEST),
         ];
         for (code, expected) in cases {
             assert_eq!(server(500, code).exit_code(), expected, "{code}");

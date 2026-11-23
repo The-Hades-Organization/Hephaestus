@@ -151,6 +151,27 @@ fn instance_lines(app: &AppView) -> Vec<String> {
     lines
 }
 
+pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
+    if list.headers.is_empty() {
+        return "nenhum cabeçalho".to_string();
+    }
+    let rows: Vec<[String; 3]> = list
+        .headers
+        .iter()
+        .map(|header| {
+            [
+                header.host.clone(),
+                header.name.clone(),
+                header
+                    .value
+                    .clone()
+                    .unwrap_or_else(|| "(removido da resposta)".to_string()),
+            ]
+        })
+        .collect();
+    table(["HOST", "CABEÇALHO", "VALOR"], &rows)
+}
+
 pub fn app_detail(app: &AppView) -> String {
     let mut lines = vec![
         format!("nome: {}", app.name),

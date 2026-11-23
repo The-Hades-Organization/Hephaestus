@@ -757,6 +757,19 @@ struct AppPage {
     instances_summary: String,
     instance_rows: Vec<InstanceRow>,
     events: Vec<crate::event_screens::EventRow>,
+    header_hosts: Vec<HeaderHost>,
+}
+
+/// Cabeçalhos de resposta de um domínio da app, para a seção "Domínio e aliases".
+struct HeaderHost {
+    host: String,
+    rules: Vec<HeaderRule>,
+}
+
+struct HeaderRule {
+    name: String,
+    /// `None`: o cabeçalho é removido da resposta do app.
+    value: Option<String>,
 }
 
 /// Uma linha da tabela de instâncias da tela do app.
@@ -807,6 +820,43 @@ fn format_memory_bytes(bytes: u64) -> String {
     format!("{} MB", bytes / MB)
 }
 
+/// Um grupo por domínio da app (principal e aliases), com as regras gravadas. Em host remoto a
+/// seção fica de fora: as regras vivem no banco do daemon local.
+async fn header_hosts(
+    state: &PanelState,
+    session: &Session,
+    app: &AppView,
+) -> Result<Vec<HeaderHost>, PanelError> {
+    let hosts: Vec<String> = app.domain.iter().chain(&app.aliases).cloned().collect();
+    if hosts.is_empty() || session.info.host.is_some() {
+        return Ok(Vec::new());
+    }
+    let list = if state.demo {
+        demo::headers(&app.name)
+    } else {
+        let caller = session.caller()?;
+        let name = app.name.clone();
+        state
+            .blocking(move |manager| manager.list_headers(&caller, &name))
+            .await?
+    };
+    Ok(hosts
+        .into_iter()
+        .map(|host| HeaderHost {
+            rules: list
+                .headers
+                .iter()
+                .filter(|header| header.host == host)
+                .map(|header| HeaderRule {
+                    name: header.name.clone(),
+                    value: header.value.clone(),
+                })
+                .collect(),
+            host,
+        })
+        .collect())
+}
+
 pub async fn app(
     State(state): State<PanelState>,
     session: Session,
@@ -823,6 +873,7 @@ pub async fn app(
     let events = crate::event_screens::rows(
         &crate::event_screens::recent_events(&state, &session, &view.name).await,
     );
+    let header_hosts = header_hosts(&state, &session, &view).await?;
     render(&AppPage {
         chrome: state.chrome(&session.info),
         name: view.name.clone(),
@@ -845,6 +896,7 @@ pub async fn app(
         instances_summary: instance_summary(&view),
         instance_rows: instance_rows(&view),
         events,
+        header_hosts,
         app: view,
     })
 }

@@ -90,6 +90,9 @@ fn lists_every_tool_with_a_closed_schema() {
         "env_diff",
         "env_rollback",
         "scale_app",
+        "list_headers",
+        "set_header",
+        "unset_header",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -359,6 +362,62 @@ async fn unset_domain_needs_a_matching_confirm_and_calls_nothing_without_it() {
         fake.calls(),
         [("DELETE".to_string(), "/v1/apps/web/domain".to_string())]
     );
+}
+
+#[tokio::test]
+async fn header_tools_map_to_the_header_routes() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::ListHeaders, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::SetHeader,
+        json!({"app": "web", "domain": "media.exemplo.com", "name": "Access-Control-Allow-Origin", "value": "*"}),
+    )
+    .await
+    .unwrap();
+    run(
+        &fake,
+        Tool::UnsetHeader,
+        json!({"app": "web", "domain": "media.exemplo.com", "name": "Cache-Control"}),
+    )
+    .await
+    .unwrap();
+    let calls = calls_with_bodies(&fake);
+    assert_eq!(calls[0].0, "GET");
+    assert_eq!(calls[0].1, "/v1/apps/web/headers");
+    assert_eq!(calls[1].0, "PUT");
+    assert_eq!(calls[1].1, "/v1/apps/web/headers");
+    assert_eq!(
+        calls[1].2,
+        Some(
+            json!({"host": "media.exemplo.com", "name": "Access-Control-Allow-Origin", "value": "*"})
+        )
+    );
+    assert_eq!(calls[2].0, "DELETE");
+    assert_eq!(
+        calls[2].1,
+        "/v1/apps/web/headers/media.exemplo.com/Cache-Control"
+    );
+}
+
+#[tokio::test]
+async fn header_tools_refuse_host_and_name_that_escape_the_path() {
+    let fake = Fake::ok(json!({}));
+    for (host, name) in [
+        ("a/b", "X-Frame-Options"),
+        ("exemplo.com", "a/b"),
+        ("..?x", "Cache-Control"),
+    ] {
+        let args = json!({"app": "web", "domain": host, "name": name});
+        let outcome = run(&fake, Tool::UnsetHeader, args).await;
+        assert!(
+            matches!(outcome, Err(Failure::BadArguments(_))),
+            "{host} {name}"
+        );
+    }
+    assert!(fake.calls().is_empty());
 }
 
 #[tokio::test]

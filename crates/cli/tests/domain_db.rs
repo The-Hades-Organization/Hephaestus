@@ -268,3 +268,103 @@ fn without_a_daemon_the_exit_code_is_unreachable() {
         .expect("run hephaestus");
     assert_eq!(output.status.code(), Some(EXIT_UNREACHABLE));
 }
+
+const HEADERS: &str = r#"{"headers":[
+{"host":"media.exemplo.com","name":"access-control-allow-origin","value":"*"},
+{"host":"media.exemplo.com","name":"cache-control","value":null}]}"#;
+
+#[test]
+fn domain_header_set_puts_host_name_and_value() {
+    let daemon = FakeDaemon::start(vec![(200, HEADERS)]);
+    let output = daemon.run(&[
+        "domain",
+        "header",
+        "set",
+        "blog",
+        "media.exemplo.com",
+        "Access-Control-Allow-Origin",
+        "*",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(stdout(&output).contains("access-control-allow-origin"));
+    assert_eq!(
+        daemon.finish(),
+        [Seen {
+            method: "PUT".into(),
+            path: "/v1/apps/blog/headers".into(),
+            body:
+                r#"{"host":"media.exemplo.com","name":"Access-Control-Allow-Origin","value":"*"}"#
+                    .into(),
+        }]
+    );
+}
+
+#[test]
+fn domain_header_strip_sends_no_value() {
+    let daemon = FakeDaemon::start(vec![(200, HEADERS)]);
+    let output = daemon.run(&[
+        "domain",
+        "header",
+        "strip",
+        "blog",
+        "media.exemplo.com",
+        "Cache-Control",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let seen = daemon.finish();
+    let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+    assert_eq!(body["name"], "Cache-Control");
+    assert!(body["value"].is_null());
+}
+
+#[test]
+fn domain_header_unset_deletes_the_rule_by_path() {
+    let daemon = FakeDaemon::start(vec![(200, HEADERS)]);
+    let output = daemon.run(&[
+        "domain",
+        "header",
+        "unset",
+        "blog",
+        "media.exemplo.com",
+        "Cache-Control",
+    ]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let seen = daemon.finish();
+    assert_eq!(seen[0].method, "DELETE");
+    assert_eq!(
+        seen[0].path,
+        "/v1/apps/blog/headers/media.exemplo.com/Cache-Control"
+    );
+}
+
+#[test]
+fn domain_header_list_prints_a_table_and_marks_stripped_headers() {
+    let daemon = FakeDaemon::start(vec![(200, HEADERS)]);
+    let output = daemon.run(&["domain", "header", "list", "blog"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.starts_with("HOST"), "{text}");
+    assert!(text.contains("(removido da resposta)"), "{text}");
+    assert_eq!(daemon.finish()[0].method, "GET");
+}
+
+#[test]
+fn a_refused_header_exits_with_the_invalid_request_code() {
+    const EXIT_INVALID_REQUEST: i32 = 4;
+    let body = r#"{"code":"header_not_allowed","message":"cabeçalho fora da lista"}"#;
+    let daemon = FakeDaemon::start(vec![(400, body)]);
+    let output = daemon.run(&[
+        "--json",
+        "domain",
+        "header",
+        "set",
+        "blog",
+        "media.exemplo.com",
+        "Set-Cookie",
+        "x=1",
+    ]);
+    assert_eq!(output.status.code(), Some(EXIT_INVALID_REQUEST));
+    let value: serde_json::Value = serde_json::from_str(&stderr(&output)).unwrap();
+    assert_eq!(value["error"]["code"], "header_not_allowed");
+    daemon.finish();
+}

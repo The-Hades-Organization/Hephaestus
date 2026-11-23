@@ -788,20 +788,25 @@ impl Manager {
             }
         }
         let now = now_ms(&self.clock)?;
+        let saved_headers = self.db.list_headers(&app.name)?;
         self.db
             .replace_hosts(&app.name, primary.as_ref(), &aliases, now)?;
         let applied = match &primary {
             Some(primary) => {
                 let hosts: Vec<Domain> = std::iter::once(primary.clone()).chain(aliases).collect();
-                caddy.set_route(&app.name, &hosts, &self.upstreams_of(app))
+                self.db.list_headers(&app.name).and_then(|headers| {
+                    caddy.set_route(&app.name, &hosts, &self.upstreams_of(app), &headers)
+                })
             }
             None => caddy.remove_route(&app.name),
         };
         if let Err(error) = applied {
-            if let Err(revert) =
-                self.db
-                    .replace_hosts(&app.name, app.domain.as_ref(), &app.aliases, now)
-            {
+            // Desfazer devolve também os cabeçalhos que a troca de hosts podou.
+            let revert = self
+                .db
+                .replace_hosts(&app.name, app.domain.as_ref(), &app.aliases, now)
+                .and_then(|()| self.db.replace_headers(&app.name, &saved_headers, now));
+            if let Err(revert) = revert {
                 tracing::error!(app = %app.name, error = %revert, "não consegui desfazer o domínio");
             }
             return Err(error);

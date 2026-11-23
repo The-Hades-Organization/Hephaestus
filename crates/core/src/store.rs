@@ -16,6 +16,7 @@ use crate::app::{
 };
 use crate::app::{Arch, DesiredState, Sha256Hex, Version};
 use crate::error::CoreError;
+use crate::headers::{MAX_HEADERS_PER_APP, ResponseHeader};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -307,6 +308,22 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "Recria event_cursors só com a instância 0 e descarta os cursores das demais; o \
                amostrador refaz a linha de base na rodada seguinte, sem perder eventos já gravados.",
     },
+    Migration {
+        version: 14,
+        name: "cabecalhos_de_resposta",
+        up: "
+            CREATE TABLE domain_headers (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                host TEXT NOT NULL,
+                name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
+                value TEXT CHECK (value IS NULL OR length(value) BETWEEN 1 AND 1024),
+                created_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (app, host, name)
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE domain_headers; perde os cabeçalhos de resposta por domínio (a rota do \
+               Caddy volta a ter só o reverse_proxy na próxima vez que for refeita).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -487,6 +504,120 @@ impl Db {
                 tx.execute(
                     "INSERT INTO app_aliases (domain, app, created_at_ms) VALUES (?1, ?2, ?3)",
                     params![alias.as_str(), name.as_str(), at_ms],
+                )?;
+            }
+            // Cabeçalho de host que saiu da rota não sobrevive: voltar o host não o ressuscita.
+            tx.execute(
+                "DELETE FROM domain_headers WHERE app = ?1 AND host NOT IN \
+                 (SELECT domain FROM apps WHERE name = ?1 AND domain IS NOT NULL \
+                  UNION SELECT domain FROM app_aliases WHERE app = ?1)",
+                params![name.as_str()],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// Cabeçalhos de resposta do app, por host e nome.
+    pub fn list_headers(&self, app: &AppName) -> Result<Vec<ResponseHeader>, CoreError> {
+        self.with(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT host, name, value FROM domain_headers WHERE app = ?1 ORDER BY host, name",
+            )?;
+            let rows = statement
+                .query_map(params![app.as_str()], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            rows.into_iter()
+                .map(|(host, name, value)| {
+                    Ok(ResponseHeader {
+                        host: Domain::parse(&host).map_err(corrupt)?,
+                        name,
+                        value,
+                    })
+                })
+                .collect()
+        })
+    }
+
+    /// Define (ou troca) um cabeçalho; recusa passar de `MAX_HEADERS_PER_APP` regras.
+    pub fn put_header(
+        &self,
+        app: &AppName,
+        header: &ResponseHeader,
+        at_ms: i64,
+    ) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let tx = conn.transaction()?;
+            let known: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM domain_headers WHERE app = ?1 AND host = ?2 AND name = ?3)",
+                params![app.as_str(), header.host.as_str(), header.name],
+                |row| row.get(0),
+            )?;
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM domain_headers WHERE app = ?1",
+                params![app.as_str()],
+                |row| row.get(0),
+            )?;
+            if !known && usize::try_from(count).unwrap_or(usize::MAX) >= MAX_HEADERS_PER_APP {
+                return Err(CoreError::invalid("cabeçalhos demais para este app"));
+            }
+            tx.execute(
+                "INSERT INTO domain_headers (app, host, name, value, created_at_ms) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (app, host, name) DO UPDATE SET value = excluded.value",
+                params![app.as_str(), header.host.as_str(), header.name, header.value, at_ms],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    /// `false` se a regra não existia.
+    pub fn delete_header(
+        &self,
+        app: &AppName,
+        host: &Domain,
+        name: &str,
+    ) -> Result<bool, CoreError> {
+        self.with(|conn| {
+            let removed = conn.execute(
+                "DELETE FROM domain_headers WHERE app = ?1 AND host = ?2 AND name = ?3",
+                params![app.as_str(), host.as_str(), name],
+            )?;
+            Ok(removed > 0)
+        })
+    }
+
+    /// Troca todos os cabeçalhos do app (usado para desfazer).
+    pub fn replace_headers(
+        &self,
+        app: &AppName,
+        headers: &[ResponseHeader],
+        at_ms: i64,
+    ) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let tx = conn.transaction()?;
+            tx.execute(
+                "DELETE FROM domain_headers WHERE app = ?1",
+                params![app.as_str()],
+            )?;
+            for header in headers {
+                tx.execute(
+                    "INSERT INTO domain_headers (app, host, name, value, created_at_ms) \
+                     VALUES (?1, ?2, ?3, ?4, ?5)",
+                    params![
+                        app.as_str(),
+                        header.host.as_str(),
+                        header.name,
+                        header.value,
+                        at_ms
+                    ],
                 )?;
             }
             tx.commit()?;
@@ -793,6 +924,64 @@ pub(crate) mod tests {
         db.replace_hosts(&name, None, &[], 10).unwrap();
         let app = db.list_apps().unwrap().remove(0);
         assert_eq!((app.domain, app.aliases), (None, vec![]));
+    }
+
+    fn rule(host_name: &str, name: &str, value: Option<&str>) -> crate::headers::ResponseHeader {
+        crate::headers::ResponseHeader::parse(host(host_name), name, value).unwrap()
+    }
+
+    #[test]
+    fn put_header_replaces_the_value_of_the_same_host_and_name() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        let first = rule("a.exemplo.com", "Cache-Control", Some("no-store"));
+        db.put_header(&name, &first, 6).unwrap();
+        let second = rule("a.exemplo.com", "cache-control", Some("max-age=60"));
+        db.put_header(&name, &second, 7).unwrap();
+        assert_eq!(db.list_headers(&name).unwrap(), vec![second]);
+    }
+
+    #[test]
+    fn put_header_refuses_a_new_rule_past_the_per_app_limit() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        for index in 0..crate::headers::MAX_HEADERS_PER_APP {
+            let header = format!("Access-Control-Allow-X{index}");
+            db.put_header(&name, &rule("a.exemplo.com", &header, Some("1")), 6)
+                .unwrap();
+        }
+        let extra = rule("a.exemplo.com", "Cache-Control", Some("no-store"));
+        assert!(db.put_header(&name, &extra, 7).is_err());
+        let known = rule("a.exemplo.com", "Access-Control-Allow-X0", Some("2"));
+        db.put_header(&name, &known, 8).unwrap();
+    }
+
+    #[test]
+    fn replace_hosts_drops_the_rules_of_a_host_that_left() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 5)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        db.replace_hosts(
+            &name,
+            Some(&host("a.exemplo.com")),
+            &[host("b.exemplo.com")],
+            6,
+        )
+        .unwrap();
+        let on_primary = rule("a.exemplo.com", "Cache-Control", Some("no-store"));
+        let on_alias = rule("b.exemplo.com", "X-Frame-Options", Some("DENY"));
+        db.put_header(&name, &on_primary, 7).unwrap();
+        db.put_header(&name, &on_alias, 7).unwrap();
+        db.replace_hosts(&name, Some(&host("a.exemplo.com")), &[], 8)
+            .unwrap();
+        assert_eq!(db.list_headers(&name).unwrap(), vec![on_primary]);
+        db.replace_hosts(&name, None, &[], 9).unwrap();
+        assert!(db.list_headers(&name).unwrap().is_empty());
     }
 
     #[test]

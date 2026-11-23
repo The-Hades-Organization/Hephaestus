@@ -219,6 +219,12 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   barra alias igual a um principal. A rota do Caddy continua uma por app, com todos os hosts em `match.host`;
   `CaddyAdmin::set_route` passou a receber a lista (o primeiro é o principal). Alias exige o principal (sem
   ele não há rota); `domain unset` remove os dois; teto de 8. Operações auditadas: `app.alias_add` e `app.alias_remove`.
+- **Cabeçalhos de resposta por domínio.** Tabela `domain_headers` (migração 14, chave `(app, host, name)`) em vez
+  de JSON no app: o banco garante a unicidade e a poda ao sair o host (`replace_hosts`). A lista de nomes é fechada
+  no código (`headers.rs`), porque cabeçalho de segurança errado numa rota pública vale mais que flexibilidade;
+  ampliar a lista é mudança de código revisada. A rota continua uma por app: `route_json` põe um `subroute` de
+  `headers` por host antes do `reverse_proxy`, então o balanceamento da escala não muda. Erros novos
+  `header_not_allowed` e `header_value_invalid` (400). Operações auditadas: `app.header_set` e `app.header_unset`.
 - **Dados persistentes.** `<app>/data`, 0750, dono `hph-<app>` (`UserProvisioner::own_dir`, com padrão que não
   faz nada para os dublês), fora de `releases/`. A unit ganha `ReadWritePaths`, `HEPHAESTUS_DATA_DIR` e `HOME`
   (o `HOME` do usuário de sistema não existe e `ProtectHome` o esconderia; Go, por exemplo, precisa de um para o

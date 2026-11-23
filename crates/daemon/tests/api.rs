@@ -559,6 +559,42 @@ async fn reader_sees_the_app_but_cannot_control_it() {
 }
 
 #[tokio::test]
+async fn reader_lists_the_headers_but_cannot_change_them() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let reader = || As::Bearer("segredo-leitor");
+    let listed = get(&h, reader(), "/v1/apps/loja/headers").await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    assert_eq!(listed.body["headers"], json!([]));
+    let body = json!({ "host": "a.exemplo.com", "name": "Cache-Control", "value": "no-store" });
+    let put = call(
+        &h,
+        reader(),
+        Method::PUT,
+        "/v1/apps/loja/headers",
+        Some(serde_json::to_vec(&body).unwrap()),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::FORBIDDEN);
+    assert_eq!(put.code(), Some(error_code(ErrorCode::Forbidden).as_str()));
+    let removed = delete(
+        &h,
+        reader(),
+        "/v1/apps/loja/headers/a.exemplo.com/Cache-Control",
+        &json!({}),
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn headers_of_an_unknown_app_look_nonexistent() {
+    let h = with_roles().await;
+    let hidden = get(&h, As::Bearer("segredo-operador"), "/v1/apps/nada/headers").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn operator_controls_apps_but_cannot_create_apps_or_touch_grants() {
     let h = with_roles().await;
     create_app(&h, "loja", 9001).await;

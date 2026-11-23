@@ -12,7 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hephaestus_api::{
     AppView, DeployReport, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
-    PullReleaseRequest, ReleaseList, RemoteReleaseList, RollbackRequest,
+    HeaderList, HeaderRequest, PullReleaseRequest, ReleaseList, RemoteReleaseList, RollbackRequest,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::deploy::ops::{ReleaseHeaders, UploadTicket};
@@ -36,6 +36,11 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/v1/apps/{name}/domain",
             axum::routing::put(set_domain).delete(clear_domain),
+        )
+        .route("/v1/apps/{name}/headers", get(list_headers).put(set_header))
+        .route(
+            "/v1/apps/{name}/headers/{host}/{header}",
+            axum::routing::delete(unset_header),
         )
         .route("/v1/apps/{name}/aliases", axum::routing::post(add_alias))
         .route(
@@ -88,6 +93,40 @@ async fn rollback(
         .blocking(move |manager| manager.rollback_release(&caller, &name, &request))
         .await?;
     Ok(Json(report))
+}
+
+async fn list_headers(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<HeaderList>, ApiError> {
+    let list = state
+        .blocking(move |manager| manager.list_headers(&caller, &name))
+        .await?;
+    Ok(Json(list))
+}
+
+async fn set_header(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<HeaderRequest>,
+) -> Result<Json<HeaderList>, ApiError> {
+    let list = state
+        .blocking(move |manager| manager.set_header(&caller, &name, &request))
+        .await?;
+    Ok(Json(list))
+}
+
+async fn unset_header(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path((name, host, header)): Path<(String, String, String)>,
+) -> Result<Json<HeaderList>, ApiError> {
+    let list = state
+        .blocking(move |manager| manager.unset_header(&caller, &name, &host, &header))
+        .await?;
+    Ok(Json(list))
 }
 
 async fn add_alias(

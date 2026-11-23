@@ -40,6 +40,7 @@ use crate::{Clock, authz};
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 mod events;
+mod headers;
 mod instances;
 #[path = "postgres/ops.rs"]
 mod postgres_ops;

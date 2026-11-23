@@ -1274,6 +1274,37 @@ async fn restore_and_alias_forms_validate_before_the_manager() {
 }
 
 #[tokio::test]
+async fn header_forms_validate_the_host_and_need_the_manager_permission() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let form = "host=a.exemplo.com&name=Cache-Control&value=no-store";
+    let denied = post_form(&h, &reader, &reader_csrf, "/apps/loja/headers", form).await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    for uri in ["/apps/loja/headers", "/apps/loja/headers/remover"] {
+        let reply = post_form(&h, &admin, &csrf, uri, "host=https%3A%2F%2Fa.com&name=X").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn demo_mode_lists_the_header_rules_but_refuses_to_change_them() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let page = get(&h, Some(&cookie), "/apps/notebook").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Cabeçalhos de resposta"));
+    assert!(page.body.contains("access-control-allow-origin"));
+    let form = "host=notebook.example.com&name=Cache-Control&value=no-store";
+    let reply = post_form(&h, &cookie, &csrf, "/apps/notebook/headers", form).await;
+    assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
 async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "adm").await;

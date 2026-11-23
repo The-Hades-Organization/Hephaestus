@@ -19,6 +19,9 @@ HTTP (`crates/daemon/src/routes/deploy.rs`).
 | `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Remove também os aliases. |
 | `POST /v1/apps/{nome}/aliases` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
 | `DELETE /v1/apps/{nome}/aliases/{host}` | `app.manage` | `AppView`. |
+| `GET /v1/apps/{nome}/headers` | `app.read` | `HeaderList`: `{ host, name, value }` por regra; `value: null` manda remover o cabeçalho da resposta. |
+| `PUT /v1/apps/{nome}/headers` | `app.manage` | `HeaderList`. Corpo `{ "host", "name", "value" }`; sem `value`, remove o cabeçalho da resposta. Repetir `host` e `name` troca o valor. |
+| `DELETE /v1/apps/{nome}/headers/{host}/{nome}` | `app.manage` | `HeaderList`. Tira a regra; remover uma que não existe não muda nada. |
 
 Quem não enxerga a app recebe 404; quem a enxerga mas não tem a permissão recebe 403. O papel `leitor` só
 lista; `operador` e `admin` fazem o resto.
@@ -91,6 +94,21 @@ Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE`
 `DELETE .../aliases/{host}` remove. O alias exige o domínio principal e entra na mesma rota do Caddy (`match.host`
 com todos os hosts). Repetir um alias, ou remover um que não existe, não muda nada. O host é único entre
 principais e aliases de todos os apps (409). `DELETE .../domain` apaga a rota inteira, aliases incluídos.
+
+**Cabeçalhos de resposta.** Cada domínio (principal ou alias) pode definir (`set`) ou remover (`delete`) cabeçalhos na
+resposta da app. As regras ficam na tabela `domain_headers` (migração 14) e a rota do Caddy ganha um handler
+`subroute` com um handler `headers` por host, antes do `reverse_proxy` (vale também com várias instâncias).
+O motivo típico é `Access-Control-Allow-Origin: *` na mídia. Só passam:
+`Access-Control-Allow-*`, `Cache-Control`, `Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`,
+`Strict-Transport-Security`, `X-Content-Type-Options` e `X-Frame-Options`; outro nome responde 400
+`header_not_allowed`. O valor é ASCII imprimível de uma linha, de 1 a 1024 bytes (senão 400 `header_value_invalid`).
+Cada mudança grava no banco, aplica no Caddy (PATCH antes de POST, como na escala) e desfaz o banco se o Caddy
+recusa (503). Ao reiniciar o daemon a rota é recriada com as regras. Auditoria: `app.header_set` e
+`app.header_unset`, com host, nome e valor (cabeçalho de resposta não é segredo).
+
+Limites conhecidos: lista de nomes fixa no código; até 32 regras por app; uma regra por host e nome; sem regra por
+caminho nem CORS dinâmico (a origem da requisição não é refletida); quando um alias ou o domínio sai, as regras
+daquele host são apagadas junto; o painel mostra e edita as regras só no host local.
 
 ## Depois do reinício
 

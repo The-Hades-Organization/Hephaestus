@@ -6,8 +6,8 @@ use askama::Template;
 use axum::extract::{Form, Path, State};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use hephaestus_api::{
-    BackupKind, BackupView, CreateAppRequest, DatabaseView, DomainRequest, RemoveAppRequest,
-    RestoreRequest, ScaleRequest,
+    BackupKind, BackupView, CreateAppRequest, DatabaseView, DomainRequest, HeaderRequest,
+    RemoveAppRequest, RestoreRequest, ScaleRequest,
 };
 use hephaestus_core::CoreError;
 use serde::Deserialize;
@@ -259,6 +259,77 @@ pub async fn alias_remove(
     let target = name.clone();
     state
         .blocking(move |manager| manager.remove_alias(&caller, &target, &host))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
+// ---- cabeçalhos de resposta ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeaderForm {
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    value: String,
+    /// Marcado: o cabeçalho é removido da resposta do app em vez de receber um valor.
+    #[serde(default)]
+    strip: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeaderRemoveForm {
+    #[serde(default)]
+    host: String,
+    #[serde(default)]
+    name: String,
+}
+
+pub async fn header_set(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<HeaderForm>,
+) -> Result<Response, PanelError> {
+    let host = form.host.trim().to_lowercase();
+    if host.len() > MAX_DOMAIN_LEN || !crate::ops::valid_domain(&host) {
+        return Err(PanelError::Invalid);
+    }
+    writable(&state)?;
+    let caller = session.caller()?;
+    let target = name.clone();
+    // Nome e valor chegam como o operador digitou: quem valida a lista fechada e o formato do
+    // valor é o `Manager`, que recusa com código estável.
+    let request = HeaderRequest {
+        host,
+        name: form.name.trim().to_string(),
+        value: form.strip.is_none().then_some(form.value),
+    };
+    state
+        .blocking(move |manager| manager.set_header(&caller, &target, &request))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
+pub async fn header_remove(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<HeaderRemoveForm>,
+) -> Result<Response, PanelError> {
+    let host = form.host.trim().to_lowercase();
+    if host.len() > MAX_DOMAIN_LEN || !crate::ops::valid_domain(&host) {
+        return Err(PanelError::Invalid);
+    }
+    writable(&state)?;
+    let caller = session.caller()?;
+    let target = name.clone();
+    let header = form.name.trim().to_string();
+    state
+        .blocking(move |manager| manager.unset_header(&caller, &target, &host, &header))
         .await?;
     Ok(redirect(format!("/apps/{name}")))
 }

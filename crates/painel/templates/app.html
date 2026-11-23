@@ -61,6 +61,25 @@
 <button class="btn" type="submit">Acrescentar</button>
 </form>
 {% else %}<p class="legend">Defina o domínio principal para acrescentar aliases.</p>{% endif %}
+{% if !header_hosts.is_empty() %}
+<section aria-labelledby="hdrs"><h2 id="hdrs">Cabeçalhos de resposta</h2>
+<p class="legend">Cada domínio define ou remove cabeçalhos na resposta da app, antes de ela chegar ao navegador. Só nomes da lista permitida; valor em uma linha, até 1024 caracteres.</p>
+{% for group in header_hosts %}
+<h3 class="mono">{{ group.host }}</h3>
+{% if group.rules.is_empty() %}<p class="legend">Nenhuma regra: a resposta sai como a app a envia.</p>{% else %}
+<ul class="lista">
+{% for rule in group.rules %}<li><span class="mono">{{ rule.name }}</span> {% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% else %}<span class="legend">removido da resposta</span>{% endif %}
+<form hx-post="/apps/{{ name }}/headers/remover" class="inline"><input type="hidden" name="host" value="{{ group.host }}"><input type="hidden" name="name" value="{{ rule.name }}"><button class="btn" type="submit" hx-confirm="Tirar a regra {{ rule.name }} de {{ group.host }}?">Tirar<span class="sr-only"> {{ rule.name }} de {{ group.host }}</span></button></form></li>
+{% endfor %}</ul>{% endif %}
+<form hx-post="/apps/{{ name }}/headers">
+<input type="hidden" name="host" value="{{ group.host }}">
+<label>Cabeçalho <input name="name" required maxlength="64" placeholder="Access-Control-Allow-Origin" autocapitalize="none" spellcheck="false"></label>
+<label>Valor <input name="value" maxlength="1024" placeholder="*" autocapitalize="none" spellcheck="false"></label>
+<label class="check"><input type="checkbox" name="strip" value="on"> Remover da resposta (ignora o valor)</label>
+<button class="btn" type="submit">Definir<span class="sr-only"> em {{ group.host }}</span></button>
+</form>
+{% endfor %}</section>
+{% endif %}
 <h2 class="perigo-t">Zona de perigo</h2>
 <form class="perigo" hx-post="/apps/{{ name }}/remover">
 <p>Remover apaga as releases, o ambiente e a unidade de <b>{{ name }}</b>. O banco fica, a menos que você marque abaixo (um backup final é feito antes).</p>

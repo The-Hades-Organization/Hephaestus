@@ -35,8 +35,8 @@ pub use availability::{
 pub use daemon::{DaemonSampleView, DaemonStatus, PEAK_WARNING_RATIO};
 pub use deploy::{
     DeployOutcome, DeployReport, DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
-    PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList, RemoteReleaseView,
-    RollbackRequest,
+    HeaderList, HeaderRequest, HeaderView, PullReleaseRequest, ReleaseList, ReleaseView,
+    RemoteReleaseList, RemoteReleaseView, RollbackRequest,
 };
 pub use env::{
     ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,

@@ -13,9 +13,10 @@ use hephaestus_api::{
     ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
     DomainRequest, EffectView, EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest,
     EnvRollbackView, EnvView, EventKind, EventPage, GrantChange, GrantList, GrantSubject,
-    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage,
-    PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport, RemoveAppRequest,
-    RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport, WhoAmI,
+    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,
+    Health, LogLine, LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
+    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport,
+    WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -24,8 +25,8 @@ use time::OffsetDateTime;
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
     DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvRollbackArgs, EnvSetArgs,
-    EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs,
-    LogsArgs, PeersCommand, RemoveArgs, RestoreArgs, RollbackArgs,
+    EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HeaderCommand,
+    HealthArgs, LogsArgs, PeersCommand, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -681,8 +682,46 @@ fn domain(
         DomainCommand::AliasRemove { app, host } => {
             client.delete(&app_path(app, &format!("/aliases/{}", encode(host))))?
         }
+        DomainCommand::Header(command) => return header(client, command, printer),
     };
     printer.show(&view, &render::app_detail(&view))
+}
+
+fn header(
+    client: &Client,
+    command: &HeaderCommand,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let list: HeaderList = match command {
+        HeaderCommand::Set {
+            app,
+            host,
+            name,
+            value,
+        } => put_header(client, app, host, name, Some(value))?,
+        HeaderCommand::Strip { app, host, name } => put_header(client, app, host, name, None)?,
+        HeaderCommand::Unset { app, host, name } => client.delete(&app_path(
+            app,
+            &format!("/headers/{}/{}", encode(host), encode(name)),
+        ))?,
+        HeaderCommand::List { app } => client.get(&app_path(app, "/headers"))?,
+    };
+    printer.show(&list, &render::header_list(&list))
+}
+
+fn put_header(
+    client: &Client,
+    app: &str,
+    host: &str,
+    name: &str,
+    value: Option<&String>,
+) -> Result<HeaderList, CliError> {
+    let request = HeaderRequest {
+        host: host.to_string(),
+        name: name.to_string(),
+        value: value.cloned(),
+    };
+    client.send_json("PUT", &app_path(app, "/headers"), &request)
 }
 
 fn db(client: &Client, command: &DbCommand, printer: &mut Printer<'_>) -> Result<(), CliError> {
