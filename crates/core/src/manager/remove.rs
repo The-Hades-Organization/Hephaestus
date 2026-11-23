@@ -8,7 +8,7 @@ use hephaestus_api::{ObservedState, RemoveAppReport, RemoveAppRequest};
 
 use super::{Caller, CoreError, Manager, Operation, PERM_APP_CREATE, access_meta, now_ms};
 use crate::app::{App, AppName};
-use crate::systemd::{observed_from, unit_name};
+use crate::systemd::{observed_from, template_unit_name, unit_name};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -58,13 +58,21 @@ impl Manager {
             None => None,
         };
         let unit = unit_name(name);
-        self.stop_if_loaded(&unit)?;
+        let targets = self.instance_targets(app);
+        for (instance, _) in &targets {
+            self.stop_if_loaded(instance)?;
+        }
         let final_backup = if drop_database {
             self.drop_app_database(name)?
         } else {
             None
         };
+        for (instance, _) in targets.iter().skip(1) {
+            self.services.disable(instance)?;
+        }
         self.services.remove_unit(&unit)?;
+        // Um app reduzido de volta a 1 instância ainda deixa o template em disco.
+        self.services.remove_unit(&template_unit_name(name))?;
         if app.domain.is_some()
             && let Some(caddy) = self
                 .deploy

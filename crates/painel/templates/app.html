@@ -22,11 +22,24 @@
 <dt>CPU (cota)</dt><dd>{{ app.cpu_quota_percent }}%</dd>
 <dt>Release</dt><dd>{% if let Some(release) = app.current_release %}{{ release }}{% else %}nenhuma{% endif %}</dd>
 </dl>
+{% if !instance_rows.is_empty() %}
+<section aria-labelledby="inst"><h2 id="inst">Instâncias <small class="legend">{{ instances_summary }}</small></h2>
+<table class="tabela"><thead><tr><th>#</th><th>Porta</th><th>Estado</th><th>Memória</th><th>Reinícios</th></tr></thead><tbody>
+{% for row in instance_rows %}<tr><td>{{ row.index }}</td><td>{{ row.port }}</td><td><span class="pill {{ row.pill_class }}"><i></i>{{ row.state_label }}</span></td><td>{{ row.memory }}</td><td>{{ row.restarts }}</td></tr>
+{% endfor %}</tbody></table></section>
+{% endif %}
 <div class="actions">
 {% if can_start %}<button class="btn btn-pri" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
 {% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
 <button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
 </div>
+<h2>Escala</h2>
+<form hx-post="/apps/{{ name }}/scale">
+<label>Instâncias <input name="instances" type="number" inputmode="numeric" min="1" max="255" required value="{{ app.instances.len().max(1) }}"></label>
+<label>Para reduzir, digite <b>{{ name }}</b> <input name="confirm" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<button class="btn" type="submit">Aplicar</button>
+</form>
+<p class="legend">Subir espera a saúde de cada instância antes de entrar no balanceador. Reduzir tira do balanceador primeiro.</p>
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
 {% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
 <p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>

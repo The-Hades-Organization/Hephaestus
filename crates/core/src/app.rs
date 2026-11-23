@@ -218,8 +218,24 @@ pub struct App {
     pub aliases: Vec<Domain>,
     /// Diretório de trabalho do processo é `data/` em vez de `current/`.
     pub workdir_data: bool,
+    /// Portas das instâncias 1.. (a instância 0 usa `port`). Vazio: o app tem uma instância só.
+    pub extra_ports: Vec<u16>,
     pub desired: DesiredState,
     pub created_at_ms: i64,
+}
+
+impl App {
+    /// Quantas instâncias o app tem.
+    pub fn instance_count(&self) -> usize {
+        1 + self.extra_ports.len()
+    }
+
+    /// Porta de cada instância, na ordem do índice (a 0 primeiro).
+    pub fn ports(&self) -> Vec<u16> {
+        std::iter::once(self.port)
+            .chain(self.extra_ports.iter().copied())
+            .collect()
+    }
 }
 
 /// Pedido de criação, já validado.

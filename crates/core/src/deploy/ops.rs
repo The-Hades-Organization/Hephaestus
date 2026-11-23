@@ -27,7 +27,7 @@ use crate::error::CoreError;
 use crate::iso_utc;
 use crate::layout::AppLayout;
 use crate::manager::{Manager, now_ms, settle};
-use crate::systemd::{observed_from, unit_name};
+use crate::systemd::observed_from;
 
 /// Teto de aliases por app: a rota do Caddy cresce com eles.
 const MAX_ALIASES: usize = 8;
@@ -389,21 +389,24 @@ impl Manager {
         reason: String,
     ) -> Result<Activation, CoreError> {
         restore_links(layout, undo)?;
-        let unit = unit_name(&app.name);
         let current = undo.old_current.clone();
         if current.is_some() {
-            self.reset_failed(&unit);
-            let entered_before = self.services.details(&unit).active_since_ms;
-            self.services.restart(&unit)?;
-            let ready = self
-                .await_new_instance(&unit, entered_before)
-                .and_then(|()| self.await_port(app.port));
-            if let Err(reason) = ready {
-                tracing::warn!(app = %app.name, %reason, "release anterior sem confirmação de reinício");
+            for (unit, port) in self.instance_targets(app) {
+                self.reset_failed(&unit);
+                let entered_before = self.services.details(&unit).active_since_ms;
+                self.services.restart(&unit)?;
+                let ready = self
+                    .await_new_instance(&unit, entered_before)
+                    .and_then(|()| self.await_port(port));
+                if let Err(reason) = ready {
+                    tracing::warn!(app = %app.name, %unit, %reason, "release anterior sem confirmação de reinício");
+                }
             }
         } else {
-            self.services.stop(&unit)?;
-            self.sync_boot(&unit, DesiredState::Stopped)?;
+            for (unit, _) in self.instance_targets(app) {
+                self.services.stop(&unit)?;
+                self.sync_boot(&unit, DesiredState::Stopped)?;
+            }
             self.set_desired_state(&app.name, DesiredState::Stopped)?;
         }
         Ok(Activation {
@@ -428,36 +431,52 @@ impl Manager {
         }
     }
 
-    /// Reinicia a unit e espera a saúde. O erro é o motivo, sem detalhe interno.
+    /// Reinicia as instâncias uma de cada vez e espera a saúde de cada uma antes de passar à
+    /// próxima, para o balanceador nunca ficar sem instância boa. O erro é o motivo, sem detalhe
+    /// interno.
     fn restart_and_check(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
         app: &App,
     ) -> Result<(), String> {
-        let unit = unit_name(&app.name);
-        self.reset_failed(&unit);
-        let entered_before = self.services.details(&unit).active_since_ms;
-        self.sync_boot(&unit, DesiredState::Running)
-            .map_err(|error| {
-                tracing::warn!(app = %app.name, error = %error, "não consegui habilitar a unit no boot");
-                "não consegui habilitar a unit no boot".to_string()
-            })?;
-        self.services.restart(&unit).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "reinício falhou no deploy");
-            "o reinício da unit falhou".to_string()
-        })?;
+        for (unit, port) in self.instance_targets(app) {
+            self.restart_instance_and_check(runtime, config, app, &unit, port)?;
+        }
         self.db
             .set_desired(&app.name, DesiredState::Running)
             .map_err(|error| {
                 tracing::warn!(app = %app.name, error = %error, "não consegui gravar o estado desejado");
                 "não consegui gravar o estado desejado".to_string()
             })?;
-        self.await_new_instance(&unit, entered_before)?;
+        Ok(())
+    }
+
+    fn restart_instance_and_check(
+        &self,
+        runtime: &DeployRuntime,
+        config: &AppDeployConfig,
+        app: &App,
+        unit: &str,
+        port: u16,
+    ) -> Result<(), String> {
+        self.reset_failed(unit);
+        let entered_before = self.services.details(unit).active_since_ms;
+        self.sync_boot(unit, DesiredState::Running)
+            .map_err(|error| {
+                tracing::warn!(app = %app.name, %unit, error = %error, "não consegui habilitar a unit no boot");
+                "não consegui habilitar a unit no boot".to_string()
+            })?;
+        self.services.restart(unit).map_err(|error| {
+            tracing::warn!(app = %app.name, %unit, error = %error, "reinício falhou no deploy");
+            "o reinício da unit falhou".to_string()
+        })?;
+        self.await_new_instance(unit, entered_before)?;
         if config.health_url.is_none() {
-            self.await_port(app.port)?;
+            self.await_port(port)?;
         }
-        self.await_healthy(runtime, config, app)
+        let health_port = (port != app.port).then_some(port);
+        self.await_healthy(runtime, config, unit, health_port)
     }
 
     /// `RestartUnit` volta assim que o job entra na fila: até o processo antigo terminar, a unit
@@ -493,11 +512,12 @@ impl Manager {
         }
     }
 
-    fn await_healthy(
+    pub(crate) fn await_healthy(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
-        app: &App,
+        unit: &str,
+        health_port: Option<u16>,
     ) -> Result<(), String> {
         let policy = runtime.settings.health_for(config);
         let mut last = String::from("sem tentativas de saúde");
@@ -505,7 +525,7 @@ impl Manager {
             if attempt > 0 {
                 std::thread::sleep(policy.interval);
             }
-            match self.probe_once(runtime, config, app, policy.timeout) {
+            match self.probe_once(runtime, config, unit, health_port, policy.timeout) {
                 Ok(()) => return Ok(()),
                 Err(reason) => last = reason,
             }
@@ -517,21 +537,23 @@ impl Manager {
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
-        app: &App,
+        unit: &str,
+        health_port: Option<u16>,
         timeout: Duration,
     ) -> Result<(), String> {
         if let Some(url) = &config.health_url {
-            return match runtime.probe.get(url, timeout) {
+            let url = health_port.map_or_else(|| url.clone(), |port| url.with_port(port));
+            return match runtime.probe.get(&url, timeout) {
                 Ok(status) if HEALTH_OK_RANGE.contains(&status) => Ok(()),
                 Ok(status) => Err(format!("a saúde respondeu o status {status}")),
                 Err(reason) => Err(reason),
             };
         }
-        match self.services.status(&unit_name(&app.name)) {
+        match self.services.status(unit) {
             Ok(status) if observed_from(&status) == ObservedState::Running => Ok(()),
             Ok(_) => Err("a unit não ficou ativa".to_string()),
             Err(error) => {
-                tracing::warn!(app = %app.name, error = %error, "estado da unit indisponível");
+                tracing::warn!(%unit, error = %error, "estado da unit indisponível");
                 Err("estado da unit indisponível".to_string())
             }
         }
@@ -771,7 +793,7 @@ impl Manager {
         let applied = match &primary {
             Some(primary) => {
                 let hosts: Vec<Domain> = std::iter::once(primary.clone()).chain(aliases).collect();
-                caddy.set_route(&app.name, &hosts, app.port)
+                caddy.set_route(&app.name, &hosts, &self.upstreams_of(app))
             }
             None => caddy.remove_route(&app.name),
         };

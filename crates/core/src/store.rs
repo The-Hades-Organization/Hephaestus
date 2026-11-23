@@ -273,6 +273,40 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE env_versions; perde o histórico de versões do env (o arquivo `env` de cada \
                app, que é o valor em uso, não muda; a próxima subida cria uma versão baseline nova).",
     },
+    Migration {
+        version: 12,
+        name: "instancias_por_app",
+        up: "
+            CREATE TABLE app_instances (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                idx INTEGER NOT NULL CHECK (idx >= 1),
+                port INTEGER NOT NULL UNIQUE CHECK (port BETWEEN 1024 AND 65535),
+                PRIMARY KEY (app, idx)
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE app_instances; o app volta a ter só a instância 0 (a porta em `apps.port`); \
+               as demais instâncias, se estiverem rodando, ficam sem registro e precisam ser paradas \
+               à mão (`systemctl stop 'hephaestus-<app>@*'`).",
+    },
+    Migration {
+        version: 13,
+        name: "cursor_de_evento_por_instancia",
+        up: "
+            CREATE TABLE event_cursors_by_instance (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                idx INTEGER NOT NULL DEFAULT 0 CHECK (idx >= 0),
+                observed TEXT,
+                restarts INTEGER,
+                oom_kills INTEGER,
+                PRIMARY KEY (app, idx)
+            ) STRICT, WITHOUT ROWID;
+            INSERT INTO event_cursors_by_instance (app, idx, observed, restarts, oom_kills)
+                SELECT app, 0, observed, restarts, oom_kills FROM event_cursors;
+            DROP TABLE event_cursors;
+        ",
+        down: "Recria event_cursors só com a instância 0 e descarta os cursores das demais; o \
+               amostrador refaz a linha de base na rodada seguinte, sem perder eventos já gravados.",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -356,8 +390,12 @@ impl Db {
                     read_app,
                 )
                 .optional()?;
-            row.map(|row| App::try_from_row(row, aliases_of(conn, name.as_str())?))
-                .transpose()
+            row.map(|row| {
+                let aliases = aliases_of(conn, name.as_str())?;
+                let extra = extra_ports_of(conn, name.as_str())?;
+                App::try_from_row(row, aliases, extra)
+            })
+            .transpose()
         })
     }
 
@@ -370,9 +408,56 @@ impl Db {
             rows.into_iter()
                 .map(|row| {
                     let aliases = aliases_of(conn, &row.name)?;
-                    App::try_from_row(row, aliases)
+                    let extra = extra_ports_of(conn, &row.name)?;
+                    App::try_from_row(row, aliases, extra)
                 })
                 .collect()
+        })
+    }
+
+    /// Toda porta registrada: a da instância 0 de cada app e as das demais instâncias.
+    pub fn used_ports(&self) -> Result<Vec<u16>, CoreError> {
+        self.with(|conn| {
+            let mut statement =
+                conn.prepare("SELECT port FROM apps UNION ALL SELECT port FROM app_instances")?;
+            let rows = statement.query_map([], |row| row.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+    }
+
+    /// Troca, numa transação, as portas das instâncias 1.. do app (a posição na lista é o índice
+    /// menos um). `NotFound` se o app não existe; porta já usada por outro é conflito.
+    pub fn replace_extra_ports(&self, name: &AppName, ports: &[u16]) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let tx = conn.transaction()?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS (SELECT 1 FROM apps WHERE name = ?1)",
+                params![name.as_str()],
+                |row| row.get(0),
+            )?;
+            if !exists {
+                return Err(CoreError::NotFound);
+            }
+            tx.execute(
+                "DELETE FROM app_instances WHERE app = ?1",
+                params![name.as_str()],
+            )?;
+            for (position, port) in ports.iter().enumerate() {
+                let taken: bool = tx.query_row(
+                    "SELECT EXISTS (SELECT 1 FROM apps WHERE port = ?1)",
+                    params![port],
+                    |row| row.get(0),
+                )?;
+                if taken {
+                    return Err(CoreError::Conflict("porta já usada por outro app".into()));
+                }
+                tx.execute(
+                    "INSERT INTO app_instances (app, idx, port) VALUES (?1, ?2, ?3)",
+                    params![name.as_str(), position + 1, port],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 
@@ -515,13 +600,24 @@ fn aliases_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<String>, Cor
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn extra_ports_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<u16>, CoreError> {
+    let mut statement =
+        conn.prepare("SELECT port FROM app_instances WHERE app = ?1 ORDER BY idx")?;
+    let rows = statement.query_map(params![app], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Linha do banco que não passa mais na validação: dado corrompido, é erro interno, não um padrão.
 fn corrupt(error: CoreError) -> CoreError {
     CoreError::Internal(format!("dado inválido no banco: {error}"))
 }
 
 impl App {
-    fn try_from_row(row: AppRow, aliases: Vec<String>) -> Result<Self, CoreError> {
+    fn try_from_row(
+        row: AppRow,
+        aliases: Vec<String>,
+        extra_ports: Vec<u16>,
+    ) -> Result<Self, CoreError> {
         Ok(Self {
             name: AppName::parse(&row.name).map_err(corrupt)?,
             port: row.port,
@@ -538,6 +634,7 @@ impl App {
                 .map(|alias| Domain::parse(alias).map_err(corrupt))
                 .collect::<Result<_, _>>()?,
             workdir_data: row.workdir_data,
+            extra_ports,
             desired: desired_parse(&row.desired_state)?,
             created_at_ms: row.created_at_ms,
         })

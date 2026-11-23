@@ -58,6 +58,13 @@ Recursos: `app:<nome>` (ler, gerir, deploy, env, logs), `audit:log` (ler, verifi
 grants) e `leitor` (inclui `audit.read`). O primeiro `cli:root` nasce `admin`, uma vez só. Grants e
 atribuições de papel moram no SQLite e só mudam pela `Governance` do Themis, que impede ficar sem `admin`.
 
+## Instâncias
+
+Um app roda em 1 a `max_per_app` instâncias (`core/manager/instances.rs`): a 0 é a unit original e as demais vêm do
+template `hephaestus-<app>@.service`. Portas extras ficam em `app_instances` (migração 12) e o cursor de eventos é
+por instância (migração 13). O estado do app é o agregado das instâncias; o Caddy balanceia entre todas.
+Ver [deploy.md](deploy.md).
+
 ## Layout no disco
 
 ```

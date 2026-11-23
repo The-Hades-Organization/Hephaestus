@@ -7,7 +7,7 @@ use axum::extract::{Form, Path, State};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use hephaestus_api::{
     BackupKind, BackupView, CreateAppRequest, DatabaseView, DomainRequest, RemoveAppRequest,
-    RestoreRequest,
+    RestoreRequest, ScaleRequest,
 };
 use hephaestus_core::CoreError;
 use serde::Deserialize;
@@ -336,6 +336,37 @@ pub async fn new_app(
     let name = request.name.clone();
     state
         .blocking(move |manager| manager.create_app(&caller, &request))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
+// ---- escala ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScaleForm {
+    instances: u8,
+    #[serde(default)]
+    confirm: String,
+}
+
+/// O `Manager` confere o teto, a memória e o `confirm` ao reduzir; aqui só se monta o pedido.
+pub async fn scale(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<ScaleForm>,
+) -> Result<Response, PanelError> {
+    writable(&state)?;
+    let caller = session.caller()?;
+    let confirm = form.confirm.trim();
+    let request = ScaleRequest {
+        instances: form.instances,
+        confirm: (!confirm.is_empty()).then(|| confirm.to_string()),
+    };
+    let target = name.clone();
+    state
+        .blocking(move |manager| manager.scale_app(&caller, &target, &request))
         .await?;
     Ok(redirect(format!("/apps/{name}")))
 }

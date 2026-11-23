@@ -170,6 +170,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     .with_deploy(config.deploy_runtime()?)
     .with_log_read_timeout(config.logs_read_timeout())
     .with_port_wait(PORT_WAIT)
+    .with_instance_limits(config.instances.limits())
     .with_availability_retention(config.health.retention());
     // A chave nasce na primeira subida; se o arquivo está estranho, o daemon não sobe.
     let history_key = EnvHistoryKey::load_or_create(&config.env_history.key_file)?;

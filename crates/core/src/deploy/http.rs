@@ -56,6 +56,25 @@ impl LoopbackUrl {
         }
     }
 
+    /// A mesma URL apontando para outra porta (instância extra do app).
+    pub fn with_port(&self, port: u16) -> Self {
+        let host = match self.host_header.rfind(':') {
+            Some(index) if !self.host_header[index..].contains(']') => &self.host_header[..index],
+            _ => self.host_header.as_str(),
+        };
+        let mut addr = self.addr;
+        addr.set_port(port);
+        Self {
+            addr,
+            host_header: format!("{host}:{port}"),
+            path: self.path.clone(),
+        }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }
@@ -175,6 +194,20 @@ impl HealthProbe for HttpProbe {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+
+    #[test]
+    fn with_port_changes_only_the_port() {
+        for (text, host) in [
+            ("http://127.0.0.1:8080/saude", "127.0.0.1"),
+            ("http://localhost/saude", "localhost"),
+            ("http://[::1]:9/saude", "[::1]"),
+        ] {
+            let moved = LoopbackUrl::parse(text).unwrap().with_port(20001);
+            assert_eq!(moved.addr.port(), 20001, "{text}");
+            assert_eq!(moved.host_header, format!("{host}:20001"), "{text}");
+            assert_eq!(moved.path(), "/saude", "{text}");
+        }
+    }
 
     #[test]
     fn only_loopback_hosts_parse() {

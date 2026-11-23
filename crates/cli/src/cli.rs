@@ -127,6 +127,19 @@ pub enum AppsCommand {
     Create(CreateArgs),
     /// Remove um app: unit, rota, releases, env, diretórios e usuário. O banco fica, salvo `--drop-database`.
     Remove(RemoveArgs),
+    /// Muda quantas instâncias o app roda. Subir espera a saúde antes de entrar no balanceador;
+    /// reduzir tira do balanceador primeiro e exige `--confirm` com o nome do app.
+    Scale(ScaleArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct ScaleArgs {
+    pub app: String,
+    /// Quantas instâncias o app deve ter (de 1 ao teto do daemon).
+    pub instances: u8,
+    /// Repita o nome do app; obrigatório para reduzir o número de instâncias.
+    #[arg(long)]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Args)]
@@ -634,5 +647,17 @@ mod tests {
             panic!("esperava apps create");
         };
         assert_eq!((args.memory_mb, args.cpu_percent), (128, 50));
+    }
+
+    #[test]
+    fn apps_scale_takes_app_count_and_optional_confirm() {
+        let cli = parse(&["apps", "scale", "loja", "3", "--confirm", "loja"]).unwrap();
+        let Command::Apps(AppsCommand::Scale(args)) = cli.command else {
+            panic!("esperava apps scale");
+        };
+        assert_eq!((args.app.as_str(), args.instances), ("loja", 3));
+        assert_eq!(args.confirm.as_deref(), Some("loja"));
+        assert!(parse(&["apps", "scale", "loja"]).is_err());
+        assert!(parse(&["apps", "scale", "loja", "300"]).is_err());
     }
 }

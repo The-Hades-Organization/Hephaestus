@@ -20,6 +20,8 @@ use crate::postgres::service::{BackupOutcome, PostgresService, RestoreTarget};
 use crate::systemd::unit_name;
 
 const MSG_NOT_CONFIGURED: &str = "banco gerenciado não configurado";
+const MSG_RESTORE_NEEDS_SINGLE_INSTANCE: &str =
+    "restaurar o banco exige 1 instância: reduza com apps scale antes";
 const MSG_OFFSITE_FAILED: &str = "cópia externa do backup falhou";
 const SCHEDULER_OVERRIDE: &str = "hephaestus-scheduler";
 
@@ -160,6 +162,11 @@ impl Manager {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
         let app = self.load_app(&name)?;
         let postgres = self.postgres()?;
+        if app.instance_count() > 1 {
+            return Err(CoreError::Conflict(
+                MSG_RESTORE_NEEDS_SINGLE_INSTANCE.to_string(),
+            ));
+        }
         let unit = unit_name(&name);
         let params = serde_json::json!({ "app": name.as_str(), "backup": request.backup });
         let outcome = self.run_mutation(

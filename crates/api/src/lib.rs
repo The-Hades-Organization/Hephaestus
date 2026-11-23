@@ -19,8 +19,8 @@ mod metrics;
 mod postgres;
 
 pub use apps::{
-    AppList, AppView, ControlAction, CreateAppRequest, DesiredState, Health, ObservedState,
-    RemoveAppReport, RemoveAppRequest,
+    AppList, AppView, ControlAction, CreateAppRequest, DesiredState, Health, InstanceView,
+    ObservedState, RemoveAppReport, RemoveAppRequest, ScaleRequest,
 };
 pub use audit::{AuditEntryView, AuditPage, VerifyReport};
 pub use authz::{

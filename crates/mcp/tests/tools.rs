@@ -89,6 +89,7 @@ fn lists_every_tool_with_a_closed_schema() {
         "env_history",
         "env_diff",
         "env_rollback",
+        "scale_app",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -524,6 +525,49 @@ async fn remove_app_sends_a_delete_with_confirm_and_the_database_choice() {
 async fn database_tools_reject_invalid_app_names() {
     let fake = Fake::ok(json!({}));
     let outcome = run(&fake, Tool::ShowDatabase, json!({"app": "../x"})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn scale_app_posts_the_count_and_forwards_the_confirm() {
+    let fake = Fake::ok(json!({"name": "web"}));
+    run(&fake, Tool::ScaleApp, json!({"app": "web", "instances": 3}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::ScaleApp,
+        json!({"app": "web", "instances": 1, "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [
+            (
+                "POST".to_string(),
+                "/v1/apps/web/scale".to_string(),
+                Some(json!({"instances": 3, "confirm": null}))
+            ),
+            (
+                "POST".to_string(),
+                "/v1/apps/web/scale".to_string(),
+                Some(json!({"instances": 1, "confirm": "web"}))
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn scale_app_rejects_a_bad_count_without_calling_the_api() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(
+        &fake,
+        Tool::ScaleApp,
+        json!({"app": "web", "instances": 300}),
+    )
+    .await;
     assert!(matches!(outcome, Err(Failure::BadArguments(_))));
     assert!(fake.calls().is_empty());
 }

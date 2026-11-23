@@ -3,8 +3,8 @@
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
     DatabaseView, DeployOutcome, DeployReport, EffectView, EnvDiffView, EnvHistoryView,
-    EnvRollbackView, EnvView, EventPage, GrantList, GrantSubject, Health, LogLine, ReleaseView,
-    RemoteReleaseList, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
+    EnvRollbackView, EnvView, EventPage, GrantList, GrantSubject, Health, LogLine, ObservedState,
+    ReleaseView, RemoteReleaseList, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -91,19 +91,64 @@ pub fn app_table(apps: &[AppView]) -> String {
     if apps.is_empty() {
         return "nenhum app".to_string();
     }
-    let rows: Vec<[String; 5]> = apps
+    let rows: Vec<[String; 6]> = apps
         .iter()
         .map(|app| {
             [
                 app.name.clone(),
                 label(&app.observed_state),
                 label(&app.desired_state),
+                instance_ratio(app),
                 app.port.to_string(),
                 dash(app.current_release.as_deref()).to_string(),
             ]
         })
         .collect();
-    table(["NOME", "ESTADO", "DESEJADO", "PORTA", "RELEASE"], &rows)
+    table(
+        ["NOME", "ESTADO", "DESEJADO", "INST.", "PORTA", "RELEASE"],
+        &rows,
+    )
+}
+
+/// `n/m`: instâncias no ar sobre o total. Servidor sem instâncias na resposta conta uma só.
+fn instance_ratio(app: &AppView) -> String {
+    if app.instances.is_empty() {
+        let running = usize::from(app.observed_state == ObservedState::Running);
+        return format!("{running}/1");
+    }
+    let running = app
+        .instances
+        .iter()
+        .filter(|instance| instance.observed_state == ObservedState::Running)
+        .count();
+    format!("{running}/{}", app.instances.len())
+}
+
+fn instance_lines(app: &AppView) -> Vec<String> {
+    if app.instances.len() < 2 {
+        return Vec::new();
+    }
+    let rows: Vec<[String; 4]> = app
+        .instances
+        .iter()
+        .map(|instance| {
+            [
+                instance.index.to_string(),
+                instance.port.to_string(),
+                label(&instance.observed_state),
+                instance
+                    .memory_bytes
+                    .map_or_else(|| "-".to_string(), human_size),
+            ]
+        })
+        .collect();
+    let mut lines = vec![format!("instâncias: {}", instance_ratio(app))];
+    lines.extend(
+        table(["#", "PORTA", "ESTADO", "MEMÓRIA"], &rows)
+            .lines()
+            .map(|line| format!("  {line}")),
+    );
+    lines
 }
 
 pub fn app_detail(app: &AppView) -> String {
@@ -133,6 +178,7 @@ pub fn app_detail(app: &AppView) -> String {
     if let Some(bytes) = app.memory_bytes {
         lines.push(format!("memória em uso: {}", human_size(bytes)));
     }
+    lines.extend(instance_lines(app));
     lines.join("\n")
 }
 
@@ -635,6 +681,7 @@ mod tests {
             restarts: None,
             exit_code: None,
             active_since: None,
+            instances: Vec::new(),
         }
     }
 
@@ -642,9 +689,51 @@ mod tests {
     fn app_table_aligns_columns_and_marks_missing_release() {
         let text = app_table(&[app("blog", Some("1.2.0")), app("api-gateway", None)]);
         let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines[0], "NOME         ESTADO  DESEJADO  PORTA  RELEASE");
-        assert_eq!(lines[1], "blog         failed  running   8080   1.2.0");
-        assert_eq!(lines[2], "api-gateway  failed  running   8080   -");
+        assert_eq!(
+            lines[0],
+            "NOME         ESTADO  DESEJADO  INST.  PORTA  RELEASE"
+        );
+        assert_eq!(
+            lines[1],
+            "blog         failed  running   0/1    8080   1.2.0"
+        );
+        assert_eq!(lines[2], "api-gateway  failed  running   0/1    8080   -");
+    }
+
+    fn instance(index: u8, state: ObservedState) -> hephaestus_api::InstanceView {
+        hephaestus_api::InstanceView {
+            index,
+            port: 20_000 + u16::from(index),
+            observed_state: state,
+            memory_bytes: Some(10 * 1024 * 1024),
+            cpu_usage_usec: None,
+            restarts: None,
+        }
+    }
+
+    #[test]
+    fn app_table_counts_running_instances_over_total() {
+        let mut scaled = app("blog", None);
+        scaled.instances = vec![
+            instance(0, ObservedState::Running),
+            instance(1, ObservedState::Running),
+            instance(2, ObservedState::Stopped),
+        ];
+        let text = app_table(&[scaled]);
+        assert!(text.lines().nth(1).unwrap().contains("2/3"), "{text}");
+    }
+
+    #[test]
+    fn app_detail_lists_instances_only_when_there_are_several() {
+        let mut scaled = app("blog", None);
+        assert!(!app_detail(&scaled).contains("instâncias"));
+        scaled.instances = vec![
+            instance(0, ObservedState::Running),
+            instance(1, ObservedState::Failed),
+        ];
+        let text = app_detail(&scaled);
+        assert!(text.contains("instâncias: 1/2"), "{text}");
+        assert!(text.contains("20001"), "{text}");
     }
 
     #[test]

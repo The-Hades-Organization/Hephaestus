@@ -42,6 +42,7 @@ chamadas são negadas e a negação fica na trilha.
 | `env_diff` | leitura | `app`, `from`, `to` (opcional) | diferença de nomes entre duas versões; sem `to`, a mais recente |
 | `env_rollback` | destrutiva | `app`, `version`, `confirm`, `restart` (opcional, padrão `false`) | volta o env a uma versão, gravando uma versão nova |
 | `deploy_from_release` | escrita | `app`, `release` (opcional: tag ou `latest`; padrão `latest`) | deploy de uma release do GitHub configurada para a app: baixa, confere sha256 e assinatura e segue o fluxo normal (saúde, rollback); ver `docs/deploy.md` |
+| `scale_app` | escrita | `app`, `instances`, `confirm` (obrigatório ao reduzir) | muda quantas instâncias a app roda; subir espera a saúde antes de entrar no balanceador, reduzir tira do balanceador primeiro; o daemon confere o `confirm` e o teto de instâncias e de memória |
 | `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de

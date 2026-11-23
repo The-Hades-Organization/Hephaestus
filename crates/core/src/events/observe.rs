@@ -10,7 +10,7 @@ use super::NewEvent;
 use crate::app::AppName;
 use crate::error::CoreError;
 use crate::store::Db;
-use crate::systemd::{ServiceManager, observed_from, unit_name};
+use crate::systemd::{ServiceManager, instance_unit_name, observed_from};
 
 /// Reinícios do systemd entre duas amostras a partir dos quais o app está num laço de quedas.
 pub const RESTART_BURST_MIN: u32 = 3;
@@ -104,13 +104,73 @@ fn increase<T: Into<u64> + Copy>(before: Option<T>, after: Option<T>) -> Option<
     after.checked_sub(before).filter(|delta| *delta > 0)
 }
 
+/// Lê cada instância do app, compara com a rodada anterior e grava o que for novo. Devolve
+/// quantos eventos entraram. Falha vira erro de quem chama (o amostrador registra e segue).
+/// Evento de instância 1.. leva o índice no detalhe e na chave de deduplicação, para duas
+/// quedas na mesma rodada não se fundirem.
+pub fn record_observation(
+    db: &Db,
+    services: &dyn ServiceManager,
+    app: &AppName,
+    instances: usize,
+    at_ms: i64,
+) -> Result<usize, CoreError> {
+    let mut recorded = 0;
+    for index in 0..instances.max(1) {
+        let unit = instance_unit_name(app, index);
+        let observed = services
+            .status(&unit)
+            .map_or(ObservedState::Unknown, |status| observed_from(&status));
+        let details = services.details(&unit);
+        let now = Observation {
+            observed,
+            restarts: details.restarts,
+            exit_code: details.exit_code,
+            oom_kills: services.oom_kills(&unit),
+        };
+        let previous = db.event_cursor_of(app, index)?;
+        let (mut events, cursor) = diff(app, previous.as_ref(), &now, at_ms);
+        for event in &mut events {
+            mark_instance(event, index);
+            if db.insert_event(event)? {
+                recorded += 1;
+            }
+        }
+        db.save_event_cursor_of(app, index, &cursor)?;
+    }
+    Ok(recorded)
+}
+
+fn mark_instance(event: &mut NewEvent, index: usize) {
+    if index == 0 {
+        return;
+    }
+    event.dedup = format!("{}:i{index}", event.dedup);
+    let detail = event.detail.take().unwrap_or_default();
+    event.detail = Some(super::shorten(&format!("instância {index}: {detail}")));
+}
+
 impl Db {
+    /// Cursor da instância 0 (a unit original do app).
     pub fn event_cursor(&self, app: &AppName) -> Result<Option<Cursor>, CoreError> {
+        self.event_cursor_of(app, 0)
+    }
+
+    pub fn save_event_cursor(&self, app: &AppName, cursor: &Cursor) -> Result<(), CoreError> {
+        self.save_event_cursor_of(app, 0, cursor)
+    }
+
+    pub fn event_cursor_of(
+        &self,
+        app: &AppName,
+        instance: usize,
+    ) -> Result<Option<Cursor>, CoreError> {
         self.with(|conn| {
             let row = conn
                 .query_row(
-                    "SELECT observed, restarts, oom_kills FROM event_cursors WHERE app = ?1",
-                    params![app.as_str()],
+                    "SELECT observed, restarts, oom_kills FROM event_cursors_by_instance \
+                     WHERE app = ?1 AND idx = ?2",
+                    params![app.as_str(), instance],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
@@ -130,15 +190,21 @@ impl Db {
         })
     }
 
-    pub fn save_event_cursor(&self, app: &AppName, cursor: &Cursor) -> Result<(), CoreError> {
+    pub fn save_event_cursor_of(
+        &self,
+        app: &AppName,
+        instance: usize,
+        cursor: &Cursor,
+    ) -> Result<(), CoreError> {
         self.with(|conn| {
             conn.execute(
-                "INSERT INTO event_cursors (app, observed, restarts, oom_kills) \
-                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT(app) DO UPDATE SET \
+                "INSERT INTO event_cursors_by_instance (app, idx, observed, restarts, oom_kills) \
+                 VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(app, idx) DO UPDATE SET \
                  observed = excluded.observed, restarts = excluded.restarts, \
                  oom_kills = excluded.oom_kills",
                 params![
                     app.as_str(),
+                    instance,
                     observed_text(cursor.observed),
                     cursor.restarts,
                     cursor.oom_kills.and_then(|v| i64::try_from(v).ok()),
@@ -167,35 +233,4 @@ fn observed_parse(text: &str) -> ObservedState {
         "transitioning" => ObservedState::Transitioning,
         _ => ObservedState::Unknown,
     }
-}
-
-/// Lê a unit do app, compara com a rodada anterior e grava o que for novo. Devolve quantos
-/// eventos entraram. Falha vira erro de quem chama (o amostrador registra e segue).
-pub fn record_observation(
-    db: &Db,
-    services: &dyn ServiceManager,
-    app: &AppName,
-    at_ms: i64,
-) -> Result<usize, CoreError> {
-    let unit = unit_name(app);
-    let observed = services
-        .status(&unit)
-        .map_or(ObservedState::Unknown, |status| observed_from(&status));
-    let details = services.details(&unit);
-    let now = Observation {
-        observed,
-        restarts: details.restarts,
-        exit_code: details.exit_code,
-        oom_kills: services.oom_kills(&unit),
-    };
-    let previous = db.event_cursor(app)?;
-    let (events, cursor) = diff(app, previous.as_ref(), &now, at_ms);
-    let mut recorded = 0;
-    for event in &events {
-        if db.insert_event(event)? {
-            recorded += 1;
-        }
-    }
-    db.save_event_cursor(app, &cursor)?;
-    Ok(recorded)
 }

@@ -118,18 +118,34 @@ impl DbusServiceManager {
     }
 }
 
-/// O nome da unit vira nome de arquivo: só o que `unit_name` produz passa.
+/// O nome da unit vira nome de arquivo: só o que `unit_name`, `template_unit_name` e
+/// `instance_unit_name` produzem passa (um único `@`, para template e instância).
 fn check_unit_name(unit: &str) -> Result<(), CoreError> {
     let valid = unit.ends_with(".service")
         && !unit.starts_with('.')
+        && !unit.starts_with('@')
+        && unit.matches('@').count() <= 1
         && unit
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '@'));
     if valid {
         Ok(())
     } else {
         Err(CoreError::invalid("nome de unit inválido"))
     }
+}
+
+/// Arquivo que define a unit: a instância `app@2.service` vem do arquivo do template `app@.service`.
+fn unit_file_name(unit: &str) -> String {
+    match unit.split_once('@') {
+        Some((prefix, rest)) if !rest.starts_with('.') => format!("{prefix}@.service"),
+        _ => unit.to_string(),
+    }
+}
+
+/// `app@.service`: só o arquivo do template, sem instância carregada para parar.
+fn is_template(unit: &str) -> bool {
+    unit.contains("@.")
 }
 
 fn property_text(properties: &HashMap<String, OwnedValue>, key: &str) -> Result<String, CoreError> {
@@ -252,7 +268,7 @@ impl ServiceManager for DbusServiceManager {
 
     fn disable(&self, unit: &str) -> Result<(), CoreError> {
         check_unit_name(unit)?;
-        if !self.unit_dir.join(unit).exists() {
+        if !self.unit_dir.join(unit_file_name(unit)).exists() {
             return Ok(());
         }
         self.disable_unit_files(unit)?;
@@ -261,12 +277,14 @@ impl ServiceManager for DbusServiceManager {
 
     fn remove_unit(&self, unit: &str) -> Result<(), CoreError> {
         check_unit_name(unit)?;
-        let path = self.unit_dir.join(unit);
+        let path = self.unit_dir.join(unit_file_name(unit));
         if !path.exists() {
             return Ok(());
         }
-        self.unit_job("StopUnit", unit)?;
-        self.disable_unit_files(unit)?;
+        if !is_template(unit) {
+            self.unit_job("StopUnit", unit)?;
+            self.disable_unit_files(unit)?;
+        }
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -328,8 +346,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_instance_is_defined_by_the_template_file() {
+        assert_eq!(
+            unit_file_name("hephaestus-a@2.service"),
+            "hephaestus-a@.service"
+        );
+        assert_eq!(
+            unit_file_name("hephaestus-a@.service"),
+            "hephaestus-a@.service"
+        );
+        assert_eq!(
+            unit_file_name("hephaestus-a.service"),
+            "hephaestus-a.service"
+        );
+    }
+
+    #[test]
     fn unit_names_are_restricted_to_service_files() {
         assert!(check_unit_name("hephaestus-api.service").is_ok());
+        assert!(check_unit_name("hephaestus-api@.service").is_ok());
+        assert!(check_unit_name("hephaestus-api@2.service").is_ok());
         for bad in [
             "",
             "x",
@@ -338,6 +374,8 @@ mod tests {
             ".hidden.service",
             "a b.service",
             "x.timer",
+            "@x.service",
+            "a@b@c.service",
         ] {
             assert!(check_unit_name(bad).is_err(), "{bad:?}");
         }

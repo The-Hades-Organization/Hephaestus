@@ -850,3 +850,97 @@ async fn request_id_header_is_set_and_never_taken_from_the_client() {
         .unwrap();
     assert_ne!(id, "forjado");
 }
+
+#[tokio::test]
+async fn scale_up_lists_the_new_instances_and_reducing_needs_the_confirmation() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let operator = || As::Bearer("segredo-operador");
+
+    let up = post(
+        &h,
+        operator(),
+        "/v1/apps/loja/scale",
+        &json!({ "instances": 3 }),
+    )
+    .await;
+    assert_eq!(up.status, StatusCode::OK, "{:?}", up.body);
+    let instances = up.body["instances"].as_array().unwrap();
+    assert_eq!(instances.len(), 3);
+    assert_eq!(instances[0]["port"], 9001);
+
+    let unconfirmed = post(
+        &h,
+        operator(),
+        "/v1/apps/loja/scale",
+        &json!({ "instances": 1 }),
+    )
+    .await;
+    assert_eq!(unconfirmed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        unconfirmed.body["code"],
+        error_code(ErrorCode::InvalidRequest)
+    );
+
+    let down = post(
+        &h,
+        operator(),
+        "/v1/apps/loja/scale",
+        &json!({ "instances": 1, "confirm": "loja" }),
+    )
+    .await;
+    assert_eq!(down.status, StatusCode::OK, "{:?}", down.body);
+    assert_eq!(down.body["instances"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn scale_above_the_ceiling_is_refused_and_zero_is_invalid() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    for count in [0, 9] {
+        let reply = post(
+            &h,
+            root(),
+            "/v1/apps/loja/scale",
+            &json!({ "instances": count }),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{count}: {:?}",
+            reply.body
+        );
+    }
+}
+
+#[tokio::test]
+async fn scale_is_denied_to_the_reader_and_hidden_from_the_unprivileged() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let body = json!({ "instances": 2 });
+    let reader = post(
+        &h,
+        As::Bearer("segredo-leitor"),
+        "/v1/apps/loja/scale",
+        &body,
+    )
+    .await;
+    assert_eq!(reader.status, StatusCode::FORBIDDEN);
+    let hidden = post(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/loja/scale",
+        &body,
+    )
+    .await;
+    let absent = post(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/nada/scale",
+        &body,
+    )
+    .await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.body, absent.body);
+}

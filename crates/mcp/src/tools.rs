@@ -44,6 +44,7 @@ pub enum Tool {
     EnvHistory,
     EnvDiff,
     EnvRollback,
+    ScaleApp,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +54,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 25] = [
+pub const ALL: [Tool; 26] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -79,6 +80,7 @@ pub const ALL: [Tool; 25] = [
     Tool::EnvHistory,
     Tool::EnvDiff,
     Tool::EnvRollback,
+    Tool::ScaleApp,
 ];
 
 impl Tool {
@@ -113,6 +115,7 @@ impl Tool {
             Self::EnvHistory => "env_history",
             Self::EnvDiff => "env_diff",
             Self::EnvRollback => "env_rollback",
+            Self::ScaleApp => "scale_app",
         }
     }
 
@@ -163,6 +166,9 @@ impl Tool {
                  fica, salvo drop_database=true (backup final antes). Destrutivo e irreversível: \
                  exige confirm igual ao nome da app."
             }
+            Self::ScaleApp => {
+                "Muda quantas instâncias a app roda (1 ao teto do daemon). Subir espera a saúde antes de entrar no balanceador; reduzir tira do balanceador primeiro e exige confirm igual ao nome da app."
+            }
             Self::DeployFromRelease => {
                 "Faz o deploy de uma release publicada no GitHub da app (tag ou `latest`): o daemon \
                  baixa o asset, confere sha256 e assinatura, e segue o fluxo normal de deploy com \
@@ -207,6 +213,7 @@ impl Tool {
             | Self::SetDomain
             | Self::ProvisionDatabase
             | Self::BackupDatabase
+            | Self::ScaleApp
             | Self::DeployFromRelease => Kind::Write,
             Self::StopApp
             | Self::RestartApp
@@ -239,6 +246,7 @@ impl Tool {
             Self::SetDomain => schema_of::<DomainArgs>(),
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
             Self::RemoveApp => schema_of::<RemoveArgs>(),
+            Self::ScaleApp => schema_of::<ScaleArgs>(),
             Self::DeployFromRelease => schema_of::<DeployReleaseArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
         }
@@ -374,6 +382,18 @@ struct RemoveArgs {
     /// Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.
     #[serde(default)]
     drop_database: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScaleArgs {
+    /// Nome da app.
+    app: String,
+    /// Quantas instâncias a app deve ter.
+    instances: u8,
+    /// Repita o nome da app; obrigatório para reduzir o número de instâncias (o daemon confere).
+    #[serde(default)]
+    confirm: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -580,6 +600,15 @@ pub async fn run<G: Gateway>(
             let request = ApiRequest::delete_with(
                 format!("/v1/apps/{app}"),
                 Some(json!({ "confirm": app, "drop_database": args.drop_database })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::ScaleApp => {
+            let args: ScaleArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::post(
+                format!("/v1/apps/{app}/scale"),
+                Some(json!({ "instances": args.instances, "confirm": args.confirm })),
             );
             fetch(gateway, origin, request).await
         }

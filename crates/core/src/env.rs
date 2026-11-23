@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use hephaestus_api::{
-    ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,
-    EnvRollbackView, EnvVarView, EnvView,
+    ControlAction, ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin,
+    EnvRollbackRequest, EnvRollbackView, EnvVarView, EnvView,
 };
 
 use crate::actor::Caller;
@@ -25,7 +25,6 @@ use crate::env_history::{EnvHistory, EnvSnapshot, VersionMeta};
 use crate::error::CoreError;
 use crate::layout::ENV_FILE_MODE;
 use crate::manager::{Manager, now_ms};
-use crate::systemd::unit_name;
 
 pub const MAX_KEY_LEN: usize = 128;
 pub const MAX_VALUE_LEN: usize = 4096;
@@ -348,7 +347,7 @@ impl Manager {
                     view_of(&lines)
                 };
                 if change.restart {
-                    self.restart_and_wait(&unit_name(&name), app.port)?;
+                    self.apply_to_instances(&app, ControlAction::Restart)?;
                 }
                 Ok(view)
             },
@@ -531,7 +530,7 @@ impl Manager {
                     )
                 };
                 if request.restart {
-                    self.restart_and_wait(&unit_name(&name), app.port)?;
+                    self.apply_to_instances(&app, ControlAction::Restart)?;
                 }
                 // Sem mudança de texto não nasce versão: o env já era o daquela versão.
                 let before_version = before_version.unwrap_or(current);

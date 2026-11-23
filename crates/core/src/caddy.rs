@@ -14,12 +14,83 @@ const ROUTE_ID_PREFIX: &str = "hephaestus-";
 const LOCAL_UPSTREAM_HOST: &str = "127.0.0.1";
 const STATUS_OK: u16 = 200;
 const STATUS_MISSING: u16 = 404;
+const ACTIVE_INTERVAL: &str = "10s";
+const ACTIVE_TIMEOUT: &str = "2s";
+/// Passivo: uma instância que falha `max_fails` vezes em `fail_duration` sai da rotação até a
+/// janela passar. 502, 503 e 504 contam como falha.
+/// Sem isto o Caddy não tenta outra instância quando a escolhida recusa a conexão.
+const RETRY_TRY_DURATION: &str = "5s";
+const RETRY_TRY_INTERVAL: &str = "250ms";
+const PASSIVE_FAIL_DURATION: &str = "30s";
+const PASSIVE_MAX_FAILS: u32 = 3;
+const PASSIVE_UNHEALTHY_STATUS: [u16; 3] = [502, 503, 504];
+
+/// Política de balanceamento entre as instâncias (`selection_policy` do Caddy).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LbPolicy {
+    #[default]
+    RoundRobin,
+    LeastConn,
+    Random,
+    IpHash,
+    First,
+}
+
+impl LbPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RoundRobin => "round_robin",
+            Self::LeastConn => "least_conn",
+            Self::Random => "random",
+            Self::IpHash => "ip_hash",
+            Self::First => "first",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, CoreError> {
+        match text {
+            "round_robin" => Ok(Self::RoundRobin),
+            "least_conn" => Ok(Self::LeastConn),
+            "random" => Ok(Self::Random),
+            "ip_hash" => Ok(Self::IpHash),
+            "first" => Ok(Self::First),
+            _ => Err(CoreError::invalid(
+                "lb_policy: round_robin, least_conn, random, ip_hash ou first",
+            )),
+        }
+    }
+}
+
+/// Para onde a rota de um app manda o tráfego: uma porta por instância saudável.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upstreams {
+    pub ports: Vec<u16>,
+    pub policy: LbPolicy,
+    /// Caminho do health check ativo (o de `health_url` do app); sem ele só vale o passivo.
+    pub health_uri: Option<String>,
+}
+
+impl Upstreams {
+    /// Rota de uma instância só, sem balanceamento.
+    pub fn single(port: u16) -> Self {
+        Self {
+            ports: vec![port],
+            policy: LbPolicy::default(),
+            health_uri: None,
+        }
+    }
+}
 
 /// Contrato com o Caddy. Atrás de trait para testar sem ele.
 pub trait CaddyAdmin: Send + Sync {
-    /// Idempotente: deixa uma única rota `domains → 127.0.0.1:port` para o app (o primeiro host é
-    /// o principal, os demais são aliases).
-    fn set_route(&self, app: &AppName, domains: &[Domain], port: u16) -> Result<(), CoreError>;
+    /// Idempotente: deixa uma única rota `domains → upstreams` para o app (o primeiro host é o
+    /// principal, os demais são aliases). Troca a rota no lugar: o domínio nunca fica sem rota.
+    fn set_route(
+        &self,
+        app: &AppName,
+        domains: &[Domain],
+        upstreams: &Upstreams,
+    ) -> Result<(), CoreError>;
     /// Idempotente: sem rota, não é erro.
     fn remove_route(&self, app: &AppName) -> Result<(), CoreError>;
 }
@@ -28,14 +99,38 @@ pub fn route_id(app: &AppName) -> String {
     format!("{ROUTE_ID_PREFIX}{app}")
 }
 
-pub fn route_json(app: &AppName, domains: &[Domain], port: u16) -> serde_json::Value {
+pub fn route_json(app: &AppName, domains: &[Domain], upstreams: &Upstreams) -> serde_json::Value {
+    let dials: Vec<_> = upstreams
+        .ports
+        .iter()
+        .map(|port| json!({ "dial": format!("{LOCAL_UPSTREAM_HOST}:{port}") }))
+        .collect();
+    let mut proxy = json!({ "handler": "reverse_proxy", "upstreams": dials });
+    if upstreams.ports.len() > 1 {
+        proxy["load_balancing"] = json!({
+            "selection_policy": { "policy": upstreams.policy.as_str() },
+            "try_duration": RETRY_TRY_DURATION,
+            "try_interval": RETRY_TRY_INTERVAL,
+        });
+        proxy["health_checks"] = json!({
+            "passive": {
+                "fail_duration": PASSIVE_FAIL_DURATION,
+                "max_fails": PASSIVE_MAX_FAILS,
+                "unhealthy_status": PASSIVE_UNHEALTHY_STATUS,
+            }
+        });
+    }
+    if let (Some(uri), true) = (&upstreams.health_uri, upstreams.ports.len() > 1) {
+        proxy["health_checks"]["active"] = json!({
+            "uri": uri,
+            "interval": ACTIVE_INTERVAL,
+            "timeout": ACTIVE_TIMEOUT,
+        });
+    }
     json!({
         "@id": route_id(app),
         "match": [{ "host": domains.iter().map(Domain::as_str).collect::<Vec<_>>() }],
-        "handle": [{
-            "handler": "reverse_proxy",
-            "upstreams": [{ "dial": format!("{LOCAL_UPSTREAM_HOST}:{port}") }],
-        }],
+        "handle": [proxy],
         "terminal": true,
     })
 }
@@ -84,11 +179,23 @@ impl HttpCaddy {
 }
 
 impl CaddyAdmin for HttpCaddy {
-    fn set_route(&self, app: &AppName, domains: &[Domain], port: u16) -> Result<(), CoreError> {
-        self.delete_by_id(app)?;
-        let body = serde_json::to_vec(&route_json(app, domains, port))?;
-        let path = format!("/config/apps/http/servers/{}/routes", self.server);
-        match self.call("POST", &path, Some(&body))? {
+    fn set_route(
+        &self,
+        app: &AppName,
+        domains: &[Domain],
+        upstreams: &Upstreams,
+    ) -> Result<(), CoreError> {
+        let body = serde_json::to_vec(&route_json(app, domains, upstreams))?;
+        // PATCH no `@id` troca a rota existente no lugar; só se ela não existe é que se acrescenta.
+        let by_id = format!("/id/{}", route_id(app));
+        let status = match self.call("PATCH", &by_id, Some(&body))? {
+            STATUS_MISSING => {
+                let path = format!("/config/apps/http/servers/{}/routes", self.server);
+                self.call("POST", &path, Some(&body))?
+            }
+            status => status,
+        };
+        match status {
             STATUS_OK => Ok(()),
             status => Err(CoreError::Unavailable(format!(
                 "API admin do Caddy recusou a rota (status {status})"
@@ -117,7 +224,7 @@ mod tests {
     #[test]
     fn route_proxies_the_host_to_the_app_port() {
         let (app, domain) = names();
-        let route = route_json(&app, &[domain], 8080);
+        let route = route_json(&app, &[domain], &Upstreams::single(8080));
         assert_eq!(route["@id"], "hephaestus-loja");
         assert_eq!(route["match"][0]["host"][0], "loja.example.com");
         assert_eq!(route["handle"][0]["handler"], "reverse_proxy");
@@ -128,7 +235,7 @@ mod tests {
     fn route_matches_the_primary_and_every_alias() {
         let (app, domain) = names();
         let alias = Domain::parse("www.example.com").unwrap();
-        let route = route_json(&app, &[domain, alias], 8080);
+        let route = route_json(&app, &[domain, alias], &Upstreams::single(8080));
         assert_eq!(route["match"][0]["host"][0], "loja.example.com");
         assert_eq!(route["match"][0]["host"][1], "www.example.com");
     }
@@ -187,15 +294,17 @@ mod tests {
     }
 
     #[test]
-    fn set_route_replaces_then_appends() {
+    fn set_route_patches_in_place_and_appends_only_when_missing() {
         let (port, server) = fake_caddy(vec![404, 200]);
         let admin = LoopbackUrl::parse(&format!("http://127.0.0.1:{port}")).unwrap();
         let caddy = HttpCaddy::new(admin, "srv0", Duration::from_secs(2)).unwrap();
         let (app, domain) = names();
-        caddy.set_route(&app, &[domain], 8080).unwrap();
+        caddy
+            .set_route(&app, &[domain], &Upstreams::single(8080))
+            .unwrap();
         let seen = server.join().unwrap();
         assert!(
-            seen[0].starts_with("DELETE /id/hephaestus-loja HTTP/1.1"),
+            seen[0].starts_with("PATCH /id/hephaestus-loja HTTP/1.1"),
             "{}",
             seen[0]
         );
@@ -205,6 +314,53 @@ mod tests {
             seen[1]
         );
         assert!(seen[1].contains("127.0.0.1:8080"));
+    }
+
+    #[test]
+    fn several_instances_get_lb_policy_and_both_health_checks() {
+        let (app, domain) = names();
+        let upstreams = Upstreams {
+            ports: vec![8080, 20_000],
+            policy: LbPolicy::LeastConn,
+            health_uri: Some("/saude".into()),
+        };
+        let route = route_json(&app, &[domain], &upstreams);
+        let proxy = &route["handle"][0];
+        assert_eq!(proxy["upstreams"][1]["dial"], "127.0.0.1:20000");
+        assert_eq!(
+            proxy["load_balancing"]["selection_policy"]["policy"],
+            "least_conn"
+        );
+        assert_eq!(proxy["health_checks"]["active"]["uri"], "/saude");
+        assert_eq!(proxy["health_checks"]["passive"]["max_fails"], 3);
+    }
+
+    #[test]
+    fn several_instances_retry_another_upstream_when_one_refuses() {
+        let (app, domain) = names();
+        let upstreams = Upstreams {
+            ports: vec![8080, 20_000],
+            policy: LbPolicy::default(),
+            health_uri: None,
+        };
+        let route = route_json(&app, &[domain], &upstreams);
+        let balancing = &route["handle"][0]["load_balancing"];
+        assert_eq!(balancing["try_duration"], RETRY_TRY_DURATION);
+        assert_eq!(balancing["try_interval"], RETRY_TRY_INTERVAL);
+    }
+
+    #[test]
+    fn a_single_instance_route_has_no_balancing_block() {
+        let (app, domain) = names();
+        let route = route_json(&app, &[domain], &Upstreams::single(8080));
+        assert!(route["handle"][0].get("load_balancing").is_none());
+        assert!(route["handle"][0].get("health_checks").is_none());
+    }
+
+    #[test]
+    fn unknown_lb_policy_is_refused() {
+        assert_eq!(LbPolicy::parse("least_conn").unwrap(), LbPolicy::LeastConn);
+        assert!(LbPolicy::parse("sticky").is_err());
     }
 
     #[test]

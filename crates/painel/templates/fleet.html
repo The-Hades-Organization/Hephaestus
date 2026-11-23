@@ -37,7 +37,7 @@
 <li class="cab-col" aria-hidden="true"><span>App</span><span>Estado</span><span>Release</span><span>Memória (24 h)</span><span>CPU (24 h)</span><span>Health (24 h)</span><span>Domínio</span></li>
 {% for app in apps %}
 <li class="app {{ app.class }}"><a class="nome" href="/apps/{{ app.name }}">{{ app.name }}</a>
-<span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>
+<span class="est"><span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>{% if !app.instances.is_empty() %}<small class="inst">{{ app.instances }}</small>{% endif %}</span>
 <span class="rel"><b>{{ app.release }}</b><small>{{ app.release_when }}</small></span>
 {% if let Some(spark) = app.spark %}
 <span class="g mem"><span class="gl">Memória</span>{{ spark.memory|safe }}<span class="gv">{% if app.mem_now.is_empty() %}—{% else %}<b>{{ app.mem_now }}</b> {{ app.mem_limit }}{% endif %}</span></span>

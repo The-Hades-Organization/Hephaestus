@@ -24,6 +24,29 @@ pub fn unit_name(app: &crate::app::AppName) -> String {
     format!("{UNIT_PREFIX}{app}.service")
 }
 
+/// Template das instâncias 1.. do app (`hephaestus-<app>@.service`). A instância 0 segue na unit
+/// original, então um app de uma instância só nunca depende do template.
+pub fn template_unit_name(app: &crate::app::AppName) -> String {
+    format!("{UNIT_PREFIX}{app}@.service")
+}
+
+/// Unit da instância `index`: a 0 é `hephaestus-<app>.service`, as demais são `hephaestus-<app>@<i>.service`.
+pub fn instance_unit_name(app: &crate::app::AppName, index: usize) -> String {
+    if index == 0 {
+        unit_name(app)
+    } else {
+        format!("{UNIT_PREFIX}{app}@{index}.service")
+    }
+}
+
+/// Subdiretório do app com um arquivo `<i>.env` por instância 1.., que leva só `PORT=`.
+pub const INSTANCE_ENV_DIR: &str = "instances";
+
+/// Conteúdo do arquivo de porta de uma instância.
+pub fn instance_env(port: u16) -> String {
+    format!("PORT={port}\n")
+}
+
 /// Estado cru de uma unit, como o systemd o devolve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitStatus {
@@ -109,6 +132,16 @@ pub trait ServiceManager: Send + Sync {
 /// raiz da configuração, que rejeita espaço, `%`, `$`, `"` e `\` na subida.
 /// `with_database`: o app tem banco gerenciado, então a unit espera o PostgreSQL do host no boot.
 pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
+    render(app, layout, with_database, false)
+}
+
+/// Texto do template `hephaestus-<app>@.service`: o mesmo da unit do app (usuário, limites por
+/// instância e hardening), com a porta vinda de `instances/%i.env` em vez de `Environment=PORT`.
+pub fn render_template_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
+    render(app, layout, with_database, true)
+}
+
+fn render(app: &App, layout: &AppLayout, with_database: bool, template: bool) -> String {
     let name = &app.name;
     let app_dir = layout.app_dir.display();
     let data_dir = layout.data_dir.display();
@@ -122,9 +155,23 @@ pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String
     } else {
         "After=network.target\n".to_string()
     };
+    let (description, port_lines) = if template {
+        (
+            format!("Hephaestus app {name} (instância %i)"),
+            format!(
+                "EnvironmentFile={app_dir}/{INSTANCE_ENV_DIR}/%i.env\n\
+                 Environment=HEPHAESTUS_INSTANCE=%i\n"
+            ),
+        )
+    } else {
+        (
+            format!("Hephaestus app {name}"),
+            format!("Environment=PORT={}\n", app.port),
+        )
+    };
     format!(
         "[Unit]\n\
-         Description=Hephaestus app {name}\n\
+         Description={description}\n\
          {ordering}\
          StartLimitIntervalSec={limit_interval}\n\
          StartLimitBurst={limit_burst}\n\
@@ -135,7 +182,7 @@ pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String
          WorkingDirectory={workdir}\n\
          ExecStart={app_dir}/current/{name}\n\
          EnvironmentFile={env}\n\
-         Environment=PORT={port}\n\
+         {port_lines}\
          Environment=HEPHAESTUS_DATA_DIR={data_dir}\n\
          Environment=HOME={data_dir}\n\
          Restart=on-failure\n\
@@ -153,7 +200,6 @@ pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String
          WantedBy=multi-user.target\n",
         user = app.linux_user,
         env = layout.env_file.display(),
-        port = app.port,
         memory = app.limits.memory_max_mb,
         cpu = app.limits.cpu_quota_percent,
         limit_interval = START_LIMIT_INTERVAL_SECS,
@@ -278,6 +324,7 @@ mod tests {
             domain: Some(Domain::parse("api.example.com").unwrap()),
             aliases: Vec::new(),
             workdir_data: false,
+            extra_ports: Vec::new(),
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -304,6 +351,47 @@ mod tests {
     }
 
     #[test]
+    fn instance_units_keep_the_original_unit_for_index_zero() {
+        let name = AppName::parse("api").unwrap();
+        assert_eq!(instance_unit_name(&name, 0), "hephaestus-api.service");
+        assert_eq!(instance_unit_name(&name, 2), "hephaestus-api@2.service");
+        assert_eq!(template_unit_name(&name), "hephaestus-api@.service");
+    }
+
+    #[test]
+    fn template_unit_takes_the_port_from_the_instance_file_with_the_same_limits() {
+        let dir = std::env::temp_dir().join(format!("hephaestus-unit-tpl-{}", std::process::id()));
+        let root = AppsRoot::open(&dir).unwrap();
+        let name = AppName::parse("api").unwrap();
+        let app = App {
+            linux_user: LinuxUser::default_for(&name).unwrap(),
+            name: name.clone(),
+            port: 8080,
+            limits: Limits::new(64, 50).unwrap(),
+            domain: None,
+            aliases: Vec::new(),
+            workdir_data: false,
+            extra_ports: vec![20001],
+            desired: DesiredState::Stopped,
+            created_at_ms: 0,
+        };
+        let layout = root.layout(&name).unwrap();
+        let unit = render_template_unit(&app, &layout, false);
+        for needle in [
+            "instância %i",
+            "/instances/%i.env\n",
+            "MemoryMax=64M",
+            "CPUQuota=50%",
+            "ProtectSystem=strict",
+            "NoNewPrivileges=true",
+            "User=hph-api",
+        ] {
+            assert!(unit.contains(needle), "faltou {needle}");
+        }
+        assert!(!unit.contains("Environment=PORT="), "{unit}");
+    }
+
+    #[test]
     fn unit_of_an_app_with_database_waits_for_the_host_postgres() {
         let dir = std::env::temp_dir().join(format!("hephaestus-unit-db-{}", std::process::id()));
         let root = AppsRoot::open(&dir).unwrap();
@@ -316,6 +404,7 @@ mod tests {
             domain: None,
             aliases: Vec::new(),
             workdir_data: false,
+            extra_ports: Vec::new(),
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -345,6 +434,7 @@ mod tests {
             domain: None,
             aliases: Vec::new(),
             workdir_data: false,
+            extra_ports: Vec::new(),
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };

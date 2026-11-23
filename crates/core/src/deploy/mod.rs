@@ -59,6 +59,8 @@ pub struct AppDeployConfig {
     pub migration_timeout: Option<Duration>,
     /// Fonte GitHub para `deploy --from-release` e para o webhook.
     pub github: Option<GithubSource>,
+    /// Política de balanceamento do Caddy entre as instâncias (padrão `round_robin`).
+    pub lb_policy: crate::caddy::LbPolicy,
 }
 
 #[derive(Debug, Clone)]

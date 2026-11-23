@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use hephaestus_api::{HealthResult, ObservedState};
 use hephaestus_core::Clock;
+use hephaestus_core::app::App;
 use hephaestus_core::daemon_metrics::{self, SelfProbe};
 use hephaestus_core::events;
 use hephaestus_core::metrics::{SAMPLE_INTERVAL_SECS, Sample};
 use hephaestus_core::store::Db;
-use hephaestus_core::systemd::{ServiceManager, observed_from, unit_name};
+use hephaestus_core::systemd::{ServiceManager, instance_unit_name, observed_from};
 use tokio::sync::watch;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -30,28 +31,15 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
     };
     let mut written = 0;
     for app in apps {
-        let unit = unit_name(&app.name);
-        let running = services
-            .status(&unit)
-            .is_ok_and(|status| observed_from(&status) == ObservedState::Running);
-        let sample = if running {
-            let usage = services.usage(&unit);
-            Sample {
-                at_ms: now_ms,
-                cpu_usage_usec: usage.cpu_usage_usec,
-                memory_bytes: usage.memory_bytes,
-                health: probe(app.port),
-            }
-        } else {
-            Sample {
-                at_ms: now_ms,
-                cpu_usage_usec: None,
-                memory_bytes: None,
-                health: HealthResult::NotRunning,
-            }
-        };
+        let sample = sample_app(services, &app, now_ms);
         // Eventos observados (queda, falta de memória, reinício do systemd) saem da mesma rodada.
-        if let Err(error) = events::observe::record_observation(db, services, &app.name, now_ms) {
+        if let Err(error) = events::observe::record_observation(
+            db,
+            services,
+            &app.name,
+            app.instance_count(),
+            now_ms,
+        ) {
             tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei eventos");
         }
         match db.insert_sample(&app.name, &sample) {
@@ -62,6 +50,48 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
         }
     }
     written
+}
+
+/// Amostra do app: memória e CPU somam as instâncias em execução; a saúde é a pior entre elas
+/// (uma instância fora já aparece como indisponível), e `NotRunning` só se nenhuma roda.
+fn sample_app(services: &dyn ServiceManager, app: &App, now_ms: i64) -> Sample {
+    let mut sample = Sample {
+        at_ms: now_ms,
+        cpu_usage_usec: None,
+        memory_bytes: None,
+        health: HealthResult::NotRunning,
+    };
+    for (index, port) in app.ports().into_iter().enumerate() {
+        let unit = instance_unit_name(&app.name, index);
+        let running = services
+            .status(&unit)
+            .is_ok_and(|status| observed_from(&status) == ObservedState::Running);
+        if !running {
+            continue;
+        }
+        let usage = services.usage(&unit);
+        sample.cpu_usage_usec = sum_optional(sample.cpu_usage_usec, usage.cpu_usage_usec);
+        sample.memory_bytes = sum_optional(sample.memory_bytes, usage.memory_bytes);
+        sample.health = worst_health(sample.health, probe(port));
+    }
+    sample
+}
+
+fn sum_optional(total: Option<u64>, part: Option<u64>) -> Option<u64> {
+    match (total, part) {
+        (Some(total), Some(part)) => Some(total.saturating_add(part)),
+        (total, part) => total.or(part),
+    }
+}
+
+/// `NotRunning` cede a qualquer leitura de instância viva; `Unhealthy` vence `Healthy`.
+fn worst_health(current: HealthResult, next: HealthResult) -> HealthResult {
+    match (current, next) {
+        (HealthResult::NotRunning, other) | (other, HealthResult::NotRunning) => other,
+        (HealthResult::Unhealthy, _) | (_, HealthResult::Unhealthy) => HealthResult::Unhealthy,
+        (HealthResult::Healthy, HealthResult::Healthy) => HealthResult::Healthy,
+        (_, other) => other,
+    }
 }
 
 fn probe(port: u16) -> HealthResult {

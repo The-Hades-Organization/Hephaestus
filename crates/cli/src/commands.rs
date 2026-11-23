@@ -15,7 +15,7 @@ use hephaestus_api::{
     EnvRollbackView, EnvView, EventKind, EventPage, GrantChange, GrantList, GrantSubject,
     GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage,
     PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport, RemoveAppRequest,
-    RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
+    RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -297,6 +297,15 @@ fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Re
             let report: RemoveAppReport =
                 client.send_json_slow("DELETE", &app_path(&args.app, ""), &request)?;
             printer.show(&report, &render::remove_report(&report))
+        }
+        AppsCommand::Scale(args) => {
+            let request = ScaleRequest {
+                instances: args.instances,
+                confirm: args.confirm.clone(),
+            };
+            let view: AppView =
+                client.send_json_slow("POST", &app_path(&args.app, "/scale"), &request)?;
+            printer.show(&view, &render::app_detail(&view))
         }
     }
 }

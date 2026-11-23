@@ -336,3 +336,13 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   `Semaphore(4)`, e um par fora do ar aparece como indisponível sem derrubar a página.
 - **Contrato aditivo.** Crate `peer`, `Actor::Peer` no core, `RateLimited` na API, seletor de host no painel,
   `--host` e `peers list|status` na CLI, argumento `host` nas leituras do MCP stdio.
+
+## 22. Instâncias
+
+- **Instância 0 intacta, template só para as extras.** App com uma instância não muda de unit; a migração
+  para o template é por instância extra, sem derrubar o que roda.
+- **Ordem segura.** Subir: inicia, espera a porta, Caddy. Reduzir: Caddy, depois para. Rota trocada com `PATCH`
+  antes de `POST`.
+- **Teto de memória total** (`memory_ceiling_mb`) recusa escalar além do que cabe na VPS.
+- **Série de métricas agregada.** Guardar histórico por instância multiplicaria o SQLite; o detalhe é ao vivo.
+- **Contrato aditivo.** `instances` em `AppView`, rota `scale`, permissão `app.scale`, ferramenta `scale_app`.

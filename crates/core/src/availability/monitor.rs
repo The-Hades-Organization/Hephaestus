@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::deploy::http::{LoopbackUrl, exchange};
 use crate::error::CoreError;
 use crate::store::Db;
-use crate::systemd::{ServiceManager, observed_from, unit_name};
+use crate::systemd::{ServiceManager, instance_unit_name, observed_from};
 
 /// Para onde a sonda aponta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,7 +140,9 @@ pub trait TransitionObserver: Send + Sync {
 }
 
 /// Checa um app e grava o resultado. App com estado desejado `stopped` não é sondado; unit que não
-/// está de pé conta como falha sem tocar a rede.
+/// está de pé conta como falha sem tocar a rede. Com várias instâncias o app está disponível
+/// enquanto ao menos uma responde (é o que o balanceador entrega ao usuário); com parte fora, o
+/// detalhe diz quantas estão saudáveis.
 pub fn check_app(
     db: &Db,
     services: &dyn ServiceManager,
@@ -153,12 +155,53 @@ pub fn check_app(
     let result = if app.desired == DesiredState::Stopped {
         CheckOutcome::stopped()
     } else {
-        match services.status(&unit_name(&app.name)) {
-            Ok(status) if observed_from(&status) == ObservedState::Running => {
-                probe.check(target, settings.timeout)
-            }
-            Ok(_) | Err(_) => CheckOutcome::unit_inactive(),
-        }
+        check_instances(services, probe, app, target, settings)
     };
     db.record_check(&app.name, now_ms, &result, settings.failure_threshold)
+}
+
+fn check_instances(
+    services: &dyn ServiceManager,
+    probe: &dyn AvailabilityProbe,
+    app: &App,
+    target: &ProbeTarget,
+    settings: CheckSettings,
+) -> CheckOutcome {
+    let mut outcomes: Vec<CheckOutcome> = app
+        .ports()
+        .into_iter()
+        .enumerate()
+        .map(|(index, port)| {
+            let unit = instance_unit_name(&app.name, index);
+            match services.status(&unit) {
+                Ok(status) if observed_from(&status) == ObservedState::Running => {
+                    let instance_target = ProbeTarget {
+                        port,
+                        url: target.url.as_ref().map(|url| url.with_port(port)),
+                    };
+                    probe.check(&instance_target, settings.timeout)
+                }
+                Ok(_) | Err(_) => CheckOutcome::unit_inactive(),
+            }
+        })
+        .collect();
+    if outcomes.len() == 1 {
+        return outcomes.remove(0);
+    }
+    let total = outcomes.len();
+    let healthy = outcomes
+        .iter()
+        .filter(|outcome| outcome.result == CheckResult::Ok)
+        .count();
+    let mut chosen = match outcomes
+        .iter()
+        .position(|outcome| outcome.result == CheckResult::Ok)
+    {
+        Some(position) => outcomes.swap_remove(position),
+        None => outcomes.swap_remove(0),
+    };
+    if healthy > 0 && healthy < total {
+        chosen.detail = Some(format!("{healthy}/{total} instâncias saudáveis"));
+    }
+    chosen
 }

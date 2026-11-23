@@ -25,6 +25,7 @@ use crate::store::Db;
 
 pub const PERM_APP_READ: &str = "app.read";
 pub const PERM_APP_MANAGE: &str = "app.manage";
+pub const PERM_APP_SCALE: &str = "app.scale";
 pub const PERM_APP_DEPLOY: &str = "app.deploy";
 pub const PERM_APP_ENV: &str = "app.env";
 pub const PERM_APP_LOGS: &str = "app.logs";
@@ -52,7 +53,7 @@ const META_BOOTSTRAPPED: &str = "bootstrapped";
 /// Revisão dos grants iniciais já gravada. Instalação anterior à chave está na revisão 1.
 const META_SEED_REVISION: &str = "seed_revision";
 /// Revisão atual dos grants iniciais: 2 acrescentou `system.read` ao leitor.
-pub const SEED_REVISION: u32 = 2;
+pub const SEED_REVISION: u32 = 3;
 const GRANT_ID_MAX: usize = 64;
 
 pub fn app_resource(name: &str) -> Resource {
@@ -78,6 +79,7 @@ pub fn catalog() -> Result<Catalog, CoreError> {
         .target_kinds([KIND_APP, KIND_AUDIT, KIND_SYSTEM])
         .permission(app(PERM_APP_MANAGE))
         .permission(app(PERM_APP_READ).implied_by([PERM_APP_MANAGE]))
+        .permission(app(PERM_APP_SCALE))
         .permission(app(PERM_APP_DEPLOY))
         .permission(app(PERM_APP_ENV))
         .permission(app(PERM_APP_LOGS))
@@ -107,7 +109,7 @@ pub fn build_engine() -> Result<Engine, CoreError> {
 }
 
 /// Grants iniciais com a revisão em que cada grupo nasceu. Papéis herdam: o operador tem o do leitor.
-const SEEDS: [(u32, &str, &[&str]); 4] = [
+const SEEDS: [(u32, &str, &[&str]); 5] = [
     (1, ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
     (
         1,
@@ -126,6 +128,7 @@ const SEEDS: [(u32, &str, &[&str]); 4] = [
         ],
     ),
     (2, ROLE_READER, &[PERM_SYSTEM_READ]),
+    (3, ROLE_OPERATOR, &[PERM_APP_SCALE]),
 ];
 
 /// Todos os grants iniciais, gravados no bootstrap.

@@ -4,6 +4,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hephaestus_api::{
     AppList, AppView, ControlAction, CreateAppRequest, RemoveAppReport, RemoveAppRequest,
+    ScaleRequest,
 };
 
 use crate::error::ApiError;
@@ -14,6 +15,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/apps", get(list).post(create))
         .route("/v1/apps/{name}", get(show).delete(remove))
+        .route("/v1/apps/{name}/scale", post(scale))
         .route("/v1/apps/{name}/{action}", post(control))
 }
 
@@ -69,6 +71,18 @@ async fn control(
     let action = parse_action(&action).ok_or_else(ApiError::not_found)?;
     let app = state
         .blocking(move |manager| manager.control_app(&caller, &name, action))
+        .await?;
+    Ok(Json(app))
+}
+
+async fn scale(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<ScaleRequest>,
+) -> Result<Json<AppView>, ApiError> {
+    let app = state
+        .blocking(move |manager| manager.scale_app(&caller, &name, &request))
         .await?;
     Ok(Json(app))
 }

@@ -162,7 +162,7 @@ impl CaddyAdmin for FakeCaddy {
         &self,
         app: &crate::app::AppName,
         domains: &[crate::app::Domain],
-        _port: u16,
+        _upstreams: &crate::caddy::Upstreams,
     ) -> Result<(), CoreError> {
         let hosts: Vec<&str> = domains.iter().map(|d| d.as_str()).collect();
         self.calls

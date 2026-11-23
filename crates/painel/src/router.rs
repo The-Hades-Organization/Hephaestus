@@ -71,6 +71,7 @@ pub fn router(state: PanelState) -> Router {
             "/apps/{name}/env/voltar",
             post(env_history_screens::rollback),
         )
+        .route("/apps/{name}/scale", post(app_screens::scale))
         .route("/apps/{name}/{action}", post(screens::control))
         .route("/bancos", get(global_screens::banks))
         .route("/acessos", get(global_screens::access))
@@ -237,6 +238,7 @@ mod tests {
             (Method::GET, "/apps/nova"),
             (Method::GET, "/apps/web/logs"),
             (Method::POST, "/apps/web/remover"),
+            (Method::POST, "/apps/web/scale"),
             (Method::POST, "/apps/web/env"),
             (Method::GET, "/auditoria/abc"),
         ] {

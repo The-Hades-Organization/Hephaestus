@@ -6,7 +6,7 @@ use hephaestus_api::{
     AvailabilityReport, AvailabilityState, AvailabilitySummaryRow, BackupKind, BackupView,
     CheckResult, CheckView, DatabaseView, DesiredState, EffectView, EventKind, EventSummary,
     EventSummaryRow, EventView, GrantList, GrantSubject, GrantTarget, GrantView, HealthResult,
-    Incident, MetricPoint, MetricsRange, MetricsSeries, ObservedState, ProbeKind,
+    Incident, InstanceView, MetricPoint, MetricsRange, MetricsSeries, ObservedState, ProbeKind,
     RoleAssignmentView, VerifyReport, WhoAmI,
 };
 use time::format_description::well_known::Rfc3339;
@@ -146,7 +146,31 @@ pub fn apps() -> Vec<AppView> {
                 restarts: Some(seed.restarts),
                 exit_code: Some(seed.exit),
                 active_since: Some(iso(since)),
+                instances: demo_instances(seed),
             }
+        })
+        .collect()
+}
+
+/// `docs` roda em duas instâncias e `faturas` em três; os demais, uma.
+fn demo_instances(seed: &Seed) -> Vec<InstanceView> {
+    let count: u8 = match seed.name {
+        "docs" => 2,
+        "faturas" => 3,
+        _ => return Vec::new(),
+    };
+    (0..count)
+        .map(|index| InstanceView {
+            index,
+            port: if index == 0 {
+                seed.port
+            } else {
+                20_000 + u16::from(index)
+            },
+            observed_state: seed.state,
+            memory_bytes: (seed.mem_mb > 0).then_some(seed.mem_mb * 1024 * 1024 / u64::from(count)),
+            cpu_usage_usec: None,
+            restarts: Some(seed.restarts),
         })
         .collect()
 }

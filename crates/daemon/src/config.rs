@@ -128,6 +128,7 @@ pub struct Config {
     pub logs: LogsConfig,
     pub health: HealthConfig,
     pub events: EventsConfig,
+    pub instances: InstancesConfig,
     pub env_history: EnvHistoryConfig,
 }
 
@@ -143,6 +144,62 @@ impl Default for LogsConfig {
     fn default() -> Self {
         Self {
             read_timeout_secs: DEFAULT_READ_TIMEOUT_SECS,
+        }
+    }
+}
+
+/// Seção `[instances]`: vários processos por app, com portas alocadas pelo daemon.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct InstancesConfig {
+    /// Teto de instâncias por app.
+    pub max_per_app: u8,
+    /// Faixa de onde saem as portas das instâncias 1.. (a instância 0 mantém a porta do app).
+    pub port_start: u16,
+    pub port_end: u16,
+    /// Teto da soma de `MemoryMax` de todas as instâncias de todos os apps, em MiB.
+    pub memory_ceiling_mb: u32,
+}
+
+impl Default for InstancesConfig {
+    fn default() -> Self {
+        let defaults = hephaestus_core::instances::InstanceLimits::default();
+        Self {
+            max_per_app: defaults.max_instances,
+            port_start: *defaults.port_range.start(),
+            port_end: *defaults.port_range.end(),
+            memory_ceiling_mb: defaults.memory_ceiling_mb,
+        }
+    }
+}
+
+const INSTANCES_PER_APP_RANGE: std::ops::RangeInclusive<u8> = 1..=64;
+
+impl InstancesConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        require_range(
+            "[instances] max_per_app",
+            self.max_per_app,
+            &INSTANCES_PER_APP_RANGE,
+        )?;
+        if self.port_start < 1024 || self.port_end < self.port_start {
+            return Err(ConfigError::Invalid(
+                "[instances] port_start/port_end: faixa a partir de 1024, com fim >= início"
+                    .to_string(),
+            ));
+        }
+        require_range(
+            "[instances] memory_ceiling_mb",
+            self.memory_ceiling_mb,
+            &(16..=1_048_576),
+        )
+    }
+
+    pub fn limits(&self) -> hephaestus_core::instances::InstanceLimits {
+        hephaestus_core::instances::InstanceLimits {
+            max_instances: self.max_per_app,
+            port_range: self.port_start..=self.port_end,
+            memory_ceiling_mb: self.memory_ceiling_mb,
         }
     }
 }
@@ -397,6 +454,7 @@ impl Default for Config {
             logs: LogsConfig::default(),
             health: HealthConfig::default(),
             events: EventsConfig::default(),
+            instances: InstancesConfig::default(),
             env_history: EnvHistoryConfig::default(),
         }
     }
@@ -495,6 +553,7 @@ impl Config {
         )?;
         self.health.validate()?;
         self.events.validate()?;
+        self.instances.validate()?;
         self.env_history.validate()?;
         self.deploy.validate()?;
         if self.postgres.enabled {
@@ -598,6 +657,9 @@ pub struct AppDeployFile {
     pub migration_timeout_secs: Option<u64>,
     /// `[deploy.apps.<nome>.github]`: de onde puxar as releases.
     pub github: Option<GithubFile>,
+    /// Balanceamento no Caddy entre as instâncias: `round_robin` (padrão), `least_conn`, `random`,
+    /// `ip_hash` ou `first`.
+    pub lb_policy: Option<String>,
 }
 
 /// Fonte de releases de uma app. Os segredos ficam em arquivos 0600, nunca no TOML.
@@ -819,7 +881,15 @@ impl DeployConfig {
             attempts: file.health_attempts.unwrap_or(self.health_attempts),
             interval: Duration::from_secs(self.health_interval_secs),
         });
+        let lb_policy = file
+            .lb_policy
+            .as_deref()
+            .map(hephaestus_core::caddy::LbPolicy::parse)
+            .transpose()
+            .map_err(|_| invalid("lb_policy"))?
+            .unwrap_or_default();
         Ok(AppDeployConfig {
+            lb_policy,
             health_url,
             health,
             migrate: file.migrate.clone(),

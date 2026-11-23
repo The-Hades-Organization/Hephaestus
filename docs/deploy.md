@@ -311,6 +311,37 @@ Cada operação entra na trilha, com o resultado e a duração:
 | `app.domain_set` | Domínio ligado. |
 | `app.domain_clear` | Domínio removido. |
 
+## Várias instâncias
+
+`hephaestus apps scale <app> <n>` (API `POST /v1/apps/{app}/scale`, ferramenta MCP `scale_app`, formulário
+na tela do app) muda quantas instâncias o app roda, de 1 ao teto `[instances] max_per_app`.
+
+- **Instância 0 não muda.** É a unit `hephaestus-<app>.service` de sempre, na porta `apps.port`. As demais são
+  `hephaestus-<app>@<i>.service`, do template `hephaestus-<app>@.service` (mesmos limites de recurso e
+  hardening por instância), com `PORT` em `/srv/apps/<app>/instances/<i>.env`. App com 1 instância não troca de
+  unit: a migração é transparente e o notebook da vps-b segue como está. O daemon grava o template na primeira
+  escala (nenhum passo manual na VPS além de reiniciar o daemon na atualização).
+- **Portas** vêm da faixa `[instances] port_start`..`port_end` (padrão 20000-20999), registradas na tabela
+  `app_instances` e sem colisão com as portas dos apps.
+- **Subir:** inicia as novas, espera a porta de cada uma e só então atualiza o Caddy. **Reduzir:**
+  exige `--confirm <app>`, tira do Caddy primeiro e depois para as instâncias.
+- **Teto de memória:** o daemon recusa (409) escalar se a soma de instâncias x `MemoryMax` de todos os apps
+  passa de `[instances] memory_ceiling_mb` (padrão 640, para a VPS de 1 GB).
+- **Caddy:** a rota do domínio vira um `reverse_proxy` para todas as instâncias, com `lb_policy`
+  (`[deploy.apps.<app>] lb_policy`: `round_robin` padrão, `least_conn`, `random`, `ip_hash`, `first`), saúde ativa
+  no caminho do `health_url` (quando há) e passiva (instância que falha repetidamente sai da rotação). A rota
+  existente é trocada no lugar (`PATCH` no `@id`) e só criada se não existe: não há janela sem rota.
+- **start/stop/restart/deploy/rollback** agem em todas as instâncias; restart e deploy vão em sequência, uma
+  de cada vez, esperando a saúde de cada.
+
+```toml
+[instances]
+max_per_app = 8
+port_start = 20000
+port_end = 20999
+memory_ceiling_mb = 640
+```
+
 ## Limites conhecidos
 
 - **Timeout da requisição.** `request_timeout_secs` vale para toda rota e tem teto de 120 s. Upload,
@@ -327,8 +358,12 @@ Cada operação entra na trilha, com o resultado e a duração:
 - **Sem `health_url`, a saúde é instantânea.** A unit `active` logo após o reinício conta como saudável; um
   binário que cai meio segundo depois não dispara o rollback automático. Declare `health_url` nas apps que
   importam.
-- **Troca de domínio não é atômica no Caddy.** `set_route` remove a rota antiga e cria a nova; se a criação
-  falha, o banco volta, mas a rota antiga some até a próxima tentativa.
+- **Troca de domínio entre apps não é atômica.** `set_route` troca a rota do app no lugar (`PATCH`), mas mover
+  um domínio de um app para outro é da unidade de troca de domínio.
+- **Instâncias: histórico só do agregado.** A série de métricas e a disponibilidade são do app (soma de
+  CPU e memória; app no ar se ao menos uma instância responde, com "k/n instâncias saudáveis" no detalhe). O
+  estado por instância só existe ao vivo (`AppView.instances`); eventos levam "instância N" no detalhe. Logs ao
+  vivo são só da instância 0. Restore de banco é recusado com mais de uma instância.
 - **Upload parado segura a trava da app** até o timeout da requisição.
 
 ## Segunda VPS

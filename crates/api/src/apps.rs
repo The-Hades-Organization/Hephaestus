@@ -68,6 +68,34 @@ pub struct AppView {
     /// Desde quando a unit está ativa, ISO 8601 em UTC.
     #[serde(default)]
     pub active_since: Option<String>,
+    /// Uma entrada por instância, na ordem do índice. Vazio: servidor anterior às instâncias
+    /// (um cliente novo trata como uma instância só, a de `port`).
+    #[serde(default)]
+    pub instances: Vec<InstanceView>,
+}
+
+/// Estado de uma instância do app. `port` da instância 0 é a mesma de `AppView::port`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstanceView {
+    pub index: u8,
+    pub port: u16,
+    pub observed_state: ObservedState,
+    #[serde(default)]
+    pub memory_bytes: Option<u64>,
+    #[serde(default)]
+    pub cpu_usage_usec: Option<u64>,
+    #[serde(default)]
+    pub restarts: Option<u32>,
+}
+
+/// Corpo de `POST /v1/apps/{nome}/scale`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleRequest {
+    /// Quantas instâncias o app deve ter (de 1 ao teto do daemon).
+    pub instances: u8,
+    /// Obrigatório (igual ao nome do app) para reduzir: tira instâncias do ar.
+    #[serde(default)]
+    pub confirm: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -46,6 +46,7 @@ como ator derruba a subida do daemon.
 | --- | --- |
 | `/` | Frota: lista (com o estado de disponibilidade de cada app: glifo, rótulo e % de 24 h), painel de foco do app com problema, friso da auditoria |
 | `/apps/{nome}` | Estado, ações start/stop/restart, domínio e aliases, zona de perigo (remover app: digitar o nome; banco só sai com a caixa marcada) |
+| `/apps/{nome}/scale` | `POST` do formulário Escala da tela do app (instâncias; digitar o nome para reduzir). A Frota mostra `n/m saudáveis` e a tela do app a tabela de instâncias. O par não serve esta rota; no modo demonstração é só leitura |
 | `/apps/nova` | Criar app (nome, porta ≥ 1024, memória 16–16384 MB, CPU 5–800 %, domínio opcional); admin |
 | `/apps/{nome}/banco` | Banco da app: criar, backup agora, backups e restore (digitar o nome da app) |
 | `/bancos`, `/acessos` | Bancos de todas as apps, quem sou e grants (leitura) |

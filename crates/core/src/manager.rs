@@ -31,13 +31,16 @@ use crate::layout::{FILES_DIR_NAME, LOGS_DIR_NAME};
 use crate::logs::{self, JournalctlSource, LogSource};
 use crate::postgres::service::PostgresService;
 use crate::store::Db;
-use crate::systemd::{ServiceManager, observed_from, render_unit, unit_name};
+use crate::systemd::{
+    ServiceManager, observed_from, render_template_unit, render_unit, template_unit_name, unit_name,
+};
 use crate::{Clock, authz};
 
 /// Override nomeado da decisão de acesso da reconciliação no start: o ator `system` não tem papel.
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 mod events;
+mod instances;
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
 pub use events::EventsQuery;
@@ -84,6 +87,7 @@ pub struct Manager {
     availability_retention: Duration,
     /// Quem é este daemon: versão, pid e instante da subida.
     daemon_info: DaemonInfo,
+    pub(crate) instance_limits: crate::instances::InstanceLimits,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -129,6 +133,7 @@ impl Manager {
             availability_retention: Duration::from_secs(
                 crate::availability::DEFAULT_RETENTION_DAYS * 86_400,
             ),
+            instance_limits: crate::instances::InstanceLimits::default(),
             daemon_info: DaemonInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 pid: std::process::id(),
@@ -149,6 +154,13 @@ impl Manager {
     #[must_use]
     pub fn with_env_history(mut self, history: Arc<EnvHistory>) -> Self {
         self.env_history = Some(history);
+        self
+    }
+
+    /// Teto de instâncias, faixa de portas e teto de memória total para `scale`.
+    #[must_use]
+    pub fn with_instance_limits(mut self, limits: crate::instances::InstanceLimits) -> Self {
+        self.instance_limits = limits;
         self
     }
 
@@ -290,16 +302,11 @@ impl Manager {
     }
 
     pub(crate) fn view(&self, app: &App) -> AppView {
-        let unit = unit_name(&app.name);
-        let observed_state = match self.services.status(&unit) {
-            Ok(status) => observed_from(&status),
-            Err(error) => {
-                tracing::warn!(app = %app.name, error = %error, "estado do systemd indisponível");
-                ObservedState::Unknown
-            }
-        };
-        let usage = self.services.usage(&unit);
-        let details = self.services.details(&unit);
+        let instances = self.instance_views(app);
+        let observed_state = instances::aggregate_state(&instances);
+        let memory_bytes = instances::sum_optional(instances.iter().map(|i| i.memory_bytes));
+        let cpu_usage_usec = instances::sum_optional(instances.iter().map(|i| i.cpu_usage_usec));
+        let details = self.services.details(&unit_name(&app.name));
         // `.ok()` deliberado: raiz e nome já foram validados; se o layout não resolve, o app só
         // aparece sem versão atual.
         let current_release = self
@@ -320,11 +327,12 @@ impl Manager {
             observed_state,
             current_release,
             created_at: iso_utc(app.created_at_ms),
-            memory_bytes: usage.memory_bytes,
-            cpu_usage_usec: usage.cpu_usage_usec,
-            restarts: details.restarts,
+            memory_bytes,
+            cpu_usage_usec,
+            restarts: instances::sum_optional(instances.iter().map(|i| i.restarts)),
             exit_code: details.exit_code,
             active_since: details.active_since_ms.map(iso_utc),
+            instances,
         }
     }
 
@@ -475,6 +483,11 @@ impl Manager {
 
     /// Insere a linha, prepara usuário, disco e unit; se a instalação falha, desfaz a linha.
     fn register_and_install(&self, request: &CreateAppRequest) -> Result<App, CoreError> {
+        if self.instance_limits.port_range.contains(&request.port) {
+            return Err(CoreError::invalid(
+                "porta dentro da faixa reservada às instâncias extras",
+            ));
+        }
         let new = NewApp::from_request(request, &self.reserved_ports)?;
         let created_at_ms = now_ms(&self.clock)?;
         self.db
@@ -487,6 +500,7 @@ impl Manager {
             domain: new.domain,
             aliases: Vec::new(),
             workdir_data: new.workdir_data,
+            extra_ports: Vec::new(),
             desired: DesiredState::Stopped,
             created_at_ms,
         };
@@ -525,7 +539,14 @@ impl Manager {
     pub(crate) fn reinstall_unit_with_database(&self, app: &App) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(&app.name)?;
         self.services
-            .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))
+            .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))?;
+        if app.instance_count() > 1 {
+            self.services.install_unit(
+                &template_unit_name(&app.name),
+                &render_template_unit(app, &layout, true),
+            )?;
+        }
+        Ok(())
     }
 
     /// Liga ou desliga a unit no boot conforme o estado desejado: `running` sobe com a máquina.
@@ -546,15 +567,18 @@ impl Manager {
             if app.desired != DesiredState::Running {
                 continue;
             }
-            let unit = unit_name(&app.name);
-            if let Err(error) = self.sync_boot(&unit, DesiredState::Running) {
-                tracing::warn!(app = %app.name, %error, "não consegui habilitar a unit no boot");
+            let mut any_down = false;
+            for (unit, _) in self.instance_targets(&app) {
+                if let Err(error) = self.sync_boot(&unit, DesiredState::Running) {
+                    tracing::warn!(app = %app.name, %unit, %error, "não consegui habilitar a unit no boot");
+                }
+                let observed = self
+                    .services
+                    .status(&unit)
+                    .map(|status| observed_from(&status));
+                any_down |= matches!(observed, Ok(ObservedState::Stopped | ObservedState::Failed));
             }
-            let observed = self
-                .services
-                .status(&unit)
-                .map(|status| observed_from(&status));
-            if !matches!(observed, Ok(ObservedState::Stopped | ObservedState::Failed)) {
+            if !any_down {
                 continue;
             }
             match self.start_as_system(&app) {
@@ -614,24 +638,10 @@ impl Manager {
     }
 
     fn apply_control(&self, app: &App, action: ControlAction) -> Result<DesiredState, CoreError> {
-        let unit = unit_name(&app.name);
+        self.apply_to_instances(app, action)?;
         let desired = match action {
-            ControlAction::Start => {
-                self.reset_failed(&unit);
-                self.sync_boot(&unit, DesiredState::Running)?;
-                self.services.start(&unit)?;
-                DesiredState::Running
-            }
-            ControlAction::Restart => {
-                self.sync_boot(&unit, DesiredState::Running)?;
-                self.restart_and_wait(&unit, app.port)?;
-                DesiredState::Running
-            }
-            ControlAction::Stop => {
-                self.services.stop(&unit)?;
-                self.sync_boot(&unit, DesiredState::Stopped)?;
-                DesiredState::Stopped
-            }
+            ControlAction::Start | ControlAction::Restart => DesiredState::Running,
+            ControlAction::Stop => DesiredState::Stopped,
             _ => return Err(CoreError::invalid("ação desconhecida")),
         };
         if !self.db.set_desired(&app.name, desired)? {
@@ -1107,6 +1117,186 @@ mod tests {
         assert!(denied);
     }
 
+    fn scale(
+        fx: &Fixture,
+        name: &str,
+        instances: u8,
+        confirm: Option<&str>,
+    ) -> Result<AppView, CoreError> {
+        fx.manager.scale_app(
+            &root(),
+            name,
+            &hephaestus_api::ScaleRequest {
+                instances,
+                confirm: confirm.map(str::to_string),
+            },
+        )
+    }
+
+    fn running_app(fx: &Fixture) {
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        fx.manager
+            .control_app(&root(), "loja", ControlAction::Start)
+            .unwrap();
+    }
+
+    #[test]
+    fn scale_up_starts_template_instances_on_distinct_ports_and_is_audited() {
+        let fx = fixture();
+        running_app(&fx);
+        let view = scale(&fx, "loja", 3, None).unwrap();
+        assert_eq!(view.instances.len(), 3);
+        let ports: std::collections::HashSet<u16> = view.instances.iter().map(|i| i.port).collect();
+        assert_eq!(ports.len(), 3);
+        assert_eq!(view.instances[0].port, 8080);
+        assert!(
+            view.instances
+                .iter()
+                .all(|i| i.observed_state == ObservedState::Running)
+        );
+        assert!(
+            fx.services
+                .installed
+                .lock()
+                .unwrap()
+                .contains(&"hephaestus-loja@.service".to_string())
+        );
+        assert!(
+            trail(&fx)
+                .iter()
+                .any(|e| e.operation.as_deref() == Some("app.scale"))
+        );
+    }
+
+    #[test]
+    fn scale_up_of_a_stopped_app_allocates_ports_without_starting_anything() {
+        let fx = fixture();
+        fx.manager
+            .create_app(&root(), &request("loja", 8080))
+            .unwrap();
+        let view = scale(&fx, "loja", 2, None).unwrap();
+        assert_eq!(view.instances.len(), 2);
+        assert!(
+            view.instances
+                .iter()
+                .all(|i| i.observed_state == ObservedState::Stopped)
+        );
+    }
+
+    #[test]
+    fn scale_down_stops_the_removed_instances_and_frees_their_ports() {
+        let fx = fixture();
+        running_app(&fx);
+        let up = scale(&fx, "loja", 3, None).unwrap();
+        let freed = up.instances[2].port;
+        let down = scale(&fx, "loja", 1, Some("loja")).unwrap();
+        assert_eq!(down.instances.len(), 1);
+        assert_eq!(
+            fx.services
+                .active
+                .lock()
+                .unwrap()
+                .get("hephaestus-loja@2.service"),
+            Some(&false)
+        );
+        let again = scale(&fx, "loja", 3, None).unwrap();
+        assert_eq!(again.instances[2].port, freed);
+    }
+
+    #[test]
+    fn scale_down_without_confirmation_is_invalid_and_changes_nothing() {
+        let fx = fixture();
+        running_app(&fx);
+        scale(&fx, "loja", 2, None).unwrap();
+        let outcome = scale(&fx, "loja", 1, None);
+        assert!(matches!(outcome, Err(CoreError::Invalid(_))), "{outcome:?}");
+        assert_eq!(
+            fx.manager.get_app(&root(), "loja").unwrap().instances.len(),
+            2
+        );
+    }
+
+    #[test]
+    fn removing_an_app_scaled_back_to_one_instance_removes_the_template_unit() {
+        let fx = fixture();
+        running_app(&fx);
+        scale(&fx, "loja", 3, None).unwrap();
+        scale(&fx, "loja", 1, Some("loja")).unwrap();
+        fx.manager
+            .remove_app(&root(), "loja", &remove_request("loja", false))
+            .unwrap();
+        assert!(
+            fx.services
+                .removed
+                .lock()
+                .unwrap()
+                .contains(&"hephaestus-loja@.service".to_string())
+        );
+    }
+
+    #[test]
+    fn creating_an_app_on_a_port_of_the_instance_range_is_invalid() {
+        let fx = fixture();
+        let port = *fx.manager.instance_limits.port_range.start();
+        let outcome = fx.manager.create_app(&root(), &request("loja", port));
+        assert!(matches!(outcome, Err(CoreError::Invalid(_))), "{outcome:?}");
+    }
+
+    #[test]
+    fn scale_beyond_the_count_ceiling_or_to_zero_is_invalid() {
+        let fx = fixture();
+        running_app(&fx);
+        for wanted in [0, fx.manager.instance_limits.max_instances + 1] {
+            let outcome = scale(&fx, "loja", wanted, None);
+            assert!(
+                matches!(outcome, Err(CoreError::Invalid(_))),
+                "{wanted}: {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn scale_that_passes_the_memory_ceiling_is_a_conflict() {
+        let mut fx = fixture();
+        fx.manager.instance_limits = crate::instances::InstanceLimits {
+            memory_ceiling_mb: 64 * 2,
+            ..Default::default()
+        };
+        running_app(&fx);
+        assert!(scale(&fx, "loja", 2, None).is_ok());
+        let outcome = scale(&fx, "loja", 3, None);
+        assert!(
+            matches!(outcome, Err(CoreError::Conflict(_))),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            fx.manager.get_app(&root(), "loja").unwrap().instances.len(),
+            2
+        );
+    }
+
+    #[test]
+    fn scale_is_denied_to_the_reader() {
+        let fx = fixture();
+        running_app(&fx);
+        give_role(&fx, "panel:leitora", ROLE_READER);
+        let outcome = fx.manager.scale_app(
+            &caller("panel:leitora"),
+            "loja",
+            &hephaestus_api::ScaleRequest {
+                instances: 2,
+                confirm: None,
+            },
+        );
+        assert!(outcome.is_err());
+        assert_eq!(
+            fx.manager.get_app(&root(), "loja").unwrap().instances.len(),
+            1
+        );
+    }
+
     #[test]
     fn start_stop_restart_update_desired_state_and_are_audited() {
         let fx = fixture();
@@ -1361,7 +1551,7 @@ mod tests {
         assert!(!fx.root.join("loja").exists());
         assert_eq!(
             fx.services.removed.lock().unwrap().as_slice(),
-            ["hephaestus-loja.service"]
+            ["hephaestus-loja.service", "hephaestus-loja@.service"]
         );
         assert_eq!(fx.users.removed.lock().unwrap().as_slice(), ["hph-loja"]);
         let entry = trail(&fx)

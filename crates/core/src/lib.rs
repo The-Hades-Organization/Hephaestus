@@ -20,6 +20,7 @@ pub mod env_history;
 pub mod error;
 pub mod events;
 pub mod host;
+pub mod instances;
 pub mod layout;
 pub mod logs;
 pub mod manager;

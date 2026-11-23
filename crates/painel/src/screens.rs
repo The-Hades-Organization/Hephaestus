@@ -106,6 +106,8 @@ struct FleetRow {
     mem_limit: String,
     cpu_now: String,
     health_text: String,
+    /// "2/3 saudáveis"; vazio com uma instância só.
+    instances: String,
     avail: Option<crate::availability_screens::AvailCell>,
     domain: String,
     alert: Option<RowAlert>,
@@ -195,6 +197,19 @@ pub(crate) const fn pill_class(state: ObservedState) -> &'static str {
         ObservedState::Transitioning => "pill-wait",
         _ => "pill-idle",
     }
+}
+
+/// Quantas instâncias estão no ar sobre o total, só quando há mais de uma.
+pub(crate) fn instance_summary(app: &AppView) -> String {
+    if app.instances.len() < 2 {
+        return String::new();
+    }
+    let running = app
+        .instances
+        .iter()
+        .filter(|instance| instance.observed_state == ObservedState::Running)
+        .count();
+    format!("{running}/{} saudáveis", app.instances.len())
 }
 
 fn near_limit(app: &AppView) -> bool {
@@ -306,6 +321,7 @@ fn fleet_row(
         mem_now,
         cpu_now,
         health_text: health_text(app, now),
+        instances: instance_summary(app),
         avail,
         domain: app.domain.clone().unwrap_or_default(),
         alert,
@@ -738,7 +754,38 @@ struct AppPage {
     active_since: String,
     can_start: bool,
     can_stop: bool,
+    instances_summary: String,
+    instance_rows: Vec<InstanceRow>,
     events: Vec<crate::event_screens::EventRow>,
+}
+
+/// Uma linha da tabela de instâncias da tela do app.
+struct InstanceRow {
+    index: u8,
+    port: u16,
+    state_label: &'static str,
+    pill_class: &'static str,
+    memory: String,
+    restarts: String,
+}
+
+fn instance_rows(app: &AppView) -> Vec<InstanceRow> {
+    if app.instances.len() < 2 {
+        return Vec::new();
+    }
+    app.instances
+        .iter()
+        .map(|instance| InstanceRow {
+            index: instance.index,
+            port: instance.port,
+            state_label: state_label(instance.observed_state),
+            pill_class: pill_class(instance.observed_state),
+            memory: format_memory(instance.memory_bytes),
+            restarts: instance
+                .restarts
+                .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+        })
+        .collect()
 }
 
 fn format_memory(bytes: Option<u64>) -> String {
@@ -795,6 +842,8 @@ pub async fn app(
             .map_or_else(|| UNKNOWN.into(), crate::global_screens::when_text),
         can_start: view.observed_state != ObservedState::Running,
         can_stop: view.observed_state != ObservedState::Stopped,
+        instances_summary: instance_summary(&view),
+        instance_rows: instance_rows(&view),
         events,
         app: view,
     })
@@ -1153,5 +1202,46 @@ mod tests {
     fn chain_reasons_have_labels() {
         assert_eq!(reason_label(Some("gap")), "registro faltando");
         assert_eq!(reason_label(None), "causa desconhecida");
+    }
+
+    fn app_with(states: &[ObservedState]) -> AppView {
+        let mut app = demo::apps().remove(0);
+        app.instances = states
+            .iter()
+            .enumerate()
+            .map(|(index, state)| hephaestus_api::InstanceView {
+                index: index as u8,
+                port: 20_000 + index as u16,
+                observed_state: *state,
+                memory_bytes: None,
+                cpu_usage_usec: None,
+                restarts: None,
+            })
+            .collect();
+        app
+    }
+
+    #[test]
+    fn instance_summary_counts_running_over_total() {
+        let app = app_with(&[
+            ObservedState::Running,
+            ObservedState::Running,
+            ObservedState::Failed,
+        ]);
+        assert_eq!(instance_summary(&app), "2/3 saudáveis");
+    }
+
+    #[test]
+    fn instance_summary_is_empty_for_a_single_instance() {
+        assert_eq!(instance_summary(&app_with(&[ObservedState::Running])), "");
+        assert_eq!(instance_summary(&app_with(&[])), "");
+    }
+
+    #[test]
+    fn instance_rows_appear_only_with_several_instances() {
+        assert!(instance_rows(&app_with(&[ObservedState::Running])).is_empty());
+        let rows = instance_rows(&app_with(&[ObservedState::Running, ObservedState::Stopped]));
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].state_label, state_label(ObservedState::Stopped));
     }
 }
