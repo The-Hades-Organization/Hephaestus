@@ -2,9 +2,11 @@
 //! Só leitura: nada disto toca o `Manager`, o systemd nem o banco.
 
 use hephaestus_api::{
-    AppView, AuditEntryView, BackupKind, BackupView, DatabaseView, DesiredState, EffectView,
-    GrantList, GrantSubject, GrantTarget, GrantView, HealthResult, MetricPoint, MetricsRange,
-    MetricsSeries, ObservedState, RoleAssignmentView, VerifyReport, WhoAmI,
+    AppView, AuditEntryView, AvailabilityPercent, AvailabilityPoint, AvailabilityRange,
+    AvailabilityReport, AvailabilityState, AvailabilitySummaryRow, BackupKind, BackupView,
+    CheckResult, CheckView, DatabaseView, DesiredState, EffectView, GrantList, GrantSubject,
+    GrantTarget, GrantView, HealthResult, Incident, MetricPoint, MetricsRange, MetricsSeries,
+    ObservedState, ProbeKind, RoleAssignmentView, VerifyReport, WhoAmI,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
@@ -395,6 +397,118 @@ pub fn grants() -> GrantList {
             },
         ],
     }
+}
+
+/// Estado de disponibilidade do esboço: `api-rust` caiu há pouco, `assessor` está parada.
+fn demo_state(name: &str) -> AvailabilityState {
+    match name {
+        "api-rust" => AvailabilityState::Unhealthy,
+        "assessor" => AvailabilityState::Stopped,
+        _ => AvailabilityState::Healthy,
+    }
+}
+
+fn demo_percent(name: &str) -> AvailabilityPercent {
+    match name {
+        "api-rust" => AvailabilityPercent {
+            last_24h: Some(91.7),
+            last_7d: Some(98.2),
+            last_30d: Some(99.1),
+        },
+        "assessor" => AvailabilityPercent::default(),
+        _ => AvailabilityPercent {
+            last_24h: Some(100.0),
+            last_7d: Some(99.97),
+            last_30d: Some(99.9),
+        },
+    }
+}
+
+pub fn availability_summary() -> Vec<AvailabilitySummaryRow> {
+    let now = OffsetDateTime::now_utc();
+    apps()
+        .iter()
+        .map(|app| AvailabilitySummaryRow {
+            app: app.name.clone(),
+            state: demo_state(&app.name),
+            since: Some(iso(now - Duration::hours(2))),
+            last_check_at: Some(iso(now - Duration::seconds(20))),
+            latency_ms: Some(18),
+            detail: None,
+            availability: demo_percent(&app.name),
+        })
+        .collect()
+}
+
+pub fn availability(name: &str, range: AvailabilityRange) -> Option<AvailabilityReport> {
+    app(name)?;
+    let now = OffsetDateTime::now_utc();
+    let state = demo_state(name);
+    let hours = range.hours();
+    let points = (0..hours)
+        .map(|index| {
+            let ago = i64::try_from(hours - 1 - index).unwrap_or(0);
+            let down = name == "api-rust" && ago < 2;
+            AvailabilityPoint {
+                at: iso(now - Duration::hours(ago)),
+                checks: if state == AvailabilityState::Stopped {
+                    0
+                } else {
+                    120
+                },
+                availability_percent: match state {
+                    AvailabilityState::Stopped => None,
+                    _ if down => Some(40.0),
+                    _ => Some(100.0),
+                },
+                latency_avg_ms: (state != AvailabilityState::Stopped)
+                    .then_some(14.0 + (index * 5 % 9) as f64),
+                latency_max_ms: Some(40),
+            }
+        })
+        .collect();
+    let incidents = if name == "api-rust" {
+        vec![Incident {
+            started_at: iso(now - Duration::hours(2)),
+            ended_at: None,
+            duration_secs: 7200,
+            detail: Some("sem resposta (ConnectionRefused)".into()),
+        }]
+    } else {
+        Vec::new()
+    };
+    let recent_checks = (0..5_i64)
+        .map(|index| CheckView {
+            at: iso(now - Duration::seconds(30 * index)),
+            result: if state == AvailabilityState::Unhealthy {
+                CheckResult::Failed
+            } else {
+                CheckResult::Ok
+            },
+            probe: ProbeKind::Http,
+            latency_ms: (state == AvailabilityState::Healthy).then_some(18),
+            http_status: (state == AvailabilityState::Healthy).then_some(200),
+            detail: (state == AvailabilityState::Unhealthy)
+                .then(|| "sem resposta (ConnectionRefused)".to_string()),
+        })
+        .collect();
+    Some(AvailabilityReport {
+        app: name.to_string(),
+        state,
+        since: Some(iso(now - Duration::hours(2))),
+        last_check_at: Some(iso(now - Duration::seconds(20))),
+        probe: Some(ProbeKind::Http),
+        latency_ms: Some(18),
+        http_status: Some(200),
+        detail: None,
+        availability: demo_percent(name),
+        range,
+        step_secs: 3600,
+        points,
+        incidents,
+        transitions: Vec::new(),
+        recent_checks,
+    })
 }
 
 #[cfg(test)]

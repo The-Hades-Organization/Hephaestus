@@ -67,6 +67,7 @@ fn lists_every_tool_with_a_closed_schema() {
         "list_apps",
         "show_app",
         "fleet_status",
+        "app_health",
         "start_app",
         "stop_app",
         "restart_app",
@@ -124,6 +125,45 @@ async fn show_app_reads_the_app_route() {
         fake.calls(),
         [("GET".to_string(), "/v1/apps/web".to_string())]
     );
+}
+
+#[tokio::test]
+async fn app_health_reads_the_availability_route_with_a_range() {
+    let fake = Fake::ok(json!({"app": "web", "state": "healthy"}));
+    let value = run(&fake, Tool::AppHealth, json!({"app": "web", "range": "7d"}))
+        .await
+        .unwrap();
+    assert_eq!(value["state"], "healthy");
+    assert_eq!(
+        fake.calls(),
+        [(
+            "GET".to_string(),
+            "/v1/apps/web/availability?range=7d".to_string()
+        )]
+    );
+}
+
+#[tokio::test]
+async fn app_health_defaults_to_a_day_and_rejects_other_ranges() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::AppHealth, json!({"app": "web"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.calls(),
+        [(
+            "GET".to_string(),
+            "/v1/apps/web/availability?range=24h".to_string()
+        )]
+    );
+    let outcome = run(
+        &fake,
+        Tool::AppHealth,
+        json!({"app": "web", "range": "1y&x=1"}),
+    )
+    .await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert_eq!(fake.calls().len(), 1);
 }
 
 #[tokio::test]

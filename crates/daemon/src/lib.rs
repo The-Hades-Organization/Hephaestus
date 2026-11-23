@@ -7,6 +7,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod extract;
+pub mod health_monitor;
 pub mod middleware;
 pub mod provision;
 pub mod router;
@@ -163,7 +164,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     })?
     .with_deploy(config.deploy_runtime()?)
     .with_log_read_timeout(config.logs_read_timeout())
-    .with_port_wait(PORT_WAIT);
+    .with_port_wait(PORT_WAIT)
+    .with_availability_retention(config.health.retention());
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;
@@ -211,7 +213,22 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     let (stop, stopped) = watch::channel(false);
     let mut http_task = tokio::spawn(server::serve_http(http, http_router, stopped.clone()));
     let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped.clone()));
-    let sampler_task = tokio::spawn(sampler::run(db, services, clock, stopped.clone()));
+    let sampler_task = tokio::spawn(sampler::run(
+        db.clone(),
+        Arc::clone(&services),
+        Arc::clone(&clock),
+        stopped.clone(),
+    ));
+    let health_task = config.health.enabled.then(|| {
+        let monitor = health_monitor::Monitor::network(
+            db,
+            services,
+            clock,
+            config.health.clone(),
+            config.deploy.health_urls(),
+        );
+        tokio::spawn(health_monitor::run(Arc::new(monitor), stopped.clone()))
+    });
     let mut scheduler_task =
         postgres_enabled.then(|| tokio::spawn(scheduler::run(scheduler_state, stopped)));
     wait_for_signal().await?;
@@ -238,6 +255,9 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         }
     }
     sampler_task.abort();
+    if let Some(task) = &health_task {
+        task.abort();
+    }
     if let Err(error) = std::fs::remove_file(&config.socket_path) {
         tracing::debug!(error = %error, "socket já removido");
     }

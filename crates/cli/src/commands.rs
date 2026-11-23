@@ -9,11 +9,12 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use hephaestus_api::{
-    AppList, AppView, AuditPage, BackupList, BackupView, ControlAction, CreateAppRequest,
-    DatabaseView, DeployOutcome, DeployReport, DomainRequest, EffectView, EnvChange, EnvView,
-    GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256,
-    HEADER_VERSION, Health, LogLine, LogPage, ReleaseList, RemoveAppReport, RemoveAppRequest,
-    RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
+    AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
+    ControlAction, CreateAppRequest, DatabaseView, DeployOutcome, DeployReport, DomainRequest,
+    EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
+    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage, ReleaseList,
+    RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, VerifyReport,
+    WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,7 +23,8 @@ use time::OffsetDateTime;
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
     DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvSetArgs, EnvUnsetArgs, ExportFormat,
-    GrantsAdd, GrantsCommand, GrantsRemove, LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
+    GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs, LogsArgs, RemoveArgs, RestoreArgs,
+    RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -58,6 +60,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Domain(command) => domain(&client, command, &mut printer),
         Command::Db(command) => db(&client, command, &mut printer),
         Command::Logs(args) => logs(&client, args, &mut printer),
+        Command::Health(args) => health(&client, args, &mut printer),
         Command::Audit(command) => audit(&client, command, &mut printer),
         Command::Grants(command) => grants(&client, command, &mut printer),
     }
@@ -501,6 +504,19 @@ fn restore_request(args: &RestoreArgs) -> Result<RestoreRequest, CliError> {
         backup: args.backup.clone(),
         confirm: args.app.clone(),
     })
+}
+
+fn health(client: &Client, args: &HealthArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    if AvailabilityRange::parse(&args.range).is_none() {
+        return Err(CliError::Usage(
+            "--range deve ser 24h, 7d ou 30d".to_string(),
+        ));
+    }
+    let report: AvailabilityReport = client.get(&app_path(
+        &args.app,
+        &format!("/availability?range={}", args.range),
+    ))?;
+    printer.show(&report, &render::availability(&report))
 }
 
 fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {

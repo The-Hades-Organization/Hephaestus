@@ -75,6 +75,8 @@ pub struct Manager {
     pub(crate) auditor: Arc<Auditor>,
     deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
+    /// Quanto tempo o histórico de disponibilidade vale (incidentes lidos das transições).
+    availability_retention: Duration,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -115,6 +117,9 @@ impl Manager {
             auditor,
             deploy: None,
             postgres: None,
+            availability_retention: Duration::from_secs(
+                crate::availability::DEFAULT_RETENTION_DAYS * 86_400,
+            ),
         })
     }
 
@@ -122,6 +127,13 @@ impl Manager {
     #[must_use]
     pub fn with_deploy(mut self, runtime: Arc<DeployRuntime>) -> Self {
         self.deploy = Some(runtime);
+        self
+    }
+
+    /// Retenção do histórico de disponibilidade, a mesma que o daemon usa para podar.
+    #[must_use]
+    pub const fn with_availability_retention(mut self, retention: Duration) -> Self {
+        self.availability_retention = retention;
         self
     }
 
@@ -319,6 +331,42 @@ impl Manager {
     ) -> Result<hephaestus_api::MetricsSeries, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
         crate::metrics::series_for(&self.db, &name, range, now_ms(&self.clock)?)
+    }
+
+    /// Disponibilidade de um app: estado, porcentagens, série, incidentes (`app.read`; sem
+    /// visibilidade responde como inexistente).
+    pub fn app_availability(
+        &self,
+        caller: &Caller,
+        name: &str,
+        range: hephaestus_api::AvailabilityRange,
+    ) -> Result<hephaestus_api::AvailabilityReport, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
+        let retention = i64::try_from(self.availability_retention.as_millis()).unwrap_or(i64::MAX);
+        crate::availability::availability_report(
+            &self.db,
+            &name,
+            range,
+            now_ms(&self.clock)?,
+            retention,
+        )
+    }
+
+    /// Estado e porcentagens de todos os apps que o chamador pode ler, numa chamada só.
+    pub fn availability_summary(
+        &self,
+        caller: &Caller,
+    ) -> Result<hephaestus_api::AvailabilitySummary, CoreError> {
+        let access = self.access_for(caller)?;
+        let now = now_ms(&self.clock)?;
+        let apps = self
+            .db
+            .list_apps()?
+            .iter()
+            .filter(|app| access.allows(PERM_APP_READ, &app_resource(app.name.as_str())))
+            .map(|app| crate::availability::availability_summary_row(&self.db, &app.name, now))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(hephaestus_api::AvailabilitySummary { apps })
     }
 
     /// Resumo de 24 h (30 pontos) de todos os apps que o chamador pode ler, numa chamada só.

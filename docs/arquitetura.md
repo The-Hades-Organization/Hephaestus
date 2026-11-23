@@ -13,6 +13,8 @@ auditoria, o layout no disco e como uma unidade nova acrescenta rotas.
 | `crates/daemon` | axum, config, autenticação, roteador, socket unix e HTTP em `127.0.0.1`, driver systemd por D-Bus (`zbus`). |
 | `crates/cli` | O binário `hephaestus`: `daemon`, `version` e `status`. A CLI completa é de outra unidade. |
 
+A checagem periódica de disponibilidade (`daemon/health_monitor.rs`, regras em `core/availability`) é uma tarefa do daemon ao lado do amostrador de métricas; ver [saude.md](saude.md).
+
 O `core` depende de `api` (os tipos de visão ficam no contrato). O `daemon` depende dos dois. O runtime é
 `tokio` de uma thread só, com no máximo quatro threads de bloqueio: o `Manager` é síncrono e roda em
 `spawn_blocking`, porque SQLite e systemd bloqueiam.

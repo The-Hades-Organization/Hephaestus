@@ -154,7 +154,17 @@ h1+.links{margin-top:6px}
 .chart-cpu{stroke:var(--terracota)}
 .chart-area{fill:var(--linha);opacity:.7}
 .chart-limit{stroke:var(--erro);stroke-width:1.5;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
-.chart-ok{fill:var(--verde)}.chart-bad{fill:var(--erro)}.chart-idle{fill:var(--linha)}
+.chart-ok{fill:var(--verde)}.chart-bad{fill:var(--erro)}.chart-idle{fill:var(--linha)}.chart-warn{fill:var(--terracota)}
+.chart-avail{height:2rem}
+.disp{display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:13px}
+.disp b{font-family:var(--mono);width:1.1em;text-align:center}
+.disp-ok b{color:var(--verde)}.disp-bad b{color:var(--erro)}.disp-idle{color:var(--barro)}
+.disp small{font-weight:400;color:var(--barro)}
+.saude-resumo{display:flex;flex-wrap:wrap;gap:8px 32px;margin-top:16px;margin-bottom:16px}.app .disp-m{display:none}
+.saude-resumo dt{color:var(--barro);font-size:13px}.saude-resumo dd{margin:0;font-size:22px;font-weight:600}
+.saude-resumo div{min-width:6rem}
+@media (max-width:719px){.tab-saude th,.tab-saude td{padding-right:8px;font-size:13px}.tab-saude td:first-child,.tab-saude td:last-child{white-space:normal}.tab-saude td:last-child{overflow-wrap:anywhere}.tab-saude .col-sonda{display:none}}
+@media (max-width:640px){.saude-resumo{gap:8px 20px}.saude-resumo dd{font-size:18px}}
 
 /* login e erro: o mesmo mundo, sem a navegação */
 .cartao{width:100%;max-width:440px;margin:48px auto;background:var(--argila-2);padding:32px;border-radius:2px}
@@ -211,6 +221,7 @@ h1+.links{margin-top:6px}
  .app .rel b{display:inline;font-weight:600;color:var(--verniz)}
  .app .g.mem{grid-column:1;grid-row:3}.app .g.mem .spark,.app .g.cpu,.app .g.saude,.app .dom{display:none}
  .app .g.mem .gv{font-size:13px}
+ .app .disp-m{display:inline-flex;grid-column:2;grid-row:3;justify-self:end}
  .app .al{grid-row:4}
  .app.err,.app.wait{order:-1}
  .lista{display:flex;flex-direction:column}

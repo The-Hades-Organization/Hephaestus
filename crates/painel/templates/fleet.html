@@ -42,10 +42,11 @@
 {% if let Some(spark) = app.spark %}
 <span class="g mem"><span class="gl">Memória</span>{{ spark.memory|safe }}<span class="gv">{% if app.mem_now.is_empty() %}—{% else %}<b>{{ app.mem_now }}</b> {{ app.mem_limit }}{% endif %}</span></span>
 <span class="g cpu"><span class="gl">CPU</span>{{ spark.cpu|safe }}<span class="gv">{% if app.cpu_now.is_empty() %}—{% else %}<b>{{ app.cpu_now }}</b>{% endif %}</span></span>
-<span class="g saude"><span class="gl">Health 24 h</span>{{ spark.health|safe }}<span class="ate">{{ app.health_text }}</span></span>
+<span class="g saude"><span class="gl">Health 24 h</span>{{ spark.health|safe }}<span class="ate">{{ app.health_text }}</span>{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} <small>{{ avail.percent }} em 24 h</small></span>{% endif %}</span>
 {% else %}
-<span class="g mem"><span class="gv">sem dados de 24 h</span></span><span class="g cpu"></span><span class="g saude"><span class="ate">{{ app.health_text }}</span></span>
+<span class="g mem"><span class="gv">sem dados de 24 h</span></span><span class="g cpu"></span><span class="g saude"><span class="ate">{{ app.health_text }}</span>{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} <small>{{ avail.percent }} em 24 h</small></span>{% endif %}</span>
 {% endif %}
+{% if let Some(avail) = app.avail %}<span class="disp disp-m {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }}</span>{% endif %}
 <span class="dom">{% if app.domain.is_empty() %}<span class="mut">sem domínio</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
 {% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">Ver logs</a>{% endif %}</span></p>{% endif %}
 </li>

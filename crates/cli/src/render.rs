@@ -1,9 +1,9 @@
 //! Saída humana dos comandos. Funções puras: recebem os tipos da API e devolvem texto.
 
 use hephaestus_api::{
-    AppView, AuditEntryView, BackupView, DatabaseView, DeployOutcome, DeployReport, EffectView,
-    EnvView, GrantList, GrantSubject, Health, LogLine, ReleaseView, RemoveAppReport, RestoreView,
-    VerifyReport, WhoAmI,
+    AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DatabaseView,
+    DeployOutcome, DeployReport, EffectView, EnvView, GrantList, GrantSubject, Health, LogLine,
+    ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -330,6 +330,70 @@ fn human_size(bytes: u64) -> String {
     format!("{} MB", bytes / MB)
 }
 
+fn state_label(state: AvailabilityState) -> &'static str {
+    match state {
+        AvailabilityState::Healthy => "saudável",
+        AvailabilityState::Unhealthy => "fora do ar",
+        AvailabilityState::Stopped => "parada",
+        _ => "sem checagem",
+    }
+}
+
+fn percent(value: Option<f64>) -> String {
+    value.map_or_else(|| "-".to_string(), |value| format!("{value:.2}%"))
+}
+
+fn duration(secs: u64) -> String {
+    match secs {
+        0..=59 => format!("{secs}s"),
+        60..=3_599 => format!("{}min", secs / 60),
+        3_600..=86_399 => format!("{}h{:02}min", secs / 3_600, secs % 3_600 / 60),
+        _ => format!("{}d{:02}h", secs / 86_400, secs % 86_400 / 3_600),
+    }
+}
+
+/// Disponibilidade de um app: o estado atual, as três janelas e os últimos incidentes.
+pub fn availability(report: &AvailabilityReport) -> String {
+    let mut out = format!("{}: {}", report.app, state_label(report.state));
+    if let Some(since) = &report.since {
+        out.push_str(&format!(" desde {since}"));
+    }
+    if let Some(detail) = &report.detail {
+        out.push_str(&format!(" ({detail})"));
+    }
+    out.push_str(&format!(
+        "\núltima checagem: {}",
+        dash(report.last_check_at.as_deref())
+    ));
+    if let Some(latency) = report.latency_ms {
+        out.push_str(&format!(" ({latency} ms)"));
+    }
+    out.push_str(&format!(
+        "\ndisponibilidade: 24h {}  7d {}  30d {}",
+        percent(report.availability.last_24h),
+        percent(report.availability.last_7d),
+        percent(report.availability.last_30d)
+    ));
+    if report.incidents.is_empty() {
+        out.push_str("\nincidentes: nenhum");
+    } else {
+        out.push_str("\nincidentes:");
+        for incident in &report.incidents {
+            let end = incident
+                .ended_at
+                .as_deref()
+                .map_or_else(|| "em aberto".to_string(), |at| format!("até {at}"));
+            out.push_str(&format!(
+                "\n  {} {end} ({}) {}",
+                incident.started_at,
+                duration(incident.duration_secs),
+                incident.detail.as_deref().unwrap_or("")
+            ));
+        }
+    }
+    out.trim_end().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use hephaestus_api::{DesiredState, EnvVarView, ObservedState};
@@ -442,5 +506,67 @@ mod tests {
         assert_eq!(human_size(10 * 1024 * 1024 - 1), "9,9 MB");
         assert_eq!(human_size(10 * 1024 * 1024), "10 MB");
         assert_eq!(human_size(300 * 1024 * 1024), "300 MB");
+    }
+
+    fn report(state: AvailabilityState) -> AvailabilityReport {
+        AvailabilityReport {
+            app: "loja".into(),
+            state,
+            since: Some("2026-03-10T10:00:00Z".into()),
+            last_check_at: Some("2026-03-10T10:05:00Z".into()),
+            probe: None,
+            latency_ms: Some(12),
+            http_status: None,
+            detail: None,
+            availability: hephaestus_api::AvailabilityPercent {
+                last_24h: Some(99.5),
+                last_7d: None,
+                last_30d: Some(100.0),
+            },
+            range: hephaestus_api::AvailabilityRange::Day,
+            step_secs: 3600,
+            points: Vec::new(),
+            incidents: Vec::new(),
+            transitions: Vec::new(),
+            recent_checks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn availability_shows_state_windows_and_no_incidents() {
+        let text = availability(&report(AvailabilityState::Healthy));
+        assert!(text.starts_with("loja: saudável desde 2026-03-10T10:00:00Z"));
+        assert!(text.contains("24h 99.50%  7d -  30d 100.00%"));
+        assert!(text.contains("(12 ms)"));
+        assert!(text.ends_with("incidentes: nenhum"));
+    }
+
+    #[test]
+    fn availability_lists_open_and_closed_incidents() {
+        let mut view = report(AvailabilityState::Unhealthy);
+        view.incidents = vec![
+            hephaestus_api::Incident {
+                started_at: "a".into(),
+                ended_at: None,
+                duration_secs: 90,
+                detail: Some("status 503".into()),
+            },
+            hephaestus_api::Incident {
+                started_at: "b".into(),
+                ended_at: Some("c".into()),
+                duration_secs: 7_300,
+                detail: None,
+            },
+        ];
+        let text = availability(&view);
+        assert!(text.starts_with("loja: fora do ar"));
+        assert!(text.contains("a em aberto (1min) status 503"));
+        assert!(text.contains("b até c (2h01min)"));
+    }
+
+    #[test]
+    fn durations_use_the_largest_fitting_unit() {
+        assert_eq!(duration(59), "59s");
+        assert_eq!(duration(86_400 + 3_600), "1d01h");
     }
 }

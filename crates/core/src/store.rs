@@ -134,6 +134,57 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "ALTER TABLE apps DROP COLUMN workdir_data; o app volta a rodar em current/ \
                (perde só a escolha; data/ no disco fica).",
     },
+    Migration {
+        version: 7,
+        name: "disponibilidade",
+        up: "
+            CREATE TABLE health_state (
+                app TEXT PRIMARY KEY REFERENCES apps(name) ON DELETE CASCADE,
+                state TEXT NOT NULL CHECK (state IN ('healthy', 'unhealthy', 'stopped', 'unknown')),
+                since_ms INTEGER NOT NULL,
+                last_check_ms INTEGER NOT NULL,
+                probe TEXT NOT NULL CHECK (probe IN ('http', 'tcp', 'unit')),
+                latency_ms INTEGER,
+                http_status INTEGER,
+                detail TEXT,
+                consecutive_failures INTEGER NOT NULL CHECK (consecutive_failures >= 0)
+            ) STRICT;
+            CREATE TABLE health_checks (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                at_ms INTEGER NOT NULL,
+                result TEXT NOT NULL CHECK (result IN ('ok', 'failed', 'stopped')),
+                probe TEXT NOT NULL CHECK (probe IN ('http', 'tcp', 'unit')),
+                latency_ms INTEGER,
+                http_status INTEGER,
+                detail TEXT,
+                PRIMARY KEY (app, at_ms)
+            ) STRICT, WITHOUT ROWID;
+            CREATE INDEX health_checks_by_time ON health_checks (at_ms);
+            CREATE TABLE health_hourly (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                hour_ms INTEGER NOT NULL,
+                checks INTEGER NOT NULL,
+                ok_checks INTEGER NOT NULL,
+                latency_sum_ms INTEGER NOT NULL,
+                latency_samples INTEGER NOT NULL,
+                latency_max_ms INTEGER NOT NULL,
+                PRIMARY KEY (app, hour_ms)
+            ) STRICT, WITHOUT ROWID;
+            CREATE INDEX health_hourly_by_time ON health_hourly (hour_ms);
+            CREATE TABLE health_transitions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                at_ms INTEGER NOT NULL,
+                from_state TEXT,
+                to_state TEXT NOT NULL CHECK (to_state IN ('healthy', 'unhealthy', 'stopped')),
+                detail TEXT
+            ) STRICT;
+            CREATE INDEX health_transitions_by_app ON health_transitions (app, at_ms);
+            CREATE INDEX health_transitions_by_time ON health_transitions (at_ms);
+        ",
+        down: "DROP TABLE de health_transitions, health_hourly, health_checks e health_state; perde \
+               o histórico de disponibilidade e os incidentes (o monitor volta a coletar do zero).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

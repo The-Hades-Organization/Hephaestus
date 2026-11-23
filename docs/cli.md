@@ -28,6 +28,7 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `db backup <nome>` / `db backups <nome>` | Faz um backup agora / lista os backups, do mais novo para o mais antigo. |
 | `db restore <nome> <backup> --confirm <nome>` | Restaura o banco a partir de um backup da listagem. Sobrescreve o banco: sem `--confirm` igual ao nome do app, a CLI recusa sem falar com o daemon (código 13). O daemon guarda um backup de segurança antes e o relatório diz o id dele e se o app voltou saudável. |
 | `logs <nome> [-n 100] [--since] [-f]` | Journal da unit. `--since` aceita RFC 3339 ou `90s`, `10m`, `2h`, `1d`. `-f` acompanha até Ctrl+C. Sem `-f` a leitura vai do fim do journal e tem teto de `[logs] read_timeout_secs` (padrão 30 s, 1 a 120); a CLI espera até 130 s pela resposta. |
+| `health <nome> [--range 24h\|7d\|30d]` | Disponibilidade do app: estado atual (`saudável`, `fora do ar`, `parada`, `sem checagem`), última checagem, disponibilidade de 24 h, 7 d e 30 d e os incidentes da janela. Sai com 0 qualquer que seja o estado do app: o estado é dado, não erro (use `--json` e leia `state`). Ver [saude.md](saude.md). |
 | `audit list` | Registros, do mais novo para o mais antigo (`--limit`, padrão 50). |
 | `audit export --format jsonl\|csv` | Trilha em ordem cronológica. |
 | `audit verify` | Confere a cadeia de hashes. |

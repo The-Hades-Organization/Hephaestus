@@ -232,3 +232,17 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   `ProtectSystem=strict`; o `/root/.wasmtime` do container não serviria, porque `ProtectHome=true` esconde `/root`.
 - **`env import`.** Lê o arquivo na CLI e usa o `PUT /env` existente, em lotes de 100 (o daemon aceita 128 por
   pedido). Sem endpoint novo, sem contrato novo. A edição pelo painel segue para `env-painel`.
+
+## 17. Saúde contínua dos apps
+
+- **Subsistema próprio.** A checagem de disponibilidade não mexe no amostrador de métricas (`metric_samples`,
+  health por minuto da aba Métricas). Ela tem tabelas `health_*` (migração 7, reversível, `down` perde o
+  histórico) e um laço próprio no daemon.
+- **Agregado horário.** Cada checagem atualiza um agregado por hora (`health_hourly`) e as checagens brutas
+  ficam 48 h; agregados e transições ficam 30 d. A disponibilidade é `ok / checagens` dos agregados, então a
+  resolução é de 1 h e a janela é alinhada à hora. O custo em disco não cresce com o tempo.
+- **Limiar de falhas.** O app só vira `unhealthy` depois de `failure_threshold` falhas seguidas (padrão 2); um
+  sucesso volta a `healthy` na hora. Uma falha isolada não gera incidente.
+- **App parado não é queda.** Estado desejado parado vira `stopped`: não é checado e não entra na porcentagem.
+- **Só leitura, sem permissão nova.** As rotas reusam `app.read`; não mutam estado, então não geram auditoria.
+- **Sonda.** HTTP GET no `health_url` do deploy (2xx = ok); sem `health_url`, conexão TCP na porta do app.

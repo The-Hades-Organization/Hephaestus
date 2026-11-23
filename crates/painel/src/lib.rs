@@ -2,6 +2,7 @@
 
 pub mod app_screens;
 pub mod auth;
+pub mod availability_screens;
 pub mod chart;
 pub mod demo;
 pub mod error;

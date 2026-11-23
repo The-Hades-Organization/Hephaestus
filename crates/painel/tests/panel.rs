@@ -333,7 +333,13 @@ async fn too_many_failures_block_login_even_with_the_right_password() {
 #[tokio::test]
 async fn pages_without_a_session_redirect_to_login() {
     let h = default_harness();
-    for uri in ["/", "/apps/loja", "/auditoria", "/apps/loja/metricas"] {
+    for uri in [
+        "/",
+        "/apps/loja",
+        "/auditoria",
+        "/apps/loja/metricas",
+        "/apps/loja/saude",
+    ] {
         let reply = get(&h, None, uri).await;
         assert_eq!(reply.status, StatusCode::SEE_OTHER, "{uri}");
         assert_eq!(reply.headers.get(LOCATION).unwrap(), "/login");
@@ -450,6 +456,8 @@ async fn an_app_hidden_from_the_user_looks_like_one_that_does_not_exist() {
     assert_eq!(hidden.body, missing.body);
     let metrics = get(&h, Some(&cookie), "/apps/loja/metricas").await;
     assert_eq!(metrics.status, StatusCode::NOT_FOUND);
+    let health = get(&h, Some(&cookie), "/apps/loja/saude").await;
+    assert_eq!(health.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
@@ -473,6 +481,22 @@ async fn metrics_page_shows_the_empty_state_and_rejects_a_bad_range() {
     assert!(page.body.contains("Ainda não há amostras"));
     let bad = get(&h, Some(&cookie), "/apps/loja/metricas?range=1y").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn health_tab_shows_state_with_label_and_glyph_and_rejects_a_bad_range() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/saude?range=7d").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Sem checagem"));
+    assert!(page.body.contains("Ainda não há checagens"));
+    assert!(page.body.contains("Nenhum incidente"));
+    let bad = get(&h, Some(&cookie), "/apps/loja/saude?range=1y").await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("Sem checagem"));
 }
 
 #[tokio::test]
@@ -881,6 +905,22 @@ async fn forbidden_page_is_html_in_the_panel_layout() {
     assert_eq!(page.status, StatusCode::FORBIDDEN);
     assert!(page.body.contains("class=\"cab\""), "{}", page.body);
     assert!(page.body.contains("403"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn demo_mode_shows_the_health_tab_with_an_incident() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/apps/api-rust/saude").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Fora do ar"), "{}", page.body);
+    assert!(page.body.contains("ConnectionRefused"));
+    assert!(page.body.contains("em andamento"));
+    let fleet = get(&h, Some(&cookie), "/").await;
+    assert!(fleet.body.contains("Fora do ar") && fleet.body.contains("Saudável"));
+    assert!(fleet.body.contains("Parada"));
+    let unknown = get(&h, Some(&cookie), "/apps/nao-existe/saude").await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

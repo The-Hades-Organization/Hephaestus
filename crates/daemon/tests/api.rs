@@ -294,6 +294,8 @@ async fn every_route_except_health_refuses_a_request_without_identity() {
         (Method::POST, "/v1/grants"),
         (Method::GET, "/v1/whoami"),
         (Method::GET, "/v1/metrics/summary"),
+        (Method::GET, "/v1/apps/loja/availability"),
+        (Method::GET, "/v1/availability/summary"),
     ];
     for (method, path) in routes {
         let reply = call(&h, As::Nobody, method.clone(), path, None).await;
@@ -403,6 +405,51 @@ async fn metrics_summary_lists_only_the_apps_the_caller_can_read() {
     assert!(names.contains(&"loja") && names.contains(&"blog"));
 
     let none = get(&h, As::Bearer("segredo-sem-papel"), "/v1/metrics/summary").await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert!(none.body["apps"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn availability_of_a_new_app_is_unknown_and_a_hidden_app_is_not_found() {
+    let h = harness();
+    create_app(&h, "loja", 9001).await;
+    let report = get(&h, root(), "/v1/apps/loja/availability?range=7d").await;
+    assert_eq!(report.status, StatusCode::OK, "{:?}", report.body);
+    assert_eq!(report.body["app"], "loja");
+    assert_eq!(report.body["range"], "7d");
+    assert_eq!(report.body["state"], "unknown");
+    assert!(report.body["incidents"].as_array().unwrap().is_empty());
+
+    let bad = get(&h, root(), "/v1/apps/loja/availability?range=1y").await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{:?}", bad.body);
+
+    let who = As::Bearer("segredo-sem-papel");
+    let hidden = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/loja/availability",
+    )
+    .await;
+    let missing = get(&h, who, "/v1/apps/nao-existe/availability").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+    assert_eq!(hidden.status, missing.status);
+    assert_eq!(hidden.body, missing.body);
+}
+
+#[tokio::test]
+async fn availability_summary_lists_only_the_apps_the_caller_can_read() {
+    let h = harness();
+    create_app(&h, "loja", 9001).await;
+    create_app(&h, "blog", 9002).await;
+    let all = get(&h, root(), "/v1/availability/summary").await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert_eq!(all.body["apps"].as_array().unwrap().len(), 2);
+    let none = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/availability/summary",
+    )
+    .await;
     assert_eq!(none.status, StatusCode::OK);
     assert!(none.body["apps"].as_array().unwrap().is_empty());
 }

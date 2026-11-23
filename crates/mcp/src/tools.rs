@@ -22,6 +22,7 @@ pub enum Tool {
     ListApps,
     ShowApp,
     FleetStatus,
+    AppHealth,
     StartApp,
     StopApp,
     RestartApp,
@@ -45,10 +46,11 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 17] = [
+pub const ALL: [Tool; 18] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
+    Tool::AppHealth,
     Tool::StartApp,
     Tool::StopApp,
     Tool::RestartApp,
@@ -75,6 +77,7 @@ impl Tool {
             Self::ListApps => "list_apps",
             Self::ShowApp => "show_app",
             Self::FleetStatus => "fleet_status",
+            Self::AppHealth => "app_health",
             Self::StartApp => "start_app",
             Self::StopApp => "stop_app",
             Self::RestartApp => "restart_app",
@@ -100,6 +103,9 @@ impl Tool {
             }
             Self::FleetStatus => {
                 "Resume a frota: quantas apps rodam, pararam ou falharam, e o estado de cada uma."
+            }
+            Self::AppHealth => {
+                "Disponibilidade da app: estado atual, porcentagem em 24 h, 7 d e 30 d, série por hora e incidentes."
             }
             Self::StartApp => "Inicia uma app parada.",
             Self::StopApp => "Para uma app. Destrutivo: exige confirm igual ao nome da app.",
@@ -138,6 +144,7 @@ impl Tool {
             Self::ListApps
             | Self::ShowApp
             | Self::FleetStatus
+            | Self::AppHealth
             | Self::ListAudit
             | Self::VerifyAudit
             | Self::Whoami
@@ -165,6 +172,7 @@ impl Tool {
             | Self::ShowDatabase
             | Self::BackupDatabase
             | Self::ListBackups => schema_of::<AppArgs>(),
+            Self::AppHealth => schema_of::<HealthArgs>(),
             Self::StopApp | Self::RestartApp | Self::UnsetDomain => schema_of::<ConfirmedAppArgs>(),
             Self::SetDomain => schema_of::<DomainArgs>(),
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
@@ -194,6 +202,16 @@ struct NoArgs {}
 struct AppArgs {
     /// Nome da app.
     app: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct HealthArgs {
+    /// Nome da app.
+    app: String,
+    /// Janela da série e dos incidentes: `24h` (padrão), `7d` ou `30d`.
+    #[serde(default)]
+    range: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -314,6 +332,21 @@ pub async fn run<G: Gateway>(
             parse_args::<NoArgs>(args)?;
             let apps = fetch(gateway, origin, ApiRequest::get("/v1/apps")).await?;
             Ok(summarize_fleet(&apps))
+        }
+        Tool::AppHealth => {
+            let args: HealthArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let range = match args.range.as_deref() {
+                None => "24h",
+                Some(range @ ("24h" | "7d" | "30d")) => range,
+                Some(_) => {
+                    return Err(Failure::BadArguments(
+                        "range deve ser 24h, 7d ou 30d".to_string(),
+                    ));
+                }
+            };
+            let request = ApiRequest::get(format!("/v1/apps/{app}/availability?range={range}"));
+            fetch(gateway, origin, request).await
         }
         Tool::StartApp => {
             let args: AppArgs = parse_args(args)?;

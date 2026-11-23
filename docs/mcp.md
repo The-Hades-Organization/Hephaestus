@@ -34,6 +34,7 @@ chamadas são negadas e a negação fica na trilha.
 | `backup_database` | escrita | `app` | backup manual do banco |
 | `list_backups` | leitura | `app` | backups do banco, do mais novo ao mais antigo |
 | `restore_database` | destrutiva | `app`, `backup`, `confirm` | restaura o banco a partir de um backup |
+| `app_health` | leitura | `app`, `range` (opcional: `24h`, `7d`, `30d`; padrão `24h`) | disponibilidade da app: estado, porcentagens, incidentes e últimas checagens |
 | `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de

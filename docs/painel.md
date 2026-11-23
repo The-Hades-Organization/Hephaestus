@@ -44,13 +44,14 @@ como ator derruba a subida do daemon.
 
 | Rota | O que mostra |
 | --- | --- |
-| `/` | Frota: lista, painel de foco do app com problema, friso da auditoria |
+| `/` | Frota: lista (com o estado de disponibilidade de cada app: glifo, rótulo e % de 24 h), painel de foco do app com problema, friso da auditoria |
 | `/apps/{nome}` | Estado, ações start/stop/restart, domínio e aliases, zona de perigo (remover app: digitar o nome; banco só sai com a caixa marcada) |
 | `/apps/nova` | Criar app (nome, porta ≥ 1024, memória 16–16384 MB, CPU 5–800 %, domínio opcional); admin |
 | `/apps/{nome}/banco` | Banco da app: criar, backup agora, backups e restore (digitar o nome da app) |
 | `/bancos`, `/acessos`, `/sistema` | Bancos de todas as apps, quem sou e grants (leitura), host e serviços |
 | `/apps/{nome}/logs` | Logs ao vivo por SSE |
 | `/apps/{nome}/metricas?range=1h\|24h\|7d` | Gráficos SVG de memória, CPU e health |
+| `/apps/{nome}/saude?range=24h\|7d\|30d` | Disponibilidade: estado com rótulo e glifo, porcentagens de 24 h/7 d/30 d, barras por hora, latência média, incidentes e últimas checagens |
 | `/apps/{nome}/releases` | Releases e rollback. O envio do binário não é feito no navegador: segue pelo CLI ou por `POST /v1/apps/{nome}/releases` (o painel tem teto de corpo de 16 KB) |
 | `/apps/{nome}/env` | Variáveis (valores sempre redigidos) |
 | `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |

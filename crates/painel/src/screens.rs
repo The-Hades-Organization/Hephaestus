@@ -106,6 +106,7 @@ struct FleetRow {
     mem_limit: String,
     cpu_now: String,
     health_text: String,
+    avail: Option<crate::availability_screens::AvailCell>,
     domain: String,
     alert: Option<RowAlert>,
 }
@@ -236,7 +237,12 @@ fn health_text(app: &AppView, now: OffsetDateTime) -> String {
     }
 }
 
-fn fleet_row(app: &AppView, spark: Option<chart::Spark>, now: OffsetDateTime) -> FleetRow {
+fn fleet_row(
+    app: &AppView,
+    spark: Option<chart::Spark>,
+    avail: Option<crate::availability_screens::AvailCell>,
+    now: OffsetDateTime,
+) -> FleetRow {
     let class = row_class(app);
     let alert = match class {
         RowClass::Failed => Some(RowAlert {
@@ -298,6 +304,7 @@ fn fleet_row(app: &AppView, spark: Option<chart::Spark>, now: OffsetDateTime) ->
         mem_now,
         cpu_now,
         health_text: health_text(app, now),
+        avail,
         domain: app.domain.clone().unwrap_or_default(),
         alert,
     }
@@ -577,6 +584,30 @@ pub async fn fleet(
             Some((series.app.clone(), chart::spark(&series, limit.into())?))
         })
         .collect();
+    // Disponibilidade: uma chamada para todas as apps; sem ela a célula some e o resto abre igual.
+    let availability = if state.demo {
+        Some(demo::availability_summary())
+    } else {
+        state
+            .blocking({
+                let caller = caller.clone();
+                move |manager| manager.availability_summary(&caller)
+            })
+            .await
+            .ok()
+            .map(|summary| summary.apps)
+    };
+    let mut cells: std::collections::HashMap<String, crate::availability_screens::AvailCell> =
+        availability
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                (
+                    row.app,
+                    crate::availability_screens::cell(row.state, &row.availability),
+                )
+            })
+            .collect();
     // Sem `audit.read` o friso some; não é erro da tela.
     let entries = if state.demo {
         Some(demo::audit())
@@ -652,7 +683,7 @@ pub async fn fleet(
             "paradas" => *class == RowClass::Stopped,
             _ => true,
         })
-        .map(|(_, app)| fleet_row(app, sparks.remove(&app.name), now))
+        .map(|(_, app)| fleet_row(app, sparks.remove(&app.name), cells.remove(&app.name), now))
         .collect();
     render(&FleetPage {
         chrome: state.chrome(&session.info.csrf),

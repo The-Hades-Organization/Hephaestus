@@ -61,6 +61,8 @@ pub enum Command {
     Db(DbCommand),
     /// Logs de um app, do journal da unit dele.
     Logs(LogsArgs),
+    /// Disponibilidade de um app: estado, porcentagens, incidentes.
+    Health(HealthArgs),
     /// Trilha de auditoria.
     #[command(subcommand)]
     Audit(AuditCommand),
@@ -214,6 +216,14 @@ pub struct RestoreArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct HealthArgs {
+    pub app: String,
+    /// Janela da série e dos incidentes: `24h`, `7d` ou `30d`.
+    #[arg(long, default_value = "24h")]
+    pub range: String,
+}
+
+#[derive(Debug, Args)]
 pub struct LogsArgs {
     pub app: String,
     /// Quantas linhas finais trazer.
@@ -324,6 +334,16 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("hephaestus").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn health_takes_an_app_and_an_optional_range() {
+        let cli = parse(&["health", "loja"]).unwrap();
+        assert!(matches!(cli.command, Command::Health(ref args) if args.app == "loja"));
+        assert!(
+            matches!(parse(&["health", "loja", "--range", "7d"]).unwrap().command, Command::Health(ref args) if args.range == "7d")
+        );
+        assert!(parse(&["health"]).is_err());
     }
 
     #[test]

@@ -91,6 +91,7 @@ pub struct Config {
     pub deploy: DeployConfig,
     pub postgres: PostgresConfig,
     pub logs: LogsConfig,
+    pub health: HealthConfig,
 }
 
 /// Seção `[logs]`: leitura do journald.
@@ -106,6 +107,95 @@ impl Default for LogsConfig {
         Self {
             read_timeout_secs: DEFAULT_READ_TIMEOUT_SECS,
         }
+    }
+}
+
+/// Seção `[health]`: checagem periódica de disponibilidade dos apps.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct HealthConfig {
+    pub enabled: bool,
+    /// Intervalo entre rodadas.
+    pub interval_secs: u64,
+    /// Tempo máximo de cada checagem (conexão e resposta).
+    pub timeout_secs: u64,
+    /// Quantos apps são checados ao mesmo tempo dentro de uma rodada.
+    pub concurrency: usize,
+    /// Falhas seguidas para o app virar fora do ar.
+    pub failure_threshold: u32,
+    /// Quanto tempo ficam as checagens brutas.
+    pub raw_retention_hours: u64,
+    /// Quanto tempo ficam os agregados horários e as transições.
+    pub retention_days: u64,
+}
+
+impl Default for HealthConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            interval_secs: 30,
+            timeout_secs: 3,
+            concurrency: 2,
+            failure_threshold: hephaestus_core::availability::DEFAULT_FAILURE_THRESHOLD,
+            raw_retention_hours: hephaestus_core::availability::DEFAULT_RAW_RETENTION_HOURS,
+            retention_days: hephaestus_core::availability::DEFAULT_RETENTION_DAYS,
+        }
+    }
+}
+
+const MONITOR_INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 5..=3_600;
+const HEALTH_TIMEOUT_SECS_CHECK_RANGE: std::ops::RangeInclusive<u64> = 1..=30;
+const HEALTH_CONCURRENCY_RANGE: std::ops::RangeInclusive<usize> = 1..=4;
+const HEALTH_FAILURES_RANGE: std::ops::RangeInclusive<u32> = 1..=10;
+const HEALTH_RAW_HOURS_RANGE: std::ops::RangeInclusive<u64> = 1..=720;
+const HEALTH_RETENTION_DAYS_RANGE: std::ops::RangeInclusive<u64> = 1..=365;
+
+impl HealthConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        require_range(
+            "[health] interval_secs",
+            self.interval_secs,
+            &MONITOR_INTERVAL_SECS_RANGE,
+        )?;
+        require_range(
+            "[health] timeout_secs",
+            self.timeout_secs,
+            &HEALTH_TIMEOUT_SECS_CHECK_RANGE,
+        )?;
+        require_range(
+            "[health] concurrency",
+            self.concurrency,
+            &HEALTH_CONCURRENCY_RANGE,
+        )?;
+        require_range(
+            "[health] failure_threshold",
+            self.failure_threshold,
+            &HEALTH_FAILURES_RANGE,
+        )?;
+        require_range(
+            "[health] raw_retention_hours",
+            self.raw_retention_hours,
+            &HEALTH_RAW_HOURS_RANGE,
+        )?;
+        require_range(
+            "[health] retention_days",
+            self.retention_days,
+            &HEALTH_RETENTION_DAYS_RANGE,
+        )?;
+        if self.timeout_secs >= self.interval_secs {
+            return Err(ConfigError::Invalid(
+                "[health] timeout_secs deve ser menor que interval_secs".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub const fn retention(&self) -> Duration {
+        Duration::from_secs(self.retention_days * 86_400)
+    }
+
+    pub const fn raw_retention(&self) -> Duration {
+        Duration::from_secs(self.raw_retention_hours * 3_600)
     }
 }
 
@@ -198,6 +288,7 @@ impl Default for Config {
             deploy: DeployConfig::default(),
             postgres: PostgresConfig::default(),
             logs: LogsConfig::default(),
+            health: HealthConfig::default(),
         }
     }
 }
@@ -281,6 +372,7 @@ impl Config {
             self.logs.read_timeout_secs,
             &TIMEOUT_SECS_RANGE,
         )?;
+        self.health.validate()?;
         self.deploy.validate()?;
         if self.postgres.enabled {
             self.postgres
@@ -430,6 +522,17 @@ impl DeployConfig {
         .map_err(|_| ConfigError::Invalid("deploy.caddy_server inválido".to_string()))
     }
 
+    /// O `health_url` de cada app que declara um. URL inválida já foi recusada na validação.
+    pub fn health_urls(&self) -> HashMap<String, LoopbackUrl> {
+        self.apps
+            .iter()
+            .filter_map(|(name, file)| {
+                let url = file.health_url.as_deref()?;
+                Some((name.clone(), LoopbackUrl::parse(url).ok()?))
+            })
+            .collect()
+    }
+
     fn app_settings(
         &self,
         name: &str,
@@ -562,6 +665,21 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn health_section_has_defaults_and_ranges() {
+        let config = Config::default();
+        assert!(config.health.enabled);
+        assert_eq!(config.health.interval_secs, 30);
+        assert_eq!(config.health.retention_days, 30);
+        assert!(Config::parse("[health]\ninterval_secs = 4").is_err());
+        assert!(Config::parse("[health]\ntimeout_secs = 0").is_err());
+        assert!(Config::parse("[health]\nconcurrency = 5").is_err());
+        assert!(Config::parse("[health]\ntimeout_secs = 30\ninterval_secs = 30").is_err());
+        assert!(Config::parse("[health]\nretention_days = 366").is_err());
+        assert!(Config::parse("[health]\ninterval_secs = 60\nretention_days = 7").is_ok());
+        assert!(Config::parse("[health]\nfoo = 1").is_err());
+    }
 
     #[test]
     fn logs_read_timeout_has_a_range() {

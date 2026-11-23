@@ -7,6 +7,7 @@
 mod apps;
 mod audit;
 mod authz;
+mod availability;
 mod deploy;
 mod env;
 mod error;
@@ -23,6 +24,11 @@ pub use audit::{AuditEntryView, AuditPage, VerifyReport};
 pub use authz::{
     EffectView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, RoleAssignmentView,
     WhoAmI,
+};
+pub use availability::{
+    AvailabilityPercent, AvailabilityPoint, AvailabilityRange, AvailabilityReport,
+    AvailabilityState, AvailabilitySummary, AvailabilitySummaryRow, CheckResult, CheckView,
+    Incident, MAX_INCIDENTS, MAX_RECENT_CHECKS, ProbeKind, StateTransition,
 };
 pub use deploy::{
     DeployOutcome, DeployReport, DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,

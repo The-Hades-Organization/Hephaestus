@@ -400,3 +400,65 @@ mod tests {
         assert!((x_at(0, 1) - WIDTH / 2.0).abs() < 1e-9);
     }
 }
+
+/// Gráficos da aba Saúde: barras de disponibilidade por hora e a linha de latência média.
+pub struct AvailabilityCharts {
+    pub bars: String,
+    pub latency: String,
+    pub has_latency: bool,
+    pub latency_top: String,
+}
+
+fn availability_class(percent: Option<f64>) -> &'static str {
+    match percent {
+        None => "chart-idle",
+        Some(value) if value >= 99.0 => "chart-ok",
+        Some(value) if value >= 90.0 => "chart-warn",
+        Some(_) => "chart-bad",
+    }
+}
+
+pub fn availability_charts(report: &hephaestus_api::AvailabilityReport) -> AvailabilityCharts {
+    let count = report.points.len().max(1);
+    let cell = (WIDTH - 2.0 * PAD) / count as f64;
+    let mut bars = format!(
+        "<svg class=\"chart-strip chart-avail\" viewBox=\"0 0 {WIDTH} {STRIP_HEIGHT}\" \
+         preserveAspectRatio=\"none\" role=\"img\" aria-hidden=\"true\" focusable=\"false\">"
+    );
+    for (index, point) in report.points.iter().enumerate() {
+        let x = PAD + cell * index as f64;
+        let class = availability_class(point.availability_percent);
+        let _ = write!(
+            bars,
+            "<rect class=\"{class}\" x=\"{x:.2}\" y=\"0\" width=\"{:.2}\" height=\"{STRIP_HEIGHT}\"/>",
+            cell.max(0.5)
+        );
+    }
+    bars.push_str("</svg>");
+    let latency: Vec<Option<f64>> = report.points.iter().map(|p| p.latency_avg_ms).collect();
+    let top = latency.iter().flatten().copied().fold(1.0, f64::max);
+    let has_latency = latency.iter().any(Option::is_some);
+    AvailabilityCharts {
+        latency: if has_latency {
+            line_chart(&latency, top, "chart-cpu")
+        } else {
+            String::new()
+        },
+        has_latency,
+        latency_top: format!("{top:.0} ms"),
+        bars,
+    }
+}
+
+#[cfg(test)]
+mod availability_tests {
+    use super::*;
+
+    #[test]
+    fn availability_level_has_four_classes() {
+        assert_eq!(availability_class(None), "chart-idle");
+        assert_eq!(availability_class(Some(100.0)), "chart-ok");
+        assert_eq!(availability_class(Some(95.0)), "chart-warn");
+        assert_eq!(availability_class(Some(10.0)), "chart-bad");
+    }
+}
