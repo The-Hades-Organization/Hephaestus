@@ -48,6 +48,16 @@ fn env_detail(params: &serde_json::Value) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
+fn rollback_env_detail(params: &serde_json::Value) -> Option<String> {
+    let version = params.get("to_version")?.as_u64()?;
+    let mut text = format!("versão {version} restaurada");
+    if let Some(rest) = env_detail(params) {
+        text.push_str("; ");
+        text.push_str(&rest);
+    }
+    Some(text)
+}
+
 /// O evento de uma operação auditada, se ela gera um. Falha de operação só gera evento onde a falha
 /// é o que interessa (deploy recusado).
 pub fn from_operation(audited: &Audited<'_>) -> Option<NewEvent> {
@@ -58,6 +68,11 @@ pub fn from_operation(audited: &Audited<'_>) -> Option<NewEvent> {
         (Operation::AppStop, Ok(())) => (EventKind::Stop, None, None),
         (Operation::AppRestart, Ok(())) => (EventKind::Restart, None, None),
         (Operation::AppEnvSet, Ok(())) => (EventKind::EnvChanged, env_detail(audited.params), None),
+        (Operation::AppEnvRollback, Ok(())) => (
+            EventKind::EnvChanged,
+            rollback_env_detail(audited.params),
+            None,
+        ),
         (Operation::DeployRelease, Ok(())) => deploy_outcome(audited.params, version),
         (Operation::DeployRelease, Err(code)) => (
             EventKind::DeployFailed,

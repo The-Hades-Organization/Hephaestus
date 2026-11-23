@@ -38,6 +38,9 @@ chamadas são negadas e a negação fica na trilha.
 | `list_events` | leitura | `app` (opcional), `since`, `types`, `limit` (1 a 200), `before_id` | eventos da linha do tempo de uma app ou de todas; ver `docs/eventos.md` |
 | `daemon_status` | leitura | `range` (opcional: `1h`, `24h`, `7d`; padrão `1h`) | o próprio daemon: uptime, versão, memória, picos, CPU e série de amostras |
 | `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
+| `env_history` | leitura | `app` | versões do env (instante, ator, interface, origem e nomes alterados), sem valores |
+| `env_diff` | leitura | `app`, `from`, `to` (opcional) | diferença de nomes entre duas versões; sem `to`, a mais recente |
+| `env_rollback` | destrutiva | `app`, `version`, `confirm`, `restart` (opcional, padrão `false`) | volta o env a uma versão, gravando uma versão nova |
 | `deploy_from_release` | escrita | `app`, `release` (opcional: tag ou `latest`; padrão `latest`) | deploy de uma release do GitHub configurada para a app: baixa, confere sha256 e assinatura e segue o fluxo normal (saúde, rollback); ver `docs/deploy.md` |
 | `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
 
@@ -46,9 +49,9 @@ protocolo. Nome de app fora de `[A-Za-z0-9_-]{1,64}` é rejeitado antes de chega
 
 ## Ações destrutivas
 
-`stop_app`, `restart_app`, `unset_domain`, `restore_database` e `remove_app` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
+`stop_app`, `restart_app`, `unset_domain`, `restore_database`, `env_rollback` e `remove_app` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
 ferramenta devolve um erro de ferramenta pedindo o reenvio. Em `stop_app` e `restart_app` a recusa é
-auditada com a operação tentada e `result` `invalid_request`; em `unset_domain`, `restore_database` e `remove_app` ela
+auditada com a operação tentada e `result` `invalid_request`; em `unset_domain`, `restore_database`, `env_rollback` e `remove_app` ela
 só é recusada no servidor MCP, sem chamada ao daemon e sem registro na trilha (o endpoint de recusas só
 conhece as ações de controle). Falha da operação (404, negação, erro do daemon) volta como erro de
 ferramenta com `codigo: mensagem`. `remove_app` é irreversível: sem `drop_database` o banco fica e a remoção
@@ -57,4 +60,4 @@ pode ser repetida; o daemon espera a unit parar (até 30 s) e o servidor MCP agu
 ## Limites conhecidos
 
 - `list_audit` filtra sobre a página, não na consulta.
-- Não há ferramentas para env, logs, releases, rollback e deploy.
+- Não há ferramentas para escrever variáveis de env, ler logs, nem para releases, rollback de release e envio de binário. O histórico do env (`env_history`, `env_diff`, `env_rollback`) existe.

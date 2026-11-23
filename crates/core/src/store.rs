@@ -249,6 +249,30 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE webhook_deliveries; perde a deduplicação das entregas já vistas (uma \
                reentrega antiga voltaria a disparar o deploy).",
     },
+    Migration {
+        version: 11,
+        name: "historico_de_env",
+        up: "
+            CREATE TABLE env_versions (
+                app TEXT NOT NULL REFERENCES apps(name) ON DELETE CASCADE,
+                version INTEGER NOT NULL CHECK (version >= 1),
+                at_ms INTEGER NOT NULL,
+                actor TEXT NOT NULL,
+                interface TEXT NOT NULL,
+                origin TEXT NOT NULL,
+                restored_from INTEGER,
+                added TEXT NOT NULL,
+                removed TEXT NOT NULL,
+                changed TEXT NOT NULL,
+                fingerprints TEXT NOT NULL,
+                nonce BLOB NOT NULL CHECK (length(nonce) = 24),
+                sealed BLOB NOT NULL,
+                PRIMARY KEY (app, version)
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE env_versions; perde o histórico de versões do env (o arquivo `env` de cada \
+               app, que é o valor em uso, não muda; a próxima subida cria uma versão baseline nova).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

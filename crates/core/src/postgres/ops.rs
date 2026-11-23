@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use hephaestus_api::{
-    BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView,
+    BackupKind, BackupList, BackupView, DatabaseView, EnvOrigin, RestoreRequest, RestoreView,
 };
 use themis::{Decision, Effect, Explanation, Reason};
 
@@ -73,7 +73,9 @@ impl Manager {
             Operation::DatabaseProvision,
             serde_json::json!({ "app": name.as_str() }),
             || {
-                let created = postgres.provision(&name, &env_file)?;
+                let created = self.track_env_change(caller, &name, EnvOrigin::Provision, || {
+                    postgres.provision(&name, &env_file)
+                })?;
                 // A unit passa a esperar o PostgreSQL do host no boot, também num banco já existente.
                 self.reinstall_unit_with_database(&app)?;
                 Ok(created)

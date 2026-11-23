@@ -86,6 +86,9 @@ fn lists_every_tool_with_a_closed_schema() {
         "remove_app",
         "deploy_from_release",
         "list_remote_releases",
+        "env_history",
+        "env_diff",
+        "env_rollback",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -405,6 +408,66 @@ async fn restore_sends_backup_and_confirm() {
             "POST".to_string(),
             "/v1/apps/web/database/restore".to_string(),
             Some(json!({"backup": "b1", "confirm": "web"}))
+        )]
+    );
+}
+
+#[tokio::test]
+async fn env_history_and_diff_read_the_env_routes() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::EnvHistory, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(&fake, Tool::EnvDiff, json!({"app": "web", "from": 2}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::EnvDiff,
+        json!({"app": "web", "from": 2, "to": 4}),
+    )
+    .await
+    .unwrap();
+    let paths: Vec<String> = fake.calls().into_iter().map(|(_, path)| path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/v1/apps/web/env/history",
+            "/v1/apps/web/env/diff?from=2",
+            "/v1/apps/web/env/diff?from=2&to=4",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn env_rollback_without_a_matching_confirm_never_reaches_the_api() {
+    let fake = Fake::ok(json!({}));
+    for args in [
+        json!({"app": "web", "version": 1}),
+        json!({"app": "web", "version": 1, "confirm": "outra"}),
+    ] {
+        let outcome = run(&fake, Tool::EnvRollback, args).await;
+        assert!(matches!(outcome, Err(Failure::Failed(_))));
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn env_rollback_sends_version_confirm_and_restart() {
+    let fake = Fake::ok(json!({}));
+    run(
+        &fake,
+        Tool::EnvRollback,
+        json!({"app": "web", "version": 3, "confirm": "web", "restart": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [(
+            "POST".to_string(),
+            "/v1/apps/web/env/rollback".to_string(),
+            Some(json!({"version": 3, "confirm": "web", "restart": true}))
         )]
     );
 }

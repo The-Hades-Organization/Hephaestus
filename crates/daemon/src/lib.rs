@@ -25,6 +25,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hephaestus_core::env_history::{EnvHistory, EnvHistoryKey};
 use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::manager::{Manager, ManagerDeps};
 use hephaestus_core::postgres::service::PostgresService;
@@ -168,6 +169,19 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     .with_log_read_timeout(config.logs_read_timeout())
     .with_port_wait(PORT_WAIT)
     .with_availability_retention(config.health.retention());
+    // A chave nasce na primeira subida; se o arquivo está estranho, o daemon não sobe.
+    let history_key = EnvHistoryKey::load_or_create(&config.env_history.key_file)?;
+    manager = manager.with_env_history(Arc::new(EnvHistory::new(
+        history_key,
+        config.env_history.retention_versions,
+    )?));
+    let seeded = manager.seed_env_history()?;
+    if seeded > 0 {
+        tracing::info!(
+            apps = seeded,
+            "histórico de env iniciado com a versão atual"
+        );
+    }
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;

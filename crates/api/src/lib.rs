@@ -38,7 +38,10 @@ pub use deploy::{
     PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList, RemoteReleaseView,
     RollbackRequest,
 };
-pub use env::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
+pub use env::{
+    ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,
+    EnvRollbackView, EnvVarView, EnvVersionView, EnvView,
+};
 pub use error::{ErrorBody, ErrorCode};
 pub use events::{
     DEFAULT_EVENTS_PAGE, EventKind, EventPage, EventSummary, EventSummaryRow, EventView,

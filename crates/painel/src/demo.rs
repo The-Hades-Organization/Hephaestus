@@ -675,6 +675,139 @@ pub fn events_summary() -> EventSummary {
     EventSummary { apps }
 }
 
+/// As variáveis do esboço: só nomes, como na tela de verdade.
+pub fn env_rows() -> Vec<crate::ops::EnvRow> {
+    ["DATABASE_URL", "FATURAS_API_KEY", "PORT", "RUST_LOG"]
+        .into_iter()
+        .map(|name| crate::ops::EnvRow {
+            name: name.to_string(),
+            value: crate::ops::ENV_MASK.to_string(),
+        })
+        .collect()
+}
+
+/// As versões do env que o esboço mostra: da mais nova à mais antiga.
+pub fn env_history() -> hephaestus_api::EnvHistoryView {
+    use hephaestus_api::{EnvOrigin, EnvVersionView};
+    let names = |list: &[&str]| list.iter().map(|name| (*name).to_string()).collect();
+    let version = |version,
+                   at: &str,
+                   actor: &str,
+                   interface: &str,
+                   origin,
+                   restored_from,
+                   added: &[&str],
+                   removed: &[&str],
+                   changed: &[&str]| {
+        EnvVersionView {
+            version,
+            at: at.to_string(),
+            actor: actor.to_string(),
+            interface: interface.to_string(),
+            origin,
+            restored_from,
+            added: names(added),
+            removed: names(removed),
+            changed: names(changed),
+        }
+    };
+    hephaestus_api::EnvHistoryView {
+        versions: vec![
+            version(
+                5,
+                "2026-11-23T13:12:00Z",
+                "panel:ana",
+                "panel",
+                EnvOrigin::Rollback,
+                Some(3),
+                &["RUST_LOG"],
+                &[],
+                &["FATURAS_API_KEY"],
+            ),
+            version(
+                4,
+                "2026-11-22T17:45:00Z",
+                "mcp:ci",
+                "mcp",
+                EnvOrigin::Set,
+                None,
+                &[],
+                &["RUST_LOG"],
+                &["FATURAS_API_KEY"],
+            ),
+            version(
+                3,
+                "2026-11-20T10:03:00Z",
+                "cli:root",
+                "cli",
+                EnvOrigin::Import,
+                None,
+                &["FATURAS_API_KEY", "RUST_LOG"],
+                &[],
+                &[],
+            ),
+            version(
+                2,
+                "2026-11-18T09:30:00Z",
+                "cli:root",
+                "cli",
+                EnvOrigin::Provision,
+                None,
+                &["DATABASE_URL"],
+                &[],
+                &[],
+            ),
+            version(
+                1,
+                "2026-11-18T09:00:00Z",
+                "daemon",
+                "daemon",
+                EnvOrigin::Baseline,
+                None,
+                &["PORT"],
+                &[],
+                &[],
+            ),
+        ],
+        retention: 50,
+    }
+}
+
+/// O diff do esboço entre `version` e a mais recente (v5), com a versão mais recente. A v5 voltou
+/// ao estado da v3, então as duas não diferem.
+pub fn env_diff(name: &str, version: u32) -> Option<(u32, hephaestus_api::EnvDiffView)> {
+    app(name)?;
+    let latest = env_history().versions.first()?.version;
+    let names = |list: &[&str]| -> Vec<String> { list.iter().map(|n| (*n).to_string()).collect() };
+    let (added, removed, changed) = match version {
+        5 | 3 => (names(&[]), names(&[]), names(&[])),
+        4 => (
+            names(&["RUST_LOG"]),
+            names(&[]),
+            names(&["FATURAS_API_KEY"]),
+        ),
+        2 => (
+            names(&["FATURAS_API_KEY", "RUST_LOG"]),
+            names(&[]),
+            names(&[]),
+        ),
+        1 => (
+            names(&["DATABASE_URL", "FATURAS_API_KEY", "RUST_LOG"]),
+            names(&[]),
+            names(&[]),
+        ),
+        _ => return None,
+    };
+    let diff = hephaestus_api::EnvDiffView {
+        from: version,
+        to: latest,
+        added,
+        removed,
+        changed,
+    };
+    Some((latest, diff))
+}
+
 /// As releases que a fonte GitHub do esboço publicaria.
 pub fn remote_releases() -> crate::ops::RemoteReleases {
     use crate::ops::{RemoteReleaseRow, RemoteReleases};

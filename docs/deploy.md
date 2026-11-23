@@ -250,6 +250,32 @@ hooks.exemplo.com {
 
 A rota só existe no listener HTTP e só se alguma app configurou `webhook_secret_file`.
 
+## Histórico do env
+
+Cada mudança do `env` de um app (`env set`, `unset`, `import`, rollback do histórico e o banco provisionado
+que injeta `DATABASE_URL`) vira uma versão numerada. Os valores de cada versão ficam cifrados no SQLite
+(XChaCha20-Poly1305); a tela, a CLI e a API mostram só nomes.
+
+```toml
+[env_history]
+key_file = "/var/lib/hephaestus/env-history.key"   # caminho absoluto; modo 0600
+retention_versions = 50                             # 1 a 500, por app
+```
+
+Tudo é opcional. O daemon cria a chave na primeira subida, com modo 0600, e inicia o histórico de cada app com
+uma versão `baseline` do `env` atual. Não há passo manual na VPS.
+
+Limites, sem rodeio:
+
+- **Perder a chave é perder os valores do histórico**, não o env atual: o arquivo `env` do app não depende
+  dela. Se o arquivo some, o daemon cria uma chave nova na subida e as versões antigas ficam ilegíveis: o `env rollback` para elas falha (conflito, "a chave do histórico mudou"); nomes e diff continuam vindo. Arquivo com permissão aberta ou mal formado impede a subida.
+  Faça backup do `key_file` junto com o `state.db`; um sem o outro não restaura valores.
+- **Quem lê a chave e o `state.db` lê os valores antigos.** Os dois ficam sob o usuário do daemon, 0600.
+- **Remover o app apaga o histórico** dele.
+- **Só as últimas `retention_versions` ficam**; as mais antigas são podadas a cada gravação.
+- **Mudança feita direto no arquivo `env`**, fora do Hephaestus, não cria versão; ela aparece como alteração
+  na próxima versão que o Hephaestus gravar.
+
 ## Layout no disco
 
 ```

@@ -16,6 +16,7 @@ use axum::extract::ConnectInfo;
 use axum::http::{Method, Request, StatusCode};
 use hephaestus_api::{ENV_REDACTED, ErrorCode, LogLine};
 use hephaestus_core::app::LinuxUser;
+use hephaestus_core::env_history::{EnvHistory, EnvHistoryKey};
 use hephaestus_core::host::UserProvisioner;
 use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::logs::{LogQuery, LogSource, LogStream, Next};
@@ -138,6 +139,7 @@ struct Harness {
     dir: PathBuf,
     services: Arc<FakeServices>,
     logs: Arc<FakeLogs>,
+    manager: Arc<Manager>,
 }
 
 impl Drop for Harness {
@@ -154,7 +156,13 @@ fn token(name: &str, secret: &str) -> TokenConfig {
     }
 }
 
+const DEFAULT_RETENTION: u32 = 50;
+
 fn harness() -> Harness {
+    harness_with_retention(DEFAULT_RETENTION)
+}
+
+fn harness_with_retention(retention: u32) -> Harness {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hph-envlogs-{}-{}",
@@ -185,8 +193,16 @@ fn harness() -> Harness {
         reserved_ports: vec![8787],
     })
     .unwrap()
-    .with_log_source(logs.clone());
+    .with_log_source(logs.clone())
+    .with_env_history(Arc::new(
+        EnvHistory::new(
+            EnvHistoryKey::load_or_create(&dir.join("history.key")).unwrap(),
+            retention,
+        )
+        .unwrap(),
+    ));
     let state = AppState::new(manager);
+    let manager = state.manager();
     let limits = Limits {
         request_timeout: Duration::from_secs(5),
         max_body_bytes: 16 * 1024,
@@ -215,6 +231,7 @@ fn harness() -> Harness {
         dir,
         services,
         logs,
+        manager,
     }
 }
 
@@ -730,4 +747,328 @@ async fn wait_until(condition: impl Fn() -> bool) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("a condição não ficou verdadeira em 5 s");
+}
+
+// ---- histórico de versões do env ----
+
+const OTHER_VALUE: &str = "outro-valor-que-nunca-sai";
+
+async fn versions(h: &Harness) -> Vec<Value> {
+    let reply = get(h, As::Root, "/v1/apps/loja/env/history").await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    reply.body["versions"].as_array().unwrap().clone()
+}
+
+fn names(value: &Value) -> Vec<&str> {
+    value
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|name| name.as_str().unwrap())
+        .collect()
+}
+
+async fn rollback(h: &Harness, who: As<'_>, version: u32, confirm: &str, restart: bool) -> Reply {
+    call(
+        h,
+        who,
+        Method::POST,
+        "/v1/apps/loja/env/rollback",
+        Some(json!({ "version": version, "confirm": confirm, "restart": restart })),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn history_starts_with_the_baseline_and_lists_only_names() {
+    let h = with_app().await;
+    h.manager.seed_env_history().unwrap();
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": SECRET_VALUE } }),
+    )
+    .await;
+    let reply = get(&h, As::Root, "/v1/apps/loja/env/history").await;
+    assert!(!reply.body.to_string().contains(SECRET_VALUE));
+    let list = versions(&h).await;
+    let origins: Vec<&str> = list.iter().map(|v| v["origin"].as_str().unwrap()).collect();
+    assert_eq!(origins, ["set", "baseline"]);
+    assert_eq!(list[0]["version"], 2);
+    assert_eq!(names(&list[0]["added"]), ["API_KEY"]);
+    assert_eq!(list[0]["interface"], "cli");
+}
+
+#[tokio::test]
+async fn history_marks_a_name_changed_only_when_its_value_differs() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": "1", "B": "2" } }),
+    )
+    .await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": "1", "B": OTHER_VALUE } }),
+    )
+    .await;
+    let list = versions(&h).await;
+    assert_eq!(names(&list[0]["changed"]), ["B"]);
+    assert!(names(&list[0]["added"]).is_empty());
+}
+
+#[tokio::test]
+async fn history_does_not_create_a_version_for_a_no_op_change() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    let before = versions(&h).await.len();
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    assert_eq!(versions(&h).await.len(), before);
+}
+
+#[tokio::test]
+async fn history_records_unset_and_import_origins() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": "1" }, "import": true }),
+    )
+    .await;
+    put_env(&h, As::Root, "loja", json!({ "unset": ["A"] })).await;
+    let list = versions(&h).await;
+    assert_eq!(list[0]["origin"], "unset");
+    assert_eq!(names(&list[0]["removed"]), ["A"]);
+    assert_eq!(list[1]["origin"], "import");
+}
+
+#[tokio::test]
+async fn diff_defaults_the_target_to_the_latest_and_never_shows_values() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": SECRET_VALUE } }),
+    )
+    .await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "A": OTHER_VALUE, "B": "2" } }),
+    )
+    .await;
+    let latest = versions(&h).await[0]["version"].as_u64().unwrap();
+    let reply = get(
+        &h,
+        As::Root,
+        &format!("/v1/apps/loja/env/diff?from={}", latest - 1),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(reply.body["to"], latest);
+    assert_eq!(names(&reply.body["added"]), ["B"]);
+    assert_eq!(names(&reply.body["changed"]), ["A"]);
+    let text = reply.body.to_string();
+    assert!(!text.contains(SECRET_VALUE) && !text.contains(OTHER_VALUE));
+}
+
+#[tokio::test]
+async fn diff_of_an_unknown_version_is_not_found() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    let reply = get(&h, As::Root, "/v1/apps/loja/env/diff?from=999").await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn rollback_restores_the_file_and_appends_a_new_version() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": SECRET_VALUE } }),
+    )
+    .await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": OTHER_VALUE } }),
+    )
+    .await;
+    let before = versions(&h).await;
+    let target = before[1]["version"].as_u64().unwrap() as u32;
+    let reply = rollback(&h, As::Root, target, "loja", false).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(reply.body["restored_from"], target);
+    assert_eq!(names(&reply.body["changed"]), ["API_KEY"]);
+    let text = std::fs::read_to_string(env_file(&h)).unwrap();
+    assert!(text.contains(SECRET_VALUE) && !text.contains(OTHER_VALUE));
+    let after = versions(&h).await;
+    assert_eq!(after.len(), before.len() + 1);
+    assert_eq!(after[0]["origin"], "rollback");
+    assert_eq!(after[0]["restored_from"], target);
+    assert_eq!(h.services.restarts.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn rollback_with_restart_restarts_the_app() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "2" } })).await;
+    let reply = rollback(&h, As::Root, 1, "loja", true).await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    assert_eq!(h.services.restarts.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn rollback_is_audited_without_values_and_emits_an_env_changed_event() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": SECRET_VALUE } }),
+    )
+    .await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "API_KEY": OTHER_VALUE } }),
+    )
+    .await;
+    rollback(&h, As::Root, 1, "loja", false).await;
+    let trail = get(&h, As::Root, "/v1/audit?limit=50").await;
+    let entry = trail.body["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["operation"] == "app.env.rollback")
+        .expect("registro de app.env.rollback");
+    assert_eq!(entry["params"]["to_version"], 1);
+    let text = trail.body.to_string();
+    assert!(!text.contains(SECRET_VALUE) && !text.contains(OTHER_VALUE));
+    let events = get(&h, As::Root, "/v1/apps/loja/events").await;
+    assert!(
+        events.body.to_string().contains("versão 1 restaurada"),
+        "{:?}",
+        events.body
+    );
+}
+
+#[tokio::test]
+async fn rollback_with_a_wrong_confirmation_is_a_bad_request_and_changes_nothing() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "2" } })).await;
+    let before = std::fs::read_to_string(env_file(&h)).unwrap();
+    let count = versions(&h).await.len();
+    let reply = rollback(&h, As::Root, 1, "outra", false).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_eq!(std::fs::read_to_string(env_file(&h)).unwrap(), before);
+    assert_eq!(versions(&h).await.len(), count);
+}
+
+#[tokio::test]
+async fn rollback_to_an_unknown_version_is_not_found() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    let reply = rollback(&h, As::Root, 999, "loja", false).await;
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{:?}", reply.body);
+}
+
+#[tokio::test]
+async fn history_routes_follow_the_env_permissions() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    let reader = As::Bearer("segredo-leitor");
+    assert_eq!(
+        get(
+            &h,
+            As::Bearer("segredo-leitor"),
+            "/v1/apps/loja/env/history"
+        )
+        .await
+        .status,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        rollback(&h, reader, 1, "loja", false).await.status,
+        StatusCode::FORBIDDEN
+    );
+    let nobody = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/loja/env/history",
+    )
+    .await;
+    let missing = get(
+        &h,
+        As::Bearer("segredo-sem-papel"),
+        "/v1/apps/nao-existe/env/history",
+    )
+    .await;
+    assert_eq!(nobody.status, StatusCode::NOT_FOUND);
+    assert_eq!(nobody.body, missing.body);
+    let operator = get(
+        &h,
+        As::Bearer("segredo-operador"),
+        "/v1/apps/loja/env/history",
+    )
+    .await;
+    // `app.env` é do admin: o operador gere o app, mas não vê o histórico do env.
+    assert_eq!(operator.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn retention_keeps_only_the_latest_versions() {
+    let h = harness_with_retention(3);
+    assign(&h, "mcp:operador", "operador").await;
+    call(
+        &h,
+        As::Root,
+        Method::POST,
+        "/v1/apps",
+        Some(json!({ "name": "loja", "port": 9100, "memory_max_mb": 64, "cpu_quota_percent": 50 })),
+    )
+    .await;
+    for n in 0..6 {
+        put_env(
+            &h,
+            As::Root,
+            "loja",
+            json!({ "set": { "K": n.to_string() } }),
+        )
+        .await;
+    }
+    let list = versions(&h).await;
+    assert_eq!(list.len(), 3);
+    // A primeira mudança cria a baseline (v1); as seis mudanças vão até a v7.
+    assert_eq!(list[0]["version"], 7);
+    assert_eq!(list[2]["version"], 5);
+}
+
+#[tokio::test]
+async fn seeding_is_idempotent_and_the_key_file_is_private() {
+    let h = with_app().await;
+    put_env(&h, As::Root, "loja", json!({ "set": { "A": "1" } })).await;
+    assert_eq!(h.manager.seed_env_history().unwrap(), 0);
+    let count = versions(&h).await.len();
+    h.manager.seed_env_history().unwrap();
+    assert_eq!(versions(&h).await.len(), count);
+    let mode = std::fs::metadata(h.dir.join("history.key"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
 }

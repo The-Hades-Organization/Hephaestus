@@ -11,10 +11,11 @@ use std::path::Path;
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
     ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
-    DomainRequest, EffectView, EnvChange, EnvView, EventKind, EventPage, GrantChange, GrantList,
-    GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health,
-    LogLine, LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
-    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
+    DomainRequest, EffectView, EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest,
+    EnvRollbackView, EnvView, EventKind, EventPage, GrantChange, GrantList, GrantSubject,
+    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage,
+    PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport, RemoveAppRequest,
+    RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -22,9 +23,9 @@ use time::OffsetDateTime;
 
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
-    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvSetArgs, EnvUnsetArgs, EventsArgs,
-    ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs, LogsArgs, RemoveArgs,
-    RestoreArgs, RollbackArgs,
+    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvRollbackArgs, EnvSetArgs,
+    EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs,
+    LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -336,7 +337,40 @@ fn env(client: &Client, command: &EnvCommand, printer: &mut Printer<'_>) -> Resu
             send_env_change(client, &args.app, &env_unset_change(args), printer)
         }
         EnvCommand::Import(args) => env_import(client, args, printer),
+        EnvCommand::History { app } => {
+            let view: EnvHistoryView = client.get(&app_path(app, "/env/history"))?;
+            printer.show(&view, &render::env_history(&view))
+        }
+        EnvCommand::Diff { app, from, to } => {
+            let tail = match to {
+                Some(to) => format!("/env/diff?from={from}&to={to}"),
+                None => format!("/env/diff?from={from}"),
+            };
+            let view: EnvDiffView = client.get(&app_path(app, &tail))?;
+            printer.show(&view, &render::env_diff(&view))
+        }
+        EnvCommand::Rollback(args) => {
+            let request = env_rollback_request(args)?;
+            let view: EnvRollbackView =
+                client.send_json("POST", &app_path(&args.app, "/env/rollback"), &request)?;
+            printer.show(&view, &render::env_rollback(&view))
+        }
     }
+}
+
+/// O rollback troca todas as variáveis: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+fn env_rollback_request(args: &EnvRollbackArgs) -> Result<EnvRollbackRequest, CliError> {
+    if args.confirm.as_deref() != Some(args.app.as_str()) {
+        return Err(CliError::ConfirmationRefused(format!(
+            "o rollback troca todas as variáveis de {app}: repita o nome com --confirm {app}",
+            app = args.app
+        )));
+    }
+    Ok(EnvRollbackRequest {
+        version: args.version,
+        confirm: args.app.clone(),
+        restart: args.restart,
+    })
 }
 
 fn send_env_change(
@@ -386,6 +420,7 @@ fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange,
         set,
         unset: Vec::new(),
         restart: args.restart,
+        import: false,
     })
 }
 
@@ -421,6 +456,7 @@ fn env_import(
             set: chunk.iter().cloned().collect(),
             unset: Vec::new(),
             restart: args.restart && index == last,
+            import: true,
         };
         view = Some(client.send_json::<EnvView>("PUT", &app_path(&args.app, "/env"), &change)?);
     }
@@ -464,6 +500,7 @@ fn env_unset_change(args: &EnvUnsetArgs) -> EnvChange {
         set: BTreeMap::new(),
         unset: args.keys.clone(),
         restart: args.restart,
+        import: false,
     }
 }
 
@@ -881,6 +918,35 @@ mod tests {
         assert_eq!(
             (request.backup.as_str(), request.confirm.as_str()),
             ("b1", "blog")
+        );
+    }
+
+    fn env_rollback_args(confirm: Option<&str>) -> EnvRollbackArgs {
+        EnvRollbackArgs {
+            app: "blog".to_string(),
+            version: 3,
+            confirm: confirm.map(str::to_string),
+            restart: true,
+        }
+    }
+
+    #[test]
+    fn env_rollback_without_a_matching_confirm_is_refused_locally() {
+        for confirm in [None, Some("outra"), Some("")] {
+            let error = env_rollback_request(&env_rollback_args(confirm)).unwrap_err();
+            assert!(
+                matches!(error, CliError::ConfirmationRefused(_)),
+                "{confirm:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn env_rollback_with_the_app_name_builds_the_request() {
+        let request = env_rollback_request(&env_rollback_args(Some("blog"))).unwrap();
+        assert_eq!(
+            (request.version, request.confirm.as_str(), request.restart),
+            (3, "blog", true)
         );
     }
 

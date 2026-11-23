@@ -9,17 +9,22 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
-use hephaestus_api::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
+use hephaestus_api::{
+    ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,
+    EnvRollbackView, EnvVarView, EnvView,
+};
 
 use crate::actor::Caller;
+use crate::app::AppName;
 use crate::audit::Operation;
 use crate::authz::PERM_APP_ENV;
+use crate::env_history::{EnvHistory, EnvSnapshot, VersionMeta};
 use crate::error::CoreError;
 use crate::layout::ENV_FILE_MODE;
-use crate::manager::Manager;
+use crate::manager::{Manager, now_ms};
 use crate::systemd::unit_name;
 
 pub const MAX_KEY_LEN: usize = 128;
@@ -193,10 +198,50 @@ fn view_of(lines: &[Line]) -> EnvView {
     }
 }
 
+/// Valor de cada nome como o systemd o lê: entre aspas duplas decodifica `\\` e `\"`, sem aspas
+/// vale o texto cru; de nome repetido vale a última linha.
+pub(crate) fn entry_values(text: &str) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    for line in parse(text) {
+        let Line::Entry { key, raw } = line else {
+            continue;
+        };
+        let value = raw.split_once('=').map_or("", |(_, value)| value.trim());
+        values.insert(key, decode_value(value));
+    }
+    values
+}
+
+fn decode_value(raw: &str) -> String {
+    let Some(inner) = raw
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+    else {
+        return raw.to_string();
+    };
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            ('\\', Some(next @ ('\\' | '"'))) => {
+                out.push(next);
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 fn read_lines(path: &Path) -> Result<Vec<Line>, CoreError> {
+    Ok(parse(&read_text(path)?))
+}
+
+/// O arquivo inteiro; sem arquivo, texto vazio.
+pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(error) => return Err(error.into()),
     };
     if !meta.file_type().is_file() {
@@ -215,7 +260,7 @@ fn read_lines(path: &Path) -> Result<Vec<Line>, CoreError> {
             path.display()
         )));
     }
-    Ok(parse(&text))
+    Ok(text)
 }
 
 /// Grava num arquivo temporário 0600 ao lado do destino e troca por `rename`: quem lê vê o arquivo
@@ -288,11 +333,18 @@ impl Manager {
             params,
             || {
                 let view = {
-                    let _guard = WRITE_LOCK
-                        .lock()
-                        .map_err(|_| CoreError::Internal("trava do env envenenada".to_string()))?;
-                    let lines = apply(read_lines(&layout.env_file)?, change)?;
-                    write_atomic(&layout.env_file, &render(&lines))?;
+                    let _guard = lock_writes()?;
+                    let before = read_text(&layout.env_file)?;
+                    let lines = apply(parse(&before), change)?;
+                    let after = render(&lines);
+                    self.write_with_history(
+                        caller,
+                        &name,
+                        &layout.env_file,
+                        &Versioning::new(change_origin(change), None),
+                        &before,
+                        &after,
+                    )?;
                     view_of(&lines)
                 };
                 if change.restart {
@@ -301,6 +353,257 @@ impl Manager {
                 Ok(view)
             },
         )
+    }
+
+    /// Grava o arquivo depois de registrar a versão; se a escrita falha, a versão some. Sem
+    /// histórico configurado, ou sem mudança no texto, só grava.
+    fn write_with_history(
+        &self,
+        caller: &Caller,
+        name: &AppName,
+        path: &Path,
+        versioning: &Versioning,
+        before: &str,
+        after: &str,
+    ) -> Result<(), CoreError> {
+        let recorded = if before == after {
+            None
+        } else {
+            self.record_env_version(caller, name, versioning, before, after)?
+        };
+        if let Err(error) = write_atomic(path, after) {
+            if let (Some(history), Some(version)) = (&self.env_history, recorded)
+                && let Err(cleanup) = history.discard(&self.db, name.as_str(), version)
+            {
+                tracing::warn!(error = %cleanup, "não consegui desfazer a versão do env");
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn record_env_version(
+        &self,
+        caller: &Caller,
+        name: &AppName,
+        versioning: &Versioning,
+        before: &str,
+        after: &str,
+    ) -> Result<Option<u32>, CoreError> {
+        let Some(history) = &self.env_history else {
+            return Ok(None);
+        };
+        let meta = VersionMeta {
+            at_ms: now_ms(&self.clock)?,
+            actor: caller.actor.to_string(),
+            interface: caller.actor.interface().as_str().to_string(),
+            origin: versioning.origin,
+            restored_from: versioning.restored_from,
+        };
+        history
+            .record(
+                &self.db,
+                name.as_str(),
+                &meta,
+                &EnvSnapshot::parse(before.to_string()),
+                &EnvSnapshot::parse(after.to_string()),
+            )
+            .map(Some)
+    }
+
+    /// Roda `change` (que mexe no `env` por fora, como a provisão do banco) e registra uma versão
+    /// se o arquivo mudou. A versão sai depois do fato; se o registro falha, o aviso vai ao log e o
+    /// próximo registro mostra a diferença, porque compara com a última versão guardada.
+    pub(crate) fn track_env_change<T>(
+        &self,
+        caller: &Caller,
+        name: &AppName,
+        origin: EnvOrigin,
+        change: impl FnOnce() -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let env_file = self.apps_root.layout(name)?.env_file;
+        let _guard = lock_writes()?;
+        let before = read_text(&env_file)?;
+        let out = change()?;
+        let after = read_text(&env_file)?;
+        if before != after
+            && let Err(error) = self.record_env_version(
+                caller,
+                name,
+                &Versioning::new(origin, None),
+                &before,
+                &after,
+            )
+        {
+            tracing::warn!(app = name.as_str(), %error, "não consegui registrar a versão do env");
+        }
+        Ok(out)
+    }
+
+    fn history(&self) -> Result<&Arc<EnvHistory>, CoreError> {
+        self.env_history.as_ref().ok_or_else(|| {
+            CoreError::Conflict("o histórico de env não está configurado neste daemon".to_string())
+        })
+    }
+
+    /// Versões do env do app, da mais nova à mais antiga. Só nomes.
+    pub fn env_history(&self, caller: &Caller, name: &str) -> Result<EnvHistoryView, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;
+        self.load_app(&name)?;
+        let history = self.history()?;
+        Ok(EnvHistoryView {
+            versions: history.list(&self.db, name.as_str())?,
+            retention: history.retention(),
+        })
+    }
+
+    /// Nomes que mudaram entre duas versões; `to` omitido é a última.
+    pub fn env_diff(
+        &self,
+        caller: &Caller,
+        name: &str,
+        from: u32,
+        to: Option<u32>,
+    ) -> Result<EnvDiffView, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;
+        self.load_app(&name)?;
+        let history = self.history()?;
+        let to = match to {
+            Some(version) => version,
+            None => history
+                .latest_version(&self.db, name.as_str())?
+                .ok_or(CoreError::NotFound)?,
+        };
+        history.diff(&self.db, name.as_str(), from, to)
+    }
+
+    /// Volta o env à versão pedida gravando uma versão nova (o histórico não é reescrito). Troca
+    /// todas as variáveis de uma vez, por isso exige o nome do app em `confirm`.
+    pub fn env_rollback(
+        &self,
+        caller: &Caller,
+        name: &str,
+        request: &EnvRollbackRequest,
+    ) -> Result<EnvRollbackView, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_ENV)?;
+        let app = self.load_app(&name)?;
+        let history = self.history()?;
+        let current = history
+            .latest_version(&self.db, name.as_str())?
+            .ok_or(CoreError::NotFound)?;
+        let plan = history.diff(&self.db, name.as_str(), current, request.version)?;
+        let params = serde_json::json!({
+            "app": name.as_str(),
+            "to_version": request.version,
+            "set": plan.added.iter().chain(&plan.changed).collect::<Vec<_>>(),
+            "unset": plan.removed,
+            "restart": request.restart,
+        });
+        let layout = self.apps_root.layout(&name)?;
+        self.run_mutation(
+            caller,
+            &allowed.explanation,
+            Operation::AppEnvRollback,
+            params,
+            || {
+                if request.confirm != name.as_str() {
+                    return Err(CoreError::invalid(
+                        "confirmação não confere: informe o nome do app",
+                    ));
+                }
+                let restored = history.open_text(&self.db, name.as_str(), request.version)?;
+                let (before_version, version) = {
+                    let _guard = lock_writes()?;
+                    // A versão "de antes" é lida sob o lock: uma escrita concorrente não desloca o diff.
+                    let before_version = history.latest_version(&self.db, name.as_str())?;
+                    let before = read_text(&layout.env_file)?;
+                    self.write_with_history(
+                        caller,
+                        &name,
+                        &layout.env_file,
+                        &Versioning::new(EnvOrigin::Rollback, Some(request.version)),
+                        &before,
+                        &restored,
+                    )?;
+                    (
+                        before_version,
+                        history.latest_version(&self.db, name.as_str())?,
+                    )
+                };
+                if request.restart {
+                    self.restart_and_wait(&unit_name(&name), app.port)?;
+                }
+                // Sem mudança de texto não nasce versão: o env já era o daquela versão.
+                let before_version = before_version.unwrap_or(current);
+                let version = version.unwrap_or(before_version);
+                let diff = history.diff(&self.db, name.as_str(), before_version, version)?;
+                Ok(EnvRollbackView {
+                    restored_from: request.version,
+                    version,
+                    added: diff.added,
+                    removed: diff.removed,
+                    changed: diff.changed,
+                })
+            },
+        )
+    }
+
+    /// Na subida: cada app sem histórico ganha uma versão baseline com o `env` atual. Repetir não
+    /// duplica. Devolve quantos apps ganharam a baseline.
+    pub fn seed_env_history(&self) -> Result<usize, CoreError> {
+        let Some(history) = &self.env_history else {
+            return Ok(0);
+        };
+        let at_ms = now_ms(&self.clock)?;
+        let mut seeded = 0;
+        for app in self.db.list_apps()? {
+            let layout = self.apps_root.layout(&app.name)?;
+            let _guard = lock_writes()?;
+            // Um env ilegível (link simbólico, grande demais) não pode derrubar a subida da frota.
+            let text = match read_text(&layout.env_file) {
+                Ok(text) => text,
+                Err(error) => {
+                    tracing::warn!(app = %app.name, error = %error, "histórico de env: pulei o app");
+                    continue;
+                }
+            };
+            let current = EnvSnapshot::parse(text);
+            if history.seed(&self.db, app.name.as_str(), at_ms, &current)? {
+                seeded += 1;
+            }
+        }
+        Ok(seeded)
+    }
+}
+
+fn lock_writes() -> Result<std::sync::MutexGuard<'static, ()>, CoreError> {
+    WRITE_LOCK
+        .lock()
+        .map_err(|_| CoreError::Internal("trava do env envenenada".to_string()))
+}
+
+fn change_origin(change: &EnvChange) -> EnvOrigin {
+    if change.import {
+        EnvOrigin::Import
+    } else if change.set.is_empty() {
+        EnvOrigin::Unset
+    } else {
+        EnvOrigin::Set
+    }
+}
+
+/// Origem de uma versão e, no rollback, a versão restaurada.
+struct Versioning {
+    origin: EnvOrigin,
+    restored_from: Option<u32>,
+}
+
+impl Versioning {
+    const fn new(origin: EnvOrigin, restored_from: Option<u32>) -> Self {
+        Self {
+            origin,
+            restored_from,
+        }
     }
 }
 
@@ -317,6 +620,7 @@ mod tests {
                 .collect(),
             unset: unset.iter().map(|k| (*k).to_string()).collect(),
             restart: false,
+            import: false,
         }
     }
 

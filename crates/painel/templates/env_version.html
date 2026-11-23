@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Versão {{ version }} do ambiente de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+<p><a href="/apps/{{ name }}/env">← Ambiente</a></p>
+<h2>Versão {{ version }} contra a atual (v{{ latest }})</h2>
+{% if diff.added.is_empty() && diff.removed.is_empty() && diff.changed.is_empty() %}
+<p class="notice" role="status">Esta versão tem os mesmos nomes e valores da atual.</p>
+{% else %}
+<p class="legend">Voltar para a versão {{ version }} faz o contrário do que está listado: o que aparece como adicionado na atual sai, o que foi removido volta.</p>
+<ul class="diff">
+{% for item in diff.added %}<li><span class="diff-sinal" aria-hidden="true">+</span><span class="sr-only">Adicionada na atual: </span><code>{{ item }}</code></li>{% endfor %}
+{% for item in diff.removed %}<li><span class="diff-sinal" aria-hidden="true">−</span><span class="sr-only">Removida na atual: </span><code>{{ item }}</code></li>{% endfor %}
+{% for item in diff.changed %}<li><span class="diff-sinal" aria-hidden="true">~</span><span class="sr-only">Valor alterado: </span><code>{{ item }}</code></li>{% endfor %}
+</ul>
+{% endif %}
+<p class="legend">O diff mostra só nomes: os valores nunca voltam para a tela.</p>
+{% if can_restore %}
+<form class="perigo" hx-post="/apps/{{ name }}/env/voltar">
+<p>Voltar <b>troca todas as variáveis</b> pelas da versão {{ version }}. O histórico não é reescrito: nasce uma versão nova.</p>
+<input type="hidden" name="version" value="{{ version }}">
+<label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label class="flex-row! items-center"><input type="checkbox" name="restart" value="on"> Reiniciar depois</label>
+<button class="btn btn-danger" type="submit">Voltar para a versão {{ version }}</button>
+</form>
+{% else %}
+<p class="notice" role="status">Esta é a versão atual.</p>
+{% endif %}
+{% endblock %}

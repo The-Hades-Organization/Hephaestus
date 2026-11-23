@@ -22,6 +22,9 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `env set <nome> NOME=valor ... [--stdin] [--restart]` | Grava variáveis. `--stdin` lê um par por linha. |
 | `env unset <nome> NOME ... [--restart]` | Remove variáveis. |
 | `env import <nome> <arquivo> [--restart]` | Grava as variáveis de um `.env` (`NOME=valor`, `export`, aspas simples ou duplas, `#`). Sem interpolação de `$`; valor em várias linhas é recusado. Os erros dizem a linha e o motivo, nunca o conteúdo; os valores não saem na saída. Envia em lotes de 100. |
+| `env history <nome>` | Versões do env, da mais nova à mais antiga: número, instante UTC, ator, interface, origem (`baseline`, `set`, `unset`, `import`, `rollback`, `provision`) e os nomes adicionados, removidos e alterados. Nunca mostra valor. Exige `app.env`. |
+| `env diff <nome> <v1> [<v2>]` | Diferença de nomes entre duas versões; sem `<v2>`, compara com a mais recente. "Alterada" sai da comparação de impressões HMAC dos valores. |
+| `env rollback <nome> <versão> --confirm <nome> [--restart]` | Grava de novo o env daquela versão como uma versão nova (`rollback`), sem reescrever o histórico. Exige `app.env`, é auditado (`app.env.rollback`) e emite `env_changed`. Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). |
 | `domain set <nome> <host>` / `domain unset <nome>` | Define ou remove o domínio público do app (o `unset` remove os aliases junto). Mostra o app depois da mudança. |
 | `domain alias-add <nome> <host>` / `domain alias-remove <nome> <host>` | Acrescenta ou remove um alias: outro host para o mesmo app. Exige o domínio principal; até 8 aliases. |
 | `db provision <nome>` | Cria o banco Postgres do app e o papel dele; se já existe, só mostra. A senha nunca sai pela API. |

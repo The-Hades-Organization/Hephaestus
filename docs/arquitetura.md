@@ -65,6 +65,7 @@ atribuições de papel moram no SQLite e só mudam pela `Governance` do Themis, 
   releases/<versão>/   um diretório por release
   current              symlink para a release ativa
   env                  variáveis do app, modo 0600
+  (versões do env: tabela `env_versions` no SQLite, valores cifrados; ver decisoes.md §20)
 /var/lib/hephaestus/state.db   SQLite em modo WAL, migrações embutidas no binário
 /etc/hephaestus/config.toml    config, lida uma vez na subida
 /run/hephaestus/api.sock       socket da API

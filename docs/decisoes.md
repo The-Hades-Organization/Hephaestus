@@ -287,3 +287,27 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **Timeouts.** `github_api_timeout_secs` vale por chamada à API; `github_download_timeout_secs` por
   download. Com fonte github configurada, o timeout efetivo da requisição sobe para no mínimo o download mais
   60 s (vale para todas as rotas; o `request_timeout_secs` configurado só vale se for maior).
+
+## 20. Histórico do env
+
+- **Uma versão por mudança.** `set`, `unset`, `import`, `rollback` e `provision` (o banco que injeta
+  `DATABASE_URL`) gravam uma linha em `env_versions` (migração 11, reversível; `down` perde o histórico, não o
+  `env` em uso). Cada linha tem instante UTC, ator, interface, origem e o diff só de nomes. Na subida, todo app
+  sem histórico ganha uma versão `baseline` a partir do `env` atual; repetir não faz nada.
+- **"Alterada" sem mostrar valor.** Cada versão guarda, por nome, uma impressão HMAC-SHA256 do valor; o diff
+  compara impressões. Valor igual com nome igual não vira alteração.
+- **Cifra: `chacha20poly1305` (XChaCha20-Poly1305).** Crate do RustCrypto, pequena e sem `std`, com revisão
+  externa publicada. O nonce de 192 bits é sorteado por versão sem risco prático de colisão; AES-GCM, com 96
+  bits, pediria contador. Rejeitamos AES-GCM por esse motivo e porque não queremos depender de instrução de CPU.
+  A mesma chave-mestre gera, por HMAC com rótulos distintos, a subchave da cifra e a das impressões.
+- **Chave em arquivo 0600**, em `[env_history] key_file` (padrão `/var/lib/hephaestus/env-history.key`), criada
+  na primeira subida. Arquivo com modo errado ou conteúdo estranho faz o daemon recusar subir. A chave não sai
+  pela API, pelo log nem pela auditoria.
+- **Retenção explícita:** `[env_history] retention_versions` (1 a 500, padrão 50 por app). A poda roda na
+  gravação; remover o app apaga o histórico (chave estrangeira em cascata).
+- **Voltar não reescreve.** O rollback lê os valores da versão alvo e grava uma versão nova de origem
+  `rollback` (com `restored_from`). Usa `app.env`, é auditado (`app.env.rollback`), emite `env_changed` e,
+  com `--restart`, reinicia. Sem permissão nova.
+- **Falha ao gravar o arquivo desfaz a versão** (`discard`): o histórico não registra o que não houve.
+- **Contrato aditivo:** três rotas novas (`/env/history`, `/env/diff`, `/env/rollback`), três ferramentas MCP
+  e a seção Versões da aba Ambiente.

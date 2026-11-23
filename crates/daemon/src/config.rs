@@ -95,6 +95,7 @@ pub struct Config {
     pub logs: LogsConfig,
     pub health: HealthConfig,
     pub events: EventsConfig,
+    pub env_history: EnvHistoryConfig,
 }
 
 /// Seção `[logs]`: leitura do journald.
@@ -143,6 +144,40 @@ impl EventsConfig {
 
     pub const fn retention(&self) -> Duration {
         Duration::from_secs(self.retention_days * 86_400)
+    }
+}
+
+/// Seção `[env_history]`: versões do `env` de cada app, com os valores cifrados.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct EnvHistoryConfig {
+    /// Arquivo da chave (0600), criado na primeira subida se não existir. Quem perde a chave perde
+    /// os valores do histórico, não o `env` em uso.
+    pub key_file: PathBuf,
+    /// Versões guardadas por app.
+    pub retention_versions: u32,
+}
+
+impl Default for EnvHistoryConfig {
+    fn default() -> Self {
+        Self {
+            key_file: PathBuf::from("/var/lib/hephaestus/env-history.key"),
+            retention_versions: hephaestus_core::env_history::DEFAULT_RETENTION,
+        }
+    }
+}
+
+const ENV_HISTORY_RETENTION_RANGE: std::ops::RangeInclusive<u32> =
+    1..=hephaestus_core::env_history::MAX_RETENTION;
+
+impl EnvHistoryConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        require_absolute("[env_history] key_file", &self.key_file)?;
+        require_range(
+            "[env_history] retention_versions",
+            self.retention_versions,
+            &ENV_HISTORY_RETENTION_RANGE,
+        )
     }
 }
 
@@ -326,6 +361,7 @@ impl Default for Config {
             logs: LogsConfig::default(),
             health: HealthConfig::default(),
             events: EventsConfig::default(),
+            env_history: EnvHistoryConfig::default(),
         }
     }
 }
@@ -411,6 +447,7 @@ impl Config {
         )?;
         self.health.validate()?;
         self.events.validate()?;
+        self.env_history.validate()?;
         self.deploy.validate()?;
         if self.postgres.enabled {
             self.postgres
@@ -850,6 +887,14 @@ mod tests {
         assert!(Config::parse("[events]\nretention_days = 0").is_err());
         assert!(Config::parse("[events]\nretention_days = 366").is_err());
         assert!(Config::parse("[events]\nretention_days = 7").is_ok());
+        assert_eq!(Config::default().env_history.retention_versions, 50);
+        assert!(Config::parse("[env_history]\nretention_versions = 0").is_err());
+        assert!(Config::parse("[env_history]\nretention_versions = 501").is_err());
+        assert!(Config::parse("[env_history]\nkey_file = \"relativo.key\"").is_err());
+        assert!(
+            Config::parse("[env_history]\nkey_file = \"/srv/h.key\"\nretention_versions = 10")
+                .is_ok()
+        );
         assert!(Config::parse("[health]\ninterval_secs = 60\nretention_days = 7").is_ok());
         assert!(Config::parse("[health]\nfoo = 1").is_err());
     }

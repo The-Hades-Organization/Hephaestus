@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::auth::{cookie_token, csrf_guard, login, login_form, logout};
+use crate::env_history_screens;
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
 use crate::state::PanelState;
 use crate::{
@@ -60,6 +61,14 @@ pub fn router(state: PanelState) -> Router {
         .route(
             "/apps/{name}/env",
             get(ops_screens::env).post(ops_screens::env_edit),
+        )
+        .route(
+            "/apps/{name}/env/versoes/{version}",
+            get(env_history_screens::version),
+        )
+        .route(
+            "/apps/{name}/env/voltar",
+            post(env_history_screens::rollback),
         )
         .route("/apps/{name}/{action}", post(screens::control))
         .route("/bancos", get(global_screens::banks))

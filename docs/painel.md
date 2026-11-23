@@ -55,7 +55,8 @@ como ator derruba a subida do daemon.
 | `/apps/{nome}/saude?range=24h\|7d\|30d` | Disponibilidade: estado com rótulo e glifo, porcentagens de 24 h/7 d/30 d, barras por hora, latência média, incidentes e últimas checagens |
 | `/apps/{nome}/eventos` | Linha do tempo do app (paginada). A Visão mostra os 10 últimos; as abas Métricas e Saúde têm a faixa de marcadores e a Frota o último evento relevante. Ver [eventos.md](eventos.md) |
 | `/apps/{nome}/releases` | Releases e rollback. O envio do binário não é feito no navegador: segue pelo CLI ou por `POST /v1/apps/{nome}/releases` (o painel tem teto de corpo de 16 KB) |
-| `/apps/{nome}/env` | Variáveis (valores sempre redigidos) |
+| `/apps/{nome}/env` | Variáveis (valores sempre redigidos) e a seção Versões: lista com instante, ator, origem e nomes alterados |
+| `/apps/{nome}/env/versoes/{n}` | Diferença de nomes da versão `n` contra a atual e o botão Voltar; `POST /apps/{nome}/env/voltar` só segue com o nome do app digitado e `app.env`. No modo demonstração é só leitura (501) |
 | `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |
 
 O filtro da auditoria age sobre a página carregada (50 registros). Filtrar no servidor exige mudar a

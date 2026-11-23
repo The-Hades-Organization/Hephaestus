@@ -41,6 +41,9 @@ pub enum Tool {
     RemoveApp,
     DeployFromRelease,
     ListRemoteReleases,
+    EnvHistory,
+    EnvDiff,
+    EnvRollback,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,7 +53,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 22] = [
+pub const ALL: [Tool; 25] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -73,6 +76,9 @@ pub const ALL: [Tool; 22] = [
     Tool::RemoveApp,
     Tool::DeployFromRelease,
     Tool::ListRemoteReleases,
+    Tool::EnvHistory,
+    Tool::EnvDiff,
+    Tool::EnvRollback,
 ];
 
 impl Tool {
@@ -104,6 +110,9 @@ impl Tool {
             Self::RemoveApp => "remove_app",
             Self::DeployFromRelease => "deploy_from_release",
             Self::ListRemoteReleases => "list_remote_releases",
+            Self::EnvHistory => "env_history",
+            Self::EnvDiff => "env_diff",
+            Self::EnvRollback => "env_rollback",
         }
     }
 
@@ -162,6 +171,19 @@ impl Tool {
             Self::ListRemoteReleases => {
                 "Lista as últimas releases publicadas no repositório GitHub configurado para a app."
             }
+            Self::EnvHistory => {
+                "Lista as versões do env da app (instante, ator, interface, origem e nomes \
+                 adicionados, removidos e alterados). Nunca devolve valores."
+            }
+            Self::EnvDiff => {
+                "Compara duas versões do env da app e devolve só os nomes adicionados, removidos e \
+                 alterados; sem `to`, compara com a mais recente. Nunca devolve valores."
+            }
+            Self::EnvRollback => {
+                "Volta o env da app para uma versão do histórico, gravando uma versão nova (o \
+                 histórico não é reescrito). Troca todas as variáveis. Destrutivo: exige confirm \
+                 igual ao nome da app."
+            }
         }
     }
 
@@ -178,7 +200,9 @@ impl Tool {
             | Self::Whoami
             | Self::ShowDatabase
             | Self::ListBackups
-            | Self::ListRemoteReleases => Kind::Read,
+            | Self::ListRemoteReleases
+            | Self::EnvHistory
+            | Self::EnvDiff => Kind::Read,
             Self::StartApp
             | Self::SetDomain
             | Self::ProvisionDatabase
@@ -188,6 +212,7 @@ impl Tool {
             | Self::RestartApp
             | Self::UnsetDomain
             | Self::RestoreDatabase
+            | Self::EnvRollback
             | Self::RemoveApp => Kind::Destructive,
         }
     }
@@ -203,7 +228,10 @@ impl Tool {
             | Self::ShowDatabase
             | Self::BackupDatabase
             | Self::ListBackups
-            | Self::ListRemoteReleases => schema_of::<AppArgs>(),
+            | Self::ListRemoteReleases
+            | Self::EnvHistory => schema_of::<AppArgs>(),
+            Self::EnvDiff => schema_of::<EnvDiffArgs>(),
+            Self::EnvRollback => schema_of::<EnvRollbackArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
             Self::ListEvents => schema_of::<EventsArgs>(),
             Self::DaemonStatus => schema_of::<DaemonArgs>(),
@@ -306,6 +334,33 @@ struct RestoreArgs {
     /// Confirmação: repita aqui o nome da app. Sem ela a restauração é recusada.
     #[serde(default)]
     confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EnvDiffArgs {
+    /// Nome da app.
+    app: String,
+    /// Versão de origem, de `env_history`.
+    from: u32,
+    /// Versão de destino; sem ela, a mais recente.
+    #[serde(default)]
+    to: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct EnvRollbackArgs {
+    /// Nome da app.
+    app: String,
+    /// Versão de `env_history` para a qual voltar.
+    version: u32,
+    /// Confirmação: repita aqui o nome da app. Sem ela o rollback é recusado.
+    #[serde(default)]
+    confirm: Option<String>,
+    /// Reinicia a app depois de gravar.
+    #[serde(default)]
+    restart: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -542,6 +597,31 @@ pub async fn run<G: Gateway>(
             let args: AppArgs = parse_args(args)?;
             let app = checked_app(&args.app)?;
             let request = ApiRequest::get(format!("/v1/apps/{app}/releases/remote"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::EnvHistory => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/env/history"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::EnvDiff => {
+            let args: EnvDiffArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let path = match args.to {
+                Some(to) => format!("/v1/apps/{app}/env/diff?from={}&to={to}", args.from),
+                None => format!("/v1/apps/{app}/env/diff?from={}", args.from),
+            };
+            fetch(gateway, origin, ApiRequest::get(path)).await
+        }
+        Tool::EnvRollback => {
+            let args: EnvRollbackArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "env_rollback")?;
+            let request = ApiRequest::post(
+                format!("/v1/apps/{app}/env/rollback"),
+                Some(json!({ "version": args.version, "confirm": app, "restart": args.restart })),
+            );
             fetch(gateway, origin, request).await
         }
     }

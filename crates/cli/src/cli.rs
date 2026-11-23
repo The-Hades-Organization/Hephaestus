@@ -155,6 +155,29 @@ pub enum EnvCommand {
     Unset(EnvUnsetArgs),
     /// Grava as variáveis de um arquivo `.env`. Os valores não aparecem na saída nem nos erros.
     Import(EnvImportArgs),
+    /// Versões do env do app: quando, quem, por qual interface e quais nomes mudaram (nunca valores).
+    History { app: String },
+    /// Nomes que diferem entre duas versões; sem a segunda, compara com a mais recente.
+    Diff {
+        app: String,
+        from: u32,
+        to: Option<u32>,
+    },
+    /// Volta o env para uma versão. Grava uma versão nova; o histórico não é reescrito.
+    Rollback(EnvRollbackArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct EnvRollbackArgs {
+    pub app: String,
+    /// Número da versão de `env history`.
+    pub version: u32,
+    /// Repita o nome do app para confirmar que todas as variáveis serão trocadas.
+    #[arg(long)]
+    pub confirm: Option<String>,
+    /// Reinicia o app depois de gravar.
+    #[arg(long)]
+    pub restart: bool,
 }
 
 #[derive(Debug, Args)]
@@ -502,6 +525,29 @@ mod tests {
         assert!(parse(&["domain", "set", "blog"]).is_err());
         assert!(parse(&["domain", "unset", "blog"]).is_ok());
         assert!(parse(&["domain", "unset"]).is_err());
+    }
+
+    #[test]
+    fn env_history_subcommands_take_app_and_versions() {
+        assert!(parse(&["env", "history", "blog"]).is_ok());
+        assert!(parse(&["env", "diff", "blog", "2"]).is_ok());
+        assert!(parse(&["env", "diff", "blog", "2", "4"]).is_ok());
+        assert!(parse(&["env", "diff", "blog"]).is_err());
+        let cli = parse(&[
+            "env",
+            "rollback",
+            "blog",
+            "3",
+            "--confirm",
+            "blog",
+            "--restart",
+        ])
+        .unwrap();
+        let Command::Env(EnvCommand::Rollback(args)) = cli.command else {
+            panic!("esperava env rollback");
+        };
+        assert_eq!((args.version, args.restart), (3, true));
+        assert_eq!(args.confirm.as_deref(), Some("blog"));
     }
 
     #[test]

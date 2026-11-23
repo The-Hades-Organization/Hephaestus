@@ -22,6 +22,7 @@ use crate::authz::{
 };
 use crate::daemon_metrics::DaemonInfo;
 use crate::deploy::DeployRuntime;
+use crate::env_history::EnvHistory;
 use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::iso_utc;
@@ -78,6 +79,7 @@ pub struct Manager {
     pub(crate) auditor: Arc<Auditor>,
     pub(crate) deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
+    pub(crate) env_history: Option<Arc<EnvHistory>>,
     /// Quanto tempo o histórico de disponibilidade vale (incidentes lidos das transições).
     availability_retention: Duration,
     /// Quem é este daemon: versão, pid e instante da subida.
@@ -123,6 +125,7 @@ impl Manager {
             auditor,
             deploy: None,
             postgres: None,
+            env_history: None,
             availability_retention: Duration::from_secs(
                 crate::availability::DEFAULT_RETENTION_DAYS * 86_400,
             ),
@@ -138,6 +141,14 @@ impl Manager {
     #[must_use]
     pub fn with_deploy(mut self, runtime: Arc<DeployRuntime>) -> Self {
         self.deploy = Some(runtime);
+        self
+    }
+
+    /// Liga o histórico de versões do env. Sem isto, as mudanças de env seguem sem versão e as
+    /// operações de histórico respondem conflito.
+    #[must_use]
+    pub fn with_env_history(mut self, history: Arc<EnvHistory>) -> Self {
+        self.env_history = Some(history);
         self
     }
 
@@ -1267,6 +1278,7 @@ mod tests {
             set: [("A".to_string(), "1".to_string())].into_iter().collect(),
             unset: Vec::new(),
             restart: true,
+            import: false,
         };
         let started = Instant::now();
         fx.manager.change_env(&root(), "loja", &change).unwrap();

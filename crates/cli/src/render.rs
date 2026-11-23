@@ -2,9 +2,9 @@
 
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
-    DatabaseView, DeployOutcome, DeployReport, EffectView, EnvView, EventPage, GrantList,
-    GrantSubject, Health, LogLine, ReleaseView, RemoteReleaseList, RemoveAppReport, RestoreView,
-    VerifyReport, WhoAmI,
+    DatabaseView, DeployOutcome, DeployReport, EffectView, EnvDiffView, EnvHistoryView,
+    EnvRollbackView, EnvView, EventPage, GrantList, GrantSubject, Health, LogLine, ReleaseView,
+    RemoteReleaseList, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -145,6 +145,68 @@ pub fn env_view(view: &EnvView) -> String {
         .map(|var| format!("{}={}", var.name, var.value))
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+fn name_list(label: &str, names: &[String]) -> Option<String> {
+    (!names.is_empty()).then(|| format!("{label} {}", names.join(", ")))
+}
+
+fn name_changes(added: &[String], removed: &[String], changed: &[String]) -> Vec<String> {
+    [
+        name_list("+", added),
+        name_list("-", removed),
+        name_list("~", changed),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub fn env_history(view: &EnvHistoryView) -> String {
+    if view.versions.is_empty() {
+        return "nenhuma versão".to_string();
+    }
+    let mut lines = vec!["VERSÃO  QUANDO  QUEM  VIA  ORIGEM  NOMES".to_string()];
+    for version in &view.versions {
+        let origin = match version.restored_from {
+            Some(from) => format!("{} (v{from})", version.origin.as_str()),
+            None => version.origin.as_str().to_string(),
+        };
+        let names = name_changes(&version.added, &version.removed, &version.changed).join("; ");
+        lines.push(format!(
+            "{}  {}  {}  {}  {}  {}",
+            version.version,
+            version.at,
+            version.actor,
+            version.interface,
+            origin,
+            dash(Some(names.as_str()).filter(|names| !names.is_empty())),
+        ));
+    }
+    lines.push(format!("retenção: últimas {} versões", view.retention));
+    lines.join("\n")
+}
+
+pub fn env_diff(view: &EnvDiffView) -> String {
+    let changes = name_changes(&view.added, &view.removed, &view.changed);
+    let head = format!("v{} → v{}", view.from, view.to);
+    if changes.is_empty() {
+        return format!("{head}: sem diferença de nomes ou valores");
+    }
+    format!("{head}\n{}", changes.join("\n"))
+}
+
+pub fn env_rollback(view: &EnvRollbackView) -> String {
+    let changes = name_changes(&view.added, &view.removed, &view.changed);
+    let mut text = format!(
+        "env restaurado da versão {}; nova versão {}",
+        view.restored_from, view.version
+    );
+    if !changes.is_empty() {
+        text.push('\n');
+        text.push_str(&changes.join("\n"));
+    }
+    text
 }
 
 pub fn release_table(releases: &[ReleaseView]) -> String {
@@ -499,7 +561,7 @@ pub fn availability(report: &AvailabilityReport) -> String {
 
 #[cfg(test)]
 mod tests {
-    use hephaestus_api::{DesiredState, EnvVarView, ObservedState};
+    use hephaestus_api::{DesiredState, EnvOrigin, EnvVarView, EnvVersionView, ObservedState};
 
     use super::*;
 
@@ -717,6 +779,43 @@ mod tests {
         assert!(text.starts_with("loja: fora do ar"));
         assert!(text.contains("a em aberto (1min) status 503"));
         assert!(text.contains("b até c (2h01min)"));
+    }
+
+    #[test]
+    fn env_history_shows_names_with_signs_and_the_restored_version() {
+        let view = EnvHistoryView {
+            versions: vec![EnvVersionView {
+                version: 4,
+                at: "2026-01-02T03:04:05Z".to_string(),
+                actor: "root".to_string(),
+                interface: "cli".to_string(),
+                origin: EnvOrigin::Rollback,
+                restored_from: Some(2),
+                added: vec!["A".to_string()],
+                removed: Vec::new(),
+                changed: vec!["B".to_string(), "C".to_string()],
+            }],
+            retention: 50,
+        };
+        let text = env_history(&view);
+        assert!(text.contains("rollback (v2)"), "{text}");
+        assert!(text.contains("+ A; ~ B, C"), "{text}");
+        assert!(text.ends_with("retenção: últimas 50 versões"), "{text}");
+    }
+
+    #[test]
+    fn env_diff_without_differences_says_so() {
+        let view = EnvDiffView {
+            from: 1,
+            to: 2,
+            added: Vec::new(),
+            removed: Vec::new(),
+            changed: Vec::new(),
+        };
+        assert_eq!(
+            env_diff(&view),
+            "v1 → v2: sem diferença de nomes ou valores"
+        );
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub mod caddy;
 pub mod daemon_metrics;
 pub mod deploy;
 pub mod env;
+pub mod env_history;
 pub mod error;
 pub mod events;
 pub mod host;

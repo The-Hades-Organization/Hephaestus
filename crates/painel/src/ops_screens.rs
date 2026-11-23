@@ -16,6 +16,7 @@ use tokio_stream::wrappers::ReceiverStream;
 
 use crate::auth::Session;
 use crate::demo;
+use crate::env_history_screens::{HistoryRows, load_history};
 use crate::error::PanelError;
 use crate::ops::{self, AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, RemoteReleases};
 use crate::state::{Chrome, PanelState};
@@ -110,6 +111,8 @@ struct EnvPage {
     tab: &'static str,
     /// `None`: a unidade de env não está nesta versão.
     vars: Option<Vec<EnvRow>>,
+    /// `None`: o daemon roda sem histórico de env.
+    history: Option<HistoryRows>,
 }
 
 pub async fn env(
@@ -118,15 +121,27 @@ pub async fn env(
     Path(name): Path<String>,
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
+    let history_caller = caller.clone();
     let (view, vars) = with_app(&state, caller, name, |ops, caller, app| {
         ops.env(caller, app)
     })
     .await?;
+    let vars = if state.demo {
+        Some(demo::env_rows())
+    } else {
+        vars
+    };
+    let history = if vars.is_some() {
+        load_history(&state, history_caller, view.name.clone()).await?
+    } else {
+        None
+    };
     render(&EnvPage {
         chrome: state.chrome(&session.info.csrf),
         name: view.name,
         tab: "env",
         vars,
+        history,
     })
 }
 

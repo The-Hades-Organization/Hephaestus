@@ -17,6 +17,7 @@ use axum::http::{Method, Request, StatusCode};
 use hephaestus_api::{ControlAction, GrantChange, LogLine};
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::app::LinuxUser;
+use hephaestus_core::env_history::{EnvHistory, EnvHistoryKey};
 use hephaestus_core::host::UserProvisioner;
 use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::logs::{LogQuery, LogSource, LogStream, Next};
@@ -153,6 +154,21 @@ fn harness_with(ttl: Duration, demo: bool) -> Harness {
 }
 
 fn harness_users(ttl: Duration, demo: bool, users: Vec<PanelUser>) -> Harness {
+    build_harness(ttl, demo, users, false)
+}
+
+/// Igual ao padrão, com o histórico de env ligado (a chave nasce no diretório temporário).
+fn history_harness() -> Harness {
+    let users = ["ana", "leo", "adm", "sem-papel"]
+        .map(|name| PanelUser {
+            name: name.into(),
+            password_hash: hash(),
+        })
+        .to_vec();
+    build_harness(Duration::from_secs(3_600), false, users, true)
+}
+
+fn build_harness(ttl: Duration, demo: bool, users: Vec<PanelUser>, history: bool) -> Harness {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hph-painel-{}-{}",
@@ -161,18 +177,21 @@ fn harness_users(ttl: Duration, demo: bool, users: Vec<PanelUser>) -> Harness {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let clock: Clock = Arc::new(|| 1_700_000_000_000);
-    let manager = Arc::new(
-        Manager::new(ManagerDeps {
-            db: Db::open_in_memory(&clock).unwrap(),
-            clock,
-            apps_root: AppsRoot::open(&dir.join("apps")).unwrap(),
-            services: Arc::new(FakeServices::default()),
-            users: Arc::new(FakeUsers),
-            reserved_ports: vec![8787],
-        })
-        .unwrap()
-        .with_log_source(Arc::new(FakeLogs)),
-    );
+    let mut manager = Manager::new(ManagerDeps {
+        db: Db::open_in_memory(&clock).unwrap(),
+        clock,
+        apps_root: AppsRoot::open(&dir.join("apps")).unwrap(),
+        services: Arc::new(FakeServices::default()),
+        users: Arc::new(FakeUsers),
+        reserved_ports: vec![8787],
+    })
+    .unwrap()
+    .with_log_source(Arc::new(FakeLogs));
+    if history {
+        let key = EnvHistoryKey::load_or_create(&dir.join("env-history.key")).unwrap();
+        manager = manager.with_env_history(Arc::new(EnvHistory::new(key, 50).unwrap()));
+    }
+    let manager = Arc::new(manager);
     for (subject, role) in [
         ("panel:ana", "operador"),
         ("panel:leo", "leitor"),
@@ -1231,4 +1250,135 @@ async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     )
     .await;
     assert_eq!(removed.status, StatusCode::NOT_IMPLEMENTED);
+}
+
+async fn set_env(h: &Harness, cookie: &str, csrf: &str, form: &'static str) {
+    let reply = post_form(h, cookie, csrf, "/apps/loja/env", form).await;
+    assert!(
+        reply.status.is_success() || reply.status.is_redirection(),
+        "{}",
+        reply.body
+    );
+}
+
+#[tokio::test]
+async fn env_versions_list_names_only_and_the_version_page_diffs_without_values() {
+    let h = history_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    set_env(&h, &cookie, &csrf, "op=set&name=API_KEY&value=segredo-aaa").await;
+    set_env(&h, &cookie, &csrf, "op=set&name=API_KEY&value=segredo-bbb").await;
+    set_env(&h, &cookie, &csrf, "op=set&name=OUTRA&value=segredo-ccc").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/env").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("Versões"), "{}", page.body);
+    assert!(
+        page.body.contains("/apps/loja/env/versoes/1"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("API_KEY"));
+    for value in ["segredo-aaa", "segredo-bbb", "segredo-ccc"] {
+        assert!(!page.body.contains(value), "valor vazou na lista");
+    }
+    let version = get(&h, Some(&cookie), "/apps/loja/env/versoes/1").await;
+    assert_eq!(version.status, StatusCode::OK, "{}", version.body);
+    assert!(version.body.contains("OUTRA"), "{}", version.body);
+    for value in ["segredo-aaa", "segredo-bbb", "segredo-ccc"] {
+        assert!(!version.body.contains(value), "valor vazou no diff");
+    }
+}
+
+#[tokio::test]
+async fn env_rollback_with_a_wrong_confirmation_is_a_bad_request_and_changes_nothing() {
+    let h = history_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    set_env(&h, &cookie, &csrf, "op=set&name=API_KEY&value=um").await;
+    set_env(&h, &cookie, &csrf, "op=set&name=OUTRA&value=dois").await;
+    let wrong = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/env/voltar",
+        "version=1&confirm=outra-app",
+    )
+    .await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.body);
+    let page = get(&h, Some(&cookie), "/apps/loja/env").await;
+    assert!(page.body.contains("OUTRA"), "o env atual não pode mudar");
+}
+
+#[tokio::test]
+async fn env_rollback_with_the_app_name_restores_that_version() {
+    let h = history_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    set_env(&h, &cookie, &csrf, "op=set&name=API_KEY&value=um").await;
+    set_env(&h, &cookie, &csrf, "op=set&name=OUTRA&value=dois").await;
+    let ok = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/env/voltar",
+        "version=2&confirm=loja",
+    )
+    .await;
+    assert!(
+        ok.status.is_success() || ok.status.is_redirection(),
+        "{}",
+        ok.body
+    );
+    let page = get(&h, Some(&cookie), "/apps/loja/env").await;
+    // v1 é a baseline, v2 tem só API_KEY, v3 acrescentou OUTRA; voltar à v2 cria a v4.
+    assert!(
+        page.body.contains("/apps/loja/env/versoes/4"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("rollback (v2)"), "{}", page.body);
+    assert!(page.body.contains("<code>−OUTRA</code>"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn env_history_pages_need_the_env_permission() {
+    let h = history_harness();
+    create_app(&h, "loja", 3001);
+    for user in ["leo", "ana"] {
+        let cookie = session(&h, user).await;
+        let csrf = csrf_of(&h, &cookie).await;
+        let page = get(&h, Some(&cookie), "/apps/loja/env/versoes/1").await;
+        assert_eq!(page.status, StatusCode::FORBIDDEN, "{user}");
+        let back = post_form(
+            &h,
+            &cookie,
+            &csrf,
+            "/apps/loja/env/voltar",
+            "version=1&confirm=loja",
+        )
+        .await;
+        assert_eq!(back.status, StatusCode::FORBIDDEN, "{user}");
+    }
+}
+
+#[tokio::test]
+async fn env_history_in_demo_mode_is_read_only() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let list = get(&h, Some(&cookie), "/apps/api-rust/env").await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    assert!(list.body.contains("Versões"), "{}", list.body);
+    let back = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/api-rust/env/voltar",
+        "version=1&confirm=api-rust",
+    )
+    .await;
+    assert_eq!(back.status, StatusCode::NOT_IMPLEMENTED, "{}", back.body);
 }
