@@ -17,9 +17,10 @@ use crate::app::{App, AppName, NewApp};
 use crate::audit::{self, Operation, OperationReport, access_meta};
 use crate::authz::{
     Access, Authz, PERM_APP_CREATE, PERM_APP_MANAGE, PERM_APP_READ, PERM_AUDIT_READ,
-    PERM_AUDIT_VERIFY, PERM_GRANTS_MANAGE, PERM_GRANTS_READ, app_resource, audit_resource,
-    system_resource,
+    PERM_AUDIT_VERIFY, PERM_GRANTS_MANAGE, PERM_GRANTS_READ, PERM_SYSTEM_READ, app_resource,
+    audit_resource, system_resource,
 };
+use crate::daemon_metrics::DaemonInfo;
 use crate::deploy::DeployRuntime;
 use crate::error::CoreError;
 use crate::host::UserProvisioner;
@@ -77,6 +78,8 @@ pub struct Manager {
     postgres: Option<Arc<PostgresService>>,
     /// Quanto tempo o histórico de disponibilidade vale (incidentes lidos das transições).
     availability_retention: Duration,
+    /// Quem é este daemon: versão, pid e instante da subida.
+    daemon_info: DaemonInfo,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -103,6 +106,7 @@ impl Manager {
             Arc::clone(&deps.clock),
         )?;
         authz.bootstrap()?;
+        let deps_clock = Arc::clone(&deps.clock);
         Ok(Self {
             db: deps.db,
             clock: deps.clock,
@@ -120,6 +124,11 @@ impl Manager {
             availability_retention: Duration::from_secs(
                 crate::availability::DEFAULT_RETENTION_DAYS * 86_400,
             ),
+            daemon_info: DaemonInfo {
+                version: env!("CARGO_PKG_VERSION").to_string(),
+                pid: std::process::id(),
+                started_at_ms: now_ms(&deps_clock)?,
+            },
         })
     }
 
@@ -320,6 +329,27 @@ impl Manager {
     pub fn get_app(&self, caller: &Caller, name: &str) -> Result<AppView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
         Ok(self.view(&self.load_app(&name)?))
+    }
+
+    /// O próprio daemon: uptime, versão, memória, CPU e picos, com a série da janela pedida
+    /// (`system.read`).
+    pub fn daemon_status(
+        &self,
+        caller: &Caller,
+        range: hephaestus_api::MetricsRange,
+    ) -> Result<hephaestus_api::DaemonStatus, CoreError> {
+        self.guard(
+            caller,
+            PERM_SYSTEM_READ,
+            &system_resource(),
+            OnDeny::Forbidden,
+        )?;
+        crate::daemon_metrics::daemon_status(
+            &self.db,
+            &self.daemon_info,
+            range,
+            now_ms(&self.clock)?,
+        )
     }
 
     /// Série de métricas de um app (`app.read`; sem visibilidade responde como inexistente).
@@ -1522,6 +1552,23 @@ mod tests {
             .map(|a| a.name)
             .collect();
         assert_eq!(names, ["loja"]);
+    }
+
+    #[test]
+    fn daemon_status_needs_system_read_and_reports_this_process() {
+        let fx = fixture();
+        give_role(&fx, "cli:ana", ROLE_READER);
+        let status = fx
+            .manager
+            .daemon_status(&caller("cli:ana"), hephaestus_api::MetricsRange::Hour)
+            .unwrap();
+        assert_eq!(status.version, env!("CARGO_PKG_VERSION"));
+        assert_eq!(status.pid, std::process::id());
+        assert!(matches!(
+            fx.manager
+                .daemon_status(&caller("cli:ninguem"), hephaestus_api::MetricsRange::Hour),
+            Err(CoreError::Forbidden)
+        ));
     }
 
     #[test]

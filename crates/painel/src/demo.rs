@@ -511,6 +511,46 @@ pub fn availability(name: &str, range: AvailabilityRange) -> Option<Availability
     })
 }
 
+/// O daemon do esboço: 60 pontos, pico perto de 40% do teto de 64 MB (sem aviso).
+pub fn daemon(range: MetricsRange) -> hephaestus_api::DaemonStatus {
+    use hephaestus_api::{DaemonSampleView, DaemonStatus};
+    const MIB: u64 = 1024 * 1024;
+    let now = OffsetDateTime::now_utc();
+    let step = range.duration_secs() / 60;
+    let points: Vec<DaemonSampleView> = (0..60_u64)
+        .map(|index| {
+            let wave = index * 5 % 7;
+            let seconds = i64::try_from((59 - index) * step).unwrap_or(0);
+            DaemonSampleView {
+                at: iso(now - Duration::seconds(seconds)),
+                rss_bytes: Some(9 * MIB + wave * 200_000),
+                cpu_percent: Some(0.4 + wave as f64 * 0.15),
+                threads: Some(6),
+                open_fds: Some(24),
+                db_bytes: Some(3 * MIB),
+                audit_entries: Some(415),
+                cgroup_memory_bytes: Some(18 * MIB + wave * 400_000),
+                cgroup_peak_bytes: Some(24 * MIB),
+                cgroup_swap_bytes: Some(0),
+            }
+        })
+        .collect();
+    DaemonStatus {
+        version: env!("CARGO_PKG_VERSION").to_string(),
+        pid: 1,
+        started_at: iso(now - Duration::seconds(5 * 86_400 + 3 * 3_600)),
+        uptime_secs: 5 * 86_400 + 3 * 3_600,
+        memory_limit_bytes: Some(64 * MIB),
+        memory_peak_bytes: Some(26 * MIB),
+        peak_ratio: Some(26.0 / 64.0),
+        peak_warning: false,
+        current: points.last().cloned(),
+        range,
+        step_secs: step,
+        points,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

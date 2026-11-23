@@ -1,9 +1,9 @@
 //! Saída humana dos comandos. Funções puras: recebem os tipos da API e devolvem texto.
 
 use hephaestus_api::{
-    AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DatabaseView,
-    DeployOutcome, DeployReport, EffectView, EnvView, GrantList, GrantSubject, Health, LogLine,
-    ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
+    AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
+    DatabaseView, DeployOutcome, DeployReport, EffectView, EnvView, GrantList, GrantSubject,
+    Health, LogLine, ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -19,13 +19,59 @@ fn dash(value: Option<&str>) -> &str {
     value.unwrap_or("-")
 }
 
-pub fn status(health: &Health, me: &WhoAmI) -> String {
-    format!(
+pub fn status(health: &Health, me: &WhoAmI, daemon: Option<&DaemonStatus>) -> String {
+    let mut text = format!(
         "daemon: {} (versão {})\n{}",
         health.status,
         health.version,
         whoami(me)
-    )
+    );
+    if let Some(daemon) = daemon {
+        text.push('\n');
+        text.push_str(&daemon_block(daemon));
+    }
+    text
+}
+
+fn daemon_block(daemon: &DaemonStatus) -> String {
+    let mut lines = vec![format!(
+        "no ar há: {} (pid {}, desde {})",
+        uptime(daemon.uptime_secs),
+        daemon.pid,
+        daemon.started_at
+    )];
+    if let Some(current) = &daemon.current {
+        if let Some(rss) = current.rss_bytes {
+            lines.push(format!("memória do processo: {}", human_size(rss)));
+        }
+        if let Some(cpu) = current.cpu_percent {
+            lines.push(format!("CPU: {cpu:.1}%"));
+        }
+    }
+    let peak = match (daemon.memory_peak_bytes, daemon.memory_limit_bytes) {
+        (Some(peak), Some(limit)) => format!(
+            "{} de {} ({:.0}%)",
+            human_size(peak),
+            human_size(limit),
+            daemon.peak_ratio.unwrap_or_default() * 100.0
+        ),
+        (Some(peak), None) => format!("{} (sem teto)", human_size(peak)),
+        _ => "-".to_string(),
+    };
+    lines.push(format!("pico de memória desde a subida: {peak}"));
+    if daemon.peak_warning {
+        lines.push("AVISO: o pico passou de 80% do MemoryMax".to_string());
+    }
+    lines.join("\n")
+}
+
+fn uptime(secs: u64) -> String {
+    let (days, hours, minutes) = (secs / 86_400, secs % 86_400 / 3_600, secs % 3_600 / 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} d {hours} h"),
+    }
 }
 
 pub fn whoami(me: &WhoAmI) -> String {
@@ -399,6 +445,58 @@ mod tests {
     use hephaestus_api::{DesiredState, EnvVarView, ObservedState};
 
     use super::*;
+
+    fn daemon(peak: u64, ratio: f64, warning: bool) -> DaemonStatus {
+        DaemonStatus {
+            version: "1.0.0".into(),
+            pid: 42,
+            started_at: "2026-03-10T10:00:00Z".into(),
+            uptime_secs: 90_000,
+            memory_limit_bytes: Some(64 * 1024 * 1024),
+            memory_peak_bytes: Some(peak),
+            peak_ratio: Some(ratio),
+            peak_warning: warning,
+            current: None,
+            range: hephaestus_api::MetricsRange::Hour,
+            step_secs: 60,
+            points: Vec::new(),
+        }
+    }
+
+    fn health_and_me() -> (Health, WhoAmI) {
+        (
+            Health {
+                status: "ok".into(),
+                version: "1.0.0".into(),
+            },
+            WhoAmI {
+                actor: "cli:root".into(),
+                interface: "cli".into(),
+                roles: vec!["admin".into()],
+            },
+        )
+    }
+
+    #[test]
+    fn status_without_the_daemon_block_is_what_it_was() {
+        let (health, me) = health_and_me();
+        let text = status(&health, &me, None);
+        assert!(!text.contains("pico"));
+    }
+
+    #[test]
+    fn status_shows_uptime_peak_and_the_warning_only_when_set() {
+        let (health, me) = health_and_me();
+        let calm = status(&health, &me, Some(&daemon(20 * 1024 * 1024, 0.31, false)));
+        assert!(calm.contains("no ar há: 1 d 1 h"), "{calm}");
+        assert!(
+            calm.contains("pico de memória desde a subida: 20 MB de 64 MB (31%)"),
+            "{calm}"
+        );
+        assert!(!calm.contains("AVISO"));
+        let hot = status(&health, &me, Some(&daemon(60 * 1024 * 1024, 0.94, true)));
+        assert!(hot.contains("AVISO"), "{hot}");
+    }
 
     fn app(name: &str, release: Option<&str>) -> AppView {
         AppView {

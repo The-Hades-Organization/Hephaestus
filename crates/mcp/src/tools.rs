@@ -23,6 +23,7 @@ pub enum Tool {
     ShowApp,
     FleetStatus,
     AppHealth,
+    DaemonStatus,
     StartApp,
     StopApp,
     RestartApp,
@@ -46,11 +47,12 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 18] = [
+pub const ALL: [Tool; 19] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
     Tool::AppHealth,
+    Tool::DaemonStatus,
     Tool::StartApp,
     Tool::StopApp,
     Tool::RestartApp,
@@ -78,6 +80,7 @@ impl Tool {
             Self::ShowApp => "show_app",
             Self::FleetStatus => "fleet_status",
             Self::AppHealth => "app_health",
+            Self::DaemonStatus => "daemon_status",
             Self::StartApp => "start_app",
             Self::StopApp => "stop_app",
             Self::RestartApp => "restart_app",
@@ -106,6 +109,9 @@ impl Tool {
             }
             Self::AppHealth => {
                 "Disponibilidade da app: estado atual, porcentagem em 24 h, 7 d e 30 d, série por hora e incidentes."
+            }
+            Self::DaemonStatus => {
+                "O próprio Hephaestus: versão, uptime, memória e CPU do processo e da cgroup, picos desde a subida e aviso acima de 80% do teto."
             }
             Self::StartApp => "Inicia uma app parada.",
             Self::StopApp => "Para uma app. Destrutivo: exige confirm igual ao nome da app.",
@@ -145,6 +151,7 @@ impl Tool {
             | Self::ShowApp
             | Self::FleetStatus
             | Self::AppHealth
+            | Self::DaemonStatus
             | Self::ListAudit
             | Self::VerifyAudit
             | Self::Whoami
@@ -173,6 +180,7 @@ impl Tool {
             | Self::BackupDatabase
             | Self::ListBackups => schema_of::<AppArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
+            Self::DaemonStatus => schema_of::<DaemonArgs>(),
             Self::StopApp | Self::RestartApp | Self::UnsetDomain => schema_of::<ConfirmedAppArgs>(),
             Self::SetDomain => schema_of::<DomainArgs>(),
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
@@ -210,6 +218,14 @@ struct HealthArgs {
     /// Nome da app.
     app: String,
     /// Janela da série e dos incidentes: `24h` (padrão), `7d` ou `30d`.
+    #[serde(default)]
+    range: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DaemonArgs {
+    /// Janela da série: `1h` (padrão), `24h` ou `7d`.
     #[serde(default)]
     range: Option<String>,
 }
@@ -347,6 +363,24 @@ pub async fn run<G: Gateway>(
             };
             let request = ApiRequest::get(format!("/v1/apps/{app}/availability?range={range}"));
             fetch(gateway, origin, request).await
+        }
+        Tool::DaemonStatus => {
+            let args: DaemonArgs = parse_args(args)?;
+            let range = match args.range.as_deref() {
+                None => "1h",
+                Some(range @ ("1h" | "24h" | "7d")) => range,
+                Some(_) => {
+                    return Err(Failure::BadArguments(
+                        "range deve ser 1h, 24h ou 7d".to_string(),
+                    ));
+                }
+            };
+            fetch(
+                gateway,
+                origin,
+                ApiRequest::get(format!("/v1/daemon?range={range}")),
+            )
+            .await
         }
         Tool::StartApp => {
             let args: AppArgs = parse_args(args)?;

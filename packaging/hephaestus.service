@@ -4,10 +4,15 @@ After=network.target dbus.service
 Wants=dbus.service
 
 [Service]
-Type=simple
+Type=notify
+NotifyAccess=main
 ExecStart=/usr/local/bin/hephaestus daemon --config /etc/hephaestus/config.toml
 Restart=on-failure
 RestartSec=2
+# O daemon manda READY=1 depois de abrir o socket e a porta, e WATCHDOG=1 a cada 15 s a partir do
+# laço de eventos: se ele travar, o systemd o reinicia.
+WatchdogSec=30
+TimeoutStartSec=60
 # Roda como root: cria usuários Linux e instala units por app.
 User=root
 RuntimeDirectory=hephaestus

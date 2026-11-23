@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use hephaestus_api::VerifyReport;
 
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, Salt};
+use argon2::password_hash::{PasswordHash, PasswordVerifier};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::manager::Manager;
+use tokio::sync::Semaphore;
 
 use crate::error::PanelError;
 use crate::host::HostInfo;
@@ -73,8 +74,12 @@ impl Default for PanelConfig {
 
 const LOGIN_MAX_FAILURES: usize = 5;
 const LOGIN_WINDOW: Duration = Duration::from_secs(60);
-/// Sal fixo e público do hash fictício: ele só existe para gastar o mesmo tempo de um usuário real.
-const DUMMY_SALT: &str = "ZHVtbXlzYWx0ZHVtbXk";
+/// Verificações de senha ao mesmo tempo. O argon2 aloca a memória inteira do hash (de 4 MiB a mais
+/// de 64 MiB, conforme o hash configurado) e o daemon roda sob `MemoryMax=64M`: duas ao mesmo
+/// tempo já podem estourar o teto, e o laço de login recebe tentativas de qualquer um.
+/// Acima disto (20 MiB) um login passa de um terço do `MemoryMax` de 64 MiB do daemon.
+const HEAVY_HASH_KIB: u32 = 20 * 1024;
+const MAX_CONCURRENT_VERIFICATIONS: usize = 1;
 
 pub struct Inner {
     pub manager: Arc<Manager>,
@@ -86,7 +91,10 @@ pub struct Inner {
     pub demo: bool,
     /// Verificação da cadeia por usuário (a permissão é por usuário): vale 10 minutos.
     chain_cache: Mutex<HashMap<String, (Instant, VerifyReport)>>,
-    dummy_hash: String,
+    /// Hash de um usuário real, usado para gastar o mesmo trabalho quando o usuário não existe.
+    /// `None` só sem nenhum usuário configurado, caso em que ninguém existe para vazar.
+    decoy_hash: Option<String>,
+    verifications: Semaphore,
 }
 
 #[derive(Clone)]
@@ -126,16 +134,20 @@ impl PanelState {
         ops: Arc<dyn AppOps>,
         config: PanelConfig,
     ) -> Result<Self, CoreError> {
-        let dummy_hash = dummy_hash()?;
         let mut users = HashMap::new();
         for user in config.users {
             // Nome inválido para ator derruba a subida: melhor que um usuário que nunca loga.
             Actor::panel(&user.name)?;
-            PasswordHash::new(&user.password_hash).map_err(|_| {
+            let parsed = PasswordHash::new(&user.password_hash).map_err(|_| {
                 CoreError::invalid(format!("hash de senha inválido para {}", user.name))
             })?;
+            warn_if_hash_is_heavy(&user.name, &parsed);
             users.insert(user.name, user.password_hash);
         }
+        let decoy_hash = users
+            .iter()
+            .min_by_key(|(name, _)| name.as_str())
+            .map(|(_, hash)| hash.clone());
         Ok(Self {
             inner: Arc::new(Inner {
                 manager,
@@ -146,7 +158,8 @@ impl PanelState {
                 secure_cookie: config.secure_cookie,
                 demo: config.demo,
                 chain_cache: Mutex::new(HashMap::new()),
-                dummy_hash,
+                decoy_hash,
+                verifications: Semaphore::new(MAX_CONCURRENT_VERIFICATIONS),
             }),
         })
     }
@@ -168,12 +181,19 @@ impl PanelState {
         }
     }
 
-    /// Confere a senha em `spawn_blocking`. Usuário inexistente gasta o mesmo trabalho com o hash
-    /// fictício, para o tempo de resposta não revelar quem existe.
+    /// Confere a senha em `spawn_blocking`, uma verificação por vez. Usuário inexistente gasta o
+    /// mesmo trabalho com o hash de um usuário real, para o tempo de resposta não revelar quem
+    /// existe, e nunca é aceito.
     pub async fn verify_password(&self, user: &str, password: String) -> bool {
         let known = self.inner.users.get(user).cloned();
         let exists = known.is_some();
-        let hash = known.unwrap_or_else(|| self.inner.dummy_hash.clone());
+        let Some(hash) = known.or_else(|| self.inner.decoy_hash.clone()) else {
+            return false;
+        };
+        let Ok(_permit) = self.inner.verifications.acquire().await else {
+            tracing::error!("fila de verificação de senha fechada");
+            return false;
+        };
         let verdict = tokio::task::spawn_blocking(move || {
             PasswordHash::new(&hash)
                 .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed))
@@ -206,13 +226,20 @@ impl PanelState {
     }
 }
 
-fn dummy_hash() -> Result<String, CoreError> {
-    let salt = Salt::from_b64(DUMMY_SALT)
-        .map_err(|_| CoreError::Internal("sal fictício inválido".into()))?;
-    Argon2::default()
-        .hash_password(b"hephaestus-dummy", salt)
-        .map(|hash| hash.to_string())
-        .map_err(|_| CoreError::Internal("não consegui gerar o hash fictício".into()))
+/// Memória que o argon2 aloca por verificação, em KiB (`m` do hash PHC), lida do próprio hash.
+fn hash_memory_kib(hash: &PasswordHash<'_>) -> Option<u32> {
+    argon2::Params::try_from(hash).ok().map(|p| p.m_cost())
+}
+
+/// Um hash caro come o teto de memória do daemon a cada login; o aviso aponta o usuário na subida.
+fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash<'_>) {
+    if let Some(kib) = hash_memory_kib(hash).filter(|kib| *kib > HEAVY_HASH_KIB) {
+        tracing::warn!(
+            user,
+            memory_mib = kib / 1024,
+            "hash de senha do painel usa muita memória por login; prefira m=4096 a m=19456"
+        );
+    }
 }
 
 /// Identificador de requisição para a trilha de auditoria (16 bytes aleatórios em hexadecimal).

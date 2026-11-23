@@ -7,7 +7,7 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 
 | Comando | O que faz |
 |---|---|
-| `status` | Saúde do daemon e identidade de quem pergunta. |
+| `status` | Saúde do daemon, identidade de quem pergunta e, com `system.read`, o bloco `daemon` (uptime, memória, pico). Sem a permissão (403) o bloco é omitido. `--json` traz o campo `daemon`. |
 | `whoami` | Ator, interface e papéis que o daemon enxerga. |
 | `version` | Versão da CLI. |
 | `apps list` / `apps show <nome>` | Apps que você pode ver. |

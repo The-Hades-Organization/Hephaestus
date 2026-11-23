@@ -178,7 +178,7 @@ impl CgroupReader {
     }
 }
 
-fn read_small(path: &std::path::Path) -> Option<String> {
+pub(crate) fn read_small(path: &std::path::Path) -> Option<String> {
     let mut text = String::new();
     fs::File::open(path)
         .ok()?

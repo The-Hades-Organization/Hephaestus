@@ -6,7 +6,21 @@
 <h2>Host</h2>
 <dl class="facts">{% for fact in host %}<dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>{% endfor %}</dl>
 <h2>Daemon</h2>
-<dl class="facts">{% for fact in daemon %}<dt>{{ fact.label }}</dt><dd>{% if let Some(ok) = fact.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ fact.value }}</dd>{% endfor %}</dl>
+{% if peak_warning %}<p class="notice" role="status">O pico de memória do daemon passou de 80% do teto: {{ peak_text }}. Veja o <code>MemoryMax</code> da unit e o custo do hash de senha do painel.</p>{% endif %}
+<dl class="facts">{% for fact in daemon %}<dt>{{ fact.label }}</dt><dd>{% if let Some(ok) = fact.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ fact.value }}</dd>{% endfor %}{% if !peak_text.is_empty() %}<dt>Pico desde a subida</dt><dd>{{ peak_text }}</dd>{% endif %}</dl>
+{% if let Some(charts) = charts %}
+<nav aria-label="Janela" class="ranges">
+<a href="?range=1h"{% if range == "1h" %} aria-current="page"{% endif %}>1 h</a>
+<a href="?range=24h"{% if range == "24h" %} aria-current="page"{% endif %}>24 h</a>
+<a href="?range=7d"{% if range == "7d" %} aria-current="page"{% endif %}>7 d</a>
+</nav>
+{% if charts.empty %}
+<p role="status">Ainda não há amostras do daemon nesta janela. Ele grava uma por minuto.</p>
+{% else %}
+<section aria-labelledby="dmem"><h2 id="dmem">Memória do daemon</h2>{{ charts.memory|safe }}<p class="legend">Memória da cgroup, cache de arquivo incluído. A linha tracejada é o <code>MemoryMax</code>.</p></section>
+<section aria-labelledby="dcpu"><h2 id="dcpu">CPU do daemon</h2>{{ charts.cpu|safe }}<p class="legend">Porcentagem de um núcleo.</p></section>
+{% endif %}
+{% endif %}
 <h2>Serviços de apoio</h2>
 {% if services.is_empty() %}<p class="notice" role="status">O estado do Caddy e do Postgres não está disponível para o seu usuário.</p>{% else %}
 <dl class="facts">{% for fact in services %}<dt>{{ fact.label }}</dt><dd>{% if let Some(ok) = fact.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ fact.value }}</dd>{% endfor %}</dl>

@@ -58,6 +58,51 @@ pub fn render(series: &MetricsSeries, memory_max_mb: u64) -> Charts {
     }
 }
 
+/// Memória da cgroup (com a linha do `MemoryMax`) e CPU do próprio daemon. Sem teto legível a
+/// linha de limite não é desenhada. Cai para a memória residente quando a cgroup não é legível.
+pub fn daemon_charts(status: &hephaestus_api::DaemonStatus) -> Charts {
+    if status.points.is_empty() {
+        return Charts {
+            memory: String::new(),
+            cpu: String::new(),
+            health: String::new(),
+            empty: true,
+        };
+    }
+    const MIB: f64 = 1024.0 * 1024.0;
+    let memory: Vec<Option<f64>> = status
+        .points
+        .iter()
+        .map(|point| {
+            point
+                .cgroup_memory_bytes
+                .or(point.rss_bytes)
+                .map(|bytes| bytes as f64 / MIB)
+        })
+        .collect();
+    let cpu: Vec<Option<f64>> = status
+        .points
+        .iter()
+        .map(|point| point.cpu_percent)
+        .collect();
+    let limit = status
+        .memory_limit_bytes
+        .map_or(0.0, |bytes| bytes as f64 / MIB);
+    let memory_top = memory
+        .iter()
+        .flatten()
+        .copied()
+        .fold(limit, f64::max)
+        .max(1.0);
+    let cpu_top = cpu.iter().flatten().copied().fold(100.0, f64::max);
+    Charts {
+        memory: memory_area(&memory, memory_top, limit),
+        cpu: line_chart(&cpu, cpu_top, "chart-cpu"),
+        health: String::new(),
+        empty: false,
+    }
+}
+
 fn x_at(index: usize, count: usize) -> f64 {
     if count <= 1 {
         return WIDTH / 2.0;

@@ -31,6 +31,7 @@ pub const PERM_APP_LOGS: &str = "app.logs";
 pub const PERM_APP_CREATE: &str = "app.create";
 pub const PERM_AUDIT_READ: &str = "audit.read";
 pub const PERM_AUDIT_VERIFY: &str = "audit.verify";
+pub const PERM_SYSTEM_READ: &str = "system.read";
 pub const PERM_GRANTS_READ: &str = "system.grants.read";
 pub const PERM_GRANTS_MANAGE: &str = "system.grants.manage";
 
@@ -48,6 +49,10 @@ const KIND_SYSTEM: &str = "system";
 const AUDIT_LOG_ID: &str = "log";
 const SYSTEM_ID: &str = "hephaestus";
 const META_BOOTSTRAPPED: &str = "bootstrapped";
+/// Revisão dos grants iniciais já gravada. Instalação anterior à chave está na revisão 1.
+const META_SEED_REVISION: &str = "seed_revision";
+/// Revisão atual dos grants iniciais: 2 acrescentou `system.read` ao leitor.
+pub const SEED_REVISION: u32 = 2;
 const GRANT_ID_MAX: usize = 64;
 
 pub fn app_resource(name: &str) -> Resource {
@@ -79,6 +84,7 @@ pub fn catalog() -> Result<Catalog, CoreError> {
         .permission(PermissionDef::new(PERM_APP_CREATE).targets([KIND_SYSTEM]))
         .permission(PermissionDef::new(PERM_AUDIT_READ).targets([KIND_AUDIT]))
         .permission(PermissionDef::new(PERM_AUDIT_VERIFY).targets([KIND_AUDIT]))
+        .permission(PermissionDef::new(PERM_SYSTEM_READ).targets([KIND_SYSTEM]))
         .permission(PermissionDef::new(PERM_GRANTS_READ).targets([KIND_SYSTEM]))
         .permission(PermissionDef::new(PERM_GRANTS_MANAGE).targets([KIND_SYSTEM]))
         .build()
@@ -100,28 +106,38 @@ pub fn build_engine() -> Result<Engine, CoreError> {
         .map_err(|error| CoreError::Internal(format!("motor de autorização inválido: {error}")))
 }
 
-/// Grants iniciais, gravados uma vez no bootstrap. Papéis herdam: o operador tem o do leitor.
+/// Grants iniciais com a revisão em que cada grupo nasceu. Papéis herdam: o operador tem o do leitor.
+const SEEDS: [(u32, &str, &[&str]); 4] = [
+    (1, ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
+    (
+        1,
+        ROLE_OPERATOR,
+        &[PERM_APP_MANAGE, PERM_APP_DEPLOY, PERM_APP_LOGS],
+    ),
+    (
+        1,
+        ROLE_ADMIN,
+        &[
+            PERM_APP_ENV,
+            PERM_APP_CREATE,
+            PERM_AUDIT_VERIFY,
+            PERM_GRANTS_READ,
+            PERM_GRANTS_MANAGE,
+        ],
+    ),
+    (2, ROLE_READER, &[PERM_SYSTEM_READ]),
+];
+
+/// Todos os grants iniciais, gravados no bootstrap.
 pub fn seed_grants() -> Vec<Grant> {
-    let seeds: [(&str, &[&str]); 3] = [
-        (ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
-        (
-            ROLE_OPERATOR,
-            &[PERM_APP_MANAGE, PERM_APP_DEPLOY, PERM_APP_LOGS],
-        ),
-        (
-            ROLE_ADMIN,
-            &[
-                PERM_APP_ENV,
-                PERM_APP_CREATE,
-                PERM_AUDIT_VERIFY,
-                PERM_GRANTS_READ,
-                PERM_GRANTS_MANAGE,
-            ],
-        ),
-    ];
+    seed_grants_after(0)
+}
+
+/// Só os grants criados depois da revisão dada: o que uma instalação antiga ainda não tem.
+pub fn seed_grants_after(revision: u32) -> Vec<Grant> {
+    let seeds = SEEDS.iter().filter(|(since, ..)| *since > revision);
     seeds
-        .iter()
-        .flat_map(|(role, permissions)| {
+        .flat_map(|(_, role, permissions)| {
             permissions.iter().map(move |permission| {
                 Grant::allow(
                     format!("seed-{role}-{permission}"),
@@ -197,26 +213,64 @@ impl Authz {
         &self.engine
     }
 
-    /// Cria os grants iniciais e o admin local na primeira subida. Repetir não faz nada.
+    /// Cria os grants iniciais e o admin local na primeira subida. Nas seguintes só concede os
+    /// grants criados depois da revisão gravada (instalação antiga: revisão 1), uma vez.
     pub fn bootstrap(&self) -> Result<(), CoreError> {
         let _guard = self.lock_changes();
-        let done = self.db.with(|conn| {
-            let found: Option<String> = rusqlite::OptionalExtension::optional(conn.query_row(
-                "SELECT value FROM meta WHERE key = ?1",
-                params![META_BOOTSTRAPPED],
-                |row| row.get(0),
-            ))?;
-            Ok(found.is_some())
-        })?;
+        let done = self.meta(META_BOOTSTRAPPED)?.is_some();
         if done {
+            let stored = self
+                .meta(META_SEED_REVISION)?
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(1);
+            if stored < SEED_REVISION {
+                self.apply_seeds(stored)?;
+                self.set_meta(META_SEED_REVISION, &SEED_REVISION.to_string())?;
+            }
             return Ok(());
         }
+        self.apply_seeds(0)?;
+        let system = Subject::user(Actor::System.to_string());
+        let meta = Attributes::new();
+        let change = RoleChange {
+            subject: BOOTSTRAP_ADMIN.to_string(),
+            role: ROLE_ADMIN.to_string(),
+            scope: None,
+        };
+        self.record_role(&system, true, &change, AuditOutcome::Applied, &meta)?;
+        self.insert_assignment(BOOTSTRAP_ADMIN, ROLE_ADMIN)?;
+        self.set_meta(META_SEED_REVISION, &SEED_REVISION.to_string())?;
+        self.set_meta(META_BOOTSTRAPPED, "1")
+    }
+
+    fn meta(&self, key: &str) -> Result<Option<String>, CoreError> {
+        self.db.with(|conn| {
+            Ok(rusqlite::OptionalExtension::optional(conn.query_row(
+                "SELECT value FROM meta WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            ))?)
+        })
+    }
+
+    fn set_meta(&self, key: &str, value: &str) -> Result<(), CoreError> {
+        self.db.with(|conn| {
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Grava, pela `Governance` com o ator `system`, os grants iniciais criados depois de `after`.
+    fn apply_seeds(&self, after: u32) -> Result<(), CoreError> {
         let system = Subject::user(Actor::System.to_string());
         let governance = Governance::new()
             .with(CatalogConformance)
             .audited(Arc::clone(&self.auditor));
         let meta = Attributes::new();
-        for seed in seed_grants() {
+        for seed in seed_grants_after(after) {
             let current = self.load_grants()?;
             // Uma subida interrompida deixa parte dos grants gravada: repetir pula o que já existe.
             if current.iter().any(|grant| grant.id == seed.id) {
@@ -228,20 +282,7 @@ impl Authz {
                 Err(violations) => return Err(rejected(&violations)),
             }
         }
-        let change = RoleChange {
-            subject: BOOTSTRAP_ADMIN.to_string(),
-            role: ROLE_ADMIN.to_string(),
-            scope: None,
-        };
-        self.record_role(&system, true, &change, AuditOutcome::Applied, &meta)?;
-        self.insert_assignment(BOOTSTRAP_ADMIN, ROLE_ADMIN)?;
-        self.db.with(|conn| {
-            conn.execute(
-                "INSERT INTO meta (key, value) VALUES (?1, '1')",
-                params![META_BOOTSTRAPPED],
-            )?;
-            Ok(())
-        })
+        Ok(())
     }
 
     /// Apaga os grants por recurso do app (`app:<nome>`), um a um pela `Governance` com o ator
@@ -731,6 +772,93 @@ mod tests {
             BOOTSTRAP_ADMIN,
             PERM_APP_ENV,
             &app_resource("loja")
+        ));
+    }
+
+    #[test]
+    fn reader_inherits_system_read_through_operator_and_admin() {
+        let authz = setup();
+        authz.bootstrap().unwrap();
+        for (actor, role) in [("cli:leitora", ROLE_READER), ("cli:op", ROLE_OPERATOR)] {
+            assign(&authz, actor, role);
+            assert!(
+                can(&authz, actor, PERM_SYSTEM_READ, &system_resource()),
+                "{role}"
+            );
+        }
+        assert!(can(
+            &authz,
+            BOOTSTRAP_ADMIN,
+            PERM_SYSTEM_READ,
+            &system_resource()
+        ));
+        assert!(!can(
+            &authz,
+            "cli:ninguem",
+            PERM_SYSTEM_READ,
+            &system_resource()
+        ));
+    }
+
+    #[test]
+    fn an_installation_from_before_system_read_gets_it_once_on_the_next_boot() {
+        let authz = setup();
+        authz.bootstrap().unwrap();
+        assign(&authz, "cli:leitora", ROLE_READER);
+        // Simula a instalação antiga: sem o grant novo e sem a chave de revisão.
+        authz
+            .db
+            .with(|conn| {
+                conn.execute(
+                    "DELETE FROM grants WHERE id = ?1",
+                    params![format!("seed-{ROLE_READER}-{PERM_SYSTEM_READ}")],
+                )?;
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?1",
+                    params![META_SEED_REVISION],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!can(
+            &authz,
+            "cli:leitora",
+            PERM_SYSTEM_READ,
+            &system_resource()
+        ));
+        authz.bootstrap().unwrap();
+        assert!(can(
+            &authz,
+            "cli:leitora",
+            PERM_SYSTEM_READ,
+            &system_resource()
+        ));
+        let count = authz.list().unwrap().grants.len();
+        authz.bootstrap().unwrap();
+        assert_eq!(authz.list().unwrap().grants.len(), count);
+    }
+
+    #[test]
+    fn a_seed_removed_on_purpose_does_not_come_back_once_the_revision_is_current() {
+        let authz = setup();
+        authz.bootstrap().unwrap();
+        authz
+            .db
+            .with(|conn| {
+                conn.execute(
+                    "DELETE FROM grants WHERE id = ?1",
+                    params![format!("seed-{ROLE_READER}-{PERM_SYSTEM_READ}")],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        authz.bootstrap().unwrap();
+        assign(&authz, "cli:leitora", ROLE_READER);
+        assert!(!can(
+            &authz,
+            "cli:leitora",
+            PERM_SYSTEM_READ,
+            &system_resource()
         ));
     }
 

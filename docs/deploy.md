@@ -101,6 +101,11 @@ Antes de cada start ou restart o daemon roda `reset-failed` na unit. Se o system
 limite de inicialização (5 starts em 10 s), a resposta é `start_limit_hit` (HTTP 409, código 14 na CLI),
 nunca o timeout genérico.
 
+## Unit com watchdog
+
+A unit é `Type=notify` com `NotifyAccess=main`, `WatchdogSec=30` e `TimeoutStartSec=60` (ver `docs/daemon.md`). Depois de
+instalar a unit nova: `systemctl daemon-reload && systemctl restart hephaestus`.
+
 ## Subir com a máquina
 
 A unit `hephaestus-<app>.service` tem `WantedBy=multi-user.target`, mas só entra no boot se estiver habilitada.

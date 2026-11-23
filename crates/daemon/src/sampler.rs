@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use hephaestus_api::{HealthResult, ObservedState};
 use hephaestus_core::Clock;
+use hephaestus_core::daemon_metrics::{self, SelfProbe};
 use hephaestus_core::metrics::{SAMPLE_INTERVAL_SECS, Sample};
 use hephaestus_core::store::Db;
 use hephaestus_core::systemd::{ServiceManager, observed_from, unit_name};
@@ -70,6 +71,7 @@ fn probe(port: u16) -> HealthResult {
 pub async fn run(
     db: Db,
     services: Arc<dyn ServiceManager>,
+    probe: Arc<SelfProbe>,
     clock: Clock,
     mut stopped: watch::Receiver<bool>,
 ) {
@@ -83,7 +85,12 @@ pub async fn run(
         }
         let now_ms = i64::try_from(clock()).unwrap_or(i64::MAX);
         let (db_round, services_round) = (db.clone(), Arc::clone(&services));
+        let probe_round = Arc::clone(&probe);
         let joined = tokio::task::spawn_blocking(move || {
+            // O próprio daemon entra na mesma rodada; falha dele não atrasa os apps.
+            if let Err(error) = daemon_metrics::record_sample(&db_round, &probe_round, now_ms) {
+                tracing::warn!(error = %error, "amostrador: não gravei a amostra do daemon");
+            }
             sample_round(&db_round, services_round.as_ref(), now_ms)
         })
         .await;
@@ -93,7 +100,11 @@ pub async fn run(
         round += 1;
         if round.is_multiple_of(PRUNE_EVERY_ROUNDS) {
             let db_prune = db.clone();
-            let pruned = tokio::task::spawn_blocking(move || db_prune.prune_samples(now_ms)).await;
+            let pruned = tokio::task::spawn_blocking(move || {
+                db_prune.prune_daemon_samples(now_ms)?;
+                db_prune.prune_samples(now_ms)
+            })
+            .await;
             match pruned {
                 Ok(Ok(count)) => tracing::debug!(count, "amostrador: amostras antigas apagadas"),
                 Ok(Err(error)) => tracing::warn!(error = %error, "amostrador: poda falhou"),

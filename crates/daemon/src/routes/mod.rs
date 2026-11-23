@@ -3,6 +3,7 @@
 pub mod apps;
 pub mod audit;
 pub mod availability;
+pub mod daemon;
 pub mod deploy;
 pub mod env;
 pub mod grants;

@@ -14,7 +14,9 @@ use crate::app::AppName;
 use crate::error::CoreError;
 use crate::store::Db;
 
-pub use series::{SUMMARY_STEP_SECS, build_series, build_series_with_step};
+pub use series::{
+    SUMMARY_STEP_SECS, build_series, build_series_with_step, cpu_percent_between, step_secs,
+};
 
 /// Intervalo entre amostras do daemon.
 pub const SAMPLE_INTERVAL_SECS: u64 = 60;

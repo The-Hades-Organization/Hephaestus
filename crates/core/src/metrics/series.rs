@@ -23,14 +23,25 @@ pub const fn step_secs(range: MetricsRange) -> u64 {
 /// Porcentagem de um núcleo entre duas amostras. `None` se o contador voltou atrás (reinício da
 /// unit) ou se o relógio não andou.
 pub fn cpu_percent(previous: &Sample, current: &Sample) -> Option<f64> {
-    let (before, after) = (previous.cpu_usage_usec?, current.cpu_usage_usec?);
-    let wall_ms = current.at_ms.checked_sub(previous.at_ms)?;
-    if wall_ms <= 0 || after < before {
+    cpu_percent_between(
+        (previous.at_ms, previous.cpu_usage_usec?),
+        (current.at_ms, current.cpu_usage_usec?),
+    )
+}
+
+/// Como [`cpu_percent`] sobre pares (instante em ms, CPU acumulada em µs), para quem amostra
+/// outra coisa que não uma unit de app.
+pub fn cpu_percent_between(previous: (i64, u64), current: (i64, u64)) -> Option<f64> {
+    let wall_ms = current.0.checked_sub(previous.0)?;
+    if wall_ms <= 0 || current.1 < previous.1 {
         return None;
     }
     // Precisão de f64 sobra para microssegundos de CPU numa janela de um minuto.
     #[allow(clippy::cast_precision_loss)]
-    let (used_usec, wall_usec) = ((after - before) as f64, wall_ms as f64 * USEC_PER_MS);
+    let (used_usec, wall_usec) = (
+        (current.1 - previous.1) as f64,
+        wall_ms as f64 * USEC_PER_MS,
+    );
     Some(used_usec / wall_usec * 100.0)
 }
 

@@ -185,6 +185,27 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE de health_transitions, health_hourly, health_checks e health_state; perde \
                o histórico de disponibilidade e os incidentes (o monitor volta a coletar do zero).",
     },
+    Migration {
+        version: 8,
+        name: "amostras_do_daemon",
+        up: "
+            CREATE TABLE daemon_samples (
+                at_ms INTEGER PRIMARY KEY,
+                rss_bytes INTEGER,
+                cpu_usage_usec INTEGER,
+                threads INTEGER,
+                open_fds INTEGER,
+                db_bytes INTEGER,
+                audit_entries INTEGER,
+                cgroup_memory_bytes INTEGER,
+                cgroup_peak_bytes INTEGER,
+                cgroup_swap_bytes INTEGER,
+                memory_limit_bytes INTEGER
+            ) STRICT;
+        ",
+        down: "DROP TABLE daemon_samples; perde o histórico de uso do daemon (o amostrador volta a \
+               coletar do zero).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

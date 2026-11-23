@@ -68,6 +68,7 @@ fn lists_every_tool_with_a_closed_schema() {
         "show_app",
         "fleet_status",
         "app_health",
+        "daemon_status",
         "start_app",
         "stop_app",
         "restart_app",
@@ -140,6 +141,25 @@ async fn app_health_reads_the_availability_route_with_a_range() {
             "GET".to_string(),
             "/v1/apps/web/availability?range=7d".to_string()
         )]
+    );
+}
+
+#[tokio::test]
+async fn daemon_status_reads_the_daemon_route_and_checks_the_range() {
+    let fake = Fake::ok(json!({"version": "1.0.0"}));
+    let value = run(&fake, Tool::DaemonStatus, json!({})).await.unwrap();
+    assert_eq!(value["version"], "1.0.0");
+    run(&fake, Tool::DaemonStatus, json!({"range": "7d"}))
+        .await
+        .unwrap();
+    let outcome = run(&fake, Tool::DaemonStatus, json!({"range": "1y&x=1"})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert_eq!(
+        fake.calls(),
+        [
+            ("GET".to_string(), "/v1/daemon?range=1h".to_string()),
+            ("GET".to_string(), "/v1/daemon?range=7d".to_string()),
+        ]
     );
 }
 

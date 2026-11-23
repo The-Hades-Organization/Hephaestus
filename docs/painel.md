@@ -48,7 +48,8 @@ como ator derruba a subida do daemon.
 | `/apps/{nome}` | Estado, ações start/stop/restart, domínio e aliases, zona de perigo (remover app: digitar o nome; banco só sai com a caixa marcada) |
 | `/apps/nova` | Criar app (nome, porta ≥ 1024, memória 16–16384 MB, CPU 5–800 %, domínio opcional); admin |
 | `/apps/{nome}/banco` | Banco da app: criar, backup agora, backups e restore (digitar o nome da app) |
-| `/bancos`, `/acessos`, `/sistema` | Bancos de todas as apps, quem sou e grants (leitura), host e serviços |
+| `/bancos`, `/acessos` | Bancos de todas as apps, quem sou e grants (leitura) |
+| `/sistema?range=1h\|24h\|7d` | Host e serviços; com `system.read`, o daemon: uptime, versão, picos, aviso quando o pico passa de 80% do `MemoryMax` e gráficos SVG de memória (com a linha do teto) e CPU |
 | `/apps/{nome}/logs` | Logs ao vivo por SSE |
 | `/apps/{nome}/metricas?range=1h\|24h\|7d` | Gráficos SVG de memória, CPU e health |
 | `/apps/{nome}/saude?range=24h\|7d\|30d` | Disponibilidade: estado com rótulo e glifo, porcentagens de 24 h/7 d/30 d, barras por hora, latência média, incidentes e últimas checagens |

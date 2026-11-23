@@ -9,6 +9,7 @@ pub mod error;
 pub mod extract;
 pub mod health_monitor;
 pub mod middleware;
+pub mod notify;
 pub mod provision;
 pub mod router;
 pub mod routes;
@@ -211,11 +212,30 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     );
 
     let (stop, stopped) = watch::channel(false);
+    // Só depois dos dois binds: `READY=1` quer dizer que já dá para conectar.
+    let notifier = notify::Notifier::from_env();
+    notifier.send_logged("READY=1");
+    let watchdog_task = notify::watchdog_interval_from_env()
+        .filter(|_| notifier.is_enabled())
+        .map(|interval| {
+            tracing::info!(
+                interval_secs = interval.as_secs(),
+                "watchdog do systemd ligado"
+            );
+            tokio::spawn(notify::watchdog(
+                notifier.clone(),
+                interval,
+                stopped.clone(),
+            ))
+        });
     let mut http_task = tokio::spawn(server::serve_http(http, http_router, stopped.clone()));
     let mut unix_task = tokio::spawn(server::serve_unix(unix, unix_router, stopped.clone()));
     let sampler_task = tokio::spawn(sampler::run(
         db.clone(),
         Arc::clone(&services),
+        Arc::new(hephaestus_core::daemon_metrics::SelfProbe::system(
+            config.cgroup_root.clone(),
+        )),
         Arc::clone(&clock),
         stopped.clone(),
     ));
@@ -233,6 +253,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         postgres_enabled.then(|| tokio::spawn(scheduler::run(scheduler_state, stopped)));
     wait_for_signal().await?;
     tracing::info!("desligando");
+    notifier.send_logged("STOPPING=1");
     if stop.send(true).is_err() {
         tracing::debug!("nenhum listener ouvindo o desligamento");
     }
@@ -255,6 +276,9 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         }
     }
     sampler_task.abort();
+    if let Some(task) = &watchdog_task {
+        task.abort();
+    }
     if let Some(task) = &health_task {
         task.abort();
     }

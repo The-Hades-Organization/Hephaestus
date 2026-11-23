@@ -44,6 +44,7 @@ fn tool_api() -> Router<AppState> {
         .merge(super::apps::routes())
         .merge(super::audit::routes())
         .merge(super::availability::routes())
+        .merge(super::daemon::routes())
         .merge(super::grants::routes())
         .route("/v1/mcp/refusals", post(refuse))
 }

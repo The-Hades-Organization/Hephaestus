@@ -10,11 +10,11 @@ use std::path::Path;
 
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
-    ControlAction, CreateAppRequest, DatabaseView, DeployOutcome, DeployReport, DomainRequest,
-    EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
-    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage, ReleaseList,
-    RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, VerifyReport,
-    WhoAmI,
+    ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
+    DomainRequest, EffectView, EnvChange, EnvView, GrantChange, GrantList, GrantSubject,
+    GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health, LogLine, LogPage,
+    ReleaseList, RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest,
+    VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -113,12 +113,20 @@ fn status(client: &Client, printer: &mut Printer<'_>) -> Result<(), CliError> {
     struct Status {
         health: Health,
         whoami: WhoAmI,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        daemon: Option<DaemonStatus>,
     }
     let status = Status {
         health: client.get("/v1/health")?,
         whoami: client.get("/v1/whoami")?,
+        // Sem `system.read` o daemon responde 403: o bloco some, o resto do status continua.
+        daemon: match client.get::<DaemonStatus>("/v1/daemon?range=1h") {
+            Ok(daemon) => Some(daemon),
+            Err(CliError::Server { status: 403, .. }) => None,
+            Err(error) => return Err(error),
+        },
     };
-    let text = render::status(&status.health, &status.whoami);
+    let text = render::status(&status.health, &status.whoami, status.daemon.as_ref());
     printer.show(&status, &text)
 }
 

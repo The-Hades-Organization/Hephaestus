@@ -2,15 +2,17 @@
 //! o que o chamador não pode ver some da tela ou vira o estado "sem permissão", nunca um erro seco.
 
 use askama::Template;
-use axum::extract::State;
+use axum::extract::{Query, State};
 use axum::response::Html;
 use hephaestus_api::{
-    BackupView, DatabaseView, EffectView, GrantList, GrantSubject, ObservedState, WhoAmI,
+    BackupView, DaemonStatus, DatabaseView, EffectView, GrantList, GrantSubject, MetricsRange,
+    ObservedState, WhoAmI,
 };
 use hephaestus_core::CoreError;
 use time::OffsetDateTime;
 
 use crate::auth::Session;
+use crate::chart;
 use crate::demo;
 use crate::error::PanelError;
 use crate::host::{self, HostInfo};
@@ -256,6 +258,89 @@ struct SystemPage {
     host: Vec<Fact>,
     daemon: Vec<Fact>,
     services: Vec<Fact>,
+    /// A série do daemon só existe com `system.read`.
+    charts: Option<chart::Charts>,
+    range: &'static str,
+    /// O pico de memória passou de 80% do `MemoryMax`.
+    peak_warning: bool,
+    peak_text: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SystemParams {
+    range: Option<String>,
+}
+
+fn pct(ratio: f64) -> String {
+    format!("{:.0}%", ratio * 100.0)
+}
+
+/// Os fatos do daemon vindos do amostrador próprio, no lugar dos dois que o painel lia sozinho.
+fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
+    let mut facts = vec![
+        Fact {
+            label: "Versão",
+            value: format!("v{}", status.version),
+            mark: Some(true),
+        },
+        Fact {
+            label: "No ar há",
+            value: host::duration_text(status.uptime_secs),
+            mark: None,
+        },
+    ];
+    if let Some(current) = &status.current {
+        if let Some(rss) = current.rss_bytes {
+            facts.push(Fact {
+                label: "Memória do processo",
+                value: size_text(rss),
+                mark: None,
+            });
+        }
+        if let Some(cpu) = current.cpu_percent {
+            facts.push(Fact {
+                label: "CPU",
+                value: format!("{cpu:.1}%").replace('.', ","),
+                mark: None,
+            });
+        }
+        if let (Some(threads), Some(fds)) = (current.threads, current.open_fds) {
+            facts.push(Fact {
+                label: "Threads · descritores",
+                value: format!("{threads} · {fds}"),
+                mark: None,
+            });
+        }
+        if let Some(db) = current.db_bytes {
+            facts.push(Fact {
+                label: "Banco",
+                value: size_text(db),
+                mark: None,
+            });
+        }
+        if let Some(entries) = current.audit_entries {
+            facts.push(Fact {
+                label: "Trilha",
+                value: format!("{entries} registros"),
+                mark: None,
+            });
+        }
+    }
+    facts
+}
+
+fn peak_text(status: &DaemonStatus) -> String {
+    match (status.memory_peak_bytes, status.memory_limit_bytes) {
+        (Some(peak), Some(limit)) => format!(
+            "{} de {} ({})",
+            size_text(peak),
+            size_text(limit),
+            pct(status.peak_ratio.unwrap_or_default())
+        ),
+        (Some(peak), None) => format!("{} (sem teto)", size_text(peak)),
+        _ => String::new(),
+    }
 }
 
 /// Carga do host em 1, 5 e 15 minutos (`/proc/loadavg`).
@@ -278,8 +363,14 @@ fn service_word(state: ObservedState) -> (&'static str, Option<bool>) {
 pub async fn system(
     State(state): State<PanelState>,
     session: Session,
+    Query(params): Query<SystemParams>,
 ) -> Result<Html<String>, PanelError> {
+    let range = match params.range.as_deref() {
+        None => MetricsRange::Hour,
+        Some(text) => MetricsRange::parse(text).ok_or(PanelError::Invalid)?,
+    };
     let caller = session.caller()?;
+    let daemon_caller = caller.clone();
     let info = HostInfo::read();
     let mut host = vec![Fact {
         label: "Nome",
@@ -326,6 +417,18 @@ pub async fn system(
             mark: None,
         });
     }
+    // Sem `system.read` (ou com erro) a seção cai nos dois fatos que o painel lê do próprio processo.
+    let status = if state.demo {
+        Some(demo::daemon(range))
+    } else {
+        state
+            .blocking(move |manager| manager.daemon_status(&daemon_caller, range))
+            .await
+            .ok()
+    };
+    if let Some(status) = &status {
+        daemon = daemon_facts(status);
+    }
     let units = if state.demo {
         Some(vec![
             ("Caddy", ObservedState::Running),
@@ -354,6 +457,10 @@ pub async fn system(
         host,
         daemon,
         services,
+        peak_warning: status.as_ref().is_some_and(|s| s.peak_warning),
+        peak_text: status.as_ref().map(peak_text).unwrap_or_default(),
+        charts: status.as_ref().map(chart::daemon_charts),
+        range: range.as_str(),
     })
 }
 

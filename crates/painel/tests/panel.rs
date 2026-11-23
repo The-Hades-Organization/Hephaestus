@@ -143,6 +143,16 @@ fn harness(ttl: Duration) -> Harness {
 }
 
 fn harness_with(ttl: Duration, demo: bool) -> Harness {
+    let users = ["ana", "leo", "adm", "sem-papel"]
+        .map(|name| PanelUser {
+            name: name.into(),
+            password_hash: hash(),
+        })
+        .to_vec();
+    harness_users(ttl, demo, users)
+}
+
+fn harness_users(ttl: Duration, demo: bool, users: Vec<PanelUser>) -> Harness {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hph-painel-{}-{}",
@@ -178,12 +188,6 @@ fn harness_with(ttl: Duration, demo: bool) -> Harness {
             )
             .unwrap();
     }
-    let users = ["ana", "leo", "adm", "sem-papel"]
-        .map(|name| PanelUser {
-            name: name.into(),
-            password_hash: hash(),
-        })
-        .to_vec();
     let config = PanelConfig {
         users,
         secure_cookie: true,
@@ -314,6 +318,44 @@ async fn wrong_password_and_unknown_user_fail_the_same_way_without_a_cookie() {
         assert!(reply.headers.get(SET_COOKIE).is_none());
     }
     assert_eq!(wrong.body, unknown.body);
+}
+
+#[tokio::test(start_paused = true)]
+async fn simultaneous_logins_each_get_their_own_verdict() {
+    let h = default_harness();
+    let (right, ghost_a, ghost_b, wrong) = tokio::join!(
+        login(&h, "ana", PASSWORD),
+        login(&h, "fantasma-a", PASSWORD),
+        login(&h, "fantasma-b", PASSWORD),
+        login(&h, "ana", "errada"),
+    );
+    assert_eq!(right.status, StatusCode::SEE_OTHER);
+    for reply in [&ghost_a, &ghost_b, &wrong] {
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+        assert!(reply.headers.get(SET_COOKIE).is_none());
+    }
+}
+
+/// Nome inexistente verifica contra o hash de um usuário real; mesmo com a senha certa desse
+/// usuário o resultado é sempre negado (senão seria login com nome qualquer + senha do admin).
+#[tokio::test(start_paused = true)]
+async fn unknown_user_with_the_first_users_correct_password_is_denied() {
+    let h = default_harness();
+    for ghost in ["ninguem", "ana2", "ANA", "zzz"] {
+        let reply = login(&h, ghost, PASSWORD).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{ghost}");
+        assert!(reply.headers.get(SET_COOKIE).is_none(), "{ghost}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn login_without_any_configured_user_is_always_denied() {
+    let h = harness_users(Duration::from_secs(3_600), false, Vec::new());
+    for (user, password) in [("ana", PASSWORD), ("", ""), ("admin", "admin")] {
+        let reply = login(&h, user, password).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{user}");
+        assert!(reply.headers.get(SET_COOKIE).is_none(), "{user}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -997,6 +1039,23 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
         banks.body.contains("nenhum backup"),
         "banco sem backup é dito, não escondido"
     );
+}
+
+#[tokio::test]
+async fn system_screen_shows_the_daemon_series_only_with_system_read() {
+    let h = default_harness();
+    let reader = session(&h, "leo").await;
+    let page = get(&h, Some(&reader), "/sistema?range=24h").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("No ar há"), "{}", page.body);
+    assert!(page.body.contains("href=\"?range=7d\""));
+    let none = session(&h, "sem-papel").await;
+    let page = get(&h, Some(&none), "/sistema").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("No ar há"));
+    assert!(!page.body.contains("href=\"?range=7d\""));
+    let bad = get(&h, Some(&reader), "/sistema?range=30d").await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]

@@ -233,6 +233,13 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **`env import`.** Lê o arquivo na CLI e usa o `PUT /env` existente, em lotes de 100 (o daemon aceita 128 por
   pedido). Sem endpoint novo, sem contrato novo. A edição pelo painel segue para `env-painel`.
 
+## 18. Observabilidade do daemon
+
+- **Permissão própria.** `system.read` (admin, operador, leitor); revisão 2 do seed, que sobe sozinha em instalações existentes.
+- **Série própria.** `daemon_samples`, uma por minuto, retenção de 7 dias, separada de `metric_samples`.
+- **Watchdog sem crate.** `sd_notify` escrito à mão no socket datagrama: são três mensagens e evita uma dependência.
+- **Pico.** A causa era o argon2 do painel (hash fictício na subida e logins simultâneos); agora um hash por vez e sem fictício. Detalhes em `docs/daemon.md`.
+
 ## 17. Saúde contínua dos apps
 
 - **Subsistema próprio.** A checagem de disponibilidade não mexe no amostrador de métricas (`metric_samples`,

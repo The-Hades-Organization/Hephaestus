@@ -294,6 +294,7 @@ async fn every_route_except_health_refuses_a_request_without_identity() {
         (Method::POST, "/v1/grants"),
         (Method::GET, "/v1/whoami"),
         (Method::GET, "/v1/metrics/summary"),
+        (Method::GET, "/v1/daemon"),
         (Method::GET, "/v1/apps/loja/availability"),
         (Method::GET, "/v1/availability/summary"),
     ];
@@ -368,6 +369,26 @@ async fn token_without_a_role_is_authenticated_but_denied_everywhere() {
     );
     assert_eq!(
         post(&h, who(), "/v1/apps", &new_app("loja", 9001))
+            .await
+            .status,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+async fn daemon_status_needs_system_read_and_rejects_a_bad_range() {
+    let h = harness();
+    let ok = get(&h, root(), "/v1/daemon?range=24h").await;
+    assert_eq!(ok.status, StatusCode::OK, "{:?}", ok.body);
+    assert_eq!(ok.body["range"], "24h");
+    assert_eq!(ok.body["version"], env!("CARGO_PKG_VERSION"));
+    assert!(ok.body["pid"].as_u64().unwrap() > 0);
+    assert_eq!(
+        get(&h, root(), "/v1/daemon?range=30d").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        get(&h, As::Bearer("segredo-sem-papel"), "/v1/daemon")
             .await
             .status,
         StatusCode::FORBIDDEN

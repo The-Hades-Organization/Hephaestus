@@ -19,6 +19,8 @@ O `core` depende de `api` (os tipos de visão ficam no contrato). O `daemon` dep
 `tokio` de uma thread só, com no máximo quatro threads de bloqueio: o `Manager` é síncrono e roda em
 `spawn_blocking`, porque SQLite e systemd bloqueiam.
 
+O daemon também amostra a si mesmo e avisa o systemd (`sd_notify`); ver `docs/daemon.md`.
+
 ## Entradas
 
 - **Socket unix** (`/run/hephaestus/api.sock`, modo 0600): o daemon lê o uid do cliente por `SO_PEERCRED`

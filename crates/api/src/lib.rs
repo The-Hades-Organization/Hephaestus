@@ -8,6 +8,7 @@ mod apps;
 mod audit;
 mod authz;
 mod availability;
+mod daemon;
 mod deploy;
 mod env;
 mod error;
@@ -30,6 +31,7 @@ pub use availability::{
     AvailabilityState, AvailabilitySummary, AvailabilitySummaryRow, CheckResult, CheckView,
     Incident, MAX_INCIDENTS, MAX_RECENT_CHECKS, ProbeKind, StateTransition,
 };
+pub use daemon::{DaemonSampleView, DaemonStatus, PEAK_WARNING_RATIO};
 pub use deploy::{
     DeployOutcome, DeployReport, DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
     ReleaseList, ReleaseView, RollbackRequest,
