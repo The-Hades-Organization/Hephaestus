@@ -1,0 +1,28 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>faturas · Banco · Hephaestus v2 (mock)</title><link rel="stylesheet" href="mock.css"></head><body><header class="cab">
+<a class="marca" href="#"><svg viewBox="0 0 34 34" aria-hidden="true"><path d="M9 2h16l-2 6c6 3 8 9 6 16-2 6-7 8-12 8s-10-2-12-8c-2-7 0-13 6-16z" fill="#17110E"/><path d="M8 18h18" stroke="#C25B32" stroke-width="2"/></svg>Hephaestus</a>
+<nav aria-label="Principal"><a href="#" aria-current="page"><svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M3 3h7v7H3zM12 3h7v7h-7zM3 12h7v7H3zM12 12h7v7h-7z"/></svg>Frota</a><a href="#"><svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><ellipse cx="11" cy="5" rx="7" ry="2.5"/><path d="M4 5v12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V5M4 11c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg>Bancos</a><a href="#"><svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><path d="M6 3h10v16H6zM9 8h4M9 11h4M9 14h2"/></svg>Auditoria</a><a href="#"><svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M2 19c0-3.3 2.7-6 6-6s6 2.7 6 6M15 5h5M15 9h5"/></svg>Acessos</a><a href="#"><svg class="ico" viewBox="0 0 22 22" aria-hidden="true"><rect x="3" y="4" width="16" height="6"/><rect x="3" y="12" width="16" height="6"/><path d="M6 7h.01M6 15h.01"/></svg>Sistema</a></nav>
+<div class="host"><span>vps-b</span><button type="button">Sair</button></div>
+</header><span class="ex">dados de exemplo</span>
+<main class="appv">
+<nav class="mig" aria-label="Você está em"><a href="#">Frota</a><span aria-hidden="true">/</span><b>faturas</b></nav>
+<div class="titulo"><h1>faturas <span class="pill"><i></i>Ativa</span></h1><p class="sub">r11 · faturas.example.com · ativa há 1 h 12 min · porta 8085</p>
+<div class="acoes"><a class="btn" href="#">Reiniciar</a><a class="btn" href="#">Parar</a></div></div>
+<nav class="tabs" aria-label="Seções do app"><a href="#">Visão</a><a href="#">Logs</a><a href="#">Releases</a><a href="#">Ambiente</a><a href="#">Domínio</a><a href="#" aria-current="page">Banco</a><a href="#">Perigo</a></nav>
+<div class="duas">
+<section aria-labelledby="b1"><h2 id="b1">Banco de dados</h2>
+<dl class="facts"><dt>Nome</dt><dd><code>faturas</code></dd><dt>Papel</dt><dd><code>app_faturas</code></dd><dt>Tamanho</dt><dd>310 MB</dd><dt>Último backup</dt><dd>hoje 03:00 · 309 MB · agendado</dd><dt>Próximo</dt><dd>amanhã 03:00 (UTC)</dd><dt>Retenção</dt><dd>7 diários e 4 semanais</dd></dl>
+<div class="acoes"><button class="btn btn-pri" type="button">Fazer backup agora</button></div></section>
+<aside class="foco" aria-labelledby="b2"><h2 id="b2">Restaurar sobrescreve o banco</h2><p>Antes de restaurar, o Hephaestus guarda um dump do estado atual. Se o app estiver ativo, ele reinicia e o health é conferido.</p></aside>
+</div>
+<section aria-labelledby="b3"><h2 id="b3">Backups</h2>
+<div class="rolagem"><table><thead><tr><th>Quando</th><th>Origem</th><th class="num">Tamanho</th><th>Nota</th><th><span class="sr-only">Ação</span></th></tr></thead><tbody><tr><td><b>hoje 13:35</b></td><td>manual</td><td class="num">310 MB</td><td class="mut">Antes do deploy r11</td><td><button class="btn btn-mini" type="button" data-open="restore">Restaurar</button></td></tr><tr><td><b>hoje 03:00</b></td><td>agendado</td><td class="num">309 MB</td><td class="mut"></td><td><button class="btn btn-mini" type="button" data-open="restore">Restaurar</button></td></tr><tr><td><b>ontem 03:00</b></td><td>agendado</td><td class="num">307 MB</td><td class="mut"></td><td><button class="btn btn-mini" type="button" data-open="restore">Restaurar</button></td></tr><tr><td><b>há 4 dias 18:20</b></td><td>pré-restore</td><td class="num">301 MB</td><td class="mut">Dump de segurança</td><td><button class="btn btn-mini" type="button" data-open="restore">Restaurar</button></td></tr><tr><td><b>há 5 dias 03:00</b></td><td>agendado</td><td class="num">298 MB</td><td class="mut"></td><td><button class="btn btn-mini" type="button" data-open="restore">Restaurar</button></td></tr></tbody></table></div></section>
+<dialog id="restore" aria-labelledby="d1" open><form method="dialog"><h2 id="d1">Restaurar faturas de hoje 03:00?</h2>
+<p>O banco atual de <b>faturas</b> será sobrescrito. O dump de segurança sai antes. Para continuar, digite o nome do app.</p>
+<label>Nome do app <input name="confirm" autocomplete="off" autocapitalize="none" placeholder="faturas" aria-describedby="d2"></label><p id="d2" class="legend">O botão só habilita com o nome exato.</p>
+<div class="acoes"><button class="btn" value="cancel">Cancelar</button><button class="btn btn-danger" disabled>Restaurar banco</button></div></form></dialog>
+</main>
+<section class="friso" aria-labelledby="ft"><h3 id="ft">Trilha de auditoria <span>meandro contínuo: nenhum elo quebrado em 415 registros</span></h3>
+<div class="meandro" aria-hidden="true"></div>
+<div class="ev"><div><b><a href="#">#410</a> · 12:58</b>grant operador para ci · panel:ana</div><div><b><a href="#">#411</a> · 13:12</b>env faturas, 2 chaves · cli:root</div><div><b><a href="#">#412</a> · 13:40</b>deploy faturas r11 · cli:root</div><div class="f"><b><a href="#">#413</a> · 14:02</b>unit_failed api-rust · system</div><div><b><a href="#">#414</a> · 14:05</b>restart api-rust · panel:ana</div><div><b><a href="#">#415</a> · 14:07</b>logs api-rust · mcp:agente-claude</div></div></section>
+</body></html>

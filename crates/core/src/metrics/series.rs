@@ -56,7 +56,20 @@ pub fn build_series(
     now_ms: i64,
     samples: &[Sample],
 ) -> MetricsSeries {
-    let step = step_secs(range);
+    build_series_with_step(app, range, step_secs(range), now_ms, samples)
+}
+
+/// Largura do balde do resumo da frota: 24 h em 30 pontos de 48 min.
+pub const SUMMARY_STEP_SECS: u64 = 2_880;
+
+/// Como [`build_series`], com a largura do balde escolhida por quem chama.
+pub fn build_series_with_step(
+    app: &str,
+    range: MetricsRange,
+    step: u64,
+    now_ms: i64,
+    samples: &[Sample],
+) -> MetricsSeries {
     let step_ms = i64::try_from(step).unwrap_or(i64::MAX) * MS_PER_SEC;
     let window_ms = i64::try_from(range.duration_secs()).unwrap_or(i64::MAX) * MS_PER_SEC;
     let start = now_ms.saturating_sub(window_ms);

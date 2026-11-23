@@ -3,7 +3,7 @@
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use hephaestus_api::{MetricsRange, MetricsSeries};
+use hephaestus_api::{MetricsRange, MetricsSeries, MetricsSummary};
 use serde::Deserialize;
 
 use crate::error::ApiError;
@@ -11,7 +11,9 @@ use crate::extract::{ApiQuery, Authed};
 use crate::state::AppState;
 
 pub fn routes() -> Router<AppState> {
-    Router::new().route("/v1/apps/{name}/metrics", get(show))
+    Router::new()
+        .route("/v1/apps/{name}/metrics", get(show))
+        .route("/v1/metrics/summary", get(summary))
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +41,17 @@ async fn show(
         .blocking(move |manager| manager.app_metrics(&caller, &name, range))
         .await?;
     Ok(Json(series))
+}
+
+/// Resumo de 24 h de todos os apps visíveis ao chamador.
+async fn summary(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+) -> Result<Json<MetricsSummary>, ApiError> {
+    let summary = state
+        .blocking(move |manager| manager.metrics_summary(&caller))
+        .await?;
+    Ok(Json(summary))
 }
 
 #[cfg(test)]

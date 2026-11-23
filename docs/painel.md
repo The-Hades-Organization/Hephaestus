@@ -45,10 +45,13 @@ como ator derruba a subida do daemon.
 | Rota | O que mostra |
 | --- | --- |
 | `/` | Frota: lista, painel de foco do app com problema, friso da auditoria |
-| `/apps/{nome}` | Estado, ações start/stop/restart, domínio |
+| `/apps/{nome}` | Estado, ações start/stop/restart, domínio e aliases, zona de perigo (remover app: digitar o nome; banco só sai com a caixa marcada) |
+| `/apps/nova` | Criar app (nome, porta ≥ 1024, memória 16–16384 MB, CPU 5–800 %, domínio opcional); admin |
+| `/apps/{nome}/banco` | Banco da app: criar, backup agora, backups e restore (digitar o nome da app) |
+| `/bancos`, `/acessos`, `/sistema` | Bancos de todas as apps, quem sou e grants (leitura), host e serviços |
 | `/apps/{nome}/logs` | Logs ao vivo por SSE |
 | `/apps/{nome}/metricas?range=1h\|24h\|7d` | Gráficos SVG de memória, CPU e health |
-| `/apps/{nome}/releases` | Releases e rollback |
+| `/apps/{nome}/releases` | Releases e rollback. O envio do binário não é feito no navegador: segue pelo CLI ou por `POST /v1/apps/{nome}/releases` (o painel tem teto de corpo de 16 KB) |
 | `/apps/{nome}/env` | Variáveis (valores sempre redigidos) |
 | `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |
 
@@ -88,3 +91,12 @@ Tailwind nem etapa de build; o arquivo entra no binário por `include_bytes!`.
 
 Erro numa página inteira (403, 404, 500...) usa o layout do painel. Com sessão válida o cabeçalho é o logado (aba ativa,
 Sair); sem sessão, o anônimo. Pedidos do htmx recebem só o texto da mensagem.
+
+## Resumo de métricas da frota
+
+`GET /v1/metrics/summary` (aditivo, `/v1`) devolve numa chamada só a série de 24 h de cada app que o chamador
+pode ler (`app.read`; o que ele não lê não aparece, nem como erro). Cada série tem 30 pontos de 48 min
+(`step_secs = 2880`): CPU média, pico de memória e o pior health do balde, calculados sob demanda a partir das
+amostras do SQLite, sem cache em memória. Resposta: `{ "step_secs": 2880, "apps": [MetricsSeries...] }`; a série
+de um app é a mesma de `GET /v1/apps/{nome}/metrics`. A Frota da v2 usa isto para as sparklines em vez de uma
+consulta por app.

@@ -2,31 +2,18 @@
 {% block nav_frota %} aria-current="page"{% endblock %}
 {% block title %}Frota · Hephaestus{% endblock %}
 {% block body_class %}{% if trail.is_some() %} class="com-friso"{% endif %}{% endblock %}
+{% block main_attrs %} class="frota"{% endblock %}
 {% block content %}
 {% if unreachable %}
 <p class="banner" role="alert">O systemd não respondeu. A lista abaixo pode estar incompleta; tente de novo em instantes.</p>
 {% endif %}
-<div class="cols">
-<div>
-<h1>Frota <span class="m">{{ running }} de {{ total }} ativas</span></h1>
-{% if apps.is_empty() %}
-<p class="sub">Nenhum app ainda</p>
-<div class="vazio">Esta frota está vazia. Os apps que você criar aparecem aqui, com estado, release e memória.</div>
-{% else %}
-<p class="sub">{{ total }} apps · {{ running }} ativas{% for problem in problems %} · {% if problem.strong %}<b>{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>
-<div class="lista" role="list">
-{% for app in apps %}
-<div class="app{% if app.problem %} prob{% endif %}" role="listitem">
-<a href="/apps/{{ app.name }}">{{ app.name }}</a>
-<span class="s"><span class="r">{{ app.release }}</span><span class="mem">{% if app.bar_px > 0 %}<span class="bar" style="width:{{ app.bar_px }}px"></span>{% endif %}{{ app.detail }}</span><span class="r">{{ app.since }}</span></span>
-<span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>
-</div>
-{% endfor %}
-</div>
-{% endif %}
+<div class="titulo">
+<h1>Frota <span class="cont">{{ total }} apps · {{ running }} ativas</span></h1>
+{% if total > 0 %}<p class="sub">{% for problem in problems %}{% if !loop.first %} · {% endif %}{% if problem.strong %}<b>{{ problem.text }}</b>{% else if problem.warn %}<b class="aviso">{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>{% endif %}
+<div class="acoes"><a class="btn btn-pri" href="/apps/nova">Nova app</a></div>
 </div>
 {% if let Some(focus) = focus %}
-<section class="foco" aria-labelledby="foco-titulo">
+<section class="foco foco-prob" aria-labelledby="foco-titulo">
 <h2 id="foco-titulo">{% if focus.failed %}<i class="d" aria-hidden="true"></i>{% endif %}{{ focus.title }}</h2>
 <p class="d">{{ focus.summary }}</p>
 <p class="m">{{ focus.summary_short }}</p>
@@ -37,16 +24,37 @@
 <a class="btn" href="/apps/{{ focus.name }}/releases">Releases</a>
 </div>
 </section>
-{% else if apps.is_empty() %}
-<section class="foco" aria-labelledby="foco-titulo">
-<h2 id="foco-titulo">Crie o primeiro app</h2>
-<p class="d">Pelo terminal do servidor. O painel acompanha o resto: estado, memória, releases e a trilha de auditoria.</p>
-<p class="m">Pelo terminal do servidor. O painel acompanha o resto.</p>
-<dl><dt>Comando</dt><dd><code>hephaestus apps create meu-app</code></dd><dt>Depois</dt><dd>publique uma release e volte aqui</dd></dl>
-<div class="bts"><a class="btn btn-pri" href="/auditoria">Ver a auditoria</a></div>
-</section>
 {% endif %}
-</div>
+<dl class="strip" aria-label="Saúde do host e do Hephaestus">
+{% for cell in strip %}<div class="cel"><dt>{{ cell.label }}</dt><dd>{% if let Some(ok) = cell.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ cell.text }}</dd>{% if let Some(pct) = cell.pct %}<span class="bar" role="img" aria-label="{{ pct }}% usado"><i style="width:{{ pct }}%"></i></span>{% endif %}</div>
+{% endfor %}</dl>
+{% if total == 0 %}
+<p class="sub">Nenhum app ainda</p>
+<div class="vazio">Esta frota está vazia. As apps que você criar aparecem aqui, com estado, release e memória. <a href="/apps/nova">Criar a primeira app</a>.</div>
+{% else %}
+<div class="filtros" role="group" aria-label="Filtrar a frota">{% for filter in filters %}<a href="{{ filter.href }}"{% if filter.current %} aria-current="true"{% endif %}>{{ filter.label }} {{ filter.count }}</a>{% endfor %}</div>
+<ul class="lista">
+<li class="cab-col" aria-hidden="true"><span>App</span><span>Estado</span><span>Release</span><span>Memória (24 h)</span><span>CPU (24 h)</span><span>Health (24 h)</span><span>Domínio</span></li>
+{% for app in apps %}
+<li class="app {{ app.class }}"><a class="nome" href="/apps/{{ app.name }}">{{ app.name }}</a>
+<span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>
+<span class="rel"><b>{{ app.release }}</b><small>{{ app.release_when }}</small></span>
+{% if let Some(spark) = app.spark %}
+<span class="g mem"><span class="gl">Memória</span>{{ spark.memory|safe }}<span class="gv">{% if app.mem_now.is_empty() %}—{% else %}<b>{{ app.mem_now }}</b> {{ app.mem_limit }}{% endif %}</span></span>
+<span class="g cpu"><span class="gl">CPU</span>{{ spark.cpu|safe }}<span class="gv">{% if app.cpu_now.is_empty() %}—{% else %}<b>{{ app.cpu_now }}</b>{% endif %}</span></span>
+<span class="g saude"><span class="gl">Health 24 h</span>{{ spark.health|safe }}<span class="ate">{{ app.health_text }}</span></span>
+{% else %}
+<span class="g mem"><span class="gv">sem dados de 24 h</span></span><span class="g cpu"></span><span class="g saude"><span class="ate">{{ app.health_text }}</span></span>
+{% endif %}
+<span class="dom">{% if app.domain.is_empty() %}<span class="mut">sem domínio</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
+{% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">Ver logs</a>{% endif %}</span></p>{% endif %}
+</li>
+{% else %}
+<li class="vazio-filtro">Nenhuma app neste filtro.</li>
+{% endfor %}
+</ul>
+<p class="rodape-lista">Gráficos desenhados no servidor, uma amostra por minuto. Linha tracejada: limite de memória da app.</p>
+{% endif %}
 {% endblock %}
 {% block footer %}
 {% if let Some(trail) = trail %}

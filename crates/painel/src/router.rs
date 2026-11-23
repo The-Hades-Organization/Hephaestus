@@ -14,7 +14,7 @@ use axum::routing::{get, post};
 use crate::auth::{cookie_token, csrf_guard, login, login_form, logout};
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
 use crate::state::PanelState;
-use crate::{ops_screens, screens};
+use crate::{app_screens, global_screens, ops_screens, screens};
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -22,7 +22,24 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub fn router(state: PanelState) -> Router {
     let authenticated = Router::new()
         .route("/", get(screens::fleet))
+        .route(
+            "/apps/nova",
+            get(app_screens::new_app_form).post(app_screens::new_app),
+        )
         .route("/apps/{name}", get(screens::app))
+        .route("/apps/{name}/banco", get(app_screens::database))
+        .route(
+            "/apps/{name}/banco/provisionar",
+            post(app_screens::provision),
+        )
+        .route("/apps/{name}/banco/backup", post(app_screens::backup))
+        .route("/apps/{name}/banco/restaurar", post(app_screens::restore))
+        .route("/apps/{name}/aliases", post(app_screens::alias_add))
+        .route(
+            "/apps/{name}/aliases/remover",
+            post(app_screens::alias_remove),
+        )
+        .route("/apps/{name}/remover", post(app_screens::remove_app))
         .route("/apps/{name}/metricas", get(screens::metrics))
         .route("/apps/{name}/logs", get(ops_screens::logs_page))
         .route("/apps/{name}/logs/stream", get(ops_screens::logs_stream))
@@ -34,6 +51,9 @@ pub fn router(state: PanelState) -> Router {
             get(ops_screens::env).post(ops_screens::env_edit),
         )
         .route("/apps/{name}/{action}", post(screens::control))
+        .route("/bancos", get(global_screens::banks))
+        .route("/acessos", get(global_screens::access))
+        .route("/sistema", get(global_screens::system))
         .route("/auditoria", get(screens::audit))
         .route("/auditoria/exportar", get(screens::audit_export))
         .route("/auditoria/{id}", get(screens::audit_entry))
@@ -43,6 +63,7 @@ pub fn router(state: PanelState) -> Router {
         .route("/login", get(login_form).post(login))
         .route("/assets/htmx.min.js", get(htmx))
         .route("/assets/painel.css", get(css))
+        .route("/assets/favicon.svg", get(favicon))
         .route("/assets/fonts/{file}", get(font))
         .merge(authenticated)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -63,11 +84,16 @@ async fn logged_errors(
     let csrf = cookie_token(request.headers())
         .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()))
         .map(|info| info.csrf);
-    let tab = if request.uri().path().starts_with("/auditoria") {
-        ActiveTab::Audit
-    } else {
-        ActiveTab::Fleet
-    };
+    let path = request.uri().path();
+    let tab = [
+        ("/bancos", ActiveTab::Banks),
+        ("/auditoria", ActiveTab::Audit),
+        ("/acessos", ActiveTab::Access),
+        ("/sistema", ActiveTab::System),
+    ]
+    .into_iter()
+    .find_map(|(prefix, tab)| path.starts_with(prefix).then_some(tab))
+    .unwrap_or(ActiveTab::Fleet);
     let response = next.run(request).await;
     match (response.extensions().get::<ErrorKind>().copied(), csrf) {
         (Some(ErrorKind(error)), Some(csrf)) if !htmx => error.page(state.chrome(&csrf), tab),
@@ -117,6 +143,10 @@ async fn css() -> Response {
         "text/css; charset=utf-8",
         include_bytes!("../assets/painel.css"),
     )
+}
+
+async fn favicon() -> Response {
+    asset("image/svg+xml", include_bytes!("../assets/favicon.svg"))
 }
 
 /// Só as três fontes embutidas; qualquer outro nome é 404 (nada de caminho vindo do cliente).

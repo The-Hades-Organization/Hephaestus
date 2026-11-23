@@ -293,6 +293,7 @@ async fn every_route_except_health_refuses_a_request_without_identity() {
         (Method::GET, "/v1/grants"),
         (Method::POST, "/v1/grants"),
         (Method::GET, "/v1/whoami"),
+        (Method::GET, "/v1/metrics/summary"),
     ];
     for (method, path) in routes {
         let reply = call(&h, As::Nobody, method.clone(), path, None).await;
@@ -382,6 +383,28 @@ async fn app_the_caller_cannot_read_looks_nonexistent() {
         hidden.body, absent.body,
         "a resposta não pode distinguir app negado de app inexistente"
     );
+}
+
+#[tokio::test]
+async fn metrics_summary_lists_only_the_apps_the_caller_can_read() {
+    let h = harness();
+    create_app(&h, "loja", 9001).await;
+    create_app(&h, "blog", 9002).await;
+    let all = get(&h, root(), "/v1/metrics/summary").await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert_eq!(all.body["step_secs"], 2880);
+    let names: Vec<&str> = all.body["apps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|series| series["app"].as_str())
+        .collect();
+    assert_eq!(names.len(), 2);
+    assert!(names.contains(&"loja") && names.contains(&"blog"));
+
+    let none = get(&h, As::Bearer("segredo-sem-papel"), "/v1/metrics/summary").await;
+    assert_eq!(none.status, StatusCode::OK);
+    assert!(none.body["apps"].as_array().unwrap().is_empty());
 }
 
 #[tokio::test]

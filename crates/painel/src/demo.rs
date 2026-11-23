@@ -2,8 +2,9 @@
 //! Só leitura: nada disto toca o `Manager`, o systemd nem o banco.
 
 use hephaestus_api::{
-    AppView, AuditEntryView, DesiredState, HealthResult, MetricPoint, MetricsRange, MetricsSeries,
-    ObservedState, VerifyReport,
+    AppView, AuditEntryView, BackupKind, BackupView, DatabaseView, DesiredState, EffectView,
+    GrantList, GrantSubject, GrantTarget, GrantView, HealthResult, MetricPoint, MetricsRange,
+    MetricsSeries, ObservedState, RoleAssignmentView, VerifyReport, WhoAmI,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
@@ -25,6 +26,8 @@ struct Seed {
     release: &'static str,
     state: ObservedState,
     mem_mb: u64,
+    limit_mb: u32,
+    domain: Option<&'static str>,
     since: Since,
     restarts: u32,
     exit: i32,
@@ -37,22 +40,26 @@ enum Since {
 
 const SEEDS: [Seed; 6] = [
     Seed {
-        name: "notebook-api",
+        name: "notebook",
         port: 8081,
         release: "r17",
         state: ObservedState::Running,
-        mem_mb: 12,
+        mem_mb: 41,
+        limit_mb: 256,
+        domain: Some("notebook.example.com"),
         since: Since::DaysAgo(3),
         restarts: 0,
         exit: 0,
     },
     Seed {
-        name: "rust-server",
+        name: "assessor",
         port: 8082,
         release: "r9",
-        state: ObservedState::Running,
-        mem_mb: 3,
-        since: Since::DaysAgo(3),
+        state: ObservedState::Stopped,
+        mem_mb: 0,
+        limit_mb: 128,
+        domain: Some("assessor.example.com"),
+        since: Since::DaysAgo(0),
         restarts: 0,
         exit: 0,
     },
@@ -62,6 +69,8 @@ const SEEDS: [Seed; 6] = [
         release: "r22",
         state: ObservedState::Failed,
         mem_mb: 0,
+        limit_mb: 256,
+        domain: Some("api.example.com"),
         since: Since::At(14, 2),
         restarts: 5,
         exit: 101,
@@ -71,7 +80,9 @@ const SEEDS: [Seed; 6] = [
         port: 8084,
         release: "r4",
         state: ObservedState::Running,
-        mem_mb: 8,
+        mem_mb: 9,
+        limit_mb: 128,
+        domain: Some("docs.example.com"),
         since: Since::DaysAgo(9),
         restarts: 0,
         exit: 0,
@@ -81,7 +92,9 @@ const SEEDS: [Seed; 6] = [
         port: 8085,
         release: "r11",
         state: ObservedState::Running,
-        mem_mb: 21,
+        mem_mb: 168,
+        limit_mb: 256,
+        domain: Some("faturas.example.com"),
         since: Since::At(13, 40),
         restarts: 0,
         exit: 0,
@@ -92,6 +105,8 @@ const SEEDS: [Seed; 6] = [
         release: "r6",
         state: ObservedState::Transitioning,
         mem_mb: 6,
+        limit_mb: 64,
+        domain: None,
         since: Since::At(14, 6),
         restarts: 1,
         exit: 0,
@@ -111,11 +126,15 @@ pub fn apps() -> Vec<AppView> {
                 name: seed.name.to_string(),
                 port: seed.port,
                 linux_user: format!("hph-{}", seed.name),
-                memory_max_mb: 256,
+                memory_max_mb: seed.limit_mb,
                 cpu_quota_percent: 100,
-                domain: None,
+                domain: seed.domain.map(str::to_string),
                 aliases: Vec::new(),
-                desired_state: DesiredState::Running,
+                desired_state: if seed.state == ObservedState::Stopped {
+                    DesiredState::Stopped
+                } else {
+                    DesiredState::Running
+                },
                 observed_state: seed.state,
                 current_release: Some(seed.release.to_string()),
                 created_at: iso(now - Duration::days(30)),
@@ -256,10 +275,11 @@ pub fn series(name: &str, range: MetricsRange) -> MetricsSeries {
         .find(|seed| seed.name == name)
         .map_or(10, |seed| seed.mem_mb.max(4));
     let failed = name == "api-rust";
+    let parked = name == "assessor";
     let points = (0..60_u64)
         .map(|index| {
             let wave = (index * 7 % 11) as f64;
-            let stopped = failed && index >= 52;
+            let stopped = parked || (failed && index >= 52);
             let seconds = i64::try_from((59 - index) * step).unwrap_or(0);
             MetricPoint {
                 at: iso(now - Duration::seconds(seconds)),
@@ -278,6 +298,102 @@ pub fn series(name: &str, range: MetricsRange) -> MetricsSeries {
         range,
         step_secs: step,
         points,
+    }
+}
+
+/// Bancos do esboço: app, tamanho em bytes, último backup (instante ISO e tamanho).
+pub fn databases() -> Vec<(String, DatabaseView)> {
+    let now = OffsetDateTime::now_utc();
+    let backup = |hours: i64, bytes: u64| BackupView {
+        id: format!("demo-{hours}"),
+        kind: BackupKind::Scheduled,
+        created_at: iso(now - Duration::hours(hours)),
+        size_bytes: bytes,
+    };
+    [
+        (
+            "notebook",
+            148 * 1024 * 1024,
+            Some(backup(7, 31 * 1024 * 1024)),
+        ),
+        (
+            "faturas",
+            62 * 1024 * 1024,
+            Some(backup(31, 12 * 1024 * 1024)),
+        ),
+        ("api-rust", 9 * 1024 * 1024, None),
+    ]
+    .into_iter()
+    .map(|(app, size_bytes, last_backup)| {
+        (
+            app.to_string(),
+            DatabaseView {
+                name: format!("hph_{}", app.replace('-', "_")),
+                role: format!("hph_{}", app.replace('-', "_")),
+                size_bytes,
+                last_backup,
+            },
+        )
+    })
+    .collect()
+}
+
+/// Backups do esboço de um banco: o último, mais um por dia para trás e um manual.
+pub fn backups(database: &DatabaseView) -> Vec<BackupView> {
+    let now = OffsetDateTime::now_utc();
+    let Some(last) = database.last_backup.clone() else {
+        return Vec::new();
+    };
+    let size_bytes = last.size_bytes;
+    let older = |days: i64, kind: BackupKind| BackupView {
+        id: format!("demo-{days}d-{}", kind.as_str()),
+        kind,
+        created_at: iso(now - Duration::days(days) - Duration::hours(7)),
+        size_bytes,
+    };
+    vec![
+        last,
+        older(1, BackupKind::Scheduled),
+        older(2, BackupKind::Manual),
+    ]
+}
+
+pub fn whoami() -> WhoAmI {
+    WhoAmI {
+        actor: "panel:demo".to_string(),
+        interface: "panel".to_string(),
+        roles: vec!["admin".to_string()],
+    }
+}
+
+pub fn grants() -> GrantList {
+    GrantList {
+        grants: vec![GrantView {
+            id: "g-1".to_string(),
+            subject: GrantSubject::Role {
+                id: "operador".to_string(),
+            },
+            permission: "app.restart".to_string(),
+            target: GrantTarget {
+                kind: "app".to_string(),
+                id: Some("assessor".to_string()),
+            },
+            effect: EffectView::Allow,
+        }],
+        assignments: vec![
+            RoleAssignmentView {
+                subject: "panel:demo".to_string(),
+                role: "admin".to_string(),
+            },
+            RoleAssignmentView {
+                subject: "cli:alice".to_string(),
+                role: "admin".to_string(),
+            },
+            RoleAssignmentView {
+                subject: "mcp:assistente".to_string(),
+                role: "operador".to_string(),
+            },
+        ],
     }
 }
 

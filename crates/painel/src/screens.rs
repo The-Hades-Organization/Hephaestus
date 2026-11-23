@@ -33,13 +33,14 @@ fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
 const fn state_label(state: ObservedState) -> &'static str {
     match state {
         ObservedState::Running => "Ativa",
-        ObservedState::Stopped | ObservedState::Failed => "Parada",
+        ObservedState::Stopped => "Parada",
+        ObservedState::Failed => "Falhou",
         ObservedState::Transitioning => "Reiniciando",
         _ => "Desconhecida",
     }
 }
 
-fn parse_time(iso: &str) -> Option<OffsetDateTime> {
+pub(crate) fn parse_time(iso: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(iso, &Rfc3339).ok()
 }
 
@@ -48,40 +49,75 @@ fn clock(iso: &str) -> Option<String> {
     parse_time(iso).map(|at| format!("{:02}:{:02}", at.hour(), at.minute()))
 }
 
-/// Última coluna da Frota: "3 dias" para o que está ativo há um dia ou mais, senão a hora.
-fn since_label(iso: Option<&str>, now: OffsetDateTime) -> String {
+/// Quando algo começou: "há 3 dias" a partir de um dia inteiro, senão "hoje 13:12".
+fn when_label(iso: Option<&str>, now: OffsetDateTime) -> String {
     let Some(at) = iso.and_then(parse_time) else {
         return String::new();
     };
-    let days = (now - at).whole_days();
-    match days {
-        0 => clock(iso.unwrap_or_default()).unwrap_or_default(),
-        1 => "1 dia".to_string(),
-        n if n > 1 => format!("{n} dias"),
-        _ => clock(iso.unwrap_or_default()).unwrap_or_default(),
+    match (now - at).whole_days() {
+        1 => "há 1 dia".to_string(),
+        n if n > 1 => format!("há {n} dias"),
+        _ => format!("hoje {:02}:{:02}", at.hour(), at.minute()),
     }
+}
+
+/// A linha da Frota usa o mesmo estado e a mesma palavra do selo em todo lugar: o resumo do topo,
+/// o filtro e a mensagem da linha saem das mesmas classes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowClass {
+    Failed,
+    Restarting,
+    NearLimit,
+    Active,
+    Stopped,
+}
+
+impl RowClass {
+    const fn css(self) -> &'static str {
+        match self {
+            Self::Failed => "err",
+            Self::Restarting => "wait",
+            Self::NearLimit => "warn",
+            Self::Active => "ok",
+            Self::Stopped => "idle",
+        }
+    }
+}
+
+/// Memória acima desta fração do limite põe a app em "perto do limite".
+const NEAR_LIMIT_PERCENT: u64 = 60;
+
+struct RowAlert {
+    text: String,
+    /// Falha: ganha o link para os logs; o resto é só um aviso.
+    failed: bool,
 }
 
 struct FleetRow {
     name: String,
     release: String,
+    release_when: String,
     state_label: &'static str,
     pill_class: &'static str,
-    /// Falha ou transição: no celular a linha sobe para o topo da lista.
-    problem: bool,
-    /// Largura da barra de memória, em px; 0 sem leitura.
-    bar_px: u32,
-    detail: String,
-    since: String,
+    class: &'static str,
+    spark: Option<chart::Spark>,
+    /// "41 MB" e "de 256"; vazios sem leitura.
+    mem_now: String,
+    mem_limit: String,
+    cpu_now: String,
+    health_text: String,
+    domain: String,
+    alert: Option<RowAlert>,
 }
 
-/// Um item da linha de resumo da Frota; `strong` ganha a cor de erro.
+/// Um item da linha de resumo da Frota; `strong` ganha a cor de erro e `warn` o sublinhado ondulado.
 struct Problem {
     text: String,
     strong: bool,
+    warn: bool,
 }
 
-/// A app com problema que ganha o painel de foco.
+/// A app com problema que ganha o painel de foco (só no celular).
 struct Focus {
     name: String,
     title: String,
@@ -111,6 +147,27 @@ struct Trail {
     entries: Vec<TrailEntry>,
 }
 
+/// Uma célula da faixa de saúde. `pct` desenha a barra de uso.
+struct Cell {
+    label: &'static str,
+    text: String,
+    pct: Option<u32>,
+    /// `Some(true)` marca verde, `Some(false)` marca de erro.
+    mark: Option<bool>,
+}
+
+struct Filter {
+    label: &'static str,
+    href: &'static str,
+    count: usize,
+    current: bool,
+}
+
+#[derive(Deserialize, Default)]
+pub struct FleetQuery {
+    filtro: Option<String>,
+}
+
 #[derive(Template)]
 #[template(path = "fleet.html")]
 struct FleetPage {
@@ -119,6 +176,8 @@ struct FleetPage {
     total: usize,
     running: usize,
     problems: Vec<Problem>,
+    strip: Vec<Cell>,
+    filters: Vec<Filter>,
     apps: Vec<FleetRow>,
     focus: Option<Focus>,
     trail: Option<Trail>,
@@ -136,35 +195,111 @@ const fn pill_class(state: ObservedState) -> &'static str {
     }
 }
 
-fn fleet_row(app: &AppView) -> FleetRow {
-    let used_mb = app.memory_bytes.map_or(0, |bytes| bytes / (1024 * 1024));
-    let detail = match app.observed_state {
-        ObservedState::Failed => format!(
-            "{} reinícios · exit {}",
-            app.restarts
-                .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
-            app.exit_code
-                .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
+fn near_limit(app: &AppView) -> bool {
+    app.observed_state == ObservedState::Running
+        && app.memory_bytes.is_some_and(|bytes| {
+            bytes / (1024 * 1024) * 100 >= u64::from(app.memory_max_mb) * NEAR_LIMIT_PERCENT
+        })
+}
+
+fn row_class(app: &AppView) -> RowClass {
+    match app.observed_state {
+        ObservedState::Failed => RowClass::Failed,
+        ObservedState::Transitioning => RowClass::Restarting,
+        ObservedState::Stopped => RowClass::Stopped,
+        _ if near_limit(app) => RowClass::NearLimit,
+        _ => RowClass::Active,
+    }
+}
+
+/// Texto sob a tira de health: há quanto tempo está no ar, ou o que aconteceu.
+fn health_text(app: &AppView, now: OffsetDateTime) -> String {
+    let at = app.active_since.as_deref().and_then(parse_time);
+    match app.observed_state {
+        ObservedState::Running => at.map_or_else(String::new, |at| {
+            crate::host::duration_text(u64::try_from((now - at).whole_seconds()).unwrap_or(0))
+        }),
+        ObservedState::Failed => app
+            .active_since
+            .as_deref()
+            .and_then(clock)
+            .map_or_else(|| "caiu".to_string(), |hhmm| format!("caiu às {hhmm}")),
+        ObservedState::Stopped => at.map_or_else(
+            || "parada".to_string(),
+            |at| {
+                let seconds = u64::try_from((now - at).whole_seconds()).unwrap_or(0);
+                format!("parada há {}", crate::host::duration_text(seconds))
+            },
         ),
-        _ => format_memory(app.memory_bytes),
+        ObservedState::Transitioning => "reiniciando".to_string(),
+        _ => String::new(),
+    }
+}
+
+fn fleet_row(app: &AppView, spark: Option<chart::Spark>, now: OffsetDateTime) -> FleetRow {
+    let class = row_class(app);
+    let alert = match class {
+        RowClass::Failed => Some(RowAlert {
+            text: format!(
+                "Saiu com código {} depois de {} reinícios.",
+                app.exit_code
+                    .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
+                app.restarts
+                    .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
+            ),
+            failed: true,
+        }),
+        RowClass::NearLimit => app.memory_bytes.map(|bytes| RowAlert {
+            text: format!(
+                "Memória a {}% do limite.",
+                (bytes / (1024 * 1024) * 100 + u64::from(app.memory_max_mb) / 2)
+                    / u64::from(app.memory_max_mb).max(1)
+            ),
+            failed: false,
+        }),
+        _ => None,
     };
+    let running = app.observed_state == ObservedState::Running;
+    // O valor atual vem da própria leitura da unidade, não da última amostra da série.
+    let mem_now = app
+        .memory_bytes
+        .filter(|_| running || app.observed_state == ObservedState::Transitioning)
+        .map(format_memory_bytes)
+        .or_else(|| {
+            spark
+                .as_ref()
+                .and_then(|spark| spark.memory_now_mb)
+                .filter(|_| running)
+                .map(|mb| format!("{mb:.0} MB"))
+        })
+        .unwrap_or_default();
+    let cpu_now = spark
+        .as_ref()
+        .and_then(|spark| spark.cpu_now)
+        .filter(|_| running || app.observed_state == ObservedState::Transitioning)
+        .map(|cpu| format!("{cpu:.0}%"))
+        .unwrap_or_default();
     FleetRow {
         name: app.name.clone(),
         release: app
             .current_release
             .clone()
             .unwrap_or_else(|| "sem release".into()),
+        release_when: when_label(app.active_since.as_deref(), now),
         state_label: state_label(app.observed_state),
         pill_class: pill_class(app.observed_state),
-        problem: matches!(
-            app.observed_state,
-            ObservedState::Failed | ObservedState::Transitioning
-        ),
-        // Escala absoluta do esboço (12 MB = 46 px), com teto de 96 px.
-        bar_px: u32::try_from((used_mb * 19 / 5).clamp(u64::from(app.memory_bytes.is_some()), 96))
-            .unwrap_or(96),
-        detail,
-        since: since_label(app.active_since.as_deref(), OffsetDateTime::now_utc()),
+        class: class.css(),
+        spark,
+        mem_limit: if mem_now.is_empty() {
+            String::new()
+        } else {
+            format!("de {}", app.memory_max_mb)
+        },
+        mem_now,
+        cpu_now,
+        health_text: health_text(app, now),
+        domain: app.domain.clone().unwrap_or_default(),
+        alert,
     }
 }
 
@@ -210,7 +345,7 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
         title: format!(
             "{} {}",
             app.name,
-            if failed { "parou" } else { "está parada" }
+            if failed { "falhou" } else { "está parada" }
         ),
         summary,
         summary_short,
@@ -226,20 +361,132 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
     })
 }
 
-fn problem_labels(apps: &[AppView]) -> Vec<Problem> {
-    apps.iter()
-        .filter_map(|app| {
-            let (text, strong) = match app.observed_state {
-                ObservedState::Failed => (format!("{} parada", app.name), true),
-                ObservedState::Stopped if app.desired_state == DesiredState::Running => {
-                    (format!("{} parada", app.name), true)
-                }
-                ObservedState::Transitioning => (format!("{} reiniciando", app.name), false),
-                _ => return None,
-            };
-            Some(Problem { text, strong })
-        })
-        .collect()
+/// O resumo do topo conta com as mesmas classes e palavras do selo de cada linha.
+fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
+    let count = |wanted: RowClass| classes.iter().filter(|class| **class == wanted).count();
+    let mut out = Vec::new();
+    let failed = count(RowClass::Failed);
+    if failed > 0 {
+        let word = if failed == 1 { "falhou" } else { "falharam" };
+        out.push(Problem {
+            text: format!("{failed} {word}"),
+            strong: true,
+            warn: false,
+        });
+    }
+    let restarting = count(RowClass::Restarting);
+    if restarting > 0 {
+        out.push(Problem {
+            text: format!("{restarting} reiniciando"),
+            strong: false,
+            warn: false,
+        });
+    }
+    let stopped = count(RowClass::Stopped);
+    if stopped > 0 {
+        let word = if stopped == 1 { "parada" } else { "paradas" };
+        out.push(Problem {
+            text: format!("{stopped} {word}"),
+            strong: false,
+            warn: false,
+        });
+    }
+    let near = count(RowClass::NearLimit);
+    if near > 0 {
+        out.push(Problem {
+            text: format!("{near} perto do limite"),
+            strong: false,
+            warn: true,
+        });
+    }
+    out
+}
+
+/// `4,5 de 15,7 GB` a partir de MB.
+fn gb_pair(used_mb: u64, total_mb: u64) -> String {
+    let gb = |mb: u64| format!("{:.1}", mb as f64 / 1024.0).replace('.', ",");
+    format!("{} de {} GB", gb(used_mb), gb(total_mb))
+}
+
+fn percent(used: u64, total: u64) -> u32 {
+    u32::try_from(used * 100 / total.max(1))
+        .unwrap_or(100)
+        .min(100)
+}
+
+/// A faixa de saúde do host e do Hephaestus: tudo lido na hora, e o que não der para ler some.
+fn health_strip(
+    host: &crate::host::HostInfo,
+    services: Option<&[(&'static str, ObservedState)]>,
+    chain: &ChainView,
+) -> Vec<Cell> {
+    let mut cells = Vec::new();
+    let uptime = crate::host::uptime_secs()
+        .map(|secs| format!(" · {} ligado", crate::host::duration_text(secs)))
+        .unwrap_or_default();
+    cells.push(Cell {
+        label: "Host",
+        text: format!("{}{uptime}", host.name),
+        pct: None,
+        mark: None,
+    });
+    if let Some((used, total)) = host.ram_mb {
+        cells.push(Cell {
+            label: "Memória",
+            text: gb_pair(used, total),
+            pct: Some(percent(used, total)),
+            mark: None,
+        });
+    }
+    if let Some((used, total)) = host.disk_gb {
+        cells.push(Cell {
+            label: "Disco",
+            text: format!("{used} de {total} GB"),
+            pct: Some(percent(used, total)),
+            mark: None,
+        });
+    }
+    let rss = crate::host::own_rss_mb().map_or_else(String::new, |mb| format!(" · {mb} MB"));
+    cells.push(Cell {
+        label: "Daemon",
+        text: format!("v{}{rss} · ok", env!("CARGO_PKG_VERSION")),
+        pct: None,
+        mark: None,
+    });
+    if let Some(services) = services {
+        let word = |state: ObservedState| match state {
+            ObservedState::Running => "ativo",
+            ObservedState::Unknown => "não instalado",
+            ObservedState::Failed => "falhou",
+            _ => "parado",
+        };
+        let all_up = services
+            .iter()
+            .all(|(_, state)| *state == ObservedState::Running);
+        cells.push(Cell {
+            label: "Caddy · Postgres",
+            text: services
+                .iter()
+                .map(|(_, state)| word(*state))
+                .collect::<Vec<_>>()
+                .join(" · "),
+            pct: None,
+            mark: Some(all_up),
+        });
+    }
+    if chain.known {
+        cells.push(Cell {
+            label: "Cadeia",
+            text: if chain.ok {
+                format!("íntegra · {} registros", chain.checked)
+            } else {
+                format!("quebrada · {}", chain.reason)
+            },
+            pct: None,
+            mark: Some(chain.ok),
+        });
+    }
+    cells
 }
 
 fn build_trail(entries: Vec<AuditEntryView>, chain: &ChainView) -> Trail {
@@ -282,6 +529,7 @@ fn build_trail(entries: Vec<AuditEntryView>, chain: &ChainView) -> Trail {
 pub async fn fleet(
     State(state): State<PanelState>,
     session: Session,
+    Query(query): Query<FleetQuery>,
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
     // Sem systemd a frota ainda abre, com o aviso; qualquer outro erro segue o caminho comum.
@@ -300,6 +548,35 @@ pub async fn fleet(
             Err(error) => return Err(error),
         }
     };
+    // Sparklines: uma chamada para todas as apps; sem elas a Frota abre igual, com "sem dados".
+    let summary = if state.demo {
+        Some(
+            demo::apps()
+                .iter()
+                .map(|app| demo::series(&app.name, MetricsRange::Day))
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        state
+            .blocking({
+                let caller = caller.clone();
+                move |manager| manager.metrics_summary(&caller)
+            })
+            .await
+            .ok()
+            .map(|summary| summary.apps)
+    };
+    let mut sparks: std::collections::HashMap<String, chart::Spark> = summary
+        .into_iter()
+        .flatten()
+        .filter_map(|series| {
+            let limit = apps
+                .iter()
+                .find(|app| app.name == series.app)?
+                .memory_max_mb;
+            Some((series.app.clone(), chart::spark(&series, limit.into())?))
+        })
+        .collect();
     // Sem `audit.read` o friso some; não é erro da tela.
     let entries = if state.demo {
         Some(demo::audit())
@@ -313,13 +590,70 @@ pub async fn fleet(
             .ok()
             .map(|page| page.entries)
     };
-    let trail = match entries {
-        Some(entries) => {
-            let chain = chain_view(chain_report(&state, &session).await);
-            Some(build_trail(entries, &chain))
-        }
-        None => None,
+    let chain = chain_view(chain_report(&state, &session).await);
+    let trail = entries.map(|entries| build_trail(entries, &chain));
+    // Caddy e Postgres pelo systemd; sem permissão ou sem systemd a célula some.
+    let services = if state.demo {
+        Some(vec![
+            ("Caddy", ObservedState::Running),
+            ("Postgres", ObservedState::Running),
+        ])
+    } else {
+        state
+            .blocking({
+                let caller = caller.clone();
+                move |manager| manager.host_services(&caller)
+            })
+            .await
+            .ok()
     };
+    let strip = health_strip(&crate::host::HostInfo::read(), services.as_deref(), &chain);
+    let now = OffsetDateTime::now_utc();
+    let classes: Vec<RowClass> = apps.iter().map(row_class).collect();
+    let is_problem = |class: RowClass| matches!(class, RowClass::Failed | RowClass::Restarting);
+    let wanted = query.filtro.as_deref().unwrap_or_default();
+    let filters = [
+        ("Todas", "/", "", classes.len()),
+        (
+            "Com problema",
+            "/?filtro=problema",
+            "problema",
+            classes.iter().filter(|class| is_problem(**class)).count(),
+        ),
+        (
+            "Paradas",
+            "/?filtro=paradas",
+            "paradas",
+            classes
+                .iter()
+                .filter(|class| **class == RowClass::Stopped)
+                .count(),
+        ),
+    ]
+    .map(|(label, href, key, count)| Filter {
+        label,
+        href,
+        count,
+        current: key == wanted || (key.is_empty() && !matches!(wanted, "problema" | "paradas")),
+    });
+    // Ordem: falha, reiniciando, perto do limite, ativas, paradas (estável dentro de cada grupo).
+    let mut ordered: Vec<(RowClass, &AppView)> = classes.iter().copied().zip(apps.iter()).collect();
+    ordered.sort_by_key(|(class, _)| match class {
+        RowClass::Failed => 0,
+        RowClass::Restarting => 1,
+        RowClass::NearLimit => 2,
+        RowClass::Active => 3,
+        RowClass::Stopped => 4,
+    });
+    let rows = ordered
+        .into_iter()
+        .filter(|(class, _)| match wanted {
+            "problema" => is_problem(*class),
+            "paradas" => *class == RowClass::Stopped,
+            _ => true,
+        })
+        .map(|(_, app)| fleet_row(app, sparks.remove(&app.name), now))
+        .collect();
     render(&FleetPage {
         chrome: state.chrome(&session.info.csrf),
         unreachable,
@@ -328,9 +662,11 @@ pub async fn fleet(
             .iter()
             .filter(|app| app.observed_state == ObservedState::Running)
             .count(),
-        problems: problem_labels(&apps),
+        problems: problem_labels(&classes),
+        strip,
+        filters: filters.into(),
         focus: pick_focus(&apps),
-        apps: apps.iter().map(fleet_row).collect(),
+        apps: rows,
         trail,
     })
 }
@@ -397,7 +733,10 @@ pub async fn app(
         exit_code: view
             .exit_code
             .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
-        active_since: view.active_since.clone().unwrap_or_else(|| UNKNOWN.into()),
+        active_since: view
+            .active_since
+            .as_deref()
+            .map_or_else(|| UNKNOWN.into(), crate::global_screens::when_text),
         can_start: view.observed_state != ObservedState::Running,
         can_stop: view.observed_state != ObservedState::Stopped,
         app: view,

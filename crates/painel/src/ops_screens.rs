@@ -197,7 +197,14 @@ pub async fn releases(
         chrome: state.chrome(&session.info.csrf),
         name: view.name,
         tab: "releases",
-        releases,
+        releases: releases.map(|rows| {
+            rows.into_iter()
+                .map(|row| ReleaseRow {
+                    created_at: crate::global_screens::when_text(&row.created_at),
+                    ..row
+                })
+                .collect()
+        }),
     })
 }
 

@@ -13,6 +13,8 @@
 {% endfor %}
 </tbody></table>
 {% endif %}
+<h2>Enviar uma release</h2>
+<p class="legend">O envio do binário é feito pelo CLI ou pela API (<code>POST /v1/apps/{{ name }}/releases</code>, com versão, sha256 e arquitetura nos cabeçalhos). O painel mostra o resultado aqui e permite voltar para uma release anterior.</p>
 {% else %}
 {% include "unavailable.html" %}
 {% endif %}

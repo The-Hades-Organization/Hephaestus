@@ -54,6 +54,12 @@ pub struct ManagerDeps {
 const PORT_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const PORT_POLL: Duration = Duration::from_millis(100);
 
+/// Unidades de apoio mostradas na faixa de saúde: rótulo e nome da unit.
+const HOST_UNITS: [(&str, &str); 2] = [
+    ("Caddy", "caddy.service"),
+    ("Postgres", "postgresql.service"),
+];
+
 pub struct Manager {
     pub(crate) db: Db,
     pub(crate) clock: Clock,
@@ -313,6 +319,45 @@ impl Manager {
     ) -> Result<hephaestus_api::MetricsSeries, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
         crate::metrics::series_for(&self.db, &name, range, now_ms(&self.clock)?)
+    }
+
+    /// Resumo de 24 h (30 pontos) de todos os apps que o chamador pode ler, numa chamada só.
+    pub fn metrics_summary(
+        &self,
+        caller: &Caller,
+    ) -> Result<hephaestus_api::MetricsSummary, CoreError> {
+        let access = self.access_for(caller)?;
+        let now = now_ms(&self.clock)?;
+        let apps = self
+            .db
+            .list_apps()?
+            .iter()
+            .filter(|app| access.allows(PERM_APP_READ, &app_resource(app.name.as_str())))
+            .map(|app| crate::metrics::summary_for(&self.db, &app.name, now))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(hephaestus_api::MetricsSummary {
+            step_secs: crate::metrics::SUMMARY_STEP_SECS,
+            apps,
+        })
+    }
+
+    /// Estado das unidades de apoio da máquina (Caddy e Postgres), lido do systemd, para a faixa
+    /// de saúde do painel. Unit que não existe volta como `Unknown`.
+    pub fn host_services(
+        &self,
+        caller: &Caller,
+    ) -> Result<Vec<(&'static str, ObservedState)>, CoreError> {
+        self.access_for(caller)?;
+        Ok(HOST_UNITS
+            .iter()
+            .map(|(label, unit)| {
+                let state = self
+                    .services
+                    .status(unit)
+                    .map_or(ObservedState::Unknown, |status| observed_from(&status));
+                (*label, state)
+            })
+            .collect())
     }
 
     pub fn create_app(
@@ -820,6 +865,24 @@ mod tests {
 
     fn trail(fx: &Fixture) -> Vec<hephaestus_api::AuditEntryView> {
         fx.manager.audit_page(&root(), None, 200).unwrap().entries
+    }
+
+    #[test]
+    fn host_services_lists_caddy_and_postgres_with_their_unit_state() {
+        let fx = fixture();
+        fx.services
+            .active
+            .lock()
+            .unwrap()
+            .insert("caddy.service".to_string(), true);
+        let services = fx.manager.host_services(&root()).unwrap();
+        assert_eq!(
+            services,
+            [
+                ("Caddy", ObservedState::Running),
+                ("Postgres", ObservedState::Stopped)
+            ]
+        );
     }
 
     #[test]

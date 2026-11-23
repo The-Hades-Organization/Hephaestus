@@ -1,0 +1,16 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Nova app · Hephaestus{% endblock %}
+{% block content %}
+<h1>Nova app</h1>
+<form hx-post="/apps/nova">
+<label>Nome <input name="name" required maxlength="63" pattern="[a-z][a-z0-9-]*" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label>Porta <input name="port" type="number" required min="1024" max="65535" inputmode="numeric"></label>
+<label>Memória máxima (MB) <input name="memory_max_mb" type="number" required min="16" max="16384" value="{{ default_memory }}" inputmode="numeric"></label>
+<label>Cota de CPU (%) <input name="cpu_quota_percent" type="number" required min="5" max="800" value="{{ default_cpu }}" inputmode="numeric"></label>
+<label>Domínio (opcional) <input name="domain" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
+<label class="check"><input type="checkbox" name="workdir_data" value="on"> O processo roda em <code>data/</code> (para apps que gravam em caminhos relativos)</label>
+<button class="btn btn-pri" type="submit">Criar app</button>
+</form>
+<p class="legend">Depois de criada, a app espera a primeira release. Envie o binário pelo CLI.</p>
+{% endblock %}

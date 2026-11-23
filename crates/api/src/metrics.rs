@@ -76,3 +76,12 @@ pub struct MetricsSeries {
     /// Do mais antigo para o mais novo.
     pub points: Vec<MetricPoint>,
 }
+
+/// `GET /v1/metrics/summary`: 24 h em 30 pontos de cada app que o chamador lê, numa chamada só
+/// (a Frota do painel usa para as sparklines, sem uma consulta por app).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MetricsSummary {
+    /// Largura de cada ponto, em segundos (2880 = 48 min).
+    pub step_secs: u64,
+    pub apps: Vec<MetricsSeries>,
+}

@@ -14,7 +14,7 @@ use crate::app::AppName;
 use crate::error::CoreError;
 use crate::store::Db;
 
-pub use series::build_series;
+pub use series::{SUMMARY_STEP_SECS, build_series, build_series_with_step};
 
 /// Intervalo entre amostras do daemon.
 pub const SAMPLE_INTERVAL_SECS: u64 = 60;
@@ -136,6 +136,26 @@ pub fn series_for(
     Ok(build_series(app.as_str(), range, now_ms, &samples))
 }
 
+/// Série de 24 h em 30 pontos de um app, para o resumo da frota.
+pub fn summary_for(db: &Db, app: &AppName, now_ms: i64) -> Result<MetricsSeries, CoreError> {
+    let range = MetricsRange::Day;
+    let window_ms = i64::try_from(range.duration_secs() * 1_000)
+        .map_err(|_| CoreError::Internal("janela fora da faixa".into()))?;
+    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000)
+        .map_err(|_| CoreError::Internal("intervalo fora da faixa".into()))?;
+    let samples = db.samples_since(
+        app,
+        now_ms.saturating_sub(window_ms).saturating_sub(lead_ms),
+    )?;
+    Ok(build_series_with_step(
+        app.as_str(),
+        range,
+        SUMMARY_STEP_SECS,
+        now_ms,
+        &samples,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +197,24 @@ mod tests {
             [1_000, 2_000]
         );
         assert_eq!(read[0], sample(1_000));
+    }
+
+    #[test]
+    fn summary_has_about_thirty_points_for_a_day() {
+        let db = memory_db();
+        let app = insert_app(&db, "api");
+        let now = 100 * 86_400_000_i64;
+        for minute in 0..(24 * 60) {
+            db.insert_sample(&app, &sample(now - minute * 60_000))
+                .unwrap();
+        }
+        let series = summary_for(&db, &app, now).unwrap();
+        assert_eq!(series.step_secs, SUMMARY_STEP_SECS);
+        assert!(
+            (29..=31).contains(&series.points.len()),
+            "{}",
+            series.points.len()
+        );
     }
 
     #[test]

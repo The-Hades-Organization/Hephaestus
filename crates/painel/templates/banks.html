@@ -1,0 +1,19 @@
+{% extends "layout.html" %}
+{% block nav_banks %} aria-current="page"{% endblock %}
+{% block title %}Bancos · Hephaestus{% endblock %}
+{% block content %}
+<h1>Bancos</h1>
+{% if let Some(rows) = rows %}
+{% if rows.is_empty() %}
+<div class="vazio">Nenhuma app tem banco ainda. Abra uma app e use a aba Banco para criar o banco e o papel dela.</div>
+{% else %}
+<div class="rolagem">
+<table><thead><tr><th>App</th><th>Banco</th><th>Tamanho</th><th>Último backup</th></tr></thead><tbody>
+{% for row in rows %}<tr><td><a href="/apps/{{ row.app }}/banco"><b>{{ row.app }}</b></a></td><td class="mono">{{ row.database }}</td><td>{{ row.size }}</td><td>{% if row.stale %}<span class="aviso">{{ row.backup }}</span>{% else %}{{ row.backup }}{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+</div>
+{% endif %}
+{% else %}
+{% include "unavailable.html" %}
+{% endif %}
+{% endblock %}

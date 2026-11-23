@@ -1,0 +1,383 @@
+//! As telas globais: Bancos, Acessos e Sistema. Toda leitura passa pelo `Manager`, que decide o acesso;
+//! o que o chamador não pode ver some da tela ou vira o estado "sem permissão", nunca um erro seco.
+
+use askama::Template;
+use axum::extract::State;
+use axum::response::Html;
+use hephaestus_api::{
+    BackupView, DatabaseView, EffectView, GrantList, GrantSubject, ObservedState, WhoAmI,
+};
+use hephaestus_core::CoreError;
+use time::OffsetDateTime;
+
+use crate::auth::Session;
+use crate::demo;
+use crate::error::PanelError;
+use crate::host::{self, HostInfo};
+use crate::state::{Chrome, PanelState};
+
+fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
+    page.render().map(Html).map_err(|error| {
+        tracing::error!(%error, "falha ao renderizar o template");
+        PanelError::Internal
+    })
+}
+
+/// Tamanho legível em KB, MB ou GB.
+pub fn size_text(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    const GB: u64 = MB * 1024;
+    match bytes {
+        b if b >= GB => format!("{:.1} GB", b as f64 / GB as f64).replace('.', ","),
+        b if b >= MB => format!("{} MB", b / MB),
+        b => format!("{} KB", b / KB),
+    }
+}
+
+/// "há 7 h", "há 2 dias" ou "agora" a partir de um instante ISO 8601 em UTC.
+fn ago(iso: &str, now: OffsetDateTime) -> String {
+    let Some(at) = crate::screens::parse_time(iso) else {
+        return String::new();
+    };
+    let elapsed = now - at;
+    match (elapsed.whole_days(), elapsed.whole_hours()) {
+        (days, _) if days >= 1 => format!("há {days} dia{}", if days == 1 { "" } else { "s" }),
+        (_, hours) if hours >= 1 => format!("há {hours} h"),
+        _ => "agora".to_string(),
+    }
+}
+
+/// "23/11/2026 04:12 UTC" a partir de um instante ISO 8601; sem leitura possível, o texto original.
+pub fn when_text(iso: &str) -> String {
+    crate::screens::parse_time(iso).map_or_else(
+        || iso.to_string(),
+        |at| {
+            format!(
+                "{:02}/{:02}/{} {:02}:{:02} UTC",
+                at.day(),
+                u8::from(at.month()),
+                at.year(),
+                at.hour(),
+                at.minute()
+            )
+        },
+    )
+}
+
+// ---- bancos ----
+
+struct BankRow {
+    app: String,
+    database: String,
+    size: String,
+    backup: String,
+    /// Sem backup, ou o último passou de um dia e meio: a linha pede atenção.
+    stale: bool,
+}
+
+#[derive(Template)]
+#[template(path = "banks.html")]
+struct BanksPage {
+    chrome: Chrome,
+    rows: Option<Vec<BankRow>>,
+}
+
+/// Mais que isto sem backup agendado é sinal de que o agendador parou.
+const BACKUP_STALE_HOURS: i64 = 36;
+
+fn bank_row(app: String, view: &DatabaseView, now: OffsetDateTime) -> BankRow {
+    let backup = view.last_backup.as_ref();
+    let stale = backup.is_none_or(|backup: &BackupView| {
+        crate::screens::parse_time(&backup.created_at)
+            .is_none_or(|at| (now - at).whole_hours() >= BACKUP_STALE_HOURS)
+    });
+    BankRow {
+        app,
+        database: view.name.clone(),
+        size: size_text(view.size_bytes),
+        backup: backup.map_or_else(
+            || "nenhum backup".to_string(),
+            |backup| {
+                format!(
+                    "{} · {}",
+                    ago(&backup.created_at, now),
+                    size_text(backup.size_bytes)
+                )
+            },
+        ),
+        stale,
+    }
+}
+
+/// Os bancos de todos os apps que o chamador lê. `None` quando o Postgres não está nesta versão.
+pub async fn banks(
+    State(state): State<PanelState>,
+    session: Session,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let found: Option<Vec<(String, DatabaseView)>> = if state.demo {
+        Some(demo::databases())
+    } else {
+        state
+            .blocking(move |manager| {
+                let mut found = Vec::new();
+                for app in manager.list_apps(&caller)? {
+                    match manager.get_database(&caller, &app.name) {
+                        Ok(view) => found.push((app.name, view)),
+                        // App sem banco ainda: fora da lista.
+                        Err(CoreError::NotFound) => {}
+                        Err(CoreError::Unavailable(_) | CoreError::Conflict(_)) => return Ok(None),
+                        Err(error) => return Err(error),
+                    }
+                }
+                Ok(Some(found))
+            })
+            .await?
+    };
+    let now = OffsetDateTime::now_utc();
+    render(&BanksPage {
+        chrome: state.chrome(&session.info.csrf),
+        rows: found.map(|found| {
+            found
+                .into_iter()
+                .map(|(app, view)| bank_row(app, &view, now))
+                .collect()
+        }),
+    })
+}
+
+// ---- acessos ----
+
+struct GrantRow {
+    subject: String,
+    permission: String,
+    target: String,
+    allow: bool,
+}
+
+struct Assignment {
+    subject: String,
+    role: String,
+}
+
+#[derive(Template)]
+#[template(path = "access.html")]
+struct AccessPage {
+    chrome: Chrome,
+    actor: String,
+    interface: String,
+    roles: String,
+    /// `None`: o usuário não tem `grants.read`.
+    grants: Option<Vec<GrantRow>>,
+    assignments: Vec<Assignment>,
+}
+
+fn grant_rows(list: GrantList) -> (Vec<GrantRow>, Vec<Assignment>) {
+    let grants = list
+        .grants
+        .into_iter()
+        .map(|grant| GrantRow {
+            subject: match grant.subject {
+                GrantSubject::User { id } => id,
+                GrantSubject::Role { id } => format!("papel {id}"),
+                GrantSubject::Any => "qualquer ator".to_string(),
+            },
+            permission: grant.permission,
+            target: match grant.target.id {
+                Some(id) => format!("{} {id}", grant.target.kind),
+                None => grant.target.kind,
+            },
+            allow: grant.effect == EffectView::Allow,
+        })
+        .collect();
+    let assignments = list
+        .assignments
+        .into_iter()
+        .map(|assignment| Assignment {
+            subject: assignment.subject,
+            role: assignment.role,
+        })
+        .collect();
+    (grants, assignments)
+}
+
+pub async fn access(
+    State(state): State<PanelState>,
+    session: Session,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let (who, list): (WhoAmI, Option<GrantList>) = if state.demo {
+        (demo::whoami(), Some(demo::grants()))
+    } else {
+        state
+            .blocking(move |manager| {
+                let who = manager.whoami(&caller)?;
+                // Sem `grants.read` a lista some; o resto da tela continua.
+                let list = match manager.list_grants(&caller) {
+                    Ok(list) => Some(list),
+                    Err(CoreError::Forbidden) => None,
+                    Err(error) => return Err(error),
+                };
+                Ok((who, list))
+            })
+            .await?
+    };
+    let (grants, assignments) = match list {
+        Some(list) => {
+            let (grants, assignments) = grant_rows(list);
+            (Some(grants), assignments)
+        }
+        None => (None, Vec::new()),
+    };
+    render(&AccessPage {
+        chrome: state.chrome(&session.info.csrf),
+        actor: who.actor,
+        interface: who.interface,
+        roles: who.roles.join(", "),
+        grants,
+        assignments,
+    })
+}
+
+// ---- sistema ----
+
+struct Fact {
+    label: &'static str,
+    value: String,
+    /// `Some(true)` ok, `Some(false)` problema, `None` neutro.
+    mark: Option<bool>,
+}
+
+#[derive(Template)]
+#[template(path = "system.html")]
+struct SystemPage {
+    chrome: Chrome,
+    host: Vec<Fact>,
+    daemon: Vec<Fact>,
+    services: Vec<Fact>,
+}
+
+/// Carga do host em 1, 5 e 15 minutos (`/proc/loadavg`).
+fn load_text() -> Option<String> {
+    let text = std::fs::read_to_string("/proc/loadavg").ok()?;
+    let mut parts = text.split_whitespace();
+    let (one, five, fifteen) = (parts.next()?, parts.next()?, parts.next()?);
+    Some(format!("{one} · {five} · {fifteen}").replace('.', ","))
+}
+
+fn service_word(state: ObservedState) -> (&'static str, Option<bool>) {
+    match state {
+        ObservedState::Running => ("ativo", Some(true)),
+        ObservedState::Unknown => ("não instalado", None),
+        ObservedState::Failed => ("falhou", Some(false)),
+        _ => ("parado", Some(false)),
+    }
+}
+
+pub async fn system(
+    State(state): State<PanelState>,
+    session: Session,
+) -> Result<Html<String>, PanelError> {
+    let caller = session.caller()?;
+    let info = HostInfo::read();
+    let mut host = vec![Fact {
+        label: "Nome",
+        value: info.name.clone(),
+        mark: None,
+    }];
+    if let Some(secs) = host::uptime_secs() {
+        host.push(Fact {
+            label: "Ligado há",
+            value: host::duration_text(secs),
+            mark: None,
+        });
+    }
+    if let Some(load) = load_text() {
+        host.push(Fact {
+            label: "Carga (1 · 5 · 15 min)",
+            value: load,
+            mark: None,
+        });
+    }
+    if let Some((used, total)) = info.ram_mb {
+        host.push(Fact {
+            label: "Memória",
+            value: format!("{used} de {total} MB"),
+            mark: None,
+        });
+    }
+    if let Some((used, total)) = info.disk_gb {
+        host.push(Fact {
+            label: "Disco",
+            value: format!("{used} de {total} GB"),
+            mark: None,
+        });
+    }
+    let mut daemon = vec![Fact {
+        label: "Versão",
+        value: format!("v{}", env!("CARGO_PKG_VERSION")),
+        mark: Some(true),
+    }];
+    if let Some(mb) = host::own_rss_mb() {
+        daemon.push(Fact {
+            label: "Memória do daemon",
+            value: format!("{mb} MB"),
+            mark: None,
+        });
+    }
+    let units = if state.demo {
+        Some(vec![
+            ("Caddy", ObservedState::Running),
+            ("Postgres", ObservedState::Running),
+        ])
+    } else {
+        state
+            .blocking(move |manager| manager.host_services(&caller))
+            .await
+            .ok()
+    };
+    let services = units
+        .into_iter()
+        .flatten()
+        .map(|(label, unit)| {
+            let (word, mark) = service_word(unit);
+            Fact {
+                label,
+                value: word.to_string(),
+                mark,
+            }
+        })
+        .collect();
+    render(&SystemPage {
+        chrome: state.chrome(&session.info.csrf),
+        host,
+        daemon,
+        services,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_use_the_unit_that_fits() {
+        assert_eq!(size_text(900), "0 KB");
+        assert_eq!(size_text(31 * 1024 * 1024), "31 MB");
+        assert_eq!(size_text(3 * 1024 * 1024 * 1024 / 2), "1,5 GB");
+    }
+
+    #[test]
+    fn a_database_without_backup_is_stale() {
+        let view = DatabaseView {
+            name: "hph_x".into(),
+            role: "hph_x".into(),
+            size_bytes: 1,
+            last_backup: None,
+        };
+        let row = bank_row("x".into(), &view, OffsetDateTime::now_utc());
+        assert!(row.stale);
+        assert_eq!(row.backup, "nenhum backup");
+    }
+}

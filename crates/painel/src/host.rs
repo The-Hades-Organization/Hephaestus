@@ -45,6 +45,42 @@ impl HostInfo {
     }
 }
 
+/// Tempo ligado do host, em segundos (`/proc/uptime`).
+pub fn uptime_secs() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/uptime").ok()?;
+    let seconds: f64 = text.split_whitespace().next()?.parse().ok()?;
+    Some(seconds as u64)
+}
+
+/// Memória residente do próprio processo, em MB (`VmRSS` de `/proc/self/status`).
+pub fn own_rss_mb() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: u64 = text
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()?;
+    Some(kb / 1024)
+}
+
+/// `7 d 3 h`, `3 h 12 min` ou `12 min`: duas unidades no máximo, a maior primeiro.
+pub fn duration_text(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    if days > 0 && hours == 0 {
+        format!("{days} d")
+    } else if days > 0 {
+        format!("{days} d {hours} h")
+    } else if hours > 0 && minutes == 0 {
+        format!("{hours} h")
+    } else if hours > 0 {
+        format!("{hours} h {minutes} min")
+    } else {
+        format!("{minutes} min")
+    }
+}
+
 fn read_name() -> String {
     ["/proc/sys/kernel/hostname", "/etc/hostname"]
         .iter()
@@ -82,6 +118,15 @@ mod tests {
         let text = "MemTotal:        980000 kB\nMemFree:  1 kB\nMemAvailable:    560000 kB\n";
         assert_eq!(parse_meminfo(text), Some((410, 957)));
         assert_eq!(parse_meminfo("MemTotal: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn durations_keep_the_two_largest_units() {
+        assert_eq!(duration_text(7 * 86_400 + 3 * 3600 + 59), "7 d 3 h");
+        assert_eq!(duration_text(3600 + 12 * 60), "1 h 12 min");
+        assert_eq!(duration_text(90), "1 min");
+        assert_eq!(duration_text(2 * 3600), "2 h");
+        assert_eq!(duration_text(86_400), "1 d");
     }
 
     #[test]

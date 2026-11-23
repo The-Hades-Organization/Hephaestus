@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block nav_system %} aria-current="page"{% endblock %}
+{% block title %}Sistema · Hephaestus{% endblock %}
+{% block content %}
+<h1>Sistema</h1>
+<h2>Host</h2>
+<dl class="facts">{% for fact in host %}<dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>{% endfor %}</dl>
+<h2>Daemon</h2>
+<dl class="facts">{% for fact in daemon %}<dt>{{ fact.label }}</dt><dd>{% if let Some(ok) = fact.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ fact.value }}</dd>{% endfor %}</dl>
+<h2>Serviços de apoio</h2>
+{% if services.is_empty() %}<p class="notice" role="status">O estado do Caddy e do Postgres não está disponível para o seu usuário.</p>{% else %}
+<dl class="facts">{% for fact in services %}<dt>{{ fact.label }}</dt><dd>{% if let Some(ok) = fact.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ fact.value }}</dd>{% endfor %}</dl>
+{% endif %}
+{% endblock %}

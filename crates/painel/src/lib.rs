@@ -1,9 +1,11 @@
 //! Painel web do Hephaestus: HTML no servidor (askama + htmx), embutido no binário.
 
+pub mod app_screens;
 pub mod auth;
 pub mod chart;
 pub mod demo;
 pub mod error;
+pub mod global_screens;
 pub mod host;
 pub mod manager_ops;
 pub mod ops;

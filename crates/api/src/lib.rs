@@ -31,7 +31,7 @@ pub use deploy::{
 pub use env::{ENV_REDACTED, EnvChange, EnvVarView, EnvView};
 pub use error::{ErrorBody, ErrorCode};
 pub use logs::{LogLine, LogPage};
-pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries};
+pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries, MetricsSummary};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};
 
 /// Prefixo de todas as rotas desta versão.

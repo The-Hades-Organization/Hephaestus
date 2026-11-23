@@ -1,0 +1,110 @@
+@import url("../../crates/painel/assets/painel.css");
+/* Mocks da v2: reaproveitam a folha atual (tokens, cabeçalho, pílulas, friso) e acrescentam só o que a v2 pede.
+   As fontes são redeclaradas aqui porque a folha atual aponta para /assets/ (caminho do binário). */
+@font-face{font-family:"Marcellus";font-weight:400;font-display:swap;src:url("../../crates/painel/assets/fonts/Marcellus-400.woff2") format("woff2")}
+@font-face{font-family:"Figtree";font-weight:300 900;font-display:swap;src:url("../../crates/painel/assets/fonts/Figtree-Variable.woff2") format("woff2")}
+@font-face{font-family:"Geist Mono";font-weight:100 900;font-display:swap;src:url("../../crates/painel/assets/fonts/GeistMono-Variable.woff2") format("woff2")}
+
+.mut{color:var(--barro)}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.cab nav .ico{display:none}
+.cab nav a{padding:9px 14px}
+.host{margin-left:auto}
+
+/* cabeçalho de página */
+.titulo{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 24px}
+.titulo .sub{flex:1;margin:0}
+.titulo .acoes{margin:0;align-self:center}
+h1 .cont{font-family:Figtree,sans-serif;font-size:15px;color:var(--barro);margin-left:10px;letter-spacing:0}
+.sub .aviso{color:var(--barro);text-decoration:underline wavy var(--terracota);text-underline-offset:4px}
+
+/* faixa de saúde do host e do daemon */
+.strip{display:grid;grid-template-columns:repeat(6,1fr);gap:0;margin:20px 0 22px;border-top:2px solid var(--verniz);border-bottom:1px solid var(--linha)}
+.strip .cel{padding:12px 16px 12px 0;border-right:1px solid var(--linha);margin-right:16px;min-width:0}
+.strip .cel:last-child{border-right:0;margin-right:0}
+.strip dt{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--barro)}
+.strip dd{font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;display:flex;align-items:center;gap:8px}
+.strip .bar{display:block;height:6px;background:var(--linha);margin-top:8px;border-radius:0}
+.strip .bar i{display:block;height:100%;background:var(--verniz)}
+.ok-mark{width:9px;height:9px;border-radius:50%;background:var(--verde);flex:none}
+
+.filtros{display:flex;gap:6px;margin-bottom:14px}
+.filtros a{min-height:40px;display:inline-flex;align-items:center;padding:0 16px;border-radius:999px;font-weight:600;text-decoration:none;box-shadow:inset 0 0 0 2px var(--linha)}
+.filtros a[aria-current]{background:var(--verniz);color:var(--argila);box-shadow:none}
+
+/* frota: uma linha por app, com tendência */
+.lista{list-style:none;border-top:2px solid var(--verniz)}
+.lista .cab-col,.lista .app{display:grid;grid-template-columns:150px 112px 120px 190px 190px 190px minmax(0,1fr);column-gap:18px;align-items:center}
+.cab-col{padding:10px 0;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--barro);border-bottom:1px solid var(--linha)}
+.lista .app{padding:14px 0 14px 12px;border-bottom:1px solid var(--linha);position:relative}
+.app .nome{font-weight:700;font-size:16px;text-decoration:none}
+.app .nome:hover{text-decoration:underline}
+.app.err{border-left:5px solid var(--erro);padding-left:7px;background:linear-gradient(90deg,rgba(158,31,20,.07),transparent 60%)}
+.app.warn{border-left:5px solid var(--terracota);padding-left:7px}
+.app .rel b{display:block}.app .rel small,.app .dom small{display:block;color:var(--barro);font-size:12.5px}
+.app .dom{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .g{display:grid;grid-template-columns:1fr;gap:2px}
+.g .gl{display:none}
+.g .gv{font-size:12.5px;color:var(--barro);font-variant-numeric:tabular-nums}.g .gv b{color:var(--verniz)}.g .gv i{font-style:normal}
+.spark{display:block;width:100%;height:28px;overflow:visible}
+.spark polyline{fill:none;stroke:var(--verniz);stroke-width:1.8;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.spark.cpu polyline{stroke:var(--terracota-2)}
+.spark .a{fill:var(--linha);opacity:.55}
+.spark circle{fill:var(--verniz)}.spark.cpu circle{fill:var(--terracota-2)}
+.spark .lim{stroke:var(--erro);stroke-dasharray:4 3;stroke-width:1}
+.spark.off polyline{stroke:var(--linha);stroke-dasharray:2 4}.spark.off .a,.spark.off circle{display:none}
+.ticks{display:block;width:100%;height:8px;margin:10px 0 8px}
+.ticks .ok{fill:var(--verde)}.ticks .bad{fill:var(--erro)}.ticks .idle{fill:var(--linha)}
+.app .al{grid-column:1/-1;margin:10px 0 0;font-weight:600;display:flex;gap:8px;align-items:center}
+.app .al .d{width:10px;height:10px;background:var(--erro);transform:rotate(45deg);flex:none}
+.app .al.aviso{color:var(--barro);font-weight:500}
+.rodape-lista{margin:12px 0 0;font-size:12.5px;color:var(--barro)}
+main.frota{padding-bottom:32px}
+
+/* app: migalhas, abas, duas colunas */
+.mig{display:flex;gap:8px;font-size:13px;margin-bottom:10px;color:var(--barro)}.mig b{color:var(--verniz)}
+.appv .tabs a{white-space:nowrap}
+.tabs{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}
+.duas{display:grid;grid-template-columns:1fr 400px;gap:36px;align-items:start}
+.facts code,code{font-family:var(--mono);font-size:13px;background:var(--argila-2);padding:2px 6px}
+.btn-mini{min-height:36px;padding:4px 14px;font-size:13px}
+td .btn-mini{border-color:var(--erro);color:var(--erro)}
+.appv table td:nth-child(3){text-align:right}
+dialog{position:fixed;inset:0;margin:auto;max-width:480px;width:calc(100% - 32px);height:fit-content;background:var(--argila);border:3px solid var(--verniz);padding:28px;box-shadow:0 0 0 100vmax rgba(23,17,14,.55);z-index:20}
+dialog form{display:flex;flex-direction:column;align-items:stretch;gap:14px}
+dialog h2{margin:0;color:var(--erro)}
+dialog .acoes{justify-content:flex-end}
+button:disabled,.btn:disabled{opacity:1;background:var(--linha);border-color:var(--linha);color:var(--barro);cursor:not-allowed}
+
+@media (max-width:1180px){
+ .lista .cab-col{display:none}
+ .lista .app{grid-template-columns:150px 112px 1fr 1fr;row-gap:8px}
+ .app .g.saude,.app .dom{grid-column:span 2}
+ .g .gl{display:block;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--barro)}
+ .strip{grid-template-columns:repeat(3,1fr)}
+}
+@media (max-width:719px){
+ .cab nav .ico{display:block}
+ .cab nav[aria-label="Principal"]{grid-template-columns:repeat(5,1fr)}
+ .cab nav[aria-label="Principal"] a{font-size:11px}
+ .titulo{padding:12px 16px 0}
+ main.frota{padding:0 0 24px}
+ main.frota>*:not(.foco):not(.lista){margin-left:16px;margin-right:16px}
+ .foco{margin:16px;padding:18px}
+ .foco .btn-pri{width:100%;margin-bottom:10px}
+ .foco .duo{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ .strip{grid-template-columns:repeat(3,1fr);margin:12px 16px;font-size:13px}
+ .strip .cel{padding:8px 8px 8px 0;margin-right:8px}
+ .lista .app{display:block;padding:14px 16px;border-left-width:0}
+ .app.err{border-left:5px solid var(--erro);padding-left:11px}
+ .app .l1{display:flex;justify-content:space-between;align-items:center;gap:12px}
+ .app .l2{display:flex;gap:10px;align-items:baseline;margin:4px 0 8px;font-size:13px;color:var(--barro)}.app .l2 b{color:var(--verniz)}.app .l2 .gv{margin-left:auto}
+ .app .l3{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:center}.app .l3 .ticks{margin:0}
+ .duas{grid-template-columns:1fr}
+ .titulo .acoes{width:100%}
+ body{padding-bottom:64px}
+ dialog{padding:20px}
+}
+/* a folha atual reordena os filhos de .app por `order`; na v2 a ordem do DOM é a ordem de leitura */
+.lista .app>*,.lista .app .pill{order:0}
+.lista .app .pill{justify-self:start}

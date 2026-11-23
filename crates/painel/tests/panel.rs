@@ -891,6 +891,32 @@ async fn demo_mode_serves_sample_data_read_only() {
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("dados de exemplo"), "{}", fleet.body);
     assert!(fleet.body.contains("api-rust"), "{}", fleet.body);
+    assert!(
+        fleet.body.contains("Memória nas últimas 24 horas"),
+        "a linha da Frota traz a sparkline com nome acessível"
+    );
+    assert!(
+        fleet.body.contains("Falhou"),
+        "falha e parada são estados distintos"
+    );
+    assert!(
+        fleet.body.contains("1 falhou") && fleet.body.contains("1 parada"),
+        "o resumo do topo usa as mesmas palavras do selo: {}",
+        fleet.body
+    );
+    assert!(!fleet.body.contains("api-rust parada"));
+    for part in [
+        "Memória (24 h)",
+        "Todas 6",
+        "Com problema 2",
+        "Paradas 1",
+        "Nova app",
+        "41 MB",
+    ] {
+        assert!(fleet.body.contains(part), "falta {part} na Frota");
+    }
+    let stopped = get(&h, Some(&cookie), "/?filtro=paradas").await;
+    assert!(stopped.body.contains("assessor") && !stopped.body.contains("notebook"));
     let act = post(&h, &cookie, Some(&csrf), "/apps/api-rust/restart").await;
     assert!(
         act.body.contains("modo demonstração"),
@@ -901,10 +927,172 @@ async fn demo_mode_serves_sample_data_read_only() {
 }
 
 #[tokio::test]
+async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "ana").await;
+    for (path, current, part) in [
+        (
+            "/bancos",
+            "href=\"/bancos\" aria-current=\"page\"",
+            "hph_notebook",
+        ),
+        (
+            "/acessos",
+            "href=\"/acessos\" aria-current=\"page\"",
+            "panel:demo",
+        ),
+        (
+            "/sistema",
+            "href=\"/sistema\" aria-current=\"page\"",
+            "Serviços de apoio",
+        ),
+    ] {
+        let page = get(&h, Some(&cookie), path).await;
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(page.body.contains(current), "{path} marca o item do menu");
+        assert!(page.body.contains(part), "falta {part} em {path}");
+    }
+    let banks = get(&h, Some(&cookie), "/bancos").await;
+    assert!(
+        banks.body.contains("nenhum backup"),
+        "banco sem backup é dito, não escondido"
+    );
+}
+
+#[tokio::test]
+async fn global_screens_require_a_session() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    for path in ["/bancos", "/acessos", "/sistema"] {
+        let page = get(&h, None, path).await;
+        assert_ne!(page.status, StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn header_shows_the_host_and_no_demo_mark_by_default() {
     let h = default_harness();
     let cookie = session(&h, "ana").await;
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("RAM "), "{}", fleet.body);
     assert!(!fleet.body.contains("dados de exemplo"));
+}
+
+#[tokio::test]
+async fn new_app_form_creates_through_the_manager_and_only_for_admins() {
+    let h = default_harness();
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    assert_eq!(
+        get(&h, Some(&admin), "/apps/nova").await.status,
+        StatusCode::OK
+    );
+    let body = "name=notas&port=4100&memory_max_mb=64&cpu_quota_percent=50&domain=";
+    let created = post_form(&h, &admin, &csrf, "/apps/nova", body).await;
+    assert_eq!(created.status, StatusCode::SEE_OTHER, "{}", created.body);
+    assert_eq!(created.headers.get("hx-redirect").unwrap(), "/apps/notas");
+    assert_eq!(
+        get(&h, Some(&admin), "/apps/notas").await.status,
+        StatusCode::OK
+    );
+    let operator = session(&h, "ana").await;
+    let operator_csrf = csrf_of(&h, &operator).await;
+    let other = "name=outra&port=4101&memory_max_mb=64&cpu_quota_percent=50";
+    let denied = post_form(&h, &operator, &operator_csrf, "/apps/nova", other).await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn new_app_form_rejects_a_privileged_port_before_the_manager() {
+    let h = default_harness();
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    let body = "name=notas&port=80&memory_max_mb=64&cpu_quota_percent=50";
+    let reply = post_form(&h, &admin, &csrf, "/apps/nova", body).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        get(&h, Some(&admin), "/apps/notas").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn removing_an_app_needs_its_name_typed_and_the_admin_role() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    let wrong = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=outra").await;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
+    let empty = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=").await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST);
+    let operator = session(&h, "ana").await;
+    let operator_csrf = csrf_of(&h, &operator).await;
+    let denied = post_form(
+        &h,
+        &operator,
+        &operator_csrf,
+        "/apps/loja/remover",
+        "confirm=loja",
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let done = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=loja").await;
+    assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
+    assert_eq!(
+        get(&h, Some(&admin), "/apps/loja").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn database_tab_renders_and_hides_apps_the_user_cannot_read() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let admin = session(&h, "adm").await;
+    let page = get(&h, Some(&admin), "/apps/loja/banco").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Banco"));
+    let stranger = session(&h, "sem-papel").await;
+    assert_eq!(
+        get(&h, Some(&stranger), "/apps/loja/banco").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn restore_and_alias_forms_validate_before_the_manager() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    let restore = "/apps/loja/banco/restaurar";
+    for body in ["backup=x&confirm=outra", "backup=&confirm=loja"] {
+        let reply = post_form(&h, &admin, &csrf, restore, body).await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    for uri in ["/apps/loja/aliases", "/apps/loja/aliases/remover"] {
+        let reply = post_form(&h, &admin, &csrf, uri, "host=https%3A%2F%2Fa.com").await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let page = get(&h, Some(&cookie), "/apps/notebook/banco").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("Restaurar"));
+    let backup = post_form(&h, &cookie, &csrf, "/apps/notebook/banco/backup", "").await;
+    assert_eq!(backup.status, StatusCode::NOT_IMPLEMENTED);
+    let removed = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/notebook/remover",
+        "confirm=notebook",
+    )
+    .await;
+    assert_eq!(removed.status, StatusCode::NOT_IMPLEMENTED);
 }

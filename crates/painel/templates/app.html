@@ -27,11 +27,29 @@
 {% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
 <button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
 </div>
-<h2>Domínio</h2>
+<h2>Domínio e aliases</h2>
 <form hx-post="/apps/{{ name }}/domain">
-
-<label>Domínio <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
+<label>Domínio principal <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
 <button class="btn" type="submit">Salvar</button>
 </form>
 <p class="legend">Campo vazio remove o domínio.</p>
+{% if !app.aliases.is_empty() %}
+<ul class="lista">
+{% for alias in app.aliases %}<li><span class="mono">{{ alias }}</span>
+<form hx-post="/apps/{{ name }}/aliases/remover" class="inline"><input type="hidden" name="host" value="{{ alias }}"><button class="btn" type="submit" hx-confirm="Remover o alias {{ alias }}?">Remover<span class="sr-only"> {{ alias }}</span></button></form></li>
+{% endfor %}</ul>
+{% endif %}
+{% if app.domain.is_some() %}
+<form hx-post="/apps/{{ name }}/aliases">
+<label>Novo alias <input name="host" required maxlength="253" placeholder="www.exemplo.com" inputmode="url" autocapitalize="none"></label>
+<button class="btn" type="submit">Acrescentar</button>
+</form>
+{% else %}<p class="legend">Defina o domínio principal para acrescentar aliases.</p>{% endif %}
+<h2 class="perigo-t">Zona de perigo</h2>
+<form class="perigo" hx-post="/apps/{{ name }}/remover">
+<p>Remover apaga as releases, o ambiente e a unidade de <b>{{ name }}</b>. O banco fica, a menos que você marque abaixo (um backup final é feito antes).</p>
+<label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label class="check"><input type="checkbox" name="drop_database" value="on"> Remover também o banco e o papel</label>
+<button class="btn btn-danger" type="submit">Remover app</button>
+</form>
 {% endblock %}

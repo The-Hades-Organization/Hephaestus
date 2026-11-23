@@ -88,7 +88,10 @@ pub struct ErrorKind(pub PanelError);
 pub enum ActiveTab {
     None,
     Fleet,
+    Banks,
     Audit,
+    Access,
+    System,
 }
 
 #[derive(Template)]

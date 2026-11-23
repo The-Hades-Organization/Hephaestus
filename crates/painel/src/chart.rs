@@ -167,6 +167,132 @@ fn health_strip(series: &MetricsSeries) -> String {
     svg
 }
 
+const SPARK_W: f64 = 120.0;
+const SPARK_H: f64 = 28.0;
+
+/// Sparklines da linha da Frota: memória e CPU em SVG e a tira de health, cada uma com nome acessível.
+pub struct Spark {
+    pub memory: String,
+    pub cpu: String,
+    pub health: String,
+    pub memory_label: String,
+    pub cpu_label: String,
+    pub health_label: String,
+    /// Última leitura de memória, em MB; `None` sem amostra (unidade parada).
+    pub memory_now_mb: Option<f64>,
+    /// Última leitura de CPU, em % de um núcleo.
+    pub cpu_now: Option<f64>,
+}
+
+fn spark_svg(
+    values: &[Option<f64>],
+    top: f64,
+    limit: Option<f64>,
+    class: &str,
+    label: &str,
+) -> String {
+    let count = values.len();
+    let x = |i: usize| {
+        if count <= 1 {
+            SPARK_W / 2.0
+        } else {
+            1.0 + (SPARK_W - 2.0) * i as f64 / (count - 1) as f64
+        }
+    };
+    let y = |v: f64| SPARK_H - 2.0 - (SPARK_H - 4.0) * v.clamp(0.0, top) / top;
+    let off = if values.iter().any(Option::is_some) {
+        ""
+    } else {
+        " off"
+    };
+    let mut svg = format!(
+        "<svg class=\"spark{off}\" viewBox=\"0 0 {SPARK_W} {SPARK_H}\" preserveAspectRatio=\"none\" \
+         role=\"img\" aria-label=\"{label}\" focusable=\"false\">"
+    );
+    // A linha tracejada do limite só existe onde há leitura para comparar com ele.
+    if let Some(limit) = limit.filter(|_| off.is_empty()) {
+        let ly = y(limit);
+        let _ = write!(
+            svg,
+            "<line class=\"chart-limit\" x1=\"1\" x2=\"{:.0}\" y1=\"{ly:.1}\" y2=\"{ly:.1}\"/>",
+            SPARK_W - 1.0
+        );
+    }
+    let mut path = String::new();
+    let mut pen_down = false;
+    for (i, value) in values.iter().enumerate() {
+        match value {
+            Some(v) => {
+                let command = if pen_down { 'L' } else { 'M' };
+                let _ = write!(path, "{command}{:.1} {:.1}", x(i), y(*v));
+                pen_down = true;
+            }
+            None => pen_down = false,
+        }
+    }
+    if !path.is_empty() {
+        let _ = write!(svg, "<path class=\"{class}\" d=\"{path}\"/>");
+    }
+    svg.push_str("</svg>");
+    svg
+}
+
+/// `None` quando não há amostra: a linha da Frota mostra "sem dados" em vez de um gráfico vazio.
+pub fn spark(series: &MetricsSeries, memory_max_mb: u64) -> Option<Spark> {
+    let count = series.points.len();
+    if count == 0 {
+        return None;
+    }
+    let memory: Vec<Option<f64>> = series
+        .points
+        .iter()
+        .map(|p| p.memory_bytes.map(|b| b as f64 / (1024.0 * 1024.0)))
+        .collect();
+    let cpu: Vec<Option<f64>> = series.points.iter().map(|p| p.cpu_percent).collect();
+    let limit = memory_max_mb as f64;
+    let memory_top = memory
+        .iter()
+        .flatten()
+        .copied()
+        .fold(limit, f64::max)
+        .max(1.0);
+    let cpu_top = cpu.iter().flatten().copied().fold(100.0, f64::max);
+    let last_mem = memory.iter().rev().flatten().next();
+    let peak_cpu = cpu.iter().flatten().copied().fold(0.0, f64::max);
+    let up = series
+        .points
+        .iter()
+        .filter(|p| p.health == HealthResult::Healthy)
+        .count();
+    let down = series
+        .points
+        .iter()
+        .filter(|p| p.health == HealthResult::Unhealthy)
+        .count();
+    let memory_label = last_mem.map_or_else(
+        || "Memória nas últimas 24 horas: sem leitura".to_string(),
+        |mb| format!("Memória nas últimas 24 horas: agora {mb:.0} MB de {memory_max_mb}"),
+    );
+    let cpu_label = format!("CPU nas últimas 24 horas: pico de {peak_cpu:.0}% de um núcleo");
+    let health_label = format!(
+        "Health nas últimas 24 horas: respondeu em {up} de {count} intervalos, falhou em {down}"
+    );
+    Some(Spark {
+        memory: spark_svg(&memory, memory_top, Some(limit), "chart-mem", &memory_label),
+        cpu: spark_svg(&cpu, cpu_top, None, "chart-cpu", &cpu_label),
+        health: health_strip(series).replacen(
+            "aria-hidden=\"true\"",
+            &format!("aria-label=\"{health_label}\""),
+            1,
+        ),
+        memory_label,
+        cpu_label,
+        health_label,
+        memory_now_mb: last_mem.copied(),
+        cpu_now: cpu.iter().rev().flatten().next().copied(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use hephaestus_api::{MetricPoint, MetricsRange};
@@ -244,6 +370,29 @@ mod tests {
         assert!(charts.health.contains("chart-ok"));
         assert!(charts.health.contains("chart-bad"));
         assert!(charts.health.contains("chart-idle"));
+    }
+
+    #[test]
+    fn spark_has_accessible_names_and_a_limit_line() {
+        let points = vec![
+            point(Some(3.0), Some(40), HealthResult::Healthy),
+            point(Some(9.0), Some(41), HealthResult::Unhealthy),
+        ];
+        let spark = spark(&series(points), 256).unwrap();
+        assert!(
+            spark
+                .memory
+                .contains("aria-label=\"Memória nas últimas 24 horas: agora 41 MB de 256\"")
+        );
+        assert!(spark.memory.contains("chart-limit"));
+        assert!(spark.cpu.contains("pico de 9%"));
+        assert!(spark.health.contains("respondeu em 1 de 2"));
+        assert!(!spark.health.contains("aria-hidden"));
+    }
+
+    #[test]
+    fn spark_of_an_empty_series_is_none() {
+        assert!(spark(&series(vec![]), 256).is_none());
     }
 
     #[test]

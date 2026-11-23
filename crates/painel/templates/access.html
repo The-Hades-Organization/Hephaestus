@@ -1,0 +1,29 @@
+{% extends "layout.html" %}
+{% block nav_access %} aria-current="page"{% endblock %}
+{% block title %}Acessos · Hephaestus{% endblock %}
+{% block content %}
+<h1>Acessos</h1>
+<h2>Quem sou</h2>
+<dl class="facts">
+<dt>Ator</dt><dd class="mono">{{ actor }}</dd>
+<dt>Interface</dt><dd>{{ interface }}</dd>
+<dt>Papéis</dt><dd>{% if roles.is_empty() %}nenhum{% else %}{{ roles }}{% endif %}</dd>
+</dl>
+{% if let Some(grants) = grants %}
+<h2>Papéis atribuídos</h2>
+{% if assignments.is_empty() %}<p class="notice" role="status">Nenhum papel atribuído.</p>{% else %}
+<div class="rolagem"><table><thead><tr><th>Ator</th><th>Papel</th></tr></thead><tbody>
+{% for item in assignments %}<tr><td class="mono">{{ item.subject }}</td><td>{{ item.role }}</td></tr>
+{% endfor %}</tbody></table></div>
+{% endif %}
+<h2>Grants</h2>
+{% if grants.is_empty() %}<p class="notice" role="status">Nenhum grant avulso: o acesso vem só dos papéis.</p>{% else %}
+<div class="rolagem"><table><thead><tr><th>Quem</th><th>Permissão</th><th>Onde</th><th>Efeito</th></tr></thead><tbody>
+{% for grant in grants %}<tr><td>{{ grant.subject }}</td><td class="mono">{{ grant.permission }}</td><td>{{ grant.target }}</td><td>{% if grant.allow %}permite{% else %}<b>nega</b>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% endif %}
+<p class="legend">Esta tela só lê. Mudança de papel e de grant passa pela governança, pela CLI ou pelo MCP, e fica na auditoria.</p>
+{% else %}
+<p class="notice" role="status">Você não tem permissão para ver os papéis e os grants. Peça a um admin o papel que falta.</p>
+{% endif %}
+{% endblock %}
