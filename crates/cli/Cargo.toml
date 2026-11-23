@@ -11,6 +11,7 @@ publish.workspace = true
 hephaestus-api.workspace = true
 hephaestus-daemon.workspace = true
 hephaestus-mcp.workspace = true
+hephaestus-peer.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

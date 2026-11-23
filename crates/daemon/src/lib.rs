@@ -11,6 +11,7 @@ pub mod github_client;
 pub mod health_monitor;
 pub mod middleware;
 pub mod notify;
+pub mod peer;
 pub mod provision;
 pub mod router;
 pub mod routes;
@@ -141,6 +142,7 @@ fn panel_router(
             secure_cookie: config.panel_secure_cookie,
             session_ttl: config.panel_session_ttl(),
             demo: config.panel_demo,
+            peers: config.peers.clone(),
             ..hephaestus_painel::PanelConfig::default()
         },
     )?;
@@ -207,10 +209,15 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         limits,
     );
     let panel = panel_router(&config, state.manager())?;
-    let http_router = router::build(
+    let http_router = router::build_with_peers(
         state,
         Authenticator::Http(Arc::new(TokenTable::from_config(&config.tokens))),
         limits,
+        Some(router::PeerRoute {
+            tokens: Arc::new(peer::PeerTable::from_config(&config.tokens)),
+            rate_per_minute: config.peer_rate_per_minute,
+            max_body_bytes: config.peer_max_body_bytes,
+        }),
     );
     // O painel entra só no HTTP em loopback e só com usuário configurado; sem ele, 404.
     let http_router = match panel {

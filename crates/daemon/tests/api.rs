@@ -98,6 +98,7 @@ fn token(name: &str, kind: TokenKind, secret: &str) -> TokenConfig {
         name: name.to_string(),
         kind,
         sha256: sha256_hex(secret),
+        role: None,
     }
 }
 

@@ -89,3 +89,9 @@ O ponto de extensão é `crates/daemon/src/router.rs` (o cabeçalho do módulo t
 
 Rota registrada fora de `authenticated_routes` fica sem autenticação, mas o extrator `Authed` responde 401
 sem identidade: o erro de registro falha fechado.
+
+## Vários hosts
+
+O crate `crates/peer` é o cliente HTTPS para outra VPS e implementa o trait `Backend` que o painel e a CLI
+usam para falar com o host local ou com um par. O daemon serve `/peer/v1/*` para quem tem token de par
+(`Actor::Peer`). Decisões e limites: [decisoes.md](decisoes.md), seção 21.

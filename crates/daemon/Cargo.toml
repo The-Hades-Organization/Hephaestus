@@ -15,6 +15,7 @@ hephaestus-core.workspace = true
 hephaestus-painel.workspace = true
 http-body-util.workspace = true
 hephaestus-mcp.workspace = true
+hephaestus-peer.workspace = true
 serde.workspace = true
 ureq.workspace = true
 serde_json.workspace = true

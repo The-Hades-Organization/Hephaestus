@@ -1,0 +1,381 @@
+//! O cliente de um par: GET e POST/PUT/DELETE JSON em `{url}/peer{caminho}`.
+//!
+//! Regras: nenhum redirecionamento, timeout global explícito, teto de leitura, o token só no
+//! cabeçalho `Authorization` e nunca em erro, log ou `Debug`.
+
+use std::io::Read;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::Path;
+use std::time::Instant;
+
+use hephaestus_api::{DaemonStatus, ErrorBody};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use ureq::Agent;
+use ureq::tls::{Certificate, RootCerts, TlsConfig, parse_pem};
+
+use crate::config::PeerConfig;
+use crate::error::PeerError;
+use crate::{ORIGIN_USER_HEADER, PEER_PREFIX};
+
+/// Teto do corpo de resposta lido de um par.
+const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
+/// Teto do arquivo de token e do arquivo de certificado.
+const MAX_SECRET_FILE: u64 = 64 * 1024;
+const USER_AGENT: &str = concat!("hephaestus-peer/", env!("CARGO_PKG_VERSION"));
+
+/// Token em memória: sem `Debug`, sem `Display`.
+struct Secret(String);
+
+/// Estado de um par para a Frota e para `peers status`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PeerStatus {
+    pub name: String,
+    pub reachable: bool,
+    /// Tempo da chamada de sonda, em milissegundos (também quando falhou).
+    pub latency_ms: u64,
+    pub version: Option<String>,
+    /// Erro curto, sem segredo, quando não alcançável.
+    pub error: Option<String>,
+}
+
+pub struct PeerClient {
+    name: String,
+    base: String,
+    token: Secret,
+    origin_user: String,
+    agent: Agent,
+}
+
+impl std::fmt::Debug for PeerClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PeerClient")
+            .field("name", &self.name)
+            .field("base", &self.base)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PeerClient {
+    /// Lê o token e o certificado fixado, e monta o agente. `origin_user` é o usuário do painel
+    /// (ou da CLI) que age; vai no cabeçalho de origem para a trilha do par.
+    pub fn new(config: &PeerConfig, origin_user: &str) -> Result<Self, PeerError> {
+        config.validate()?;
+        let token = read_token(&config.token_file, &config.name)?;
+        let mut builder = Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(config.timeout()))
+            .user_agent(USER_AGENT);
+        if let Some(ca_file) = &config.ca_file {
+            builder = builder.tls_config(pinned_tls(ca_file, &config.name)?);
+        }
+        Ok(Self {
+            name: config.name.clone(),
+            base: config.url.trim_end_matches('/').to_string(),
+            token: Secret(token),
+            origin_user: origin_user.to_string(),
+            agent: builder.build().into(),
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// `path` começa com `/v1/...`; a chamada vai para `/peer/v1/...`.
+    pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, PeerError> {
+        let request = self.agent.get(self.url(path)?);
+        let response = self.decorate(request).call().map_err(transport)?;
+        finish(response)
+    }
+
+    pub fn post<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, PeerError> {
+        self.send_json(self.agent.post(self.url(path)?), body)
+    }
+
+    pub fn put<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, PeerError> {
+        self.send_json(self.agent.put(self.url(path)?), body)
+    }
+
+    pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, PeerError> {
+        let request = self.agent.delete(self.url(path)?);
+        let response = self.decorate(request).call().map_err(transport)?;
+        finish(response)
+    }
+
+    /// Sonda o par pelo estado do daemon. Nunca devolve `Err`: o erro vira a coluna de estado.
+    pub fn probe(&self) -> PeerStatus {
+        let started = Instant::now();
+        let result: Result<DaemonStatus, PeerError> = self.get("/v1/daemon");
+        let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        match result {
+            Ok(status) => PeerStatus {
+                name: self.name.clone(),
+                reachable: true,
+                latency_ms,
+                version: Some(status.version),
+                error: None,
+            },
+            Err(error) => PeerStatus {
+                name: self.name.clone(),
+                reachable: false,
+                latency_ms,
+                version: None,
+                error: Some(error.short()),
+            },
+        }
+    }
+
+    fn url(&self, path: &str) -> Result<String, PeerError> {
+        if !path.starts_with("/v1/") {
+            return Err(PeerError::Protocol("caminho fora de /v1".into()));
+        }
+        Ok(format!("{}{PEER_PREFIX}{path}", self.base))
+    }
+
+    fn decorate<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        request
+            .header("Authorization", format!("Bearer {}", self.token.0))
+            .header(ORIGIN_USER_HEADER, &self.origin_user)
+            .header("Accept", "application/json")
+    }
+
+    fn send_json<B: Serialize, T: DeserializeOwned>(
+        &self,
+        request: ureq::RequestBuilder<ureq::typestate::WithBody>,
+        body: &B,
+    ) -> Result<T, PeerError> {
+        let bytes = serde_json::to_vec(body)
+            .map_err(|error| PeerError::Protocol(format!("corpo inválido: {error}")))?;
+        let response = self
+            .decorate(request)
+            .header("Content-Type", "application/json")
+            .send(&bytes[..])
+            .map_err(transport)?;
+        finish(response)
+    }
+}
+
+fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Result<T, PeerError> {
+    let status = response.status().as_u16();
+    let mut raw = Vec::new();
+    response
+        .into_body()
+        .into_with_config()
+        .limit(MAX_RESPONSE_BYTES)
+        .reader()
+        .read_to_end(&mut raw)
+        .map_err(|error| PeerError::Protocol(format!("leitura da resposta: {error}")))?;
+    if (200..300).contains(&status) {
+        // Corpo vazio (204) vira `null` para tipos como `()`.
+        let raw = if raw.is_empty() {
+            b"null".to_vec()
+        } else {
+            raw
+        };
+        return serde_json::from_slice(&raw)
+            .map_err(|error| PeerError::Protocol(format!("JSON inesperado: {error}")));
+    }
+    Err(match serde_json::from_slice::<ErrorBody>(&raw) {
+        Ok(body) => PeerError::Api {
+            status,
+            code: Some(body.code),
+            message: body.message,
+        },
+        Err(_) => PeerError::Api {
+            status,
+            code: None,
+            message: format!("o par respondeu {status}"),
+        },
+    })
+}
+
+/// Classifica o erro de transporte sem carregar URL nem cabeçalhos.
+fn transport(error: ureq::Error) -> PeerError {
+    match error {
+        ureq::Error::Timeout(_) => PeerError::Timeout,
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => {
+            PeerError::Unreachable("falha TLS (certificado do par não confere)".into())
+        }
+        ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => {
+            PeerError::Unreachable("conexão recusada ou host não encontrado".into())
+        }
+        ureq::Error::BodyExceedsLimit(_) => PeerError::Protocol("resposta acima do teto".into()),
+        _ => PeerError::Unreachable("falha de rede".into()),
+    }
+}
+
+fn read_token(path: &Path, peer: &str) -> Result<String, PeerError> {
+    let bad = |why: &str| PeerError::Config(format!("{peer}: token_file {why}"));
+    let meta = std::fs::metadata(path).map_err(|_| bad("não pôde ser lido"))?;
+    if !meta.is_file() || meta.len() > MAX_SECRET_FILE {
+        return Err(bad("não é um arquivo pequeno"));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err(bad("precisa ter modo 0600"));
+    }
+    // O uid vem da syscall, não de `/proc`: sem `/proc` a checagem continua valendo (fecha, não abre).
+    let own = rustix::process::geteuid().as_raw();
+    if meta.uid() != own && meta.uid() != 0 {
+        return Err(bad("precisa ser do dono do processo ou do root"));
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| bad("não pôde ser lido"))?;
+    let token = text.trim();
+    if token.is_empty() || token.contains(['\n', '\r', ' ']) {
+        return Err(bad("está vazio ou malformado"));
+    }
+    Ok(token.to_string())
+}
+
+fn pinned_tls(path: &Path, peer: &str) -> Result<TlsConfig, PeerError> {
+    let bad = |why: &str| PeerError::Config(format!("{peer}: ca_file {why}"));
+    let meta = std::fs::metadata(path).map_err(|_| bad("não pôde ser lido"))?;
+    if !meta.is_file() || meta.len() > MAX_SECRET_FILE {
+        return Err(bad("não é um arquivo pequeno"));
+    }
+    let pem = std::fs::read(path).map_err(|_| bad("não pôde ser lido"))?;
+    let mut certs: Vec<Certificate<'static>> = Vec::new();
+    for item in parse_pem(&pem) {
+        if let Ok(ureq::tls::PemItem::Certificate(cert)) = item {
+            certs.push(cert);
+        }
+    }
+    if certs.is_empty() {
+        return Err(bad("não tem certificado PEM"));
+    }
+    Ok(TlsConfig::builder()
+        .root_certs(RootCerts::new_with_certs(&certs))
+        .build())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    /// Par falso: atende uma conexão, devolve `status`/`body` e entrega a requisição lida.
+    fn fake_peer(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let reply = format!(
+            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut head = String::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                    break;
+                }
+                head.push_str(&line);
+            }
+            stream.write_all(reply.as_bytes()).unwrap();
+            head
+        });
+        (url, handle)
+    }
+
+    fn config(dir: &Path, url: &str, mode: u32) -> PeerConfig {
+        let token_file = dir.join("peer.token");
+        std::fs::write(&token_file, "segredo-do-par\n").unwrap();
+        std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(mode)).unwrap();
+        PeerConfig {
+            name: "b".into(),
+            url: url.into(),
+            token_file,
+            timeout_secs: 2,
+            ca_file: None,
+        }
+    }
+
+    fn tmp(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hephaestus-peer-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn probe_reports_version_and_sends_credentials() {
+        let body = r#"{"version":"9.9.9","pid":1,"started_at":"2026-01-01T00:00:00Z","uptime_secs":5,"peak_warning":false,"range":"1h","step_secs":60,"points":[]}"#;
+        let (url, handle) = fake_peer("200 OK", body);
+        let dir = tmp("ok");
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let status = client.probe();
+        assert!(status.reachable, "{status:?}");
+        assert_eq!(status.version.as_deref(), Some("9.9.9"));
+        let head = handle.join().unwrap().to_lowercase();
+        assert!(head.starts_with("get /peer/v1/daemon "), "{head}");
+        assert!(head.contains("authorization: bearer segredo-do-par"));
+        assert!(head.contains("x-hephaestus-origin-user: ana"));
+    }
+
+    #[test]
+    fn api_error_keeps_the_stable_code() {
+        let (url, handle) = fake_peer(
+            "403 Forbidden",
+            r#"{"code":"forbidden","message":"sem permissão"}"#,
+        );
+        let dir = tmp("forbidden");
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let error = client.get::<DaemonStatus>("/v1/daemon").unwrap_err();
+        handle.join().unwrap();
+        assert!(error.is_forbidden(), "{error:?}");
+    }
+
+    #[test]
+    fn redirects_are_not_followed() {
+        let (url, handle) = fake_peer("302 Found", "{}");
+        let dir = tmp("redirect");
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let error = client.get::<DaemonStatus>("/v1/daemon").unwrap_err();
+        handle.join().unwrap();
+        assert!(
+            matches!(error, PeerError::Api { status: 302, .. }),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn unreachable_peer_becomes_a_short_status_without_the_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let dir = tmp("down");
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let status = client.probe();
+        assert!(!status.reachable);
+        let error = status.error.unwrap();
+        assert!(
+            !error.contains("segredo-do-par") && error.len() <= 80,
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn token_file_must_be_private() {
+        let dir = tmp("mode");
+        let error = PeerClient::new(&config(&dir, "http://127.0.0.1:1", 0o644), "ana").unwrap_err();
+        assert!(matches!(error, PeerError::Config(_)), "{error:?}");
+    }
+
+    #[test]
+    fn path_outside_v1_is_refused() {
+        let dir = tmp("path");
+        let client = PeerClient::new(&config(&dir, "http://127.0.0.1:1", 0o600), "ana").unwrap();
+        assert!(client.get::<DaemonStatus>("/admin").is_err());
+    }
+}

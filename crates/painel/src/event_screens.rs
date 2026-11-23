@@ -134,7 +134,7 @@ pub async fn window_events(
     };
     let name = name.to_string();
     state
-        .blocking(move |manager| {
+        .read(session, move |manager| {
             manager.app_events(
                 &caller,
                 &name,
@@ -162,7 +162,7 @@ pub async fn recent_events(state: &PanelState, session: &Session, name: &str) ->
     };
     let name = name.to_string();
     state
-        .blocking(move |manager| {
+        .read(session, move |manager| {
             manager.app_events(
                 &caller,
                 &name,
@@ -186,7 +186,7 @@ pub async fn fleet_summary(state: &PanelState, session: &Session) -> HashMap<Str
             return HashMap::new();
         };
         match state
-            .blocking(move |manager| manager.events_summary(&caller))
+            .read(session, move |manager| manager.events_summary(&caller))
             .await
         {
             Ok(summary) => summary.apps,
@@ -224,7 +224,7 @@ pub async fn events(
         (demo::events(&name), None)
     } else {
         let page = state
-            .blocking({
+            .read(&session, {
                 let name = name.clone();
                 move |manager| {
                     manager.app_events(
@@ -242,7 +242,7 @@ pub async fn events(
         (page.events, page.next_before_id)
     };
     let page = EventsPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name,
         tab: "eventos",
         events: rows(&list),

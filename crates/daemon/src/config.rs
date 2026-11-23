@@ -55,6 +55,33 @@ pub struct TokenConfig {
     pub kind: TokenKind,
     /// SHA-256 do token em hexadecimal minúsculo (64 caracteres).
     pub sha256: String,
+    /// Só para `kind = "peer"`: o papel que o par recebe (`leitor`, o padrão, ou `operador`).
+    #[serde(default)]
+    pub role: Option<PeerRoleConfig>,
+}
+
+/// Papéis que um token de par pode receber. Não há `admin`: par nunca gere grants nem env.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeerRoleConfig {
+    Leitor,
+    Operador,
+}
+
+impl TokenConfig {
+    pub fn peer_role(&self) -> hephaestus_core::actor::PeerRole {
+        self.role
+            .map_or_else(Default::default, PeerRoleConfig::role)
+    }
+}
+
+impl PeerRoleConfig {
+    pub const fn role(self) -> hephaestus_core::actor::PeerRole {
+        match self {
+            Self::Leitor => hephaestus_core::actor::PeerRole::Reader,
+            Self::Operador => hephaestus_core::actor::PeerRole::Operator,
+        }
+    }
 }
 
 /// Usuário do painel web. A senha fica como hash PHC argon2 (`$argon2id$...`), nunca em claro.
@@ -83,6 +110,12 @@ pub struct Config {
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
+    /// Rota de par: pedidos por minuto, somando todos os pares (acima disso, 429 com `Retry-After`).
+    pub peer_rate_per_minute: u32,
+    /// Teto do corpo na rota de par (menor que o do resto: par não envia release).
+    pub peer_max_body_bytes: usize,
+    /// Pares que o painel, a CLI e o MCP deste host consultam (`[[peers]]`).
+    pub peers: Vec<hephaestus_peer::PeerConfig>,
     /// Usuários do painel web. Lista vazia: o painel não é montado (as rotas dele dão 404).
     pub panel_users: Vec<PanelUserConfig>,
     /// Cookie de sessão com `Secure`. Só desligue atrás de HTTP puro em loopback.
@@ -352,6 +385,9 @@ impl Default for Config {
             systemd_timeout_secs: 10,
             max_body_bytes: 64 * 1024,
             tokens: Vec::new(),
+            peer_rate_per_minute: 600,
+            peer_max_body_bytes: 64 * 1024,
+            peers: Vec::new(),
             panel_users: Vec::new(),
             panel_secure_cookie: true,
             panel_session_ttl_secs: 8 * 3_600,
@@ -414,6 +450,18 @@ impl Config {
                 "apps_root não pode ter espaço, %, $, \" nem \\ (o caminho entra nas units do systemd)".to_string(),
             ));
         }
+        if !(1..=100_000).contains(&self.peer_rate_per_minute) {
+            return Err(ConfigError::Invalid(
+                "peer_rate_per_minute deve ficar entre 1 e 100000".to_string(),
+            ));
+        }
+        if !(1024..=1024 * 1024).contains(&self.peer_max_body_bytes) {
+            return Err(ConfigError::Invalid(
+                "peer_max_body_bytes deve ficar entre 1024 e 1048576".to_string(),
+            ));
+        }
+        hephaestus_peer::Peers::new(self.peers.clone())
+            .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         if self.http_port < HTTP_PORT_MIN {
             return Err(ConfigError::Invalid(format!(
                 "http_port deve ser {HTTP_PORT_MIN} ou mais"
@@ -464,12 +512,19 @@ impl Config {
             let actor = match token.kind {
                 TokenKind::Panel => Actor::panel(&token.name),
                 TokenKind::Mcp => Actor::mcp(&token.name),
+                TokenKind::Peer => Actor::peer(&token.name, "origem", token.peer_role()),
             }
             .map_err(|_| {
                 ConfigError::Invalid(format!("nome de token inválido: {:?}", token.name))
             })?;
             if seen.contains(&actor) {
                 return Err(ConfigError::Invalid(format!("token repetido: {actor}")));
+            }
+            if token.role.is_some() && token.kind != TokenKind::Peer {
+                return Err(ConfigError::Invalid(format!(
+                    "role só vale em token do tipo peer ({})",
+                    token.name
+                )));
             }
             if parse_digest(&token.sha256).is_none() {
                 return Err(ConfigError::Invalid(format!(
@@ -971,6 +1026,25 @@ mod tests {
         let unknown_kind =
             format!("[[tokens]]\nname = \"x\"\nkind = \"cli\"\nsha256 = \"{DIGEST}\"\n");
         assert!(Config::parse(&unknown_kind).is_err());
+    }
+
+    #[test]
+    fn peer_settings_and_peers_are_validated() {
+        let peer = "[[peers]]\nname = \"b\"\nurl = \"https://b.exemplo.dev\"\ntoken_file = \"/etc/hephaestus/b.token\"\n";
+        assert_eq!(Config::parse(peer).unwrap().peers.len(), 1);
+        assert!(Config::parse(&format!("{peer}{peer}")).is_err());
+        assert!(Config::parse(&peer.replace("https", "http")).is_err());
+        assert!(Config::parse(&format!("{peer}timeout_secs = 0\n")).is_err());
+        assert!(Config::parse("peer_rate_per_minute = 0").is_err());
+        assert!(Config::parse("peer_max_body_bytes = 10").is_err());
+        let role_on_mcp = format!(
+            "[[tokens]]\nname = \"m\"\nkind = \"mcp\"\nrole = \"operador\"\nsha256 = \"{DIGEST}\"\n"
+        );
+        assert!(Config::parse(&role_on_mcp).is_err());
+        let role_on_peer = format!(
+            "[[tokens]]\nname = \"p\"\nkind = \"peer\"\nrole = \"operador\"\nsha256 = \"{DIGEST}\"\n"
+        );
+        assert!(Config::parse(&role_on_peer).is_ok());
     }
 
     #[test]

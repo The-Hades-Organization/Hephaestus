@@ -153,6 +153,7 @@ fn token(name: &str, secret: &str) -> TokenConfig {
         name: name.to_string(),
         kind: TokenKind::Mcp,
         sha256: sha256_hex(secret),
+        role: None,
     }
 }
 

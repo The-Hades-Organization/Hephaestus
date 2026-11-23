@@ -30,7 +30,7 @@ fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     })
 }
 
-const fn state_label(state: ObservedState) -> &'static str {
+pub(crate) const fn state_label(state: ObservedState) -> &'static str {
     match state {
         ObservedState::Running => "Ativa",
         ObservedState::Stopped => "Parada",
@@ -188,7 +188,7 @@ struct FleetPage {
 const TRAIL_ENTRIES: usize = 6;
 const UNKNOWN: &str = "indisponível";
 
-const fn pill_class(state: ObservedState) -> &'static str {
+pub(crate) const fn pill_class(state: ObservedState) -> &'static str {
     match state {
         ObservedState::Running => "",
         ObservedState::Failed => "pill-err",
@@ -427,43 +427,45 @@ fn percent(used: u64, total: u64) -> u32 {
 
 /// A faixa de saúde do host e do Hephaestus: tudo lido na hora, e o que não der para ler some.
 fn health_strip(
-    host: &crate::host::HostInfo,
+    host: Option<&crate::host::HostInfo>,
     services: Option<&[(&'static str, ObservedState)]>,
     chain: &ChainView,
 ) -> Vec<Cell> {
     let mut cells = Vec::new();
-    let uptime = crate::host::uptime_secs()
-        .map(|secs| format!(" · {} ligado", crate::host::duration_text(secs)))
-        .unwrap_or_default();
-    cells.push(Cell {
-        label: "Host",
-        text: format!("{}{uptime}", host.name),
-        pct: None,
-        mark: None,
-    });
-    if let Some((used, total)) = host.ram_mb {
+    if let Some(host) = host {
+        let uptime = crate::host::uptime_secs()
+            .map(|secs| format!(" · {} ligado", crate::host::duration_text(secs)))
+            .unwrap_or_default();
         cells.push(Cell {
-            label: "Memória",
-            text: gb_pair(used, total),
-            pct: Some(percent(used, total)),
+            label: "Host",
+            text: format!("{}{uptime}", host.name),
+            pct: None,
+            mark: None,
+        });
+        if let Some((used, total)) = host.ram_mb {
+            cells.push(Cell {
+                label: "Memória",
+                text: gb_pair(used, total),
+                pct: Some(percent(used, total)),
+                mark: None,
+            });
+        }
+        if let Some((used, total)) = host.disk_gb {
+            cells.push(Cell {
+                label: "Disco",
+                text: format!("{used} de {total} GB"),
+                pct: Some(percent(used, total)),
+                mark: None,
+            });
+        }
+        let rss = crate::host::own_rss_mb().map_or_else(String::new, |mb| format!(" · {mb} MB"));
+        cells.push(Cell {
+            label: "Daemon",
+            text: format!("v{}{rss} · ok", env!("CARGO_PKG_VERSION")),
+            pct: None,
             mark: None,
         });
     }
-    if let Some((used, total)) = host.disk_gb {
-        cells.push(Cell {
-            label: "Disco",
-            text: format!("{used} de {total} GB"),
-            pct: Some(percent(used, total)),
-            mark: None,
-        });
-    }
-    let rss = crate::host::own_rss_mb().map_or_else(String::new, |mb| format!(" · {mb} MB"));
-    cells.push(Cell {
-        label: "Daemon",
-        text: format!("v{}{rss} · ok", env!("CARGO_PKG_VERSION")),
-        pct: None,
-        mark: None,
-    });
     if let Some(services) = services {
         let word = |state: ObservedState| match state {
             ObservedState::Running => "ativo",
@@ -548,7 +550,7 @@ pub async fn fleet(
         (demo::apps(), false)
     } else {
         match state
-            .blocking({
+            .read(&session, {
                 let caller = caller.clone();
                 move |manager| manager.list_apps(&caller)
             })
@@ -569,7 +571,7 @@ pub async fn fleet(
         )
     } else {
         state
-            .blocking({
+            .read(&session, {
                 let caller = caller.clone();
                 move |manager| manager.metrics_summary(&caller)
             })
@@ -593,7 +595,7 @@ pub async fn fleet(
         Some(demo::availability_summary())
     } else {
         state
-            .blocking({
+            .read(&session, {
                 let caller = caller.clone();
                 move |manager| manager.availability_summary(&caller)
             })
@@ -617,7 +619,7 @@ pub async fn fleet(
         Some(demo::audit())
     } else {
         state
-            .blocking({
+            .read(&session, {
                 let caller = caller.clone();
                 move |manager| manager.audit_page(&caller, None, TRAIL_ENTRIES)
             })
@@ -635,7 +637,7 @@ pub async fn fleet(
         ])
     } else {
         state
-            .blocking({
+            .read(&session, {
                 let caller = caller.clone();
                 move |manager| manager.host_services(&caller)
             })
@@ -643,7 +645,13 @@ pub async fn fleet(
             .ok()
     };
     let mut last_events = crate::event_screens::fleet_summary(&state, &session).await;
-    let strip = health_strip(&crate::host::HostInfo::read(), services.as_deref(), &chain);
+    // Host, memória e disco são deste host: com um par selecionado a faixa leva só o que veio dele.
+    let local_host = session
+        .info
+        .host
+        .is_none()
+        .then(crate::host::HostInfo::read);
+    let strip = health_strip(local_host.as_ref(), services.as_deref(), &chain);
     let now = OffsetDateTime::now_utc();
     let classes: Vec<RowClass> = apps.iter().map(row_class).collect();
     let is_problem = |class: RowClass| matches!(class, RowClass::Failed | RowClass::Restarting);
@@ -699,7 +707,7 @@ pub async fn fleet(
         })
         .collect();
     render(&FleetPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         unreachable,
         total: apps.len(),
         running: apps
@@ -762,14 +770,14 @@ pub async fn app(
         demo::app(&name).ok_or(PanelError::NotFound)?
     } else {
         state
-            .blocking(move |manager| manager.get_app(&caller, &name))
+            .read(&session, move |manager| manager.get_app(&caller, &name))
             .await?
     };
     let events = crate::event_screens::rows(
         &crate::event_screens::recent_events(&state, &session, &view.name).await,
     );
     render(&AppPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name: view.name.clone(),
         tab: "visao",
         state_label: state_label(view.observed_state),
@@ -860,7 +868,7 @@ async fn chain_report(state: &PanelState, session: &Session) -> Option<VerifyRep
     let caller = session.caller().ok()?;
     // Sem a permissão `audit.verify` (ou com erro) a tela só omite o selo.
     let report = state
-        .blocking(move |manager| manager.audit_verify(&caller))
+        .read(session, move |manager| manager.audit_verify(&caller))
         .await
         .ok()?;
     state.store_chain(&user, report.clone());
@@ -890,11 +898,13 @@ pub async fn audit(
         }
     } else {
         state
-            .blocking(move |manager| manager.audit_page(&caller, params.before_id, AUDIT_PAGE))
+            .read(&session, move |manager| {
+                manager.audit_page(&caller, params.before_id, AUDIT_PAGE)
+            })
             .await?
     };
     render(&AuditPageView {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         chain: chain_view(chain_report(&state, &session).await),
         entries: match query.as_deref() {
             Some(text) if !text.is_empty() => page
@@ -930,7 +940,9 @@ pub async fn audit_entry(
         }
     } else {
         state
-            .blocking(move |manager| manager.audit_page(&caller, Some(before), 1))
+            .read(&session, move |manager| {
+                manager.audit_page(&caller, Some(before), 1)
+            })
             .await?
     };
     let entry = page
@@ -939,7 +951,7 @@ pub async fn audit_entry(
         .find(|entry| entry.id == id)
         .ok_or(PanelError::NotFound)?;
     render(&AuditEntryPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         entry,
     })
 }
@@ -986,7 +998,7 @@ pub async fn audit_export(
         demo::audit()
     } else {
         state
-            .blocking(move |manager| {
+            .read(&session, move |manager| {
                 let mut entries = Vec::new();
                 let mut before = None;
                 while entries.len() < EXPORT_MAX_ENTRIES {
@@ -1060,7 +1072,7 @@ pub async fn metrics(
         (demo::series(&name, range), view.memory_max_mb)
     } else {
         state
-            .blocking(move |manager| {
+            .read(&session, move |manager| {
                 let view = manager.get_app(&caller, &name)?;
                 let series = manager.app_metrics(&caller, &name, range)?;
                 Ok((series, view.memory_max_mb))
@@ -1073,7 +1085,7 @@ pub async fn metrics(
         window,
     );
     render(&MetricsPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name: series.app.clone(),
         tab: "metricas",
         range: range.as_str(),
@@ -1104,7 +1116,9 @@ pub async fn control(
     let caller = session.caller()?;
     let target = name.clone();
     state
-        .blocking(move |manager| manager.control_app(&caller, &target, action))
+        .read(&session, move |manager| {
+            manager.control_app(&caller, &target, action)
+        })
         .await?;
     // htmx segue o `HX-Redirect`; sem htmx, o 303 volta à tela do app.
     let location = format!("/apps/{name}");

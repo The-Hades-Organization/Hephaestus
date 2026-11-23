@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use hephaestus_mcp::{
-    ApiReply, ApiRequest, Failure, Gateway, TOOLS, Tool, outcome_to_result, run_tool,
-    tool_definitions,
+    ApiReply, ApiRequest, Failure, Gateway, Kind, McpServer, TOOLS, Tool, outcome_to_result,
+    run_tool, tool_definitions,
 };
 use serde_json::{Value, json};
 
@@ -574,4 +574,54 @@ async fn list_remote_releases_gets_the_remote_listing_and_checks_the_name() {
     );
     let outcome = run(&fake, Tool::ListRemoteReleases, json!({"app": "../x"})).await;
     assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+}
+
+#[tokio::test]
+async fn host_on_a_write_tool_is_refused_before_any_call() {
+    let fake = Fake::ok(json!({}));
+    let server = McpServer::new(Arc::clone(&fake));
+    let outcome = server
+        .dispatch(
+            None,
+            Tool::StartApp,
+            json!({"app": "web", "host": "oracle"}),
+        )
+        .await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn host_naming_an_unknown_peer_fails_without_touching_the_local_daemon() {
+    let fake = Fake::ok(json!({}));
+    let server = McpServer::new(Arc::clone(&fake));
+    let outcome = server
+        .dispatch(None, Tool::ListApps, json!({"host": "oracle"}))
+        .await;
+    assert!(matches!(outcome, Err(Failure::Failed(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn without_host_the_read_goes_to_the_local_daemon() {
+    let fake = Fake::ok(json!([]));
+    let server = McpServer::new(Arc::clone(&fake));
+    server
+        .dispatch(None, Tool::ListApps, json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.calls(),
+        vec![("GET".to_string(), "/v1/apps".to_string())]
+    );
+}
+
+#[test]
+fn only_read_tools_advertise_the_host_argument() {
+    for tool in tool_definitions() {
+        let schema = Value::Object((*tool.input_schema).clone());
+        let has_host = schema["properties"].get("host").is_some();
+        let is_read = Tool::parse(&tool.name).is_some_and(|parsed| parsed.kind() == Kind::Read);
+        assert_eq!(has_host, is_read, "{}", tool.name);
+    }
 }

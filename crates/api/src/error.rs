@@ -26,6 +26,8 @@ pub enum ErrorCode {
     SignatureInvalid,
     /// A fonte (GitHub) não respondeu, recusou ou mandou algo fora do esperado.
     UpstreamUnavailable,
+    /// Limite de taxa da rota de par; o `Retry-After` diz quando tentar de novo.
+    RateLimited,
 }
 
 impl ErrorCode {
@@ -47,6 +49,7 @@ impl ErrorCode {
             Self::ChecksumMismatch => "checksum_mismatch",
             Self::SignatureInvalid => "signature_invalid",
             Self::UpstreamUnavailable => "upstream_unavailable",
+            Self::RateLimited => "rate_limited",
         }
     }
 }
@@ -81,6 +84,7 @@ mod tests {
             ErrorCode::ChecksumMismatch,
             ErrorCode::SignatureInvalid,
             ErrorCode::UpstreamUnavailable,
+            ErrorCode::RateLimited,
         ];
         for code in all {
             let wire = serde_json::to_string(&code).unwrap();

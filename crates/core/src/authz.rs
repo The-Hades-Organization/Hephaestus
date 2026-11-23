@@ -325,7 +325,11 @@ impl Authz {
     /// Carrega o sujeito do ator com seus papéis e todos os grants, em duas consultas.
     pub fn access(&self, actor: &Actor) -> Result<Access, CoreError> {
         let id = actor.to_string();
-        let roles = self.roles_of(&id)?;
+        // O papel do par vem do token, fixo; o SQLite não tem linha para `peer:`.
+        let roles = match actor {
+            Actor::Peer { role, .. } => vec![role.role_name().to_string()],
+            _ => self.roles_of(&id)?,
+        };
         let subject = roles.iter().fold(Subject::user(id), |subject, role| {
             subject.with_role(role.clone())
         });

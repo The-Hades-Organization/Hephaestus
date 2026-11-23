@@ -25,7 +25,7 @@ use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
     DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvRollbackArgs, EnvSetArgs,
     EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HealthArgs,
-    LogsArgs, RemoveArgs, RestoreArgs, RollbackArgs,
+    LogsArgs, PeersCommand, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -36,15 +36,28 @@ use crate::trail::{self, Bounds, Filter};
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 
 pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
-    let client = Client::new(&cli.socket);
+    if let Command::Peers(command) = &cli.command {
+        return peers(
+            cli,
+            command,
+            &mut Printer {
+                json: cli.json,
+                out,
+            },
+        );
+    }
+    let client = match &cli.host {
+        None => Client::new(&cli.socket),
+        Some(name) => Client::for_peer(peer_client(cli, name)?),
+    };
     let mut printer = Printer {
         json: cli.json,
         out,
     };
     match &cli.command {
-        Command::Daemon { .. } | Command::Version | Command::Mcp => Err(CliError::Usage(
-            "daemon, version e mcp não passam por aqui".to_string(),
-        )),
+        Command::Daemon { .. } | Command::Version | Command::Mcp | Command::Peers(_) => Err(
+            CliError::Usage("daemon, version e mcp não passam por aqui".to_string()),
+        ),
         Command::Status => status(&client, &mut printer),
         Command::Whoami => {
             let me: WhoAmI = client.get("/v1/whoami")?;
@@ -65,6 +78,139 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Events(args) => events(&client, args, &mut printer),
         Command::Audit(command) => audit(&client, command, &mut printer),
         Command::Grants(command) => grants(&client, command, &mut printer),
+    }
+}
+
+/// Os `[[peers]]` do config, já validados pelo mesmo código que valida na subida do daemon.
+fn load_peers(cli: &Cli) -> Result<hephaestus_peer::Peers, CliError> {
+    let config = hephaestus_daemon::config::Config::load(&cli.peers_config).map_err(|error| {
+        CliError::Usage(format!(
+            "não consegui ler {}: {error}",
+            cli.peers_config.display()
+        ))
+    })?;
+    hephaestus_peer::Peers::new(config.peers).map_err(CliError::from)
+}
+
+/// Usuário que age, para a trilha do par (`peer:<host>/<usuário>`); `interface` é `cli` ou `mcp`.
+fn origin_user_of(interface: &str) -> String {
+    std::env::var("USER")
+        .ok()
+        .filter(|user| !user.is_empty())
+        .map_or_else(
+            || interface.to_string(),
+            |user| label_safe(&format!("{interface}-{user}")),
+        )
+}
+
+/// O par só aceita rótulo de ator com letras, dígitos, `.`, `_` e `-` (até 64): o resto vira `_`.
+fn label_safe(text: &str) -> String {
+    text.chars()
+        .take(64)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn origin_user() -> String {
+    origin_user_of("cli")
+}
+
+/// Pares que o `hephaestus mcp` oferece no argumento `host`. Sem arquivo de config ou sem
+/// `[[peers]]` o servidor segue só com o host local; config que existe e não carrega é erro.
+pub fn mcp_peers(cli: &Cli) -> Result<Option<std::sync::Arc<hephaestus_mcp::PeerHosts>>, CliError> {
+    if !cli.peers_config.exists() {
+        return Ok(None);
+    }
+    let peers = load_peers(cli)?;
+    if peers.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(std::sync::Arc::new(hephaestus_mcp::PeerHosts::new(
+        peers,
+        origin_user_of("mcp"),
+    ))))
+}
+
+fn peer_client(cli: &Cli, name: &str) -> Result<hephaestus_peer::PeerClient, CliError> {
+    let peers = load_peers(cli)?;
+    let config = peers
+        .get(name)
+        .ok_or_else(|| CliError::Usage(format!("par desconhecido: {name}")))?;
+    hephaestus_peer::PeerClient::new(config, &origin_user()).map_err(CliError::from)
+}
+
+fn peers(cli: &Cli, command: &PeersCommand, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let peers = load_peers(cli)?;
+    match command {
+        PeersCommand::List => {
+            let rows: Vec<serde_json::Value> = peers
+                .iter()
+                .map(|peer| {
+                    serde_json::json!({
+                        "name": peer.name,
+                        "url": peer.url,
+                        "timeout_secs": peer.timeout_secs,
+                        "pinned": peer.ca_file.is_some(),
+                    })
+                })
+                .collect();
+            let text = if rows.is_empty() {
+                "nenhum par configurado\n".to_string()
+            } else {
+                peers
+                    .iter()
+                    .map(|peer| format!("{}  {}\n", peer.name, peer.url))
+                    .collect()
+            };
+            printer.show(&serde_json::json!({ "peers": rows }), &text)
+        }
+        PeersCommand::Status => {
+            let user = origin_user();
+            let statuses: Vec<hephaestus_peer::PeerStatus> = peers
+                .iter()
+                .map(|peer| match hephaestus_peer::PeerClient::new(peer, &user) {
+                    Ok(client) => client.probe(),
+                    Err(error) => hephaestus_peer::PeerStatus {
+                        name: peer.name.clone(),
+                        reachable: false,
+                        latency_ms: 0,
+                        version: None,
+                        error: Some(error.short()),
+                    },
+                })
+                .collect();
+            let text: String = statuses
+                .iter()
+                .map(|status| {
+                    if status.reachable {
+                        format!(
+                            "{}  ok  {} ms  {}\n",
+                            status.name,
+                            status.latency_ms,
+                            status.version.as_deref().unwrap_or("?")
+                        )
+                    } else {
+                        format!(
+                            "{}  fora do ar  {}\n",
+                            status.name,
+                            status.error.as_deref().unwrap_or("sem detalhe")
+                        )
+                    }
+                })
+                .collect();
+            printer.show(&serde_json::json!({ "peers": statuses }), &text)?;
+            let down = statuses.iter().filter(|status| !status.reachable).count();
+            if down > 0 {
+                return Err(CliError::Unreachable(format!("{down} par(es) fora do ar")));
+            }
+            Ok(())
+        }
     }
 }
 
@@ -852,6 +998,13 @@ fn parse_target(text: &str) -> Result<GrantTarget, CliError> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn label_safe_keeps_only_what_the_peer_accepts() {
+        assert_eq!(super::label_safe("cli-ana.b_c"), "cli-ana.b_c");
+        assert_eq!(super::label_safe("cli-a:b c/d"), "cli-a_b_c_d");
+        assert_eq!(super::label_safe(&"x".repeat(100)).len(), 64);
+    }
+
     use std::io::Cursor;
 
     use super::*;

@@ -139,7 +139,7 @@ pub async fn banks(
     };
     let now = OffsetDateTime::now_utc();
     render(&BanksPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         rows: found.map(|found| {
             found
                 .into_iter()
@@ -233,7 +233,7 @@ pub async fn access(
         None => (None, Vec::new()),
     };
     render(&AccessPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         actor: who.actor,
         interface: who.interface,
         roles: who.roles.join(", "),
@@ -422,7 +422,9 @@ pub async fn system(
         Some(demo::daemon(range))
     } else {
         state
-            .blocking(move |manager| manager.daemon_status(&daemon_caller, range))
+            .read(&session, move |manager| {
+                manager.daemon_status(&daemon_caller, range)
+            })
             .await
             .ok()
     };
@@ -436,7 +438,7 @@ pub async fn system(
         ])
     } else {
         state
-            .blocking(move |manager| manager.host_services(&caller))
+            .read(&session, move |manager| manager.host_services(&caller))
             .await
             .ok()
     };
@@ -453,7 +455,7 @@ pub async fn system(
         })
         .collect();
     render(&SystemPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         host,
         daemon,
         services,

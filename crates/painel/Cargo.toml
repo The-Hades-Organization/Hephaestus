@@ -14,6 +14,7 @@ axum = { workspace = true, features = ["form"] }
 getrandom.workspace = true
 hephaestus-api.workspace = true
 hephaestus-core.workspace = true
+hephaestus-peer.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true

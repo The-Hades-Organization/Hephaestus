@@ -78,3 +78,10 @@ Estáveis: o significado não muda, só ganham valores novos.
 | 14 | O systemd recusou iniciar a unit por limite de inicialização (`start_limit_hit`: rajada de starts em poucos segundos). O daemon já tentou `reset-failed`; espere alguns segundos e repita, ou veja `systemctl status hephaestus-<nome>`. |
 
 Código de erro desconhecido (daemon mais novo que a CLI) cai no código do status HTTP.
+
+## Vários hosts
+
+`--host <nome>` aponta o comando para um par de `[[peers]]`; `--peers-config <arquivo>` troca o arquivo
+lido. `hephaestus peers list` mostra os pares configurados e `hephaestus peers status` consulta cada um
+(sai com 3 se algum não responde). `deploy` (upload), `logs` e os comandos em fluxo recusam `--host` com
+mensagem de uso. Ver [deploy.md](deploy.md#segunda-vps).

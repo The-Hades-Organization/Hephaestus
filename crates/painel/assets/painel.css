@@ -287,3 +287,5 @@ td .aviso{color:var(--erro);font-weight:600}
 .ev-rotulo{font-weight:700}
 .ev-detalhe{margin:2px 0 0 1.6em;font-size:13px;color:var(--barro);overflow-wrap:anywhere}
 .ev-ultimo{display:flex;gap:8px;grid-column:1/-1;margin:4px 0 0;font-size:13px;color:var(--barro)}
+.host-sel{font:inherit;font-size:13px;font-weight:600;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 8px;min-height:36px}
+@media (max-width:719px){.host:has(.host-sel) .m{display:none}.host-sel{max-width:50vw;font-size:14px}}

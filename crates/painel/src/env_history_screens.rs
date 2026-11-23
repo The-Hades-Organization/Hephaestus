@@ -114,7 +114,7 @@ pub async fn version(
             .await?
     };
     let page = VersionPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name,
         tab: "env",
         version,

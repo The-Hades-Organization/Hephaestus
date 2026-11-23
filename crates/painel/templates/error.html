@@ -1,6 +1,7 @@
 {% extends "layout.html" %}
 {% block title %}{{ title }} · Hephaestus{% endblock %}
 {% block nav_frota %}{% if tab == ActiveTab::Fleet %} aria-current="page"{% endif %}{% endblock %}
+{% block nav_hosts %}{% if tab == ActiveTab::Hosts %} aria-current="page"{% endif %}{% endblock %}
 {% block nav_banks %}{% if tab == ActiveTab::Banks %} aria-current="page"{% endif %}{% endblock %}
 {% block nav_access %}{% if tab == ActiveTab::Access %} aria-current="page"{% endif %}{% endblock %}
 {% block nav_system %}{% if tab == ActiveTab::System %} aria-current="page"{% endif %}{% endblock %}

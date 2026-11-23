@@ -22,6 +22,8 @@ use crate::state::{PanelState, new_request_id};
 
 pub const COOKIE_NAME: &str = "hph_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
+/// Host que a página mostrava quando o pedido saiu. Sem o cabeçalho vale o host local.
+pub const HOST_HEADER: &str = "x-host";
 const FAILURE_DELAY: Duration = Duration::from_secs(1);
 /// Teto do que o formulário de login aceita: nome e senha longos demais nem chegam ao argon2.
 const MAX_FIELD_LEN: usize = 256;
@@ -168,6 +170,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub(crate) fn token(&self) -> &str {
+        &self.token
+    }
+
     pub fn caller(&self) -> Result<Caller, PanelError> {
         PanelState::caller(&self.info.user, new_request_id()).map_err(PanelError::from)
     }
@@ -227,6 +233,59 @@ pub async fn csrf_guard(State(state): State<PanelState>, request: Request, next:
         if !valid {
             return PanelError::Forbidden.into_response();
         }
+        if !host_matches(&state, &request) {
+            return PanelError::Forbidden.into_response();
+        }
     }
     next.run(request).await
+}
+
+/// A página que mandou o pedido mostrava o mesmo host que a sessão tem agora? Trocar de host em
+/// outra aba não pode fazer um botão da página antiga agir no host novo. A troca em si e o logout
+/// não dependem do host.
+fn host_matches(state: &PanelState, request: &Request) -> bool {
+    let path = request.uri().path();
+    if path == "/host" || path == "/logout" {
+        return true;
+    }
+    let Some(info) = cookie_token(request.headers())
+        .and_then(|token| state.sessions.lookup(&token, Instant::now()))
+    else {
+        return false;
+    };
+    let shown = request
+        .headers()
+        .get(HOST_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    shown == info.host.as_deref().unwrap_or_default()
+}
+
+#[derive(Deserialize)]
+pub struct HostForm {
+    host: String,
+}
+
+/// Seleciona o host da sessão: vazio é o local; o resto precisa ser um par do config.
+pub async fn select_host(
+    State(state): State<PanelState>,
+    session: Session,
+    Form(form): Form<HostForm>,
+) -> Result<Response, PanelError> {
+    let host = match form.host.as_str() {
+        "" => None,
+        name if state.peer(name).is_some() => Some(name.to_string()),
+        _ => return Err(PanelError::Invalid),
+    };
+    if !state
+        .sessions
+        .set_host(session.token(), host, Instant::now())
+    {
+        return Err(PanelError::Forbidden);
+    }
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    response
+        .headers_mut()
+        .insert("hx-redirect", HeaderValue::from_static("/"));
+    Ok(response)
 }

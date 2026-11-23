@@ -3,6 +3,7 @@
 pub mod app_screens;
 pub mod auth;
 pub mod availability_screens;
+pub mod backend;
 pub mod chart;
 pub mod demo;
 pub mod env_history_screens;
@@ -10,6 +11,7 @@ pub mod error;
 pub mod event_screens;
 pub mod global_screens;
 pub mod host;
+pub mod hosts_screens;
 pub mod manager_ops;
 pub mod ops;
 pub mod ops_screens;

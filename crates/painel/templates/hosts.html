@@ -1,0 +1,22 @@
+{% extends "layout.html" %}
+{% block nav_hosts %} aria-current="page"{% endblock %}
+{% block title %}Hosts · Hephaestus{% endblock %}
+{% block main_attrs %} class="frota"{% endblock %}
+{% block content %}
+<div class="titulo"><h1>Hosts <span class="cont">{{ hosts.len() }}</span></h1></div>
+{% for host in hosts %}
+<section class="host-bloco" aria-labelledby="h-{{ loop.index }}">
+<h2 id="h-{{ loop.index }}">{% if host.reachable %}<span class="ok-mark" aria-hidden="true"></span>{% else %}<span class="bad-mark" aria-hidden="true"></span>{% endif %}{{ host.label }}</h2>
+<p class="sub">{% if host.reachable %}alcançável{% else %}<b>indisponível</b>{% endif %}{% if !host.latency.is_empty() %} · {{ host.latency }}{% endif %}{% if !host.version.is_empty() %} · {{ host.version }}{% endif %}{% if !host.error.is_empty() %} · {{ host.error }}{% endif %}</p>
+{% if host.reachable %}
+<button type="button" class="btn" hx-post="/host" hx-vals='{"host": "{{ host.value }}"}' hx-swap="none">Abrir {{ host.label }}</button>
+{% if host.apps.is_empty() %}<p class="sub">Nenhum app visível para o seu usuário neste host.</p>{% else %}
+<ul class="lista">
+<li class="cab-col" aria-hidden="true"><span>App</span><span>Estado</span><span>Release</span><span>Domínio</span></li>
+{% for app in host.apps %}<li class="app"><span class="nome">{{ app.name }}</span><span class="pill {{ app.pill_class }}"><i></i>{{ app.state }}</span><span>{{ app.release }}</span><span>{{ app.domain }}</span></li>
+{% endfor %}</ul>
+{% endif %}
+{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

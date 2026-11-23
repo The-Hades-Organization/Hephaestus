@@ -58,6 +58,7 @@ impl ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY
             }
             ErrorCode::UpstreamUnavailable => StatusCode::BAD_GATEWAY,
+            ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             // `ErrorCode` é `non_exhaustive`: um código novo sem status explícito é falha do servidor.
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }

@@ -11,12 +11,15 @@ use argon2::password_hash::{PasswordHash, PasswordVerifier};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::manager::Manager;
+use hephaestus_peer::PeerConfig;
 use tokio::sync::Semaphore;
 
+use crate::auth::Session;
+use crate::backend::{Backend, PeerBackend};
 use crate::error::PanelError;
 use crate::host::HostInfo;
 use crate::ops::{AppOps, Unavailable};
-use crate::session::{LoginThrottle, SessionStore};
+use crate::session::{LoginThrottle, SessionInfo, SessionStore};
 
 /// Um usuário do painel: o nome vira o ator `panel:<nome>`; a senha fica como hash PHC argon2.
 #[derive(Debug, Clone)]
@@ -33,6 +36,10 @@ pub struct Chrome {
     pub host_name: String,
     pub host_ram: String,
     pub demo: bool,
+    /// Nomes dos pares configurados (o seletor só aparece se houver algum).
+    pub peers: Vec<String>,
+    /// Par selecionado; vazio é o host local.
+    pub selected: String,
 }
 
 impl Chrome {
@@ -45,6 +52,8 @@ impl Chrome {
             host_name: host.name.clone(),
             host_ram: host.ram_text(),
             demo: false,
+            peers: Vec::new(),
+            selected: String::new(),
         }
     }
 }
@@ -58,6 +67,8 @@ pub struct PanelConfig {
     pub max_sessions: usize,
     /// Serve as apps, a auditoria e as métricas do esboço, só leitura (`panel_demo`).
     pub demo: bool,
+    /// Pares que o painel mostra e opera; já validados pelo daemon.
+    pub peers: Vec<PeerConfig>,
 }
 
 impl Default for PanelConfig {
@@ -68,6 +79,7 @@ impl Default for PanelConfig {
             session_ttl: Duration::from_secs(8 * 3_600),
             max_sessions: 64,
             demo: false,
+            peers: Vec::new(),
         }
     }
 }
@@ -89,6 +101,8 @@ pub struct Inner {
     pub throttle: LoginThrottle,
     pub secure_cookie: bool,
     pub demo: bool,
+    /// Pares na ordem do config; o nome identifica o par na sessão.
+    pub peers: Vec<(String, Arc<PeerBackend>)>,
     /// Verificação da cadeia por usuário (a permissão é por usuário): vale 10 minutos.
     chain_cache: Mutex<HashMap<String, (Instant, VerifyReport)>>,
     /// Hash de um usuário real, usado para gastar o mesmo trabalho quando o usuário não existe.
@@ -157,6 +171,11 @@ impl PanelState {
                 throttle: LoginThrottle::new(LOGIN_MAX_FAILURES, LOGIN_WINDOW),
                 secure_cookie: config.secure_cookie,
                 demo: config.demo,
+                peers: config
+                    .peers
+                    .into_iter()
+                    .map(|peer| (peer.name.clone(), Arc::new(PeerBackend::new(peer))))
+                    .collect(),
                 chain_cache: Mutex::new(HashMap::new()),
                 decoy_hash,
                 verifications: Semaphore::new(MAX_CONCURRENT_VERIFICATIONS),
@@ -179,6 +198,48 @@ impl PanelState {
                 Err(PanelError::Internal)
             }
         }
+    }
+
+    /// Par pelo nome (`None` é o host local); nome que não está no config não existe.
+    pub fn peer(&self, name: &str) -> Option<Arc<PeerBackend>> {
+        self.inner
+            .peers
+            .iter()
+            .find(|(peer, _)| peer == name)
+            .map(|(_, backend)| Arc::clone(backend))
+    }
+
+    /// Leitura no host selecionado na sessão: o `Manager` local ou o daemon do par. Host da sessão
+    /// que saiu do config falha fechado como "indisponível".
+    pub async fn read<T, F>(&self, session: &Session, work: F) -> Result<T, PanelError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&dyn Backend) -> Result<T, CoreError> + Send + 'static,
+    {
+        let on_peer = session.info.host.is_some();
+        let backend: Arc<dyn Backend> = match session.info.host.as_deref() {
+            None => Arc::clone(&self.inner.manager) as Arc<dyn Backend>,
+            Some(name) => self.peer(name).ok_or(PanelError::PeerUnavailable)? as Arc<dyn Backend>,
+        };
+        let span = tracing::Span::current();
+        match tokio::task::spawn_blocking(move || span.in_scope(|| work(backend.as_ref()))).await {
+            Ok(result) => result.map_err(|error| match PanelError::from(error) {
+                PanelError::Unavailable if on_peer => PanelError::PeerUnavailable,
+                other => other,
+            }),
+            Err(error) => {
+                tracing::error!(error = %error, "tarefa do painel terminou sem resultado");
+                Err(PanelError::Internal)
+            }
+        }
+    }
+
+    /// Escritas e telas que só o host local atende: com um par selecionado, recusa.
+    pub fn require_local(&self, session: &Session) -> Result<(), PanelError> {
+        if session.info.host.is_some() {
+            return Err(PanelError::LocalOnly);
+        }
+        Ok(())
     }
 
     /// Confere a senha em `spawn_blocking`, uma verificação por vez. Usuário inexistente gasta o
@@ -210,10 +271,12 @@ impl PanelState {
     }
 
     /// O que todo layout precisa: o token CSRF (vazio fora de sessão), o host e a marca de demonstração.
-    pub fn chrome(&self, csrf: &str) -> Chrome {
+    pub fn chrome(&self, info: &SessionInfo) -> Chrome {
         Chrome {
-            csrf: csrf.to_string(),
+            csrf: info.csrf.clone(),
             demo: self.demo,
+            peers: self.peers.iter().map(|(name, _)| name.clone()).collect(),
+            selected: info.host.clone().unwrap_or_default(),
             ..Chrome::anonymous()
         }
     }

@@ -4,6 +4,7 @@
 
 mod gateway;
 mod http;
+mod peers;
 mod tools;
 mod unix;
 
@@ -21,6 +22,7 @@ use serde_json::Value;
 
 pub use gateway::{ApiReply, ApiRequest, Gateway};
 pub use http::{HttpService, http_service};
+pub use peers::{HOST_ARGUMENT, PeerHosts};
 pub use tools::{ALL as TOOLS, Failure, Kind, Tool, run as run_tool, valid_app_name};
 pub use unix::UnixGateway;
 
@@ -31,19 +33,52 @@ const INSTRUCTIONS: &str = "Opera apps numa VPS pelo Hephaestus. Ações destrut
 /// O servidor MCP, genérico no gateway.
 pub struct McpServer<G> {
     gateway: Arc<G>,
+    peers: Option<Arc<PeerHosts>>,
 }
 
 impl<G> Clone for McpServer<G> {
     fn clone(&self) -> Self {
         Self {
             gateway: Arc::clone(&self.gateway),
+            peers: self.peers.clone(),
         }
     }
 }
 
 impl<G: Gateway> McpServer<G> {
     pub fn new(gateway: Arc<G>) -> Self {
-        Self { gateway }
+        Self {
+            gateway,
+            peers: None,
+        }
+    }
+
+    /// Liga o parâmetro `host` das ferramentas de leitura aos pares configurados.
+    #[must_use]
+    pub fn with_peers(mut self, peers: Arc<PeerHosts>) -> Self {
+        self.peers = Some(peers);
+        self
+    }
+
+    /// Roda a ferramenta no host local ou, com `host` nos argumentos, no par escolhido. Só leitura
+    /// atravessa para um par; o daemon dele decide o acesso e audita.
+    pub async fn dispatch(
+        &self,
+        origin: Option<&::http::request::Parts>,
+        tool: Tool,
+        mut args: Value,
+    ) -> Result<Value, Failure> {
+        let host = peers::take_host(&mut args).map_err(Failure::BadArguments)?;
+        let Some(host) = host else {
+            return tools::run(self.gateway.as_ref(), origin, tool, args).await;
+        };
+        if tool.kind() != Kind::Read {
+            return Err(Failure::BadArguments(
+                "host só vale para ferramentas de leitura".to_string(),
+            ));
+        }
+        let gateway = peers::gateway_for(self.peers.as_ref(), &host).map_err(Failure::Failed)?;
+        tools::run(&gateway, origin, tool, args).await
     }
 }
 
@@ -62,7 +97,30 @@ fn definition(tool: Tool) -> McpTool {
             .read_only(false)
             .destructive(true),
     };
-    McpTool::new(tool.name(), tool.description(), tool.input_schema()).annotate(annotations)
+    let mut schema = tool.input_schema();
+    if tool.kind() == Kind::Read {
+        schema = with_host_property(schema);
+    }
+    McpTool::new(tool.name(), tool.description(), schema).annotate(annotations)
+}
+
+/// Acrescenta o argumento opcional `host` ao esquema de uma ferramenta de leitura.
+fn with_host_property(
+    mut schema: serde_json::Map<String, Value>,
+) -> serde_json::Map<String, Value> {
+    let host = serde_json::json!({
+        "type": "string",
+        "description": "Nome de um par configurado (`hephaestus peers list`); sem ele, o host local."
+    });
+    if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+        properties.insert(HOST_ARGUMENT.to_string(), host);
+    } else {
+        schema.insert(
+            "properties".to_string(),
+            serde_json::json!({ HOST_ARGUMENT: host }),
+        );
+    }
+    schema
 }
 
 /// Resultado de ferramenta: falha da operação volta como erro de ferramenta (o agente lê a
@@ -108,24 +166,33 @@ impl<G: Gateway> ServerHandler for McpServer<G> {
             .ok_or_else(|| McpError::invalid_params("ferramenta desconhecida", None))?;
         let args = Value::Object(request.arguments.unwrap_or_default());
         let origin = context.extensions.get::<::http::request::Parts>();
-        let outcome = tools::run(self.gateway.as_ref(), origin, tool, args).await;
+        let outcome = self.dispatch(origin, tool, args).await;
         outcome_to_result(outcome).map(CallToolResponse::from)
     }
 }
 
 /// Sobe um runtime de uma thread e serve o MCP em stdin/stdout até o cliente fechar. É o que
 /// `hephaestus mcp` chama.
-pub fn run_stdio(socket: impl Into<std::path::PathBuf>) -> Result<(), String> {
+pub fn run_stdio(
+    socket: impl Into<std::path::PathBuf>,
+    peers: Option<Arc<PeerHosts>>,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|error| format!("não consegui criar o runtime: {error}"))?;
-    runtime.block_on(serve_stdio(socket))
+    runtime.block_on(serve_stdio(socket, peers))
 }
 
-pub async fn serve_stdio(socket: impl Into<std::path::PathBuf>) -> Result<(), String> {
+pub async fn serve_stdio(
+    socket: impl Into<std::path::PathBuf>,
+    peers: Option<Arc<PeerHosts>>,
+) -> Result<(), String> {
     use rmcp::ServiceExt;
-    let server = McpServer::new(Arc::new(UnixGateway::new(socket)));
+    let mut server = McpServer::new(Arc::new(UnixGateway::new(socket)));
+    if let Some(peers) = peers {
+        server = server.with_peers(peers);
+    }
     let running = server
         .serve(rmcp::transport::stdio())
         .await

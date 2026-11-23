@@ -137,7 +137,7 @@ pub async fn env(
         None
     };
     render(&EnvPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name: view.name,
         tab: "env",
         vars,
@@ -238,7 +238,7 @@ pub async fn releases(
     });
     render(&ReleasesPage {
         remote,
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name: view.name,
         tab: "releases",
         releases: releases.map(|rows| {
@@ -369,7 +369,7 @@ pub async fn logs_page(
     })
     .await?;
     render(&LogsPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         name: view.name,
         tab: "logs",
         available: probe.is_some(),

@@ -19,6 +19,8 @@ type Key = [u8; 32];
 pub struct SessionInfo {
     pub user: String,
     pub csrf: String,
+    /// Par selecionado na barra; `None` é o host local.
+    pub host: Option<String>,
 }
 
 struct Entry {
@@ -74,6 +76,7 @@ impl SessionStore {
                 info: SessionInfo {
                     user: user.to_string(),
                     csrf: csrf.clone(),
+                    host: None,
                 },
                 expires: now + self.ttl,
             },
@@ -92,6 +95,17 @@ impl SessionStore {
                 None
             }
             None => None,
+        }
+    }
+
+    /// Troca o host da sessão; `false` se a sessão não existe mais.
+    pub fn set_host(&self, token: &str, host: Option<String>, now: Instant) -> bool {
+        match self.lock().get_mut(&digest(token)) {
+            Some(entry) if entry.expires > now => {
+                entry.info.host = host;
+                true
+            }
+            _ => false,
         }
     }
 

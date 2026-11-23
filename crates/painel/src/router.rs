@@ -11,9 +11,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
-use crate::auth::{cookie_token, csrf_guard, login, login_form, logout};
+use crate::auth::{cookie_token, csrf_guard, login, login_form, logout, select_host};
 use crate::env_history_screens;
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
+use crate::hosts_screens;
 use crate::state::PanelState;
 use crate::{
     app_screens, availability_screens, event_screens, global_screens, ops_screens, screens,
@@ -77,7 +78,10 @@ pub fn router(state: PanelState) -> Router {
         .route("/auditoria", get(screens::audit))
         .route("/auditoria/exportar", get(screens::audit_export))
         .route("/auditoria/{id}", get(screens::audit_entry))
+        .route("/host", post(select_host))
+        .route("/hosts", get(hosts_screens::hosts))
         .route("/logout", post(logout))
+        .layer(middleware::from_fn_with_state(state.clone(), peer_scope))
         .layer(middleware::from_fn_with_state(state.clone(), csrf_guard));
     Router::new()
         .route("/login", get(login_form).post(login))
@@ -93,6 +97,37 @@ pub fn router(state: PanelState) -> Router {
         .with_state(state)
 }
 
+/// Com um par selecionado só as telas que o par atende (`/peer/v1`) abrem; o resto mexeria no
+/// host local achando que é o par. Lista fechada: rota nova nasce recusada para par.
+async fn peer_scope(
+    axum::extract::State(state): axum::extract::State<PanelState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let on_peer = cookie_token(request.headers())
+        .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()))
+        .is_some_and(|info| info.host.is_some());
+    if on_peer && !peer_serves(request.method(), request.uri().path()) {
+        return PanelError::LocalOnly.into_response();
+    }
+    next.run(request).await
+}
+
+fn peer_serves(method: &axum::http::Method, path: &str) -> bool {
+    use axum::http::Method;
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    match (method, parts.as_slice()) {
+        (&Method::POST, ["host"] | ["logout"]) => true,
+        (&Method::POST, ["apps", _, "start" | "stop" | "restart"]) => true,
+        (&Method::GET, [""] | ["sistema" | "auditoria" | "hosts"]) => true,
+        (&Method::GET, ["auditoria", "exportar"]) => true,
+        (&Method::GET, ["auditoria", id]) => id.chars().all(|c| c.is_ascii_digit()),
+        (&Method::GET, ["apps", name]) => *name != "nova",
+        (&Method::GET, ["apps", _, "metricas" | "saude" | "eventos"]) => true,
+        _ => false,
+    }
+}
+
 /// Erro em página inteira com usuário logado: refaz a página com o layout logado (aba ativa e Sair).
 /// O pedido do htmx fica de fora (recebe só o texto, em `htmx_errors`).
 async fn logged_errors(
@@ -101,9 +136,8 @@ async fn logged_errors(
     next: Next,
 ) -> Response {
     let htmx = request.headers().contains_key("hx-request");
-    let csrf = cookie_token(request.headers())
-        .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()))
-        .map(|info| info.csrf);
+    let info = cookie_token(request.headers())
+        .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()));
     let path = request.uri().path();
     let tab = [
         ("/bancos", ActiveTab::Banks),
@@ -115,8 +149,8 @@ async fn logged_errors(
     .find_map(|(prefix, tab)| path.starts_with(prefix).then_some(tab))
     .unwrap_or(ActiveTab::Fleet);
     let response = next.run(request).await;
-    match (response.extensions().get::<ErrorKind>().copied(), csrf) {
-        (Some(ErrorKind(error)), Some(csrf)) if !htmx => error.page(state.chrome(&csrf), tab),
+    match (response.extensions().get::<ErrorKind>().copied(), info) {
+        (Some(ErrorKind(error)), Some(info)) if !htmx => error.page(state.chrome(&info), tab),
         _ => response,
     }
 }
@@ -178,4 +212,35 @@ async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Respons
         _ => return (StatusCode::NOT_FOUND, PanelError::NotFound.message()).into_response(),
     };
     asset("font/woff2", body)
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::Method;
+
+    use super::peer_serves;
+
+    #[test]
+    fn a_peer_serves_reads_and_app_control_and_nothing_that_needs_local_files() {
+        for (method, path) in [
+            (Method::GET, "/"),
+            (Method::GET, "/hosts"),
+            (Method::GET, "/apps/web"),
+            (Method::GET, "/apps/web/saude"),
+            (Method::POST, "/apps/web/restart"),
+            (Method::POST, "/host"),
+        ] {
+            assert!(peer_serves(&method, path), "{method} {path}");
+        }
+        for (method, path) in [
+            (Method::GET, "/bancos"),
+            (Method::GET, "/apps/nova"),
+            (Method::GET, "/apps/web/logs"),
+            (Method::POST, "/apps/web/remover"),
+            (Method::POST, "/apps/web/env"),
+            (Method::GET, "/auditoria/abc"),
+        ] {
+            assert!(!peer_serves(&method, path), "{method} {path}");
+        }
+    }
 }

@@ -27,6 +27,8 @@ const MAX_HEADERS: usize = 64;
 
 pub struct Client {
     socket: PathBuf,
+    /// Com um par, as chamadas JSON vão para o daemon dele; o resto (upload, logs ao vivo) não.
+    peer: Option<hephaestus_peer::PeerClient>,
 }
 
 struct Head {
@@ -39,25 +41,94 @@ impl Client {
     pub fn new(socket: &Path) -> Self {
         Self {
             socket: socket.to_path_buf(),
+            peer: None,
         }
     }
 
+    pub fn for_peer(peer: hephaestus_peer::PeerClient) -> Self {
+        Self {
+            socket: PathBuf::new(),
+            peer: Some(peer),
+        }
+    }
+
+    /// Chamada JSON pelo par. `None` quando o cliente fala pelo socket local.
+    fn via_peer<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Option<Result<T, CliError>> {
+        let peer = self.peer.as_ref()?;
+        let empty = serde_json::json!({});
+        let body = body.unwrap_or(&empty);
+        let result = match method {
+            "GET" => peer.get(path),
+            "DELETE" => peer.delete(path),
+            "POST" => peer.post(path, body),
+            "PUT" => peer.put(path, body),
+            _ => {
+                return Some(Err(CliError::Usage(format!(
+                    "método {method} não suportado"
+                ))));
+            }
+        };
+        Some(result.map_err(CliError::from))
+    }
+
+    fn peer_json<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Option<Result<T, CliError>> {
+        self.peer.as_ref()?;
+        let value = match serde_json::to_value(body) {
+            Ok(value) => value,
+            Err(error) => {
+                return Some(Err(CliError::Protocol(format!(
+                    "não consegui montar o corpo: {error}"
+                ))));
+            }
+        };
+        self.via_peer(method, path, Some(&value))
+    }
+
+    fn peer_unsupported(&self) -> Result<(), CliError> {
+        if self.peer.is_some() {
+            return Err(CliError::Usage(
+                "esta operação só funciona no host local (sem --host)".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        if let Some(result) = self.via_peer("GET", path, None) {
+            return result;
+        }
         decode(&self.send("GET", path, None)?)
     }
 
     /// GET com o prazo das leituras de logs, que podem varrer um journal grande.
     pub fn get_logs<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        self.peer_unsupported()?;
         self.send_slow("GET", path, None, LOGS_TIMEOUT)
     }
 
     /// DELETE sem corpo.
     pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        if let Some(result) = self.via_peer("DELETE", path, None) {
+            return result;
+        }
         decode(&self.send("DELETE", path, None)?)
     }
 
     /// POST sem corpo, com o prazo longo de operações que dependem de dump ou restore do banco.
     pub fn post_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
+        if let Some(result) = self.via_peer("POST", path, None) {
+            return result;
+        }
         self.send_slow("POST", path, None, DEPLOY_TIMEOUT)
     }
 
@@ -68,6 +139,9 @@ impl Client {
         path: &str,
         body: &impl Serialize,
     ) -> Result<T, CliError> {
+        if let Some(result) = self.peer_json(method, path, body) {
+            return result;
+        }
         let bytes = serde_json::to_vec(body)
             .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
         self.send_slow(method, path, Some(&bytes), DEPLOY_TIMEOUT)
@@ -98,6 +172,9 @@ impl Client {
         path: &str,
         body: &impl Serialize,
     ) -> Result<T, CliError> {
+        if let Some(result) = self.peer_json(method, path, body) {
+            return result;
+        }
         let bytes = serde_json::to_vec(body)
             .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
         decode(&self.send(method, path, Some(&bytes))?)
@@ -110,6 +187,9 @@ impl Client {
         path: &str,
         body: &impl Serialize,
     ) -> Result<(), CliError> {
+        if let Some(result) = self.peer_json::<serde_json::Value>(method, path, body) {
+            return result.map(|_| ());
+        }
         let bytes = serde_json::to_vec(body)
             .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
         self.send(method, path, Some(&bytes)).map(|_| ())
@@ -123,6 +203,7 @@ impl Client {
         file: &mut impl Read,
         length: u64,
     ) -> Result<T, CliError> {
+        self.peer_unsupported()?;
         let mut stream = self.connect(DEPLOY_TIMEOUT)?;
         let mut head = format!(
             "POST {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
@@ -181,6 +262,7 @@ impl Client {
         path: &str,
         mut on_event: impl FnMut(&str) -> bool,
     ) -> Result<(), CliError> {
+        self.peer_unsupported()?;
         let mut stream = self.connect(FOLLOW_IDLE_TIMEOUT)?;
         write_request(&mut stream, "GET", path, None)?;
         let mut reader = BufReader::new(stream);

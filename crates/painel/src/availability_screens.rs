@@ -195,7 +195,9 @@ pub async fn availability(
         demo::availability(&name, range).ok_or(PanelError::NotFound)?
     } else {
         state
-            .blocking(move |manager| manager.app_availability(&caller, &name, range))
+            .read(&session, move |manager| {
+                manager.app_availability(&caller, &name, range)
+            })
             .await?
     };
     let window = report.points.len() as u64 * report.step_secs;
@@ -203,7 +205,7 @@ pub async fn availability(
         &crate::event_screens::window_events(&state, &session, &report.app, window).await,
         window,
     );
-    let page = build(state.chrome(&session.info.csrf), &report, events);
+    let page = build(state.chrome(&session.info), &report, events);
     page.render().map(Html).map_err(|error| {
         tracing::error!(%error, "falha ao renderizar o template");
         PanelError::Internal

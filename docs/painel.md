@@ -108,3 +108,18 @@ pode ler (`app.read`; o que ele não lê não aparece, nem como erro). Cada sér
 amostras do SQLite, sem cache em memória. Resposta: `{ "step_secs": 2880, "apps": [MetricsSeries...] }`; a série
 de um app é a mesma de `GET /v1/apps/{nome}/metrics`. A Frota da v2 usa isto para as sparklines em vez de uma
 consulta por app.
+
+## Várias VPS
+
+Com `[[peers]]` configurados, a barra ganha um seletor de host e a rota `/hosts` mostra a Frota: saúde e apps
+de cada host. A sessão é por host (o seletor fica no cookie) e as respostas do par saem com o cabeçalho
+`x-host`. Sem dados de um host, a faixa de saúde diz isso em vez de mostrar zeros.
+
+Só valem no host local, e devolvem 501 quando um par está selecionado: bancos, acessos, logs, env, releases,
+domínio, remover e nova app. `/hosts` não usa cache: cada abertura consulta os pares (quatro por vez). Ver
+[deploy.md](deploy.md#segunda-vps).
+
+Toda ação que muda estado (POST, PUT, DELETE) exige dois cabeçalhos que o htmx acrescenta sozinho:
+`x-csrf` (token da sessão) e `x-host` (o host que a página mostrava). Sem JavaScript o painel só lê: um
+formulário enviado sem htmx recebe 403, no host local e com par selecionado. Isso vale desde antes dos
+pares; `x-host` só impede que uma aba antiga aja no host novo depois de a sessão trocar de host.

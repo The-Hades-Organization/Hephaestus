@@ -762,6 +762,7 @@ dependencies = [
  "hephaestus-api",
  "hephaestus-daemon",
  "hephaestus-mcp",
+ "hephaestus-peer",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -806,6 +807,7 @@ dependencies = [
  "hephaestus-core",
  "hephaestus-mcp",
  "hephaestus-painel",
+ "hephaestus-peer",
  "hmac",
  "http-body-util",
  "serde",
@@ -826,6 +828,7 @@ name = "hephaestus-mcp"
 version = "0.1.0"
 dependencies = [
  "hephaestus-api",
+ "hephaestus-peer",
  "http",
  "rmcp",
  "schemars",
@@ -845,6 +848,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hephaestus-api",
  "hephaestus-core",
+ "hephaestus-peer",
  "rustix",
  "serde",
  "serde_json",
@@ -855,6 +859,19 @@ dependencies = [
  "tokio-stream",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "hephaestus-peer"
+version = "0.1.0"
+dependencies = [
+ "hephaestus-api",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "ureq",
 ]
 
 [[package]]

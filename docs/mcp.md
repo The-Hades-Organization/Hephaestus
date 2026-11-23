@@ -61,3 +61,5 @@ pode ser repetida; o daemon espera a unit parar (até 30 s) e o servidor MCP agu
 
 - `list_audit` filtra sobre a página, não na consulta.
 - Não há ferramentas para escrever variáveis de env, ler logs, nem para releases, rollback de release e envio de binário. O histórico do env (`env_history`, `env_diff`, `env_rollback`) existe.
+- `host` (nome de um `[[peers]]`) existe só nas ferramentas de leitura do MCP por stdio; o ator de origem é
+  `mcp-<usuário>`. O MCP HTTP do daemon não tem pares: lá `host` responde "par desconhecido".

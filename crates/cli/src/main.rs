@@ -28,13 +28,22 @@ fn main() -> ExitCode {
             println!("hephaestus {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Command::Mcp => match hephaestus_mcp::run_stdio(cli.socket.clone()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(message) => {
-                eprintln!("erro: {message}");
-                ExitCode::FAILURE
+        Command::Mcp => {
+            let peers = match commands::mcp_peers(&cli) {
+                Ok(peers) => peers,
+                Err(error) => {
+                    eprintln!("erro: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match hephaestus_mcp::run_stdio(cli.socket.clone(), peers) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(message) => {
+                    eprintln!("erro: {message}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         _ => match commands::run(&cli, &mut std::io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

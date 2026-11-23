@@ -311,3 +311,28 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **Falha ao gravar o arquivo desfaz a versão** (`discard`): o histórico não registra o que não houve.
 - **Contrato aditivo:** três rotas novas (`/env/history`, `/env/diff`, `/env/rollback`), três ferramentas MCP
   e a seção Versões da aba Ambiente.
+
+## 21. Várias VPS
+
+- **Transporte: HTTPS pelo Caddy, rota `/peer/*`.** O Caddy da VPS par repassa `/peer/*` para
+  `127.0.0.1:<http_port>` sem remover o prefixo. O daemon serve `/peer/v1/*` com a mesma API das rotas
+  autenticadas de `/v1`. SSH ficou de fora: pede processo e chave extras, não tem limite de taxa nem token
+  nomeado por par e acrescenta peças numa VPS de 1 GB.
+- **Token próprio, nunca admin.** A rota só aceita `[[tokens]]` com `kind = "peer"`, guardado como `sha256`,
+  com `role` `leitor` (padrão) ou `operador`. Token de painel ou de MCP não abre `/peer/*` e token de par não
+  abre `/v1`. Sem nenhum token de par a rota não existe.
+- **Ator `peer:<token>/<usuário>`.** O usuário vem do cabeçalho `x-hephaestus-origin-user` e só complementa o
+  ator na auditoria; não concede nada.
+- **Limites no par:** `peer_rate_per_minute` (padrão 600, de 1 a 100000) é o balde de quem autenticou, e
+  `peer_max_body_bytes` (padrão 64 KiB, de 1 KiB a 1 MiB) o teto do corpo. Token ausente ou inválido tem balde
+  próprio, por IP de origem: 20 respostas 401 por minuto e o IP passa a levar 429 (até com token certo) até a
+  janela virar. O IP é o do socket; vindo do loopback (o Caddy), vale o último valor de `X-Forwarded-For`. Todo
+  excesso devolve 429 com `Retry-After`. O guarda lembra até 4096 IPs; cheio, o IP novo divide um balde de
+  transbordo.
+- **Cliente conservador.** Sem redirect, `timeout_secs` de 1 a 60 (padrão 5), resposta de no máximo 8 MiB e
+  arquivo de token com modo 0600 e dono o usuário do processo ou o root (uid pela syscall; falha fechada). O pin é o `ca_file`: o cliente confia só nesse PEM. `http` só vale em
+  loopback.
+- **Sem cache e sem replicação.** Cada tela consulta o par na hora. `/hosts` consulta os pares com
+  `Semaphore(4)`, e um par fora do ar aparece como indisponível sem derrubar a página.
+- **Contrato aditivo.** Crate `peer`, `Actor::Peer` no core, `RateLimited` na API, seletor de host no painel,
+  `--host` e `peers list|status` na CLI, argumento `host` nas leituras do MCP stdio.

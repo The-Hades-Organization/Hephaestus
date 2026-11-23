@@ -130,6 +130,27 @@ impl std::fmt::Display for CliError {
     }
 }
 
+impl From<hephaestus_peer::PeerError> for CliError {
+    /// O código estável do par vira o do corpo do servidor; o resto é par inalcançável ou fora do contrato.
+    fn from(error: hephaestus_peer::PeerError) -> Self {
+        use hephaestus_peer::PeerError;
+        match error {
+            PeerError::Api {
+                status,
+                code,
+                message,
+            } => Self::Server {
+                status,
+                code: code.map_or_else(|| "unknown".to_string(), |code| code.as_str().to_string()),
+                message,
+            },
+            PeerError::Config(message) => Self::Usage(message),
+            PeerError::Unreachable(_) | PeerError::Timeout => Self::Unreachable(error.short()),
+            PeerError::Protocol(message) => Self::Protocol(message),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -330,3 +330,43 @@ Cada operação entra na trilha, com o resultado e a duração:
 - **Troca de domínio não é atômica no Caddy.** `set_route` remove a rota antiga e cria a nova; se a criação
   falha, o banco volta, mas a rota antiga some até a próxima tentativa.
 - **Upload parado segura a trava da app** até o timeout da requisição.
+
+## Segunda VPS
+
+Um painel ou CLI pode ler (e, com `role = "operador"`, operar) outra VPS. Nada disso liga sozinho: sem
+`[[peers]]` no host local e sem token de par no outro, nada muda.
+
+No **par** (a VPS consultada):
+
+1. Gere o token e o hash: `openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum`.
+2. Acrescente ao config do daemon:
+   ```toml
+   [[tokens]]
+   name = "vps-b-painel"
+   kind = "peer"
+   role = "leitor"        # ou "operador"; par nunca é admin
+   sha256 = "<hash>"
+   ```
+3. No Caddy, exponha só `/peer/*` e feche o resto:
+   ```
+   handle /peer/* { reverse_proxy 127.0.0.1:8787 }
+   respond 404
+   ```
+   Sem strip do prefixo. Reinicie o daemon.
+
+No **host local**:
+
+1. Grave o token em um arquivo com modo 0600.
+2. Declare o par:
+   ```toml
+   [[peers]]
+   name = "vps-b"
+   url = "https://vps-b.example.com"
+   token_file = "/etc/hephaestus/peer-vps-b.token"
+   timeout_secs = 5       # 1 a 60
+   ca_file = "/etc/hephaestus/vps-b-ca.pem"   # opcional: confia só nesse PEM
+   ```
+3. Teste com `hephaestus peers status` (sai com 3 se algum par não responde).
+
+Limites no par: `peer_rate_per_minute` (padrão 600) e `peer_max_body_bytes` (padrão 64 KiB). Veja
+[decisoes.md](decisoes.md), seção 21.

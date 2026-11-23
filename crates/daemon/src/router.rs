@@ -56,7 +56,24 @@ enum Kind {
     Other,
 }
 
+/// A rota de par (`/peer/v1/...`): a mesma API, com autenticação por token de par, teto de corpo
+/// menor e limite de taxa antes de qualquer autenticação.
+pub struct PeerRoute {
+    pub tokens: std::sync::Arc<crate::peer::PeerTable>,
+    pub rate_per_minute: u32,
+    pub max_body_bytes: usize,
+}
+
 pub fn build(state: AppState, authenticator: Authenticator, limits: Limits) -> Router {
+    build_with_peers(state, authenticator, limits, None)
+}
+
+pub fn build_with_peers(
+    state: AppState,
+    authenticator: Authenticator,
+    limits: Limits,
+    peers: Option<PeerRoute>,
+) -> Router {
     let authenticator_kind = if matches!(authenticator, Authenticator::Http(_)) {
         Kind::Http
     } else {
@@ -67,6 +84,27 @@ pub fn build(state: AppState, authenticator: Authenticator, limits: Limits) -> R
     let mut router = Router::new()
         .merge(routes::health::routes())
         .merge(authenticated);
+    // Sem token de par configurado a rota nem existe (404), em vez de existir e negar tudo.
+    if let Some(peers) = peers.filter(|peers| !peers.tokens.is_empty()) {
+        let limiter = std::sync::Arc::new(crate::peer::RateLimiter::new(
+            peers.rate_per_minute,
+            std::time::Instant::now(),
+        ));
+        // Dentro da autenticação, o balde de quem autenticou (`RateLimiter`); por fora, o guarda que
+        // conta os 401 por IP de origem e barra força bruta de token com 429.
+        let guard = std::sync::Arc::new(crate::peer::AuthFailGuard::new(
+            crate::peer::AUTH_FAIL_LIMIT,
+        ));
+        let peer_routes = authenticated_routes()
+            .layer(from_fn_with_state(limiter, crate::peer::rate_limit))
+            .layer(from_fn_with_state(
+                Authenticator::Peer(peers.tokens),
+                authenticate,
+            ))
+            .layer(DefaultBodyLimit::max(peers.max_body_bytes))
+            .layer(from_fn_with_state(guard, crate::peer::auth_fail_guard));
+        router = router.nest("/peer", peer_routes);
+    }
     // O webhook se autentica pela assinatura e só existe no HTTP, e só com segredo configurado.
     if matches!(authenticator_kind, Kind::Http) && state.manager().has_webhooks() {
         router = router.merge(routes::hooks::routes());

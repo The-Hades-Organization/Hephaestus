@@ -10,7 +10,7 @@
 <div class="titulo">
 <h1>Frota <span class="cont">{{ total }} apps · {{ running }} ativas</span></h1>
 {% if total > 0 %}<p class="sub">{% for problem in problems %}{% if !loop.first %} · {% endif %}{% if problem.strong %}<b>{{ problem.text }}</b>{% else if problem.warn %}<b class="aviso">{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>{% endif %}
-<div class="acoes"><a class="btn btn-pri" href="/apps/nova">Nova app</a></div>
+{% if chrome.selected.is_empty() %}<div class="acoes"><a class="btn btn-pri" href="/apps/nova">Nova app</a></div>{% endif %}
 </div>
 {% if let Some(focus) = focus %}
 <section class="foco foco-prob" aria-labelledby="foco-titulo">

@@ -19,6 +19,10 @@ pub enum PanelError {
     /// Ação pedida no modo demonstração, que é só leitura.
     Demo,
     Internal,
+    /// A tela ou a ação só existe no host local e há um par selecionado.
+    LocalOnly,
+    /// O par selecionado não respondeu.
+    PeerUnavailable,
 }
 
 impl PanelError {
@@ -27,8 +31,8 @@ impl PanelError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Invalid => StatusCode::BAD_REQUEST,
-            Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
-            Self::NotInstalled | Self::Demo => StatusCode::NOT_IMPLEMENTED,
+            Self::Unavailable | Self::PeerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            Self::NotInstalled | Self::Demo | Self::LocalOnly => StatusCode::NOT_IMPLEMENTED,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -40,6 +44,8 @@ impl PanelError {
             Self::Invalid => "Pedido inválido.",
             Self::Unavailable => "O systemd está indisponível agora.",
             Self::NotInstalled => "Indisponível nesta versão.",
+            Self::LocalOnly => "Esta tela só existe no host local. Troque o host na barra.",
+            Self::PeerUnavailable => "O outro host não respondeu agora.",
             Self::Demo => crate::demo::UNAVAILABLE,
             Self::Internal => "Algo deu errado do nosso lado.",
         }
@@ -53,7 +59,8 @@ impl PanelError {
             Self::Forbidden => "Sem permissão",
             Self::Invalid => "Pedido inválido",
             Self::Unavailable => "Fora do ar por enquanto",
-            Self::NotInstalled | Self::Demo => "Indisponível",
+            Self::NotInstalled | Self::Demo | Self::LocalOnly => "Indisponível",
+            Self::PeerUnavailable => "Host fora do ar por enquanto",
             Self::Internal => "Algo deu errado",
         }
     }
@@ -69,6 +76,12 @@ impl PanelError {
                 "O daemon não conseguiu falar com o systemd. Tente de novo em instantes."
             }
             Self::NotInstalled => "Esta parte do Hephaestus não está instalada nesta versão.",
+            Self::LocalOnly => {
+                "Logs ao vivo, env, releases e bancos ficam no host local; leitura e ações de ciclo de vida valem para pares."
+            }
+            Self::PeerUnavailable => {
+                "O painel não conseguiu falar com o daemon do par. A Frota mostra o erro curto."
+            }
             Self::Demo => "Os dados são de exemplo e a tela é só leitura.",
             Self::Internal => "O detalhe foi para o log do daemon, não para esta tela.",
         }
@@ -92,6 +105,7 @@ pub enum ActiveTab {
     Audit,
     Access,
     System,
+    Hosts,
 }
 
 #[derive(Template)]

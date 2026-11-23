@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/api", "crates/core", "crates/daemon", "crates/cli", "crates/painel", "crates/mcp"]
+members = ["crates/api", "crates/peer", "crates/core", "crates/daemon", "crates/cli", "crates/painel", "crates/mcp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ hephaestus-core = { path = "crates/core" }
 hephaestus-daemon = { path = "crates/daemon" }
 hephaestus-painel = { path = "crates/painel" }
 hephaestus-mcp = { path = "crates/mcp" }
+hephaestus-peer = { path = "crates/peer" }
 
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
 askama = { version = "0.14", default-features = false, features = ["std", "derive"] }

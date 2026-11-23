@@ -226,6 +226,7 @@ fn harness(with_secret: bool) -> Harness {
         name: "operador".to_string(),
         kind: TokenKind::Mcp,
         sha256: sha256_hex("segredo-operador"),
+        role: None,
     }];
     let http = router::build(
         state,

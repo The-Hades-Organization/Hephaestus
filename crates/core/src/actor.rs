@@ -9,6 +9,8 @@ pub enum Interface {
     Cli,
     Panel,
     Mcp,
+    /// Painel de outro host, pela rota de par.
+    Peer,
     /// Webhook do GitHub, autenticado por HMAC.
     Webhook,
     System,
@@ -20,6 +22,7 @@ impl Interface {
             Self::Cli => "cli",
             Self::Panel => "panel",
             Self::Mcp => "mcp",
+            Self::Peer => "peer",
             Self::Webhook => "webhook",
             Self::System => "system",
         }
@@ -33,9 +36,35 @@ pub enum Actor {
     Cli(String),
     Panel(String),
     Mcp(String),
+    /// `peer:<host de origem>/<usuário do painel>`. O host é o nome do token de par (decidido pelo
+    /// servidor); o usuário é o que o painel de origem declara. O papel vem do token, nunca do
+    /// SQLite, e nunca passa de `operador`.
+    Peer {
+        host: String,
+        user: String,
+        role: PeerRole,
+    },
     /// `github:<dono>/<repo>`: o repositório que assinou o webhook.
     Github(String),
     System,
+}
+
+/// Papel que o token de par concede. Não existe `Admin`: um par nunca gere grants nem env.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PeerRole {
+    #[default]
+    Reader,
+    Operator,
+}
+
+impl PeerRole {
+    /// O nome do papel no catálogo do Themis.
+    pub const fn role_name(self) -> &'static str {
+        match self {
+            Self::Reader => crate::authz::ROLE_READER,
+            Self::Operator => crate::authz::ROLE_OPERATOR,
+        }
+    }
 }
 
 fn valid_label(label: &str) -> bool {
@@ -57,6 +86,14 @@ impl Actor {
 
     pub fn mcp(token_name: &str) -> Result<Self, CoreError> {
         Self::labeled(token_name).map(Self::Mcp)
+    }
+
+    pub fn peer(host: &str, user: &str, role: PeerRole) -> Result<Self, CoreError> {
+        Ok(Self::Peer {
+            host: Self::labeled(host)?,
+            user: Self::labeled(user)?,
+            role,
+        })
     }
 
     pub fn github(repo: &str) -> Result<Self, CoreError> {
@@ -91,6 +128,7 @@ impl Actor {
             Self::Cli(_) => Interface::Cli,
             Self::Panel(_) => Interface::Panel,
             Self::Mcp(_) => Interface::Mcp,
+            Self::Peer { .. } => Interface::Peer,
             Self::Github(_) => Interface::Webhook,
             Self::System => Interface::System,
         }
@@ -103,6 +141,7 @@ impl fmt::Display for Actor {
             Self::Cli(name) => write!(f, "cli:{name}"),
             Self::Panel(name) => write!(f, "panel:{name}"),
             Self::Mcp(name) => write!(f, "mcp:{name}"),
+            Self::Peer { host, user, .. } => write!(f, "peer:{host}/{user}"),
             Self::Github(repo) => write!(f, "github:{repo}"),
             Self::System => f.write_str("system"),
         }
@@ -146,6 +185,21 @@ mod tests {
         ] {
             assert!(Actor::parse(text).is_err(), "{text:?} deveria falhar");
         }
+    }
+
+    #[test]
+    fn peer_actor_names_origin_host_and_user() {
+        let actor = Actor::peer("vps-b", "alice", PeerRole::Reader).unwrap();
+        assert_eq!(actor.to_string(), "peer:vps-b/alice");
+        assert_eq!(actor.interface(), Interface::Peer);
+    }
+
+    #[test]
+    fn peer_actor_rejects_bad_labels_and_is_not_parseable() {
+        assert!(Actor::peer("a/b", "u", PeerRole::Reader).is_err());
+        assert!(Actor::peer("h", "", PeerRole::Reader).is_err());
+        // Sem caminho para grants ou papéis atribuídos a um par.
+        assert!(Actor::parse("peer:vps-b/alice").is_err());
     }
 
     #[test]

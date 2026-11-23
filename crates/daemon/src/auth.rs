@@ -25,6 +25,8 @@ const PASSWD_READ_CAP: u64 = 1024 * 1024;
 pub enum TokenKind {
     Panel,
     Mcp,
+    /// Painel de outro host: só vale na rota de par, nunca em `/v1`.
+    Peer,
 }
 
 /// Uid do processo do outro lado do socket unix; `None` se o kernel não informou.
@@ -80,6 +82,8 @@ impl TokenTable {
                 let actor = match token.kind {
                     TokenKind::Panel => Actor::panel(&token.name),
                     TokenKind::Mcp => Actor::mcp(&token.name),
+                    // Token de par não abre `/v1`: ele só existe na `PeerTable`.
+                    TokenKind::Peer => return None,
                 }
                 .ok()?;
                 Some(TokenEntry {
@@ -145,6 +149,8 @@ fn read_passwd(path: &std::path::Path) -> Option<String> {
 pub enum Authenticator {
     Unix(Arc<UnixAuth>),
     Http(Arc<TokenTable>),
+    /// Rota de par: o token resolve o host de origem e o papel; o usuário vem no cabeçalho.
+    Peer(Arc<crate::peer::PeerTable>),
 }
 
 /// Resolve o ator ou responde 401. Corre antes de qualquer rota autenticada.
@@ -167,6 +173,20 @@ pub async fn authenticate(
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix(BEARER_PREFIX))
             .and_then(|token| tokens.authenticate(token)),
+        Authenticator::Peer(peers) => {
+            let token = request
+                .headers()
+                .get(AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.strip_prefix(BEARER_PREFIX));
+            let user = request
+                .headers()
+                .get(crate::peer::ORIGIN_USER_HEADER)
+                .and_then(|value| value.to_str().ok());
+            token
+                .zip(user)
+                .and_then(|(token, user)| peers.authenticate(token, user))
+        }
     };
     let actor = actor.ok_or_else(ApiError::unauthorized)?;
     request.extensions_mut().insert(Authenticated(actor));
@@ -182,6 +202,7 @@ mod tests {
             name: name.to_string(),
             kind,
             sha256: sha256_hex(secret),
+            role: None,
         }
     }
 

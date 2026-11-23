@@ -16,6 +16,12 @@ pub struct Cli {
     /// Saída de máquina: um objeto JSON por comando (um por linha em `logs -f`).
     #[arg(long, global = true)]
     pub json: bool,
+    /// Fala com o daemon de um par (`[[peers]]` do config) em vez do deste host.
+    #[arg(long, global = true, value_name = "PAR")]
+    pub host: Option<String>,
+    /// Config de onde saem os `[[peers]]`.
+    #[arg(long, global = true, default_value = DEFAULT_CONFIG_PATH)]
+    pub peers_config: PathBuf,
     #[command(subcommand)]
     pub command: Command,
 }
@@ -76,6 +82,17 @@ pub enum Command {
     /// Permissões e papéis.
     #[command(subcommand)]
     Grants(GrantsCommand),
+    /// Pares configurados: outros hosts que esta CLI, o painel e o MCP consultam.
+    #[command(subcommand)]
+    Peers(PeersCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PeersCommand {
+    /// Lista os pares do config (sem o token).
+    List,
+    /// Sonda cada par: alcançável, latência e versão.
+    Status,
 }
 
 #[derive(Debug, Args)]
@@ -216,13 +233,25 @@ pub struct EnvUnsetArgs {
 #[derive(Debug, Subcommand)]
 pub enum DomainCommand {
     /// Define o domínio do app.
-    Set { app: String, host: String },
+    Set {
+        app: String,
+        #[arg(id = "domain_host", value_name = "HOST")]
+        host: String,
+    },
     /// Remove o domínio do app, e os aliases junto.
     Unset { app: String },
     /// Acrescenta um alias: outro host para o mesmo app (exige o domínio principal).
-    AliasAdd { app: String, host: String },
+    AliasAdd {
+        app: String,
+        #[arg(id = "domain_host", value_name = "HOST")]
+        host: String,
+    },
     /// Remove um alias.
-    AliasRemove { app: String, host: String },
+    AliasRemove {
+        app: String,
+        #[arg(id = "domain_host", value_name = "HOST")]
+        host: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]

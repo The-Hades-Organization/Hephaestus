@@ -107,7 +107,7 @@ pub async fn database(
     Path(name): Path<String>,
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
-    let chrome = state.chrome(&session.info.csrf);
+    let chrome = state.chrome(&session.info);
     if state.demo {
         let found = demo::databases().into_iter().find(|(app, _)| *app == name);
         let (database, backups) = match found {
@@ -278,7 +278,7 @@ pub async fn new_app_form(
     session: Session,
 ) -> Result<Html<String>, PanelError> {
     render(&NewAppPage {
-        chrome: state.chrome(&session.info.csrf),
+        chrome: state.chrome(&session.info),
         default_memory: DEFAULT_MEMORY_MB,
         default_cpu: DEFAULT_CPU_PERCENT,
     })

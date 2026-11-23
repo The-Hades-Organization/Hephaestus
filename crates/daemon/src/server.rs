@@ -88,10 +88,13 @@ pub async fn serve_http(
     router: Router,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), DaemonError> {
-    axum::serve(listener, router)
-        .with_graceful_shutdown(wait_for_shutdown(shutdown))
-        .await
-        .map_err(|error| DaemonError::Io(error.to_string()))
+    axum::serve(
+        listener,
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(wait_for_shutdown(shutdown))
+    .await
+    .map_err(|error| DaemonError::Io(error.to_string()))
 }
 
 pub async fn serve_unix(

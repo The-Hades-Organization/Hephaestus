@@ -3,6 +3,7 @@
 //! `Manager` roda sobre SQLite em memória com um supervisor falso.
 
 use std::collections::HashMap;
+use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -169,6 +170,17 @@ fn history_harness() -> Harness {
 }
 
 fn build_harness(ttl: Duration, demo: bool, users: Vec<PanelUser>, history: bool) -> Harness {
+    build_harness_with_peers(ttl, demo, users, history, &[])
+}
+
+/// `peers` são pares `(nome, url)`; o arquivo de token (0600) nasce no diretório temporário.
+fn build_harness_with_peers(
+    ttl: Duration,
+    demo: bool,
+    users: Vec<PanelUser>,
+    history: bool,
+    peers: &[(&str, &str)],
+) -> Harness {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hph-painel-{}-{}",
@@ -207,12 +219,26 @@ fn build_harness(ttl: Duration, demo: bool, users: Vec<PanelUser>, history: bool
             )
             .unwrap();
     }
+    let token_file = dir.join("par.token");
+    std::fs::write(&token_file, "segredo-do-par\n").unwrap();
+    std::fs::set_permissions(&token_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let peers = peers
+        .iter()
+        .map(|(name, url)| hephaestus_peer::PeerConfig {
+            name: (*name).into(),
+            url: (*url).into(),
+            token_file: token_file.clone(),
+            timeout_secs: 2,
+            ca_file: None,
+        })
+        .collect();
     let config = PanelConfig {
         users,
         secure_cookie: true,
         session_ttl: ttl,
         max_sessions: 8,
         demo,
+        peers,
     };
     let ops = Arc::new(ManagerOps::new(Arc::clone(&manager)));
     let state = PanelState::with_ops(Arc::clone(&manager), ops, config).unwrap();
@@ -982,10 +1008,26 @@ async fn fleet_shows_the_focus_and_the_audit_trail() {
 #[ignore = "manual: serve o painel para screenshots"]
 async fn serve_for_screenshots() {
     let addr = std::env::var("PAINEL_SERVE").unwrap_or_else(|_| "127.0.0.1:8799".into());
-    let h = harness_with(
-        Duration::from_secs(3_600),
-        std::env::var("PAINEL_DEMO").is_ok_and(|v| v == "1"),
-    );
+    let demo = std::env::var("PAINEL_DEMO").is_ok_and(|v| v == "1");
+    // `PAINEL_PEERS=1`: dois pares falsos, `alfa` no ar e `beta` fora, para ver o seletor e `/hosts`.
+    let h = if std::env::var("PAINEL_PEERS").is_ok_and(|v| v == "1") {
+        let (alive, dead) = (live_peer(), dead_peer());
+        let users = ["ana", "leo", "adm", "sem-papel"]
+            .map(|name| PanelUser {
+                name: name.into(),
+                password_hash: hash(),
+            })
+            .to_vec();
+        build_harness_with_peers(
+            Duration::from_secs(3_600),
+            demo,
+            users,
+            false,
+            &[("alfa", &alive), ("beta", &dead)],
+        )
+    } else {
+        harness_with(Duration::from_secs(3_600), demo)
+    };
     if std::env::var("PAINEL_EMPTY").is_err() {
         for (name, port) in [("loja", 9101), ("blog", 9102), ("api-pagamentos", 9103)] {
             create_app(&h, name, port);
@@ -1381,4 +1423,131 @@ async fn env_history_in_demo_mode_is_read_only() {
     )
     .await;
     assert_eq!(back.status, StatusCode::NOT_IMPLEMENTED, "{}", back.body);
+}
+
+/// Par falso em loopback: responde `/peer/v1/daemon` e `/peer/v1/apps` a quantas conexões vierem.
+fn live_peer() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let body = if line.contains("/peer/v1/daemon") {
+                    r#"{"version":"9.9.9","pid":1,"started_at":"2026-01-01T00:00:00Z","uptime_secs":5,"peak_warning":false,"range":"1h","step_secs":60,"points":[]}"#
+                } else {
+                    r#"{"apps":[]}"#
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).unwrap();
+            });
+        }
+    });
+    url
+}
+
+/// Uma URL em que ninguém escuta.
+fn dead_peer() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    format!("http://{}", listener.local_addr().unwrap())
+}
+
+fn peer_harness(peers: &[(&str, &str)]) -> Harness {
+    let users = ["ana", "leo", "adm"]
+        .map(|name| PanelUser {
+            name: name.into(),
+            password_hash: hash(),
+        })
+        .to_vec();
+    build_harness_with_peers(Duration::from_secs(3_600), false, users, false, peers)
+}
+
+#[tokio::test]
+async fn hosts_page_lists_a_reachable_peer_and_an_unreachable_one_without_failing() {
+    let (alive, dead) = (live_peer(), dead_peer());
+    let h = peer_harness(&[("alfa", &alive), ("beta", &dead)]);
+    let cookie = session(&h, "ana").await;
+    let page = get(&h, Some(&cookie), "/hosts").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(
+        page.body.contains("alfa") && page.body.contains("v9.9.9"),
+        "{}",
+        page.body
+    );
+    assert!(
+        page.body.contains("beta") && page.body.contains("indisponível"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("segredo-do-par"));
+}
+
+#[tokio::test]
+async fn selecting_an_unknown_peer_is_a_bad_request() {
+    let h = peer_harness(&[]);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let reply = post_form(&h, &cookie, &csrf, "/host", "host=nada").await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST);
+}
+
+async fn select_peer(h: &Harness, cookie: &str, csrf: &str, name: &str) {
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/host")
+        .header(COOKIE, cookie)
+        .header("x-csrf-token", csrf)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(format!("host={name}")))
+        .unwrap();
+    let reply = send(h, request).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{}", reply.body);
+    assert_eq!(reply.headers.get("hx-redirect").unwrap(), "/");
+}
+
+#[tokio::test]
+async fn with_a_peer_selected_local_only_screens_answer_not_implemented() {
+    let alive = live_peer();
+    let h = peer_harness(&[("alfa", &alive)]);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    select_peer(&h, &cookie, &csrf, "alfa").await;
+    let banks = get(&h, Some(&cookie), "/bancos").await;
+    assert_eq!(banks.status, StatusCode::NOT_IMPLEMENTED, "{}", banks.body);
+    let removal = send(
+        &h,
+        Request::builder()
+            .method(Method::POST)
+            .uri("/apps/web/remover")
+            .header(COOKIE, &cookie)
+            .header("x-csrf-token", &csrf)
+            .header("x-host", "alfa")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(
+        removal.status,
+        StatusCode::NOT_IMPLEMENTED,
+        "{}",
+        removal.body
+    );
+}
+
+#[tokio::test]
+async fn an_action_from_a_page_showing_another_host_is_forbidden() {
+    let alive = live_peer();
+    let h = peer_harness(&[("alfa", &alive)]);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    select_peer(&h, &cookie, &csrf, "alfa").await;
+    let stale = post(&h, &cookie, Some(&csrf), "/apps/web/stop").await;
+    assert_eq!(stale.status, StatusCode::FORBIDDEN, "{}", stale.body);
 }
