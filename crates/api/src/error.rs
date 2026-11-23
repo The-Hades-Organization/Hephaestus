@@ -18,6 +18,14 @@ pub enum ErrorCode {
     Internal,
     /// O systemd recusou iniciar a unit: reinícios demais num intervalo curto.
     StartLimitHit,
+    /// A release pedida (ou o asset dela) não existe na fonte configurada.
+    ReleaseNotFound,
+    /// O sha256 do asset baixado não bate com o do arquivo de checksums.
+    ChecksumMismatch,
+    /// A assinatura minisign falta, é inválida ou não é da chave configurada.
+    SignatureInvalid,
+    /// A fonte (GitHub) não respondeu, recusou ou mandou algo fora do esperado.
+    UpstreamUnavailable,
 }
 
 impl ErrorCode {
@@ -35,6 +43,10 @@ impl ErrorCode {
             Self::GrantRejected => "grant_rejected",
             Self::Internal => "internal",
             Self::StartLimitHit => "start_limit_hit",
+            Self::ReleaseNotFound => "release_not_found",
+            Self::ChecksumMismatch => "checksum_mismatch",
+            Self::SignatureInvalid => "signature_invalid",
+            Self::UpstreamUnavailable => "upstream_unavailable",
         }
     }
 }
@@ -65,6 +77,10 @@ mod tests {
             ErrorCode::GrantRejected,
             ErrorCode::Internal,
             ErrorCode::StartLimitHit,
+            ErrorCode::ReleaseNotFound,
+            ErrorCode::ChecksumMismatch,
+            ErrorCode::SignatureInvalid,
+            ErrorCode::UpstreamUnavailable,
         ];
         for code in all {
             let wire = serde_json::to_string(&code).unwrap();

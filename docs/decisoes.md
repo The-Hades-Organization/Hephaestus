@@ -267,3 +267,23 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **Contrato aditivo.** O enum de tipos só cresce (`non_exhaustive`).
 - **Pico de memória.** `hephaestus status` mostrava um pico menor que o uso atual; o pico agora nunca fica
   abaixo da leitura atual (`docs/daemon.md`).
+
+## 19. Deploy puxado do GitHub Releases
+
+- **TLS de saída: rustls.** O projeto não tinha cliente de saída. `ureq` com `rustls` (sem OpenSSL) compila
+  estático em musl e é síncrono, como o resto do núcleo. Redirect é seguido à mão, até 3 vezes e só para a lista
+  de hosts permitida; o cliente nunca segue sozinho.
+- **Assinatura: `minisign-verify`.** Crate pequena, só verifica (sem gerar chave), formato que o `minisign`
+  e o `rsign2` produzem. A chave é opcional por app; com ela, assinatura ausente ou errada recusa o deploy.
+- **Webhook: `hmac` + `subtle`.** HMAC-SHA256 sobre o corpo cru e comparação em tempo constante. O segredo é
+  por app, em arquivo 0600.
+- **O webhook decide o acesso com um Override, não com um grant do Themis.** O segredo assinado é a
+  credencial e o repo configurado é o escopo; o `Manager` monta a decisão `Allow` com o override
+  `hephaestus-github-webhook` para `app.deploy` daquela app e a trilha registra o ator `github:<repo>`.
+  Criar um papel por repositório só para isso espalharia estado sem ganho.
+- **Sem permissão nova.** Puxar e listar releases remotas reusam `app.deploy` (o `leitor` não faz nenhuma).
+- **Idempotência no SQLite.** `webhook_deliveries` (migração 10, reversível) guarda o id de entrega por
+  7 dias e até 5000 linhas; entrega que falhou pode ser reenviada.
+- **Timeouts.** `github_api_timeout_secs` vale por chamada à API; `github_download_timeout_secs` por
+  download. Com fonte github configurada, o timeout efetivo da requisição sobe para no mínimo o download mais
+  60 s (vale para todas as rotas; o `request_timeout_secs` configurado só vale se for maior).

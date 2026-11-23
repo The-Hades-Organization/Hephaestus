@@ -11,6 +11,7 @@ use std::sync::Arc;
 use hephaestus_core::actor::Actor;
 use hephaestus_core::app::AppName;
 use hephaestus_core::caddy::HttpCaddy;
+use hephaestus_core::deploy::github::{GithubSource, Secret, parse_minisign_key};
 use hephaestus_core::deploy::http::{HttpProbe, LoopbackUrl};
 use hephaestus_core::deploy::migrate::CommandMigration;
 use hephaestus_core::deploy::{
@@ -22,6 +23,7 @@ use hephaestus_core::postgres::backups::RetentionPolicy;
 use serde::Deserialize;
 
 use crate::auth::{TokenKind, parse_digest};
+use crate::github_client::{HttpsReleaseSource, Timeouts};
 
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/hephaestus/config.toml";
 
@@ -450,6 +452,8 @@ const HEALTH_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 const HEALTH_ATTEMPTS_RANGE: std::ops::RangeInclusive<u32> = 1..=120;
 const HEALTH_INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=30;
 const MIGRATION_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
+const GITHUB_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
+const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
 const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 
 /// `[deploy]`: limites do ciclo de deploy e o endereço da API admin do Caddy.
@@ -465,6 +469,9 @@ pub struct DeployConfig {
     pub caddy_admin_url: String,
     pub caddy_server: String,
     pub caddy_timeout_secs: u64,
+    /// Timeout das chamadas à API do GitHub e do download do asset.
+    pub github_api_timeout_secs: u64,
+    pub github_download_timeout_secs: u64,
     /// `[deploy.apps.<nome>]`: saúde e migração específicas de uma app.
     pub apps: HashMap<String, AppDeployFile>,
 }
@@ -481,6 +488,8 @@ impl Default for DeployConfig {
             caddy_admin_url: "http://127.0.0.1:2019".to_string(),
             caddy_server: "srv0".to_string(),
             caddy_timeout_secs: 5,
+            github_api_timeout_secs: 15,
+            github_download_timeout_secs: 300,
             apps: HashMap::new(),
         }
     }
@@ -495,6 +504,95 @@ pub struct AppDeployFile {
     /// Comando de migração (argv, sem shell).
     pub migrate: Option<Vec<String>>,
     pub migration_timeout_secs: Option<u64>,
+    /// `[deploy.apps.<nome>.github]`: de onde puxar as releases.
+    pub github: Option<GithubFile>,
+}
+
+/// Fonte de releases de uma app. Os segredos ficam em arquivos 0600, nunca no TOML.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GithubFile {
+    /// `dono/nome`.
+    pub repo: String,
+    /// Nome do asset, com `{tag}`, `{arch}` e `{target}`.
+    pub asset_pattern: String,
+    /// Arquivo de checksums publicado na release (padrão `SHA256SUMS`).
+    pub checksums_name: Option<String>,
+    /// Chave pública minisign (conteúdo do `.pub`); com ela a assinatura é exigida.
+    pub minisign_public_key: Option<String>,
+    /// Token de leitura para repositório privado.
+    pub token_file: Option<PathBuf>,
+    /// Segredo HMAC do webhook; sem ele a rota do webhook não existe para a app.
+    pub webhook_secret_file: Option<PathBuf>,
+    /// Aceita também `workflow_run` concluído com sucesso.
+    #[serde(default)]
+    pub webhook_workflow_run: bool,
+}
+
+impl GithubFile {
+    fn source(&self, name: &str) -> Result<GithubSource, ConfigError> {
+        let field = |what: &str, why: String| {
+            ConfigError::Invalid(format!("deploy.apps.{name}.github.{what}: {why}"))
+        };
+        let mut source = GithubSource::new(
+            &self.repo,
+            &self.asset_pattern,
+            self.checksums_name.as_deref(),
+        )
+        .map_err(|error| field("repo/asset_pattern/checksums_name", error.to_string()))?;
+        if let Some(key) = &self.minisign_public_key {
+            source.minisign_key = Some(
+                parse_minisign_key(key)
+                    .map_err(|error| field("minisign_public_key", error.to_string()))?,
+            );
+        }
+        source.webhook_workflow_run = self.webhook_workflow_run;
+        if self.webhook_workflow_run && self.webhook_secret_file.is_none() {
+            return Err(field(
+                "webhook_workflow_run",
+                "exige webhook_secret_file".to_string(),
+            ));
+        }
+        Ok(source)
+    }
+
+    /// A fonte com os segredos lidos dos arquivos. Arquivo ausente ou aberto demais derruba a subida.
+    fn load(&self, name: &str) -> Result<GithubSource, ConfigError> {
+        let mut source = self.source(name)?;
+        if let Some(path) = &self.token_file {
+            source.token = Some(read_secret(
+                &format!("deploy.apps.{name}.github.token_file"),
+                path,
+            )?);
+        }
+        if let Some(path) = &self.webhook_secret_file {
+            source.webhook_secret = Some(read_secret(
+                &format!("deploy.apps.{name}.github.webhook_secret_file"),
+                path,
+            )?);
+        }
+        Ok(source)
+    }
+}
+
+/// Lê um segredo de um arquivo regular, absoluto, sem acesso de grupo/outros e não vazio.
+fn read_secret(field: &str, path: &Path) -> Result<Secret, ConfigError> {
+    use std::os::unix::fs::PermissionsExt;
+    require_absolute(field, path)?;
+    let bad = |why: &str| ConfigError::Invalid(format!("{field}: {why}"));
+    let meta = std::fs::metadata(path).map_err(|_| bad("arquivo não pôde ser lido"))?;
+    if !meta.is_file() {
+        return Err(bad("não é um arquivo regular"));
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        return Err(bad("permissões abertas demais (use chmod 600)"));
+    }
+    let text = std::fs::read_to_string(path).map_err(|_| bad("arquivo não pôde ser lido"))?;
+    let value = text.trim();
+    if value.is_empty() {
+        return Err(bad("arquivo vazio"));
+    }
+    Ok(Secret::new(value.to_string()))
 }
 
 impl DeployConfig {
@@ -530,6 +628,16 @@ impl DeployConfig {
             &MIGRATION_TIMEOUT_SECS_RANGE,
         )?;
         require_range(
+            "deploy.github_api_timeout_secs",
+            self.github_api_timeout_secs,
+            &GITHUB_TIMEOUT_SECS_RANGE,
+        )?;
+        require_range(
+            "deploy.github_download_timeout_secs",
+            self.github_download_timeout_secs,
+            &GITHUB_DOWNLOAD_SECS_RANGE,
+        )?;
+        require_range(
             "deploy.caddy_timeout_secs",
             self.caddy_timeout_secs,
             &CADDY_TIMEOUT_SECS_RANGE,
@@ -539,7 +647,7 @@ impl DeployConfig {
             AppName::parse(name).map_err(|_| {
                 ConfigError::Invalid(format!("deploy.apps: nome de app inválido: {name:?}"))
             })?;
-            self.app_settings(name, app)?;
+            self.app_settings(name, app, false)?;
         }
         Ok(())
     }
@@ -573,6 +681,7 @@ impl DeployConfig {
         &self,
         name: &str,
         file: &AppDeployFile,
+        load_secrets: bool,
     ) -> Result<AppDeployConfig, ConfigError> {
         let invalid =
             |field: &str| ConfigError::Invalid(format!("deploy.apps.{name}.{field} inválido"));
@@ -623,11 +732,31 @@ impl DeployConfig {
             health,
             migrate: file.migrate.clone(),
             migration_timeout: file.migration_timeout_secs.map(Duration::from_secs),
+            github: file
+                .github
+                .as_ref()
+                .map(|github| {
+                    if load_secrets {
+                        github.load(name)
+                    } else {
+                        github.source(name)
+                    }
+                })
+                .transpose()?,
         })
     }
 }
 
 impl Config {
+    /// Com fonte github configurada, a requisição precisa caber um download inteiro.
+    pub fn github_request_floor(&self) -> Duration {
+        if self.deploy.apps.values().any(|app| app.github.is_some()) {
+            Duration::from_secs(self.deploy.github_download_timeout_secs + 60)
+        } else {
+            Duration::ZERO
+        }
+    }
+
     /// Monta o runtime real do deploy: sonda HTTP, migração por processo e Caddy pela API admin.
     pub fn deploy_runtime(&self) -> Result<Arc<DeployRuntime>, ConfigError> {
         let deploy = &self.deploy;
@@ -646,7 +775,7 @@ impl Config {
         for (name, file) in &deploy.apps {
             settings
                 .apps
-                .insert(name.clone(), deploy.app_settings(name, file)?);
+                .insert(name.clone(), deploy.app_settings(name, file, true)?);
         }
         Ok(Arc::new(DeployRuntime {
             settings,
@@ -654,6 +783,10 @@ impl Config {
             migrations: Arc::new(CommandMigration),
             caddy: Some(Arc::new(deploy.caddy()?)),
             locks: AppLocks::default(),
+            releases: Arc::new(HttpsReleaseSource::new(Timeouts {
+                api: Duration::from_secs(deploy.github_api_timeout_secs),
+                download: Duration::from_secs(deploy.github_download_timeout_secs),
+            })),
         }))
     }
 }

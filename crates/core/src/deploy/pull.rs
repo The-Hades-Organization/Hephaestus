@@ -1,0 +1,328 @@
+//! Deploy puxado de uma fonte de releases (GitHub): resolve a release, baixa o asset e o arquivo de
+//! checksums, confere sha256 e (se configurada) a assinatura, e entrega ao mesmo fluxo do upload.
+
+use std::io::Write;
+use std::time::Instant;
+
+use hephaestus_api::{
+    DeployReport, ErrorCode, PullReleaseRequest, RemoteReleaseList, RemoteReleaseView,
+};
+use themis::Explanation;
+
+use super::DeployRuntime;
+use super::github::{
+    CHECKSUMS_MAX_BYTES, GithubSource, LATEST, REMOTE_LIST_LIMIT, RemoteRelease,
+    SIGNATURE_MAX_BYTES, SIGNATURE_SUFFIX, check_asset_sum, parse_checksums, verify_signature,
+};
+use super::install::{INCOMING_DIR, ensure_incoming_dir};
+use super::ops::UploadTicket;
+use super::upload::{Received, UploadError, UploadSession};
+use crate::actor::Caller;
+use crate::app::{AppName, Sha256Hex, Version};
+use crate::audit::Operation;
+use crate::authz::PERM_APP_DEPLOY;
+use crate::error::CoreError;
+use crate::manager::Manager;
+
+const PART_SUFFIX: &str = ".part";
+
+/// Resultado do download: o que ficou em disco, com o nome do asset e a tag resolvida.
+struct Fetched {
+    version: Version,
+    received: Received,
+    source: serde_json::Value,
+}
+
+/// `Write` sobre a sessão de upload; lembra se o teto estourou para devolver o código certo.
+struct SessionSink {
+    session: UploadSession,
+    too_large: bool,
+}
+
+impl Write for SessionSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self.session.write(buf) {
+            Ok(()) => Ok(buf.len()),
+            Err(UploadError::TooLarge) => {
+                self.too_large = true;
+                Err(std::io::Error::other("teto de tamanho"))
+            }
+            Err(UploadError::Incomplete) => Err(std::io::Error::other("sessão fechada")),
+            Err(UploadError::Core(error)) => Err(std::io::Error::other(error.to_string())),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Manager {
+    fn github_of(&self, name: &AppName) -> Result<GithubSource, CoreError> {
+        let runtime = self.deploy_runtime()?;
+        runtime
+            .settings
+            .app(name)
+            .github
+            .ok_or_else(|| CoreError::invalid("a app não tem fonte github configurada"))
+    }
+
+    /// As últimas releases da fonte da app, com o asset que serve a esta máquina.
+    pub fn list_remote_releases(
+        &self,
+        caller: &Caller,
+        name: &str,
+    ) -> Result<RemoteReleaseList, CoreError> {
+        let (name, _) = self.guard_app(caller, name, PERM_APP_DEPLOY)?;
+        self.load_app(&name)?;
+        let runtime = self.deploy_runtime()?;
+        let github = self.github_of(&name)?;
+        let remote = runtime.releases.list(&github, REMOTE_LIST_LIMIT)?;
+        let installed: Vec<String> = self
+            .db
+            .list_releases(&name)?
+            .iter()
+            .map(|release| release.version.to_string())
+            .collect();
+        let releases = remote
+            .iter()
+            .map(|release| {
+                let wanted = github.asset_name(&release.tag, runtime.settings.host_arch);
+                RemoteReleaseView {
+                    tag: release.tag.clone(),
+                    published_at: release.published_at.clone(),
+                    prerelease: release.prerelease,
+                    asset: release.asset(&wanted).map(|asset| asset.name.clone()),
+                    installed: installed.contains(&release.tag),
+                }
+            })
+            .collect();
+        Ok(RemoteReleaseList {
+            repo: github.repo,
+            releases,
+        })
+    }
+
+    pub fn pull_release(
+        &self,
+        caller: &Caller,
+        name: &str,
+        request: &PullReleaseRequest,
+    ) -> Result<DeployReport, CoreError> {
+        let (name, allowed) = self.guard_app(caller, name, PERM_APP_DEPLOY)?;
+        self.pull_authorized(caller, &allowed.explanation, &name, &request.release)
+    }
+
+    /// Com o acesso já decidido (Themis ou a assinatura do webhook): baixa, confere e ativa.
+    pub(crate) fn pull_authorized(
+        &self,
+        caller: &Caller,
+        explanation: &Explanation,
+        name: &AppName,
+        tag: &str,
+    ) -> Result<DeployReport, CoreError> {
+        let started = Instant::now();
+        let runtime = self.deploy_runtime()?.clone();
+        self.load_app(name)?;
+        let github = self.github_of(name)?;
+        let guard = runtime.locks.acquire(name)?;
+        let layout = self.apps_root.layout(name)?;
+        let fetched = self
+            .fetch_release(&runtime, &github, name, tag, &layout)
+            .inspect_err(|error| {
+                let params = serde_json::json!({
+                    "app": name.as_str(),
+                    "source": { "kind": "github", "repo": github.repo, "release": tag },
+                });
+                if let Err(audit) = self.record_operation(
+                    caller,
+                    explanation,
+                    Operation::DeployRelease,
+                    params,
+                    started,
+                    Err(error.code()),
+                ) {
+                    tracing::error!(error = %audit, "não consegui auditar a recusa do deploy");
+                }
+            })?;
+        let ticket = UploadTicket {
+            app: name.clone(),
+            version: fetched.version.clone(),
+            sha256: Sha256Hex::parse(&fetched.received.sha256)?,
+            arch: runtime.settings.host_arch,
+            caller: caller.clone(),
+            explanation: explanation.clone(),
+            started,
+            temp_path: incoming_path(&layout, &fetched.version)?,
+            max_bytes: runtime.settings.max_release_bytes,
+            _guard: guard,
+            source: Some(fetched.source),
+        };
+        self.finish_release(ticket, &fetched.received)
+    }
+
+    fn fetch_release(
+        &self,
+        runtime: &DeployRuntime,
+        github: &GithubSource,
+        name: &AppName,
+        tag: &str,
+        layout: &crate::layout::AppLayout,
+    ) -> Result<Fetched, CoreError> {
+        if tag != LATEST {
+            Version::parse(tag)?;
+        }
+        let release = runtime.releases.resolve(github, tag)?;
+        let version = Version::parse(&release.tag)?;
+        if layout.release_dir(&version)?.exists() {
+            return Err(CoreError::Conflict("versão já publicada".to_string()));
+        }
+        let asset_name = github.asset_name(&release.tag, runtime.settings.host_arch);
+        let missing = |what: &str, asset: &str| {
+            CoreError::source(
+                ErrorCode::ReleaseNotFound,
+                format!("a release não publica {what} ({asset})"),
+            )
+        };
+        let asset = release
+            .asset(&asset_name)
+            .ok_or_else(|| missing("o asset", &asset_name))?;
+        let max = runtime.settings.max_release_bytes;
+        if asset.size > max {
+            return Err(CoreError::source(
+                ErrorCode::PayloadTooLarge,
+                "asset maior que o teto de release",
+            ));
+        }
+        let sums = self.fetch_checksums(runtime, github, &release)?;
+        let temp = incoming_path(layout, &version)?;
+        ensure_incoming_dir(layout)?;
+        let received = self.download_to(runtime, github, asset, max, &temp)?;
+        if let Err(error) = check_asset_sum(&sums, &asset.name, &received.sha256) {
+            remove_quiet(&temp);
+            return Err(error);
+        }
+        let source = serde_json::json!({
+            "kind": "github",
+            "repo": github.repo,
+            "release": release.tag,
+            "asset": asset.name,
+            "signed": github.minisign_key.is_some(),
+        });
+        tracing::info!(app = %name, tag = %release.tag, "release baixada e conferida");
+        Ok(Fetched {
+            version,
+            received,
+            source,
+        })
+    }
+
+    /// Baixa o arquivo de checksums e, com chave configurada, exige e confere a assinatura dele.
+    fn fetch_checksums(
+        &self,
+        runtime: &DeployRuntime,
+        github: &GithubSource,
+        release: &RemoteRelease,
+    ) -> Result<std::collections::HashMap<String, String>, CoreError> {
+        let sums_asset = release.asset(&github.checksums_name).ok_or_else(|| {
+            CoreError::source(
+                ErrorCode::ChecksumMismatch,
+                "a release não publica o arquivo de checksums",
+            )
+        })?;
+        let bytes = download_small(runtime, github, sums_asset, CHECKSUMS_MAX_BYTES)?;
+        if let Some(key) = &github.minisign_key {
+            let signature_name = format!("{}{SIGNATURE_SUFFIX}", github.checksums_name);
+            let signature = release.asset(&signature_name).ok_or_else(|| {
+                CoreError::source(
+                    ErrorCode::SignatureInvalid,
+                    "a release não publica a assinatura",
+                )
+            })?;
+            let text = download_small(runtime, github, signature, SIGNATURE_MAX_BYTES)?;
+            let text = String::from_utf8(text).map_err(|_| {
+                CoreError::source(ErrorCode::SignatureInvalid, "assinatura minisign inválida")
+            })?;
+            verify_signature(key, &bytes, &text)?;
+        }
+        let text = String::from_utf8(bytes).map_err(|_| {
+            CoreError::source(
+                ErrorCode::ChecksumMismatch,
+                "arquivo de checksums malformado",
+            )
+        })?;
+        parse_checksums(&text)
+    }
+
+    fn download_to(
+        &self,
+        runtime: &DeployRuntime,
+        github: &GithubSource,
+        asset: &super::github::RemoteAsset,
+        max: u64,
+        temp: &std::path::Path,
+    ) -> Result<Received, CoreError> {
+        let session = UploadSession::create(temp, max).map_err(upload_error)?;
+        let mut sink = SessionSink {
+            session,
+            too_large: false,
+        };
+        let result = runtime.releases.download(github, asset, max, &mut sink);
+        if let Err(error) = result {
+            let too_large = sink.too_large;
+            drop(sink);
+            remove_quiet(temp);
+            return Err(if too_large {
+                CoreError::source(
+                    ErrorCode::PayloadTooLarge,
+                    "asset maior que o teto de release",
+                )
+            } else {
+                error
+            });
+        }
+        sink.session.finish().map_err(upload_error)
+    }
+}
+
+fn download_small(
+    runtime: &DeployRuntime,
+    github: &GithubSource,
+    asset: &super::github::RemoteAsset,
+    max: u64,
+) -> Result<Vec<u8>, CoreError> {
+    let mut buffer = Vec::new();
+    runtime.releases.download(github, asset, max, &mut buffer)?;
+    Ok(buffer)
+}
+
+fn incoming_path(
+    layout: &crate::layout::AppLayout,
+    version: &Version,
+) -> Result<std::path::PathBuf, CoreError> {
+    Ok(layout
+        .app_dir
+        .join(INCOMING_DIR)
+        .join(format!("{version}{PART_SUFFIX}")))
+}
+
+fn remove_quiet(path: &std::path::Path) {
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(error = %error, "não consegui apagar o download parcial");
+    }
+}
+
+fn upload_error(error: UploadError) -> CoreError {
+    match error {
+        UploadError::TooLarge => CoreError::source(
+            ErrorCode::PayloadTooLarge,
+            "asset maior que o teto de release",
+        ),
+        UploadError::Incomplete => {
+            CoreError::source(ErrorCode::UpstreamUnavailable, "download interrompido")
+        }
+        UploadError::Core(error) => error,
+    }
+}

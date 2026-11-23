@@ -9,9 +9,12 @@ publish.workspace = true
 
 [dependencies]
 hephaestus-api.workspace = true
+hmac.workspace = true
+minisign-verify.workspace = true
 rusqlite.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+subtle.workspace = true
 themis.workspace = true
 thiserror.workspace = true
 time.workspace = true

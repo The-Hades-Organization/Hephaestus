@@ -38,6 +38,8 @@ chamadas são negadas e a negação fica na trilha.
 | `list_events` | leitura | `app` (opcional), `since`, `types`, `limit` (1 a 200), `before_id` | eventos da linha do tempo de uma app ou de todas; ver `docs/eventos.md` |
 | `daemon_status` | leitura | `range` (opcional: `1h`, `24h`, `7d`; padrão `1h`) | o próprio daemon: uptime, versão, memória, picos, CPU e série de amostras |
 | `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
+| `deploy_from_release` | escrita | `app`, `release` (opcional: tag ou `latest`; padrão `latest`) | deploy de uma release do GitHub configurada para a app: baixa, confere sha256 e assinatura e segue o fluxo normal (saúde, rollback); ver `docs/deploy.md` |
+| `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de
 protocolo. Nome de app fora de `[A-Za-z0-9_-]{1,64}` é rejeitado antes de chegar à API.

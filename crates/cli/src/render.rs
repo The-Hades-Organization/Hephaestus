@@ -3,7 +3,8 @@
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
     DatabaseView, DeployOutcome, DeployReport, EffectView, EnvView, EventPage, GrantList,
-    GrantSubject, Health, LogLine, ReleaseView, RemoveAppReport, RestoreView, VerifyReport, WhoAmI,
+    GrantSubject, Health, LogLine, ReleaseView, RemoteReleaseList, RemoveAppReport, RestoreView,
+    VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 
@@ -160,6 +161,31 @@ pub fn release_table(releases: &[ReleaseView]) -> String {
             release.size_bytes / (1024 * 1024),
             release.created_at,
             dash(release.published_by.as_deref()),
+        ));
+    }
+    lines.join("\n")
+}
+
+pub fn remote_release_table(list: &RemoteReleaseList) -> String {
+    if list.releases.is_empty() {
+        return format!("nenhuma release em {}", list.repo);
+    }
+    let mut lines = vec![format!("{}\nTAG  PUBLICADA  ASSET  INSTALADA", list.repo)];
+    for release in &list.releases {
+        let tag = if release.prerelease {
+            format!("{} (pré)", release.tag)
+        } else {
+            release.tag.clone()
+        };
+        lines.push(format!(
+            "{}  {}  {}  {}",
+            tag,
+            dash(release.published_at.as_deref()),
+            release
+                .asset
+                .as_deref()
+                .unwrap_or("sem asset para este host"),
+            if release.installed { "sim" } else { "não" },
         ));
     }
     lines.join("\n")

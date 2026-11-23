@@ -2,12 +2,17 @@
 //! saúde e voltar sozinho se a release nova não subir. As operações do `Manager` ficam em `ops`.
 
 pub mod elf;
+pub mod github;
+pub mod hooks;
 pub mod http;
 pub mod install;
 pub mod migrate;
 pub mod ops;
 #[cfg(test)]
 mod ops_tests;
+mod pull;
+#[cfg(test)]
+mod pull_tests;
 pub mod upload;
 
 use std::collections::{HashMap, HashSet};
@@ -18,6 +23,7 @@ use crate::app::{AppName, Arch};
 use crate::caddy::CaddyAdmin;
 use crate::error::CoreError;
 
+use self::github::{GithubSource, ReleaseSource};
 use self::http::{HealthProbe, LoopbackUrl};
 use self::migrate::MigrationRunner;
 
@@ -51,6 +57,8 @@ pub struct AppDeployConfig {
     /// Comando de migração (argv, sem shell); relativo é resolvido dentro da release.
     pub migrate: Option<Vec<String>>,
     pub migration_timeout: Option<Duration>,
+    /// Fonte GitHub para `deploy --from-release` e para o webhook.
+    pub github: Option<GithubSource>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +148,8 @@ pub struct DeployRuntime {
     /// `None`: sem Caddy configurado, as rotas de domínio respondem indisponível.
     pub caddy: Option<Arc<dyn CaddyAdmin>>,
     pub locks: AppLocks,
+    /// Fonte das releases puxadas (GitHub); só é chamada para apps com `github` configurado.
+    pub releases: Arc<dyn ReleaseSource>,
 }
 
 #[cfg(test)]

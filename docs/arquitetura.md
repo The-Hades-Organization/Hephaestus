@@ -31,6 +31,9 @@ O daemon também amostra a si mesmo e avisa o systemd (`sd_notify`); ver `docs/d
   SHA-256 de cada token, com nome e tipo (`panel` ou `mcp`); o ator vira `panel:<nome>` ou `mcp:<nome>`.
   Nunca vira `cli:`. Sem tokens configurados, só `GET /v1/health` responde.
 
+- **Webhook do GitHub** (`POST /v1/hooks/github/{app}`): só no listener HTTP, fora do Bearer; a autenticação
+  é a assinatura HMAC do corpo. O ator vira `github:<repo>`. Ver [deploy.md](deploy.md).
+
 Corpo de requisição e tempo de cada requisição têm teto, em todas as rotas.
 
 ## Fluxo de uma mutação

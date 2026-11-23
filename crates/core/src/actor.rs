@@ -9,6 +9,8 @@ pub enum Interface {
     Cli,
     Panel,
     Mcp,
+    /// Webhook do GitHub, autenticado por HMAC.
+    Webhook,
     System,
 }
 
@@ -18,6 +20,7 @@ impl Interface {
             Self::Cli => "cli",
             Self::Panel => "panel",
             Self::Mcp => "mcp",
+            Self::Webhook => "webhook",
             Self::System => "system",
         }
     }
@@ -30,6 +33,8 @@ pub enum Actor {
     Cli(String),
     Panel(String),
     Mcp(String),
+    /// `github:<dono>/<repo>`: o repositório que assinou o webhook.
+    Github(String),
     System,
 }
 
@@ -54,6 +59,14 @@ impl Actor {
         Self::labeled(token_name).map(Self::Mcp)
     }
 
+    pub fn github(repo: &str) -> Result<Self, CoreError> {
+        if crate::deploy::github::valid_repo(repo) {
+            Ok(Self::Github(repo.to_string()))
+        } else {
+            Err(CoreError::invalid("nome de repositório inválido"))
+        }
+    }
+
     fn labeled(label: &str) -> Result<String, CoreError> {
         if valid_label(label) {
             Ok(label.to_string())
@@ -67,6 +80,7 @@ impl Actor {
             Some(("cli", name)) => Self::cli(name),
             Some(("panel", name)) => Self::panel(name),
             Some(("mcp", name)) => Self::mcp(name),
+            Some(("github", repo)) => Self::github(repo),
             None if text == "system" => Ok(Self::System),
             _ => Err(CoreError::invalid("ator desconhecido")),
         }
@@ -77,6 +91,7 @@ impl Actor {
             Self::Cli(_) => Interface::Cli,
             Self::Panel(_) => Interface::Panel,
             Self::Mcp(_) => Interface::Mcp,
+            Self::Github(_) => Interface::Webhook,
             Self::System => Interface::System,
         }
     }
@@ -88,6 +103,7 @@ impl fmt::Display for Actor {
             Self::Cli(name) => write!(f, "cli:{name}"),
             Self::Panel(name) => write!(f, "panel:{name}"),
             Self::Mcp(name) => write!(f, "mcp:{name}"),
+            Self::Github(repo) => write!(f, "github:{repo}"),
             Self::System => f.write_str("system"),
         }
     }
@@ -106,7 +122,13 @@ mod tests {
 
     #[test]
     fn parse_round_trips_each_kind() {
-        for text in ["cli:alice", "panel:bob", "mcp:ci-token", "system"] {
+        for text in [
+            "cli:alice",
+            "panel:bob",
+            "mcp:ci-token",
+            "github:acme/loja",
+            "system",
+        ] {
             assert_eq!(Actor::parse(text).unwrap().to_string(), text);
         }
     }

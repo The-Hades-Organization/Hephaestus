@@ -125,6 +125,7 @@ fn harness() -> Harness {
         migrations: Arc::new(CommandMigration),
         caddy: None,
         locks: AppLocks::default(),
+        releases: std::sync::Arc::new(hephaestus_core::deploy::github::NoReleaseSource),
     };
     let manager = Manager::new(ManagerDeps {
         db: Db::open_in_memory(&clock).unwrap(),

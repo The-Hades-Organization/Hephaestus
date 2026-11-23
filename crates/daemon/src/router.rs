@@ -51,12 +51,27 @@ fn authenticated_routes() -> Router<AppState> {
         .merge(routes::mcp::routes())
 }
 
+enum Kind {
+    Http,
+    Other,
+}
+
 pub fn build(state: AppState, authenticator: Authenticator, limits: Limits) -> Router {
+    let authenticator_kind = if matches!(authenticator, Authenticator::Http(_)) {
+        Kind::Http
+    } else {
+        Kind::Other
+    };
     let authenticated =
         authenticated_routes().layer(from_fn_with_state(authenticator, authenticate));
-    Router::new()
+    let mut router = Router::new()
         .merge(routes::health::routes())
-        .merge(authenticated)
+        .merge(authenticated);
+    // O webhook se autentica pela assinatura e só existe no HTTP, e só com segredo configurado.
+    if matches!(authenticator_kind, Kind::Http) && state.manager().has_webhooks() {
+        router = router.merge(routes::hooks::routes());
+    }
+    router
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(limits.max_body_bytes))

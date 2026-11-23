@@ -7,6 +7,7 @@ pub mod auth;
 pub mod config;
 pub mod error;
 pub mod extract;
+pub mod github_client;
 pub mod health_monitor;
 pub mod middleware;
 pub mod notify;
@@ -179,7 +180,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         // A leitura de logs pode durar `read_timeout`; a requisição não pode cortá-la antes.
         request_timeout: config
             .request_timeout()
-            .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN),
+            .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN)
+            .max(config.github_request_floor()),
         max_body_bytes: config.max_body_bytes,
     };
     let unix_router = router::build(

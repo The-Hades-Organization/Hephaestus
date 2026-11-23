@@ -18,6 +18,8 @@ pub const EXIT_TRAIL_INVALID: u8 = 11;
 pub const EXIT_DEPLOY_FAILED: u8 = 12;
 pub const EXIT_CONFIRMATION_REFUSED: u8 = 13;
 pub const EXIT_START_LIMIT: u8 = 14;
+/// Checksum ou assinatura da release puxada não confere.
+pub const EXIT_VERIFICATION_FAILED: u8 = 15;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
@@ -102,9 +104,12 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
     match known {
         Some(ErrorCode::InvalidRequest | ErrorCode::PayloadTooLarge) => EXIT_INVALID_REQUEST,
         Some(ErrorCode::Unauthorized | ErrorCode::Forbidden) => EXIT_DENIED,
-        Some(ErrorCode::NotFound) => EXIT_NOT_FOUND,
+        Some(ErrorCode::NotFound | ErrorCode::ReleaseNotFound) => EXIT_NOT_FOUND,
+        Some(ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid) => EXIT_VERIFICATION_FAILED,
         Some(ErrorCode::Conflict | ErrorCode::GrantRejected) => EXIT_CONFLICT,
-        Some(ErrorCode::Timeout | ErrorCode::SystemdUnavailable) => EXIT_UNAVAILABLE,
+        Some(
+            ErrorCode::Timeout | ErrorCode::SystemdUnavailable | ErrorCode::UpstreamUnavailable,
+        ) => EXIT_UNAVAILABLE,
         Some(ErrorCode::StartLimitHit) => EXIT_START_LIMIT,
         Some(ErrorCode::Internal) => EXIT_INTERNAL,
         // `ErrorCode` é `non_exhaustive`: um código que esta CLI conhece mas não mapeia cai no status.
@@ -151,6 +156,10 @@ mod tests {
             ("systemd_unavailable", EXIT_UNAVAILABLE),
             ("internal", EXIT_INTERNAL),
             ("start_limit_hit", EXIT_START_LIMIT),
+            ("release_not_found", EXIT_NOT_FOUND),
+            ("checksum_mismatch", EXIT_VERIFICATION_FAILED),
+            ("signature_invalid", EXIT_VERIFICATION_FAILED),
+            ("upstream_unavailable", EXIT_UNAVAILABLE),
         ];
         for (code, expected) in cases {
             assert_eq!(server(500, code).exit_code(), expected, "{code}");
@@ -173,6 +182,7 @@ mod tests {
             EXIT_DEPLOY_FAILED,
             EXIT_CONFIRMATION_REFUSED,
             EXIT_START_LIMIT,
+            EXIT_VERIFICATION_FAILED,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();

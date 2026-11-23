@@ -180,13 +180,13 @@ impl CaddyAdmin for FakeCaddy {
     }
 }
 
-struct Fixture {
-    manager: Manager,
+pub(super) struct Fixture {
+    pub(super) manager: Manager,
     services: Arc<FakeServices>,
     probe: Arc<ScriptedProbe>,
     migration: Arc<FakeMigration>,
     caddy: Arc<FakeCaddy>,
-    root: std::path::PathBuf,
+    pub(super) root: std::path::PathBuf,
 }
 
 impl Drop for Fixture {
@@ -196,7 +196,7 @@ impl Drop for Fixture {
 }
 
 /// Uma tentativa de saúde, sem espera, com `health_url` na app `loja`.
-fn settings() -> DeploySettings {
+pub(super) fn settings() -> DeploySettings {
     let mut settings = DeploySettings::new(Arch::X86_64);
     settings.health = HealthPolicy {
         timeout: Duration::from_millis(10),
@@ -218,6 +218,18 @@ fn fixture_with(settings: DeploySettings) -> Fixture {
 }
 
 fn fixture_on_port(settings: DeploySettings, port: u16) -> Fixture {
+    fixture_full(
+        settings,
+        port,
+        Arc::new(crate::deploy::github::NoReleaseSource),
+    )
+}
+
+pub(super) fn fixture_full(
+    settings: DeploySettings,
+    port: u16,
+    releases: Arc<dyn crate::deploy::github::ReleaseSource>,
+) -> Fixture {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let root = std::env::temp_dir().join(format!(
         "hph-deploy-{}-{}",
@@ -235,6 +247,7 @@ fn fixture_on_port(settings: DeploySettings, port: u16) -> Fixture {
         migrations: migration.clone(),
         caddy: Some(caddy.clone()),
         locks: AppLocks::default(),
+        releases,
     };
     let manager = Manager::new(ManagerDeps {
         db: memory_db(),
@@ -262,11 +275,11 @@ fn fixture() -> Fixture {
     fixture_with(settings())
 }
 
-fn root() -> Caller {
+pub(super) fn root() -> Caller {
     caller(Manager::BOOTSTRAP_ADMIN)
 }
 
-fn caller(actor: &str) -> Caller {
+pub(super) fn caller(actor: &str) -> Caller {
     Caller {
         actor: Actor::parse(actor).unwrap(),
         request_id: "req-1".to_string(),
@@ -290,23 +303,23 @@ fn create_app(fx: &Fixture, name: &str, port: u16) {
         .unwrap();
 }
 
-fn trail(fx: &Fixture) -> Vec<AuditEntryView> {
+pub(super) fn trail(fx: &Fixture) -> Vec<AuditEntryView> {
     fx.manager.audit_page(&root(), None, 200).unwrap().entries
 }
 
-fn operations(fx: &Fixture) -> Vec<String> {
+pub(super) fn operations(fx: &Fixture) -> Vec<String> {
     trail(fx)
         .into_iter()
         .filter_map(|entry| entry.operation)
         .collect()
 }
 
-fn sha_of(bytes: &[u8]) -> String {
+pub(super) fn sha_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
 /// Binário válido e distinto por versão (o sha muda).
-fn binary(version: &str) -> Vec<u8> {
+pub(super) fn binary(version: &str) -> Vec<u8> {
     let mut bytes = fake_elf(Arch::X86_64);
     bytes.extend_from_slice(version.as_bytes());
     bytes

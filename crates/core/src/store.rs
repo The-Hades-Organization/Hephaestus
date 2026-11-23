@@ -234,6 +234,21 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE de event_cursors e app_events; perde a linha do tempo de eventos (o \
                amostrador volta a registrar só o que acontecer dali em diante).",
     },
+    Migration {
+        version: 10,
+        name: "entregas_de_webhook",
+        up: "
+            CREATE TABLE webhook_deliveries (
+                delivery TEXT PRIMARY KEY CHECK (length(delivery) BETWEEN 1 AND 64),
+                app TEXT NOT NULL,
+                received_at_ms INTEGER NOT NULL,
+                state TEXT NOT NULL CHECK (state IN ('running', 'done', 'failed'))
+            ) STRICT;
+            CREATE INDEX webhook_deliveries_by_time ON webhook_deliveries (received_at_ms);
+        ",
+        down: "DROP TABLE webhook_deliveries; perde a deduplicação das entregas já vistas (uma \
+               reentrega antiga voltaria a disparar o deploy).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.

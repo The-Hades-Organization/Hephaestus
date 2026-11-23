@@ -17,6 +17,9 @@ pub enum CoreError {
     StartLimitHit,
     #[error("mudança de permissão recusada: {0}")]
     GrantRejected(String),
+    /// Falha ao puxar uma release da fonte: o código é estável e a mensagem não leva URL nem token.
+    #[error("{1}")]
+    Source(ErrorCode, String),
     /// Detalhe interno (driver do banco, caminho, E/S): só vai para o log.
     #[error("erro interno: {0}")]
     Internal(String),
@@ -32,8 +35,13 @@ impl CoreError {
             Self::Unavailable(_) => ErrorCode::SystemdUnavailable,
             Self::StartLimitHit => ErrorCode::StartLimitHit,
             Self::GrantRejected(_) => ErrorCode::GrantRejected,
+            Self::Source(code, _) => *code,
             Self::Internal(_) => ErrorCode::Internal,
         }
+    }
+
+    pub fn source(code: ErrorCode, message: impl Into<String>) -> Self {
+        Self::Source(code, message.into())
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {

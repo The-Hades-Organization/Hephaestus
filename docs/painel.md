@@ -68,7 +68,11 @@ trait `AppOps` (`crates/painel/src/ops.rs`), que tem corpo padrão "indisponíve
 implementação ligada (`PanelState::with_ops`), as telas mostram esse estado e as ações respondem 501.
 O daemon liga `ManagerOps` (`crates/painel/src/manager_ops.rs`): releases (`app.read`), rollback
 (`app.deploy`) e domínio (`app.manage`) chamam o `Manager`, que decide o acesso e audita com o ator
-`panel:<usuário>`. Env e logs seguem "indisponível nesta versão" até a unidade `cli` entrar.
+`panel:<usuário>`. A aba Releases lista também as releases publicadas no GitHub (`list_remote_releases`) e tem o botão
+"Fazer deploy" (`POST /apps/{nome}/releases/pull`, `app.deploy`); a seção só aparece se o app tem fonte
+configurada, e falha de rede vira aviso na própria aba. No modo demonstração a lista é de exemplo e o botão
+responde 501.
+Env e logs seguem "indisponível nesta versão" até a unidade `cli` entrar.
 
 ## Auditoria dos logs ao vivo
 

@@ -39,6 +39,8 @@ pub enum Tool {
     ListBackups,
     RestoreDatabase,
     RemoveApp,
+    DeployFromRelease,
+    ListRemoteReleases,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 20] = [
+pub const ALL: [Tool; 22] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -69,6 +71,8 @@ pub const ALL: [Tool; 20] = [
     Tool::ListBackups,
     Tool::RestoreDatabase,
     Tool::RemoveApp,
+    Tool::DeployFromRelease,
+    Tool::ListRemoteReleases,
 ];
 
 impl Tool {
@@ -98,6 +102,8 @@ impl Tool {
             Self::ListBackups => "list_backups",
             Self::RestoreDatabase => "restore_database",
             Self::RemoveApp => "remove_app",
+            Self::DeployFromRelease => "deploy_from_release",
+            Self::ListRemoteReleases => "list_remote_releases",
         }
     }
 
@@ -148,6 +154,14 @@ impl Tool {
                  fica, salvo drop_database=true (backup final antes). Destrutivo e irreversível: \
                  exige confirm igual ao nome da app."
             }
+            Self::DeployFromRelease => {
+                "Faz o deploy de uma release publicada no GitHub da app (tag ou `latest`): o daemon \
+                 baixa o asset, confere sha256 e assinatura, e segue o fluxo normal de deploy com \
+                 rollback automático."
+            }
+            Self::ListRemoteReleases => {
+                "Lista as últimas releases publicadas no repositório GitHub configurado para a app."
+            }
         }
     }
 
@@ -163,10 +177,13 @@ impl Tool {
             | Self::VerifyAudit
             | Self::Whoami
             | Self::ShowDatabase
-            | Self::ListBackups => Kind::Read,
-            Self::StartApp | Self::SetDomain | Self::ProvisionDatabase | Self::BackupDatabase => {
-                Kind::Write
-            }
+            | Self::ListBackups
+            | Self::ListRemoteReleases => Kind::Read,
+            Self::StartApp
+            | Self::SetDomain
+            | Self::ProvisionDatabase
+            | Self::BackupDatabase
+            | Self::DeployFromRelease => Kind::Write,
             Self::StopApp
             | Self::RestartApp
             | Self::UnsetDomain
@@ -185,7 +202,8 @@ impl Tool {
             | Self::ProvisionDatabase
             | Self::ShowDatabase
             | Self::BackupDatabase
-            | Self::ListBackups => schema_of::<AppArgs>(),
+            | Self::ListBackups
+            | Self::ListRemoteReleases => schema_of::<AppArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
             Self::ListEvents => schema_of::<EventsArgs>(),
             Self::DaemonStatus => schema_of::<DaemonArgs>(),
@@ -193,6 +211,7 @@ impl Tool {
             Self::SetDomain => schema_of::<DomainArgs>(),
             Self::RestoreDatabase => schema_of::<RestoreArgs>(),
             Self::RemoveApp => schema_of::<RemoveArgs>(),
+            Self::DeployFromRelease => schema_of::<DeployReleaseArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
         }
     }
@@ -300,6 +319,16 @@ struct RemoveArgs {
     /// Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.
     #[serde(default)]
     drop_database: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DeployReleaseArgs {
+    /// Nome da app.
+    app: String,
+    /// Tag da release, ou `latest` (padrão) para a mais recente publicada.
+    #[serde(default)]
+    release: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -497,6 +526,22 @@ pub async fn run<G: Gateway>(
                 format!("/v1/apps/{app}"),
                 Some(json!({ "confirm": app, "drop_database": args.drop_database })),
             );
+            fetch(gateway, origin, request).await
+        }
+        Tool::DeployFromRelease => {
+            let args: DeployReleaseArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let release = args.release.unwrap_or_else(|| "latest".to_string());
+            let request = ApiRequest::post(
+                format!("/v1/apps/{app}/releases/pull"),
+                Some(json!({ "release": release })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::ListRemoteReleases => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/releases/remote"));
             fetch(gateway, origin, request).await
         }
     }

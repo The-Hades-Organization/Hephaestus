@@ -13,8 +13,8 @@ use hephaestus_api::{
     ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
     DomainRequest, EffectView, EnvChange, EnvView, EventKind, EventPage, GrantChange, GrantList,
     GrantSubject, GrantTarget, GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, Health,
-    LogLine, LogPage, ReleaseList, RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView,
-    RollbackRequest, VerifyReport, WhoAmI,
+    LogLine, LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
+    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -55,7 +55,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Restart { app } => control(&client, app, ControlAction::Restart, &mut printer),
         Command::Deploy(args) => deploy(&client, args, &mut printer),
         Command::Rollback(args) => rollback(&client, args, &mut printer),
-        Command::Releases { app } => releases(&client, app, &mut printer),
+        Command::Releases { app, remote } => releases(&client, app, *remote, &mut printer),
         Command::Env(command) => env(&client, command, &mut printer),
         Command::Domain(command) => domain(&client, command, &mut printer),
         Command::Db(command) => db(&client, command, &mut printer),
@@ -197,12 +197,25 @@ fn control(
 }
 
 fn deploy(client: &Client, args: &DeployArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
-    let (sha256, arch, size) = inspect_binary(&args.binary)?;
-    let mut file = File::open(&args.binary).map_err(|error| file_error(&args.binary, &error))?;
+    if let Some(release) = &args.from_release {
+        let request = PullReleaseRequest {
+            release: release.clone(),
+        };
+        let report: DeployReport =
+            client.send_json_slow("POST", &app_path(&args.app, "/releases/pull"), &request)?;
+        return show_deploy(&report, printer);
+    }
+    let (Some(binary), Some(version)) = (&args.binary, &args.version) else {
+        return Err(CliError::Usage(
+            "informe o binário e --version, ou --from-release".to_string(),
+        ));
+    };
+    let (sha256, arch, size) = inspect_binary(binary)?;
+    let mut file = File::open(binary).map_err(|error| file_error(binary, &error))?;
     let report: DeployReport = client.upload(
         &app_path(&args.app, "/releases"),
         &[
-            (HEADER_VERSION, &args.version),
+            (HEADER_VERSION, version),
             (HEADER_SHA256, &sha256),
             (HEADER_ARCH, arch),
         ],
@@ -240,7 +253,16 @@ fn show_deploy(report: &DeployReport, printer: &mut Printer<'_>) -> Result<(), C
     ))
 }
 
-fn releases(client: &Client, app: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {
+fn releases(
+    client: &Client,
+    app: &str,
+    remote: bool,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    if remote {
+        let list: RemoteReleaseList = client.get(&app_path(app, "/releases/remote"))?;
+        return printer.show(&list, &render::remote_release_table(&list));
+    }
     let list: ReleaseList = client.get(&app_path(app, "/releases"))?;
     printer.show(&list, &render::release_table(&list.releases))
 }

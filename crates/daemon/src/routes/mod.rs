@@ -9,6 +9,7 @@ pub mod env;
 pub mod events;
 pub mod grants;
 pub mod health;
+pub mod hooks;
 pub mod logs;
 pub mod mcp;
 pub mod metrics;

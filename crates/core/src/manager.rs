@@ -76,7 +76,7 @@ pub struct Manager {
     pub(crate) port_wait: Duration,
     authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
-    deploy: Option<Arc<DeployRuntime>>,
+    pub(crate) deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
     /// Quanto tempo o histórico de disponibilidade vale (incidentes lidos das transições).
     availability_retention: Duration,
@@ -247,7 +247,7 @@ impl Manager {
         self.authorize(caller, access, permission, resource, on_deny)
     }
 
-    fn access_for(&self, caller: &Caller) -> Result<Access, CoreError> {
+    pub(crate) fn access_for(&self, caller: &Caller) -> Result<Access, CoreError> {
         self.authz.access(&caller.actor)
     }
 

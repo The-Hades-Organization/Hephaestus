@@ -675,6 +675,27 @@ pub fn events_summary() -> EventSummary {
     EventSummary { apps }
 }
 
+/// As releases que a fonte GitHub do esboço publicaria.
+pub fn remote_releases() -> crate::ops::RemoteReleases {
+    use crate::ops::{RemoteReleaseRow, RemoteReleases};
+    let row = |tag: &str, published_at: &str, prerelease: bool, installed: bool| RemoteReleaseRow {
+        tag: tag.to_string(),
+        published_at: published_at.to_string(),
+        prerelease,
+        asset: Some(format!("notebook-{tag}-x86_64")),
+        installed,
+    };
+    RemoteReleases {
+        repo: "exemplo/notebook".to_string(),
+        rows: vec![
+            row("v1.9.0", "2026-11-22T18:40:00Z", false, false),
+            row("v1.9.0-rc1", "2026-11-20T11:05:00Z", true, false),
+            row("v1.8.2", "2026-11-14T09:30:00Z", false, true),
+            row("v1.8.1", "2026-11-03T15:12:00Z", false, true),
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -44,12 +44,17 @@ pub enum Command {
     Stop { app: String },
     /// Reinicia um app.
     Restart { app: String },
-    /// Envia um binário como nova release e a ativa.
+    /// Ativa uma release: envia um binário, ou puxa uma release do GitHub com `--from-release`.
     Deploy(DeployArgs),
     /// Volta para uma release anterior.
     Rollback(RollbackArgs),
-    /// Releases instaladas de um app.
-    Releases { app: String },
+    /// Releases instaladas de um app; com `--remote`, as publicadas na fonte GitHub dele.
+    Releases {
+        app: String,
+        /// Lista as releases da fonte GitHub em vez das instaladas.
+        #[arg(long)]
+        remote: bool,
+    },
     /// Variáveis de ambiente de um app.
     #[command(subcommand)]
     Env(EnvCommand),
@@ -77,10 +82,14 @@ pub enum Command {
 pub struct DeployArgs {
     pub app: String,
     /// Binário ELF (x86_64 ou aarch64 Linux).
-    pub binary: PathBuf,
+    #[arg(required_unless_present = "from_release", requires = "version")]
+    pub binary: Option<PathBuf>,
     /// Versão da release.
-    #[arg(long)]
-    pub version: String,
+    #[arg(long, requires = "binary")]
+    pub version: Option<String>,
+    /// Puxa da fonte GitHub da app: uma tag, ou `latest`.
+    #[arg(long, conflicts_with_all = ["binary", "version"])]
+    pub from_release: Option<String>,
 }
 
 #[derive(Debug, Args)]

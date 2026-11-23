@@ -70,3 +70,32 @@ pub struct DeployReport {
     #[serde(default)]
     pub migration_output: Option<String>,
 }
+
+/// Corpo de `POST /v1/apps/{nome}/releases/pull`: puxa uma release da fonte GitHub da app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullReleaseRequest {
+    /// Tag da release, ou `latest` para a mais recente publicada.
+    pub release: String,
+}
+
+/// Uma release publicada na fonte (GitHub) da app.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteReleaseView {
+    pub tag: String,
+    /// Instante da publicação, ISO 8601 em UTC; vazio se a fonte não informa.
+    #[serde(default)]
+    pub published_at: Option<String>,
+    pub prerelease: bool,
+    /// Nome do asset que o padrão da app escolheu para esta máquina, se existe.
+    #[serde(default)]
+    pub asset: Option<String>,
+    /// `true` se esta tag já está instalada como release da app.
+    pub installed: bool,
+}
+
+/// `GET /v1/apps/{nome}/releases/remote`: as últimas releases da fonte, da mais nova à mais antiga.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RemoteReleaseList {
+    pub repo: String,
+    pub releases: Vec<RemoteReleaseView>,
+}

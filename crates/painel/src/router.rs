@@ -51,6 +51,10 @@ pub fn router(state: PanelState) -> Router {
         .route("/apps/{name}/logs", get(ops_screens::logs_page))
         .route("/apps/{name}/logs/stream", get(ops_screens::logs_stream))
         .route("/apps/{name}/releases", get(ops_screens::releases))
+        .route(
+            "/apps/{name}/releases/pull",
+            post(ops_screens::pull_release),
+        )
         .route("/apps/{name}/rollback", post(ops_screens::rollback))
         .route("/apps/{name}/domain", post(ops_screens::domain))
         .route(

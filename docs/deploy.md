@@ -11,6 +11,9 @@ HTTP (`crates/daemon/src/routes/deploy.rs`).
 | --- | --- | --- |
 | `GET /v1/apps/{nome}/releases` | `app.read` | `ReleaseList`, da mais nova para a mais antiga, com `current` marcado, tamanho e quem publicou. |
 | `POST /v1/apps/{nome}/releases` | `app.deploy` | `201` com `DeployReport`. |
+| `POST /v1/apps/{nome}/releases/pull` | `app.deploy` | `201` com `DeployReport`. Corpo `{ "release": "<tag>" }` ou `"latest"`. Ver [Deploy puxado do GitHub](#deploy-puxado-do-github-releases). |
+| `GET /v1/apps/{nome}/releases/remote` | `app.deploy` | `RemoteReleaseList`: as últimas releases do repositório, com o asset que serve a esta máquina e `installed`. |
+| `POST /v1/hooks/github/{nome}` | assinatura HMAC | Webhook de CI; só existe com segredo configurado e só no listener HTTP. |
 | `POST /v1/apps/{nome}/rollback` | `app.deploy` | `200` com `DeployReport`. Corpo `{ "release": "<versão>" }`; `null` volta para a anterior. |
 | `PUT /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
 | `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Remove também os aliases. |
@@ -161,6 +164,92 @@ A migração roda com o diretório da release como diretório de trabalho, ambie
 app e `PORT`. O argv não passa por shell. Um caminho relativo é resolvido dentro da release. A saída
 (stdout e stderr, até cerca de 1 KiB do fim) volta em `migration_output`.
 
+## Deploy puxado do GitHub Releases
+
+Em vez de enviar o binário, o daemon pode buscá-lo numa release do GitHub. O caminho reaproveita todo o
+fluxo do upload (ELF e arquitetura, migração, saúde, rollback automático, auditoria, eventos); só muda de
+onde o binário vem. A versão instalada é a tag da release.
+
+### O que o repositório do app publica
+
+Em cada release, na mesma tag que vira a versão:
+
+1. O binário, com o nome que o `asset_pattern` produz (`{tag}`, `{arch}` = `x86_64`/`aarch64`, `{target}` =
+   `x86_64-unknown-linux-musl`/`aarch64-unknown-linux-musl`). Ex.: `loja-{tag}-{arch}`.
+2. `SHA256SUMS` (nome configurável), no formato de `sha256sum`: `<hex>  <nome do asset>` por linha. Obrigatório.
+3. Com chave minisign configurada: `<asset>.minisig`, assinando o binário. A assinatura passa a ser exigida.
+
+```sh
+sha256sum loja-v1.2.0-x86_64 loja-v1.2.0-aarch64 > SHA256SUMS
+minisign -Sm loja-v1.2.0-x86_64 loja-v1.2.0-aarch64      # opcional, gera os .minisig
+gh release create v1.2.0 loja-v1.2.0-* SHA256SUMS loja-v1.2.0-*.minisig
+```
+
+### Configuração
+
+```toml
+[deploy]
+github_api_timeout_secs = 15        # 1 até 120, por chamada à API
+github_download_timeout_secs = 300  # 10 até 3600, por download
+
+[deploy.apps.loja.github]
+repo = "acme/loja"
+asset_pattern = "loja-{tag}-{arch}"
+checksums_name = "SHA256SUMS"            # padrão
+minisign_public_key = "RWQf6LRC..."      # opcional; com ela a assinatura é exigida
+token_file = "/etc/hephaestus/loja.gh-token"            # opcional, repositório privado
+webhook_secret_file = "/etc/hephaestus/loja.gh-webhook" # opcional; liga o webhook
+webhook_workflow_run = false             # aceita também workflow_run concluído
+```
+
+`token_file` e `webhook_secret_file` são arquivos com modo `0600` (dono do daemon); o daemon recusa subir se
+o arquivo tiver qualquer acesso de grupo ou outros. Os segredos nunca ficam no TOML e nunca aparecem em log, auditoria ou resposta.
+
+### Chamadas e limites
+
+- `hephaestus deploy loja --from-release v1.2.0` (ou `latest`), `hephaestus releases loja --remote`, a ferramenta
+  MCP `deploy_from_release`/`list_remote_releases` e a aba Releases do painel usam a mesma rota.
+- A saída é só HTTPS e só para `api.github.com`, `github.com`, `objects.githubusercontent.com` e
+  `release-assets.githubusercontent.com`. O redirect (até 3) só segue para esses hosts.
+- O binário respeita `max_release_bytes`; o `SHA256SUMS` e a assinatura têm tetos próprios (1 MiB e 4 KiB).
+- Divergência recusa sem instalar nada e deixa registro na trilha: `checksum_mismatch` e `signature_invalid`
+  (422, CLI sai com 15), `release_not_found` (404), `upstream_unavailable` (502, falha de rede ou da API).
+- A release já instalada com a mesma tag responde 409.
+
+### Webhook de CI
+
+`POST /v1/hooks/github/{app}` dispara o mesmo deploy quando o repositório publica uma release. A
+autenticação é a assinatura `X-Hub-Signature-256` (HMAC-SHA256 do corpo com o segredo da app, comparação em
+tempo constante); sem assinatura válida a resposta é 401 e nada roda.
+
+- Eventos: `release` com `action: published` (rascunho e pré-release são ignorados) e, se
+  `webhook_workflow_run = true`, `workflow_run` concluído com sucesso numa branch/tag que seja uma versão.
+  `ping` responde `pong`.
+- `repository.full_name` tem de ser o `repo` configurado; outro repositório recebe 403.
+- Idempotente por `X-GitHub-Delivery`, guardado no SQLite (7 dias, até 5000 linhas). Uma entrega repetida
+  responde `duplicate`; uma que falhou pode ser reentregue.
+- Responde 202 na hora; o deploy roda em segundo plano, com o ator `github:<repo>` na trilha.
+- Corpo até 1 MiB e 60 pedidos por minuto por app, contando os de assinatura inválida.
+- App inexistente e app sem webhook respondem 404 igual.
+
+No repositório: Settings → Webhooks, URL `https://<host>/v1/hooks/github/<app>`, `application/json`, o mesmo
+segredo do arquivo, evento "Releases".
+
+### Expor só o webhook pelo Caddy
+
+O painel e a API ficam em loopback. Para o GitHub alcançar só o webhook, o host público do Caddy encaminha
+apenas esse prefixo:
+
+```
+hooks.exemplo.com {
+    @hook path /v1/hooks/github/*
+    reverse_proxy @hook 127.0.0.1:8787
+    respond 404
+}
+```
+
+A rota só existe no listener HTTP e só se alguma app configurou `webhook_secret_file`.
+
 ## Layout no disco
 
 ```
@@ -192,6 +281,7 @@ Cada operação entra na trilha, com o resultado e a duração:
 | `deploy.release` | Todo upload que passou da autorização, ok ou recusado (cabeçalho, teto, SHA, ELF, migração). Os parâmetros trazem app, versão, SHA-256, arquitetura, tamanho e o resultado da saúde. |
 | `deploy.auto_rollback` | A release nova não ficou no ar e a anterior foi restaurada. Traz a versão restaurada e o motivo. |
 | `deploy.rollback` | Rollback manual, com `from` e `to`. |
+| `deploy.release` (puxada) | Mesma operação, com `source` `{ kind: github, repo, release }` nos parâmetros; o ator é quem chamou, ou `github:<repo>` no webhook. |
 | `app.domain_set` | Domínio ligado. |
 | `app.domain_clear` | Domínio removido. |
 
@@ -202,6 +292,8 @@ Cada operação entra na trilha, com o resultado e a duração:
   tarefa continua até o fim e audita o resultado. Para deploys longos, suba `request_timeout_secs` (padrão
   15 s) no arquivo de config. Um timeout próprio por rota fica para uma mudança no middleware.
 - **Um deploy por vez por app.** O segundo pedido recebe 409; não há fila.
+- **Release puxada ocupa a requisição.** O download entra no tempo da requisição: com alguma app com fonte github, o
+  timeout efetivo da requisição (de todas as rotas) é no mínimo `github_download_timeout_secs` + 60 s. O webhook responde antes e não sofre com isso.
 - **Só binários ELF.** O cabeçalho é conferido, mas o conteúdo não é inspecionado além disso.
 - **Migração roda como o usuário do daemon**, não como o usuário da app. O binário enviado pode ser o próprio
   comando de migração, então quem tem `app.deploy` executa código com a conta do daemon. Declare `migrate`

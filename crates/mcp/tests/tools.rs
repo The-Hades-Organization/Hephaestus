@@ -84,6 +84,8 @@ fn lists_every_tool_with_a_closed_schema() {
         "list_backups",
         "restore_database",
         "remove_app",
+        "deploy_from_release",
+        "list_remote_releases",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -461,4 +463,52 @@ async fn database_tools_reject_invalid_app_names() {
     let outcome = run(&fake, Tool::ShowDatabase, json!({"app": "../x"})).await;
     assert!(matches!(outcome, Err(Failure::BadArguments(_))));
     assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn deploy_from_release_posts_the_tag_and_defaults_to_latest() {
+    let fake = Fake::ok(json!({"version": "v1"}));
+    run(
+        &fake,
+        Tool::DeployFromRelease,
+        json!({"app": "web", "release": "v1.2.0"}),
+    )
+    .await
+    .unwrap();
+    run(&fake, Tool::DeployFromRelease, json!({"app": "web"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [
+            (
+                "POST".to_string(),
+                "/v1/apps/web/releases/pull".to_string(),
+                Some(json!({"release": "v1.2.0"}))
+            ),
+            (
+                "POST".to_string(),
+                "/v1/apps/web/releases/pull".to_string(),
+                Some(json!({"release": "latest"}))
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn list_remote_releases_gets_the_remote_listing_and_checks_the_name() {
+    let fake = Fake::ok(json!({"releases": []}));
+    run(&fake, Tool::ListRemoteReleases, json!({"app": "web"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [(
+            "GET".to_string(),
+            "/v1/apps/web/releases/remote".to_string(),
+            None
+        )]
+    );
+    let outcome = run(&fake, Tool::ListRemoteReleases, json!({"app": "../x"})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
 }

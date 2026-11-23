@@ -4,13 +4,18 @@
 
 use std::sync::Arc;
 
-use hephaestus_api::{DomainRequest, EnvChange, LogPage, ReleaseView, RollbackRequest};
+use hephaestus_api::{
+    DomainRequest, EnvChange, LogPage, PullReleaseRequest, ReleaseView, RollbackRequest,
+};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
 use hephaestus_core::logs::{LogQuery, parse_since};
 use hephaestus_core::manager::Manager;
 
-use crate::ops::{AppOps, ENV_MASK, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow};
+use crate::ops::{
+    AppOps, ENV_MASK, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, RemoteReleaseRow,
+    RemoteReleases,
+};
 
 pub struct ManagerOps {
     manager: Arc<Manager>,
@@ -105,6 +110,37 @@ impl AppOps for ManagerOps {
             .list_releases(caller, app)
             .map_err(OpsError::Core)?;
         Ok(list.releases.into_iter().map(release_row).collect())
+    }
+
+    fn remote_releases(&self, caller: &Caller, app: &str) -> Result<RemoteReleases, OpsError> {
+        let list = self
+            .manager
+            .list_remote_releases(caller, app)
+            .map_err(unit_error)?;
+        Ok(RemoteReleases {
+            repo: list.repo,
+            rows: list
+                .releases
+                .into_iter()
+                .map(|release| RemoteReleaseRow {
+                    tag: release.tag,
+                    published_at: release.published_at.unwrap_or_default(),
+                    prerelease: release.prerelease,
+                    asset: release.asset,
+                    installed: release.installed,
+                })
+                .collect(),
+        })
+    }
+
+    fn pull_release(&self, caller: &Caller, app: &str, tag: &str) -> Result<(), OpsError> {
+        let request = PullReleaseRequest {
+            release: tag.to_string(),
+        };
+        self.manager
+            .pull_release(caller, app, &request)
+            .map(|_| ())
+            .map_err(unit_error)
     }
 
     fn rollback(&self, caller: &Caller, app: &str, release: Option<&str>) -> Result<(), OpsError> {

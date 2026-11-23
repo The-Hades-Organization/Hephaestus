@@ -18,4 +18,20 @@
 {% else %}
 {% include "unavailable.html" %}
 {% endif %}
+{% if let Some(remote) = remote %}
+<h2>Publicadas no GitHub</h2>
+{% match remote %}
+{% when RemoteView::Failed %}<p class="notice" role="status">Não foi possível consultar o GitHub agora. Tente de novo em instantes.</p>
+{% when RemoteView::Listed with (list) %}
+<p class="legend">Repositório <code>{{ list.repo }}</code>. O daemon baixa o binário, confere o sha256 e a assinatura e faz o deploy com saúde e volta sozinho se falhar.</p>
+{% if list.rows.is_empty() %}<p class="notice" role="status">Nenhuma release publicada.</p>{% else %}
+<table><thead><tr><th>Tag</th><th>Publicada</th><th>Binário</th><th><span class="sr-only">Ação</span></th></tr></thead><tbody>
+{% for row in list.rows %}
+<tr><td><b>{{ row.tag }}</b>{% if row.prerelease %} <span class="pill"><i></i>pré-release</span>{% endif %}{% if row.installed %} <span class="pill"><i></i>instalada</span>{% endif %}</td><td>{{ row.published_at }}</td><td>{% if let Some(asset) = row.asset %}<code>{{ asset }}</code>{% else %}sem binário para esta máquina{% endif %}</td><td>
+{% if row.asset.is_some() && !row.installed %}<form hx-post="/apps/{{ name }}/releases/pull"><input type="hidden" name="release" value="{{ row.tag }}"><button class="btn" type="submit" hx-confirm="Fazer deploy de {{ row.tag }} em {{ name }}?">Fazer deploy</button></form>{% endif %}</td></tr>
+{% endfor %}
+</tbody></table>
+{% endif %}
+{% endmatch %}
+{% endif %}
 {% endblock %}

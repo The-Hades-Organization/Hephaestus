@@ -15,8 +15,9 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `apps remove <nome> --confirm <nome> [--drop-database]` | Remove o app: para e remove a unit, a rota do Caddy, as releases, o env, os diretórios e o usuário `hph-<nome>`. O banco fica, salvo com `--drop-database`, que faz um backup final e então remove banco e papel (o relatório diz o id do backup). Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). Pode ser repetido se uma remoção foi interrompida. Exige `app.create` (só o admin). |
 | `start` / `stop` / `restart <nome>` | Controla a unit do app. O daemon limpa o estado `failed` (`reset-failed`) antes de iniciar; `restart` e `env set --restart` só voltam com a porta do app aberta (até o teto de `restart`). |
 | `deploy <nome> <binário> --version <v>` | Calcula o sha256 e a arquitetura (pelo cabeçalho ELF), envia em fluxo e ativa. Espera migração e checagem de saúde (até 5 min); se a release não sobe, o servidor volta para a anterior e o resultado diz `rolled_back`. |
+| `deploy <nome> --from-release <tag\|latest>` | O daemon baixa a release do GitHub configurada para o app, confere sha256 (e a assinatura minisign, se há chave) e ativa pelo mesmo fluxo. Sem binário nem `--version`; a versão é a tag. Divergência de checksum ou assinatura sai com 15. Ver [deploy.md](deploy.md). |
 | `rollback <nome> [--release <v>]` | Volta para a release dada ou para a anterior. |
-| `releases <nome>` | Releases instaladas; `*` marca a atual. |
+| `releases <nome> [--remote]` | Releases instaladas; `*` marca a atual. Com `--remote`, as publicadas no GitHub (repositório, tag, data, asset e se já está instalada). |
 | `env list <nome>` | Nomes das variáveis. Os valores nunca saem pela API. |
 | `env set <nome> NOME=valor ... [--stdin] [--restart]` | Grava variáveis. `--stdin` lê um par por linha. |
 | `env unset <nome> NOME ... [--restart]` | Remove variáveis. |

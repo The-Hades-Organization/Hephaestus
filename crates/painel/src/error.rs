@@ -111,7 +111,9 @@ impl From<CoreError> for PanelError {
             CoreError::NotFound => Self::NotFound,
             CoreError::Forbidden | CoreError::GrantRejected(_) => Self::Forbidden,
             CoreError::Invalid(_) | CoreError::Conflict(_) => Self::Invalid,
-            CoreError::Unavailable(_) | CoreError::StartLimitHit => Self::Unavailable,
+            CoreError::Unavailable(_) | CoreError::Source(..) | CoreError::StartLimitHit => {
+                Self::Unavailable
+            }
             CoreError::Internal(detail) => {
                 tracing::error!(detail = %detail, "erro interno no painel");
                 Self::Internal

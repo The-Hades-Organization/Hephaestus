@@ -24,6 +24,25 @@ pub struct ReleaseRow {
     pub current: bool,
 }
 
+/// Uma release publicada na fonte (GitHub) da app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteReleaseRow {
+    pub tag: String,
+    /// Já formatado para a tela; vazio se a fonte não informa.
+    pub published_at: String,
+    pub prerelease: bool,
+    /// Nome do asset que serve a esta máquina; `None` se a release não tem um.
+    pub asset: Option<String>,
+    pub installed: bool,
+}
+
+/// As últimas releases da fonte da app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteReleases {
+    pub repo: String,
+    pub rows: Vec<RemoteReleaseRow>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRow {
     /// ISO 8601 em UTC.
@@ -69,6 +88,16 @@ pub trait AppOps: Send + Sync + 'static {
     }
 
     fn releases(&self, _caller: &Caller, _app: &str) -> Result<Vec<ReleaseRow>, OpsError> {
+        Err(OpsError::NotInstalled)
+    }
+
+    /// As últimas releases da fonte GitHub da app; `NotInstalled` quando a app não tem fonte.
+    fn remote_releases(&self, _caller: &Caller, _app: &str) -> Result<RemoteReleases, OpsError> {
+        Err(OpsError::NotInstalled)
+    }
+
+    /// Deploy da release `tag` (ou `latest`) da fonte da app.
+    fn pull_release(&self, _caller: &Caller, _app: &str, _tag: &str) -> Result<(), OpsError> {
         Err(OpsError::NotInstalled)
     }
 

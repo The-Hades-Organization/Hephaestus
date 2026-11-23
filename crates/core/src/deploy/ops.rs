@@ -49,16 +49,18 @@ pub struct ReleaseHeaders<'a> {
 /// Upload autorizado e em andamento. Segura o trava da app até o fim; o arquivo parcial some se o
 /// bilhete é largado sem ser concluído.
 pub struct UploadTicket {
-    app: AppName,
-    version: Version,
-    sha256: Sha256Hex,
-    arch: Arch,
-    caller: Caller,
-    explanation: Explanation,
-    started: Instant,
-    temp_path: PathBuf,
-    max_bytes: u64,
-    _guard: AppGuard,
+    pub(super) app: AppName,
+    pub(super) version: Version,
+    pub(super) sha256: Sha256Hex,
+    pub(super) arch: Arch,
+    pub(super) caller: Caller,
+    pub(super) explanation: Explanation,
+    pub(super) started: Instant,
+    pub(super) temp_path: PathBuf,
+    pub(super) max_bytes: u64,
+    pub(super) _guard: AppGuard,
+    /// De onde veio o artefato, quando não é upload (`source`, `repo`, `tag`): entra na auditoria.
+    pub(super) source: Option<serde_json::Value>,
 }
 
 impl UploadTicket {
@@ -71,12 +73,16 @@ impl UploadTicket {
     }
 
     fn params(&self) -> serde_json::Value {
-        serde_json::json!({
+        let mut params = serde_json::json!({
             "app": self.app.as_str(),
             "version": self.version.as_str(),
             "sha256": self.sha256.as_str(),
             "arch": self.arch.as_str(),
-        })
+        });
+        if let Some(source) = &self.source {
+            params["source"] = source.clone();
+        }
+        params
     }
 }
 
@@ -172,6 +178,7 @@ impl Manager {
             temp_path,
             max_bytes: runtime.settings.max_release_bytes,
             _guard: guard,
+            source: None,
         })
     }
 

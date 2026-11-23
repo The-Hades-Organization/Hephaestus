@@ -879,6 +879,43 @@ async fn rollback_and_domain_need_the_manager_permission_and_the_unit() {
 }
 
 #[tokio::test]
+async fn pulling_a_release_validates_the_tag_and_needs_permission_and_the_unit() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/apps/loja/releases/pull",
+        "release=v1",
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let bad = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/releases/pull",
+        "release=..%2Fx",
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    let unit = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/releases/pull",
+        "release=latest",
+    )
+    .await;
+    assert_eq!(unit.status, StatusCode::NOT_IMPLEMENTED);
+}
+
+#[tokio::test]
 async fn ops_screens_hide_an_app_the_user_cannot_read() {
     let h = default_harness();
     create_app(&h, "loja", 3001);

@@ -12,7 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hephaestus_api::{
     AppView, DeployReport, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
-    ReleaseList, RollbackRequest,
+    PullReleaseRequest, ReleaseList, RemoteReleaseList, RollbackRequest,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::deploy::ops::{ReleaseHeaders, UploadTicket};
@@ -30,6 +30,8 @@ const CHANNEL_DEPTH: usize = 8;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/v1/apps/{name}/releases", get(list).post(upload))
+        .route("/v1/apps/{name}/releases/pull", post(pull))
+        .route("/v1/apps/{name}/releases/remote", get(remote))
         .route("/v1/apps/{name}/rollback", post(rollback))
         .route(
             "/v1/apps/{name}/domain",
@@ -51,6 +53,29 @@ async fn list(
         .blocking(move |manager| manager.list_releases(&caller, &name))
         .await?;
     Ok(Json(releases))
+}
+
+async fn pull(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<PullReleaseRequest>,
+) -> Result<(StatusCode, Json<DeployReport>), ApiError> {
+    let report = state
+        .blocking(move |manager| manager.pull_release(&caller, &name, &request))
+        .await?;
+    Ok((StatusCode::CREATED, Json(report)))
+}
+
+async fn remote(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<RemoteReleaseList>, ApiError> {
+    let list = state
+        .blocking(move |manager| manager.list_remote_releases(&caller, &name))
+        .await?;
+    Ok(Json(list))
 }
 
 async fn rollback(

@@ -53,6 +53,11 @@ impl ApiError {
             ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             ErrorCode::Timeout => StatusCode::REQUEST_TIMEOUT,
             ErrorCode::SystemdUnavailable => StatusCode::SERVICE_UNAVAILABLE,
+            ErrorCode::ReleaseNotFound => StatusCode::NOT_FOUND,
+            ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
+            ErrorCode::UpstreamUnavailable => StatusCode::BAD_GATEWAY,
             // `ErrorCode` é `non_exhaustive`: um código novo sem status explícito é falha do servidor.
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -72,6 +77,12 @@ impl From<CoreError> for ApiError {
             }
             CoreError::Invalid(_) | CoreError::Conflict(_) | CoreError::GrantRejected(_) => {
                 Self::new(error.code(), error.to_string())
+            }
+            CoreError::Source(code, detail) => {
+                if *code == ErrorCode::UpstreamUnavailable {
+                    tracing::warn!(detail = %detail, "fonte de releases indisponível");
+                }
+                Self::new(*code, detail.clone())
             }
             CoreError::NotFound | CoreError::Forbidden | CoreError::StartLimitHit => {
                 Self::new(error.code(), error.to_string())
@@ -126,6 +137,16 @@ mod tests {
                 ErrorCode::SystemdUnavailable,
                 StatusCode::SERVICE_UNAVAILABLE,
             ),
+            (ErrorCode::ReleaseNotFound, StatusCode::NOT_FOUND),
+            (
+                ErrorCode::ChecksumMismatch,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                ErrorCode::SignatureInvalid,
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (ErrorCode::UpstreamUnavailable, StatusCode::BAD_GATEWAY),
             (ErrorCode::Internal, StatusCode::INTERNAL_SERVER_ERROR),
         ];
         for (code, status) in cases {

@@ -17,7 +17,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use crate::auth::Session;
 use crate::demo;
 use crate::error::PanelError;
-use crate::ops::{self, AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow};
+use crate::ops::{self, AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, RemoteReleases};
 use crate::state::{Chrome, PanelState};
 
 /// Linhas do histórico enviadas ao abrir a tela de logs.
@@ -181,6 +181,13 @@ struct ReleasesPage {
     name: String,
     tab: &'static str,
     releases: Option<Vec<ReleaseRow>>,
+    remote: Option<RemoteView>,
+}
+
+/// A fonte GitHub da app: a lista, ou o aviso de que ela não respondeu.
+enum RemoteView {
+    Listed(RemoteReleases),
+    Failed,
 }
 
 pub async fn releases(
@@ -189,11 +196,33 @@ pub async fn releases(
     Path(name): Path<String>,
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
-    let (view, releases) = with_app(&state, caller, name, |ops, caller, app| {
-        ops.releases(caller, app)
+    let (view, loaded) = with_app(&state, caller, name, |ops, caller, app| {
+        let releases = ops.releases(caller, app)?;
+        // Sem fonte configurada (ou sem permissão de deploy) a seção some; só a falha de rede avisa.
+        let remote = match ops.remote_releases(caller, app) {
+            Ok(list) => Some(RemoteView::Listed(list)),
+            Err(OpsError::Core(hephaestus_core::CoreError::Source(..))) => Some(RemoteView::Failed),
+            Err(_) => None,
+        };
+        Ok((releases, remote))
     })
     .await?;
+    let (releases, remote) = match loaded {
+        Some((releases, remote)) => (Some(releases), remote),
+        None if state.demo => (None, Some(RemoteView::Listed(demo::remote_releases()))),
+        None => (None, None),
+    };
+    let remote = remote.map(|remote| match remote {
+        RemoteView::Listed(mut list) => {
+            for row in &mut list.rows {
+                row.published_at = crate::global_screens::when_text(&row.published_at);
+            }
+            RemoteView::Listed(list)
+        }
+        failed => failed,
+    });
     render(&ReleasesPage {
+        remote,
         chrome: state.chrome(&session.info.csrf),
         name: view.name,
         tab: "releases",
@@ -206,6 +235,31 @@ pub async fn releases(
                 .collect()
         }),
     })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PullForm {
+    release: String,
+}
+
+/// Deploy de uma release da fonte GitHub da app. A tag segue a regra das versões instaladas;
+/// `latest` também passa por ela.
+pub async fn pull_release(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<PullForm>,
+) -> Result<Response, PanelError> {
+    if !valid_release(&form.release) {
+        return Err(PanelError::Invalid);
+    }
+    let target = name.clone();
+    mutate(&state, &session, name, move |ops, caller, app| {
+        ops.pull_release(caller, app, &form.release)
+    })
+    .await?;
+    Ok(back_to(format!("/apps/{target}/releases")))
 }
 
 #[derive(Deserialize)]
