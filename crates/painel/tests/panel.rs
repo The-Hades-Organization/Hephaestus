@@ -1513,7 +1513,7 @@ async fn hosts_page_lists_a_reachable_peer_and_an_unreachable_one_without_failin
         page.body
     );
     assert!(
-        page.body.contains("beta") && page.body.contains("indisponível"),
+        page.body.contains("beta") && page.body.contains("Indisponível"),
         "{}",
         page.body
     );

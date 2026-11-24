@@ -124,7 +124,11 @@ fn peer_row(status: &PeerStatus, apps: &[AppView]) -> HostRow {
         value: status.name.clone(),
         label: status.name.clone(),
         reachable: status.reachable,
-        latency: format!("{} ms", status.latency_ms),
+        latency: if status.reachable {
+            format!("{} ms", status.latency_ms)
+        } else {
+            String::new()
+        },
         version: status
             .version
             .as_ref()

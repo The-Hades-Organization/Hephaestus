@@ -16,6 +16,7 @@ use hephaestus_core::store::Db;
 use hephaestus_core::systemd::{ResourceUsage, ServiceManager, UnitStatus};
 use hephaestus_core::{Clock, CoreError};
 use hephaestus_painel::{ManagerOps, PanelConfig, PanelState, PanelUser};
+use hephaestus_peer::PeerConfig;
 
 const PASSWORD: &str = "demo-senha-1";
 const SALT: &str = "c2FsdHNhbHRzYWx0cw";
@@ -85,7 +86,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .hash_password(PASSWORD.as_bytes(), salt)
         .map_err(|error| error.to_string())?
         .to_string();
+    // `DEMO_PEERS=1` liga dois pares inalcançáveis, para ver o seletor de host e a tela Hosts.
+    let peers = if std::env::var_os("DEMO_PEERS").is_some() {
+        let token_file = dir.join("peer-token");
+        std::fs::write(&token_file, "demo")?;
+        std::fs::set_permissions(
+            &token_file,
+            std::os::unix::fs::PermissionsExt::from_mode(0o600),
+        )?;
+        ["vps-b", "reserva"]
+            .into_iter()
+            .map(|name| PeerConfig {
+                name: name.into(),
+                url: "http://127.0.0.1:9".into(),
+                token_file: token_file.clone(),
+                timeout_secs: 1,
+                ca_file: None,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let config = PanelConfig {
+        peers,
         users: vec![PanelUser {
             name: "demo".into(),
             password_hash: hash,

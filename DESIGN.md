@@ -73,6 +73,14 @@ HTML no servidor com htmx; nenhum JavaScript de aplicação. Login é formulári
 mandam `x-csrf-token` pelo `hx-headers` do corpo; erros caem em `#msg`. Reiniciar pede confirmação. Sem animação:
 Operate, e o contraste ao sol manda.
 
+## Ajustes de revisão (24/11/2026)
+
+A folha em uso tem a paleta `#FF5B14` (terracota), `#1E1512` (verniz), `#FBF8F4` (argila), `#6A4535` (barro),
+`#C4161C` (erro) e `#0C8458` (verde); a tabela de cores acima é do esboço original. Campos e `select` seguem a mesma
+forma (pílula, 2 px, 46 px); o seletor de host é pílula de 44 px sobre o cabeçalho. As abas por app ficam numa linha com
+rolagem horizontal. A barra inferior do celular divide o espaço pelo número de itens (cinco ou seis com Hosts).
+Tela de Hosts mostra o estado em pílula (Alcançável, Indisponível), como a Frota.
+
 ## Decisões abertas
 
 - Tema escuro noturno: não decidido; o claro fica pelo contraste ao ar livre.

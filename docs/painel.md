@@ -132,3 +132,8 @@ Toda ação que muda estado (POST, PUT, DELETE) exige dois cabeçalhos que o htm
 `x-csrf` (token da sessão) e `x-host` (o host que a página mostrava). Sem JavaScript o painel só lê: um
 formulário enviado sem htmx recebe 403, no host local e com par selecionado. Isso vale desde antes dos
 pares; `x-host` só impede que uma aba antiga aja no host novo depois de a sessão trocar de host.
+
+## Capturas de demonstração
+
+`cargo run -p hephaestus-painel --example serve_demo` sobe o painel com dados de exemplo em 127.0.0.1:8799 (`demo` / `demo-senha-1`).
+`DEMO_PEERS=1` liga dois pares inalcançáveis, para ver o seletor de host e a tela Hosts. O painel não tem tema escuro.

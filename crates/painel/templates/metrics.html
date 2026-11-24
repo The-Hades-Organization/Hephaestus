@@ -15,6 +15,6 @@
 <section aria-labelledby="mem"><h2 id="mem">Memória</h2>{{ charts.memory|safe }}<p class="legend">A linha tracejada é o limite do app.</p></section>
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>{% include "event_strip.html" %}</section>
 <section aria-labelledby="cpu"><h2 id="cpu">CPU</h2>{{ charts.cpu|safe }}<p class="legend">Porcentagem de um núcleo.</p></section>
-<section aria-labelledby="health"><h2 id="health">Health</h2>{{ charts.health|safe }}<p class="legend">Verde: respondeu. Vermelho: não respondeu. Cinza: parado.</p></section>
+<section aria-labelledby="health"><h2 id="health">Saúde</h2>{{ charts.health|safe }}<p class="legend">Verde: respondeu. Vermelho: não respondeu. Cinza: parado.</p></section>
 {% endif %}
 {% endblock %}

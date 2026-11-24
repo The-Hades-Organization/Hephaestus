@@ -11,8 +11,12 @@
 {% else if app.observed_state == ObservedState::Stopped %}
 <p class="notice" role="status">Parado. Iniciar sobe a release atual.</p>
 {% endif %}
+<div class="actions acoes-app">
+{% if can_start %}<button class="btn btn-pri" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
+{% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
+<button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
+</div>
 <dl class="facts">
-<dt>Estado</dt><dd>{{ state_label }}</dd>
 <dt>Reinícios</dt><dd>{{ restarts }}</dd>
 <dt>Código de saída</dt><dd>{{ exit_code }}</dd>
 <dt>Ativo desde</dt><dd>{{ active_since }}</dd>
@@ -28,12 +32,7 @@
 {% for row in instance_rows %}<tr><td>{{ row.index }}</td><td>{{ row.port }}</td><td><span class="pill {{ row.pill_class }}"><i></i>{{ row.state_label }}</span></td><td>{{ row.memory }}</td><td>{{ row.restarts }}</td></tr>
 {% endfor %}</tbody></table></section>
 {% endif %}
-<div class="actions">
-{% if can_start %}<button class="btn btn-pri" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
-{% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
-<button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
-</div>
-<h2>Escala</h2>
+<h2 class="sec">Escala</h2>
 <form hx-post="/apps/{{ name }}/scale">
 <label>Instâncias <input name="instances" type="number" inputmode="numeric" min="1" max="255" required value="{{ app.instances.len().max(1) }}"></label>
 <label>Para reduzir, digite <b>{{ name }}</b> <input name="confirm" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
@@ -76,7 +75,7 @@
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
 {% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
 <p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>
-<h2>Domínio e aliases</h2>
+<h2 class="sec">Domínio e aliases</h2>
 <form hx-post="/apps/{{ name }}/domain">
 <label>Domínio principal <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
 <button class="btn" type="submit">Salvar</button>
@@ -98,10 +97,10 @@
 <section aria-labelledby="hdrs"><h2 id="hdrs">Cabeçalhos de resposta</h2>
 <p class="legend">Cada domínio define ou remove cabeçalhos na resposta da app, antes de ela chegar ao navegador. Só nomes da lista permitida; valor em uma linha, até 1024 caracteres.</p>
 {% for group in header_hosts %}
-<h3 class="mono">{{ group.host }}</h3>
+<h3 class="mono grupo-host">{{ group.host }}</h3>
 {% if group.rules.is_empty() %}<p class="legend">Nenhuma regra: a resposta sai como a app a envia.</p>{% else %}
 <ul class="lista">
-{% for rule in group.rules %}<li><span class="mono">{{ rule.name }}</span> {% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% else %}<span class="legend">removido da resposta</span>{% endif %}
+{% for rule in group.rules %}<li class="regra"><span class="mono">{{ rule.name }}</span>{% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% else %}<span class="mut">removido da resposta</span>{% endif %}
 <form hx-post="/apps/{{ name }}/headers/remover" class="inline"><input type="hidden" name="host" value="{{ group.host }}"><input type="hidden" name="name" value="{{ rule.name }}"><button class="btn" type="submit" hx-confirm="Tirar a regra {{ rule.name }} de {{ group.host }}?">Tirar<span class="sr-only"> {{ rule.name }} de {{ group.host }}</span></button></form></li>
 {% endfor %}</ul>{% endif %}
 <form hx-post="/apps/{{ name }}/headers">
