@@ -3,13 +3,15 @@
 
 use std::collections::BTreeSet;
 
-use hephaestus_api::{ChangeAction, DeployStrategy, FieldChange, PlanReport};
+use hephaestus_api::{ChangeAction, DeployOption, DeployStrategy, FieldChange, PlanReport};
 
 use super::{AppState, Spec};
 use crate::app::Domain;
+use crate::authz::{
+    PERM_APP_CREATE, PERM_APP_DEPLOY, PERM_APP_LIMITS, PERM_APP_MANAGE, PERM_APP_SCALE,
+};
 use crate::error::CoreError;
 
-const NOTE_DAEMON_CONFIG: &str = "vem do arquivo de configuração do daemon ([deploy.apps.<app>]); nenhuma operação da API o muda";
 const NOTE_CREATE_ONLY: &str =
     "só se define na criação do app; ainda não há operação para mudar num app existente";
 
@@ -36,15 +38,38 @@ pub enum Target {
         name: String,
     },
     Strategy(DeployStrategy),
+    /// Memória e CPU de um app existente (`app.limits.set`); o passo lê os dois valores do arquivo.
+    Limits,
+    /// `health_url`, `drain_secs` ou fonte GitHub (`deploy.options_set`); o passo lê o campo do
+    /// arquivo (a fonte GitHub inteira, de uma vez).
+    Options(DeployOption),
     /// Campo que a API não muda: o plano o mostra, o `apply` o salta.
     NotApplicable,
 }
 
 impl Target {
+    /// A permissão da operação do core que o passo chama (a mesma que ela confere).
+    pub const fn permission(&self) -> Option<&'static str> {
+        match self {
+            Self::CreateApp => Some(PERM_APP_CREATE),
+            Self::Instances(_) => Some(PERM_APP_SCALE),
+            Self::Database
+            | Self::Domain(_)
+            | Self::AliasAdd(_)
+            | Self::AliasRemove(_)
+            | Self::HeaderSet { .. }
+            | Self::HeaderUnset { .. } => Some(PERM_APP_MANAGE),
+            Self::Strategy(_) | Self::Options(_) => Some(PERM_APP_DEPLOY),
+            Self::Limits => Some(PERM_APP_LIMITS),
+            Self::WithCreate | Self::NotApplicable => None,
+        }
+    }
+
     /// Posição na ordem segura do `apply`.
     pub const fn rank(&self) -> u8 {
         match self {
             Self::CreateApp | Self::WithCreate => 0,
+            Self::Limits => 0,
             Self::Instances(_) => 1,
             Self::Database => 2,
             Self::Domain(_) => 3,
@@ -52,7 +77,7 @@ impl Target {
             Self::AliasRemove(_) => 5,
             Self::HeaderSet { .. } => 6,
             Self::HeaderUnset { .. } => 7,
-            Self::Strategy(_) => 8,
+            Self::Strategy(_) | Self::Options(_) => 8,
             Self::NotApplicable => 9,
         }
     }
@@ -139,12 +164,21 @@ impl Rows {
     }
 }
 
-/// Porta, limites e workdir: num app novo vão junto com a criação; num app existente nada os muda.
+/// Porta e workdir: num app novo vão junto com a criação; num app existente nada os muda.
 fn create_only(current: Option<&AppState>) -> Target {
     if current.is_none() {
         Target::WithCreate
     } else {
         Target::NotApplicable
+    }
+}
+
+/// Memória e CPU: junto com a criação, ou `app.limits.set` num app existente.
+fn limits_target(current: Option<&AppState>) -> Target {
+    if current.is_none() {
+        Target::WithCreate
+    } else {
+        Target::Limits
     }
 }
 
@@ -196,15 +230,15 @@ pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreEr
         "app.memory_max_mb",
         spec.memory_max_mb,
         current.map(|s| s.memory_max_mb),
-        |_| create_only(current),
-        NOTE_CREATE_ONLY,
+        |_| limits_target(current),
+        "",
     );
     rows.scalar(
         "app.cpu_quota_percent",
         spec.cpu_quota_percent,
         current.map(|s| s.cpu_quota_percent),
-        |_| create_only(current),
-        NOTE_CREATE_ONLY,
+        |_| limits_target(current),
+        "",
     );
     rows.scalar(
         "app.workdir_data",
@@ -230,15 +264,15 @@ pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreEr
         "deploy.drain_secs",
         spec.drain_secs,
         current.map(|s| s.drain_secs),
-        |_| Target::NotApplicable,
-        NOTE_DAEMON_CONFIG,
+        |_| Target::Options(DeployOption::DrainSecs),
+        "",
     );
     rows.scalar(
         "deploy.health_url",
         spec.health_url.clone(),
         current.and_then(|s| s.health_url.clone()),
-        |_| Target::NotApplicable,
-        NOTE_DAEMON_CONFIG,
+        |_| Target::Options(DeployOption::HealthUrl),
+        "",
     );
     github(&mut rows, spec, current);
     Ok(rows.rows)
@@ -422,8 +456,8 @@ fn github(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
             field,
             wanted,
             current,
-            |_| Target::NotApplicable,
-            NOTE_DAEMON_CONFIG,
+            |_| Target::Options(DeployOption::Github),
+            "",
         );
     }
 }

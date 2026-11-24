@@ -52,6 +52,27 @@
 </form>
 <p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}).{% if let Some(fallback) = strategy.fallback %} <strong>{{ fallback }}</strong>{% endif %} Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa. App que não tolera duas instâncias no ar (job agendado, LISTEN duplicado, lock em arquivo) deve usar o reinício.</p></section>
 {% endif %}
+{% if let Some(options) = options %}
+<section aria-labelledby="opts"><h2 id="opts">Opções de deploy</h2>
+<form hx-post="/apps/{{ name }}/deploy-options">
+<label>URL de saúde <input name="health_url" value="{{ options.health_url }}" maxlength="253" placeholder="http://127.0.0.1:3000/health" inputmode="url" autocapitalize="none"></label>
+<p class="legend">{{ options.health_source }}. Com ela o deploy passa a ser azul/verde.</p>
+<label>Drenagem da release antiga (s) <input name="drain_secs" type="number" inputmode="numeric" min="0" max="300" value="{{ options.drain_secs }}"></label>
+<p class="legend">{{ options.drain_source }}.</p>
+<label>Repositório GitHub <input name="github_repo" value="{{ options.github_repo }}" maxlength="140" placeholder="dono/nome" autocapitalize="none"></label>
+<label>Padrão do asset <input name="github_asset_pattern" value="{{ options.github_asset_pattern }}" maxlength="200" autocapitalize="none"></label>
+<label>Arquivo de checksums <input name="github_checksums_name" value="{{ options.github_checksums_name }}" maxlength="100" placeholder="checksums.txt" autocapitalize="none"></label>
+<p class="legend">{{ options.github_source }}. Campo vazio apaga a escolha e volta ao arquivo do daemon; token e chave minisign ficam só nele.</p>
+<button class="btn" type="submit">Salvar</button>
+</form></section>
+<section aria-labelledby="lim"><h2 id="lim">Limites</h2>
+<form hx-post="/apps/{{ name }}/limites" hx-confirm="Mudar os limites reinicia {{ name }}. Continuar?">
+<label>Memória (MB) <input name="memory_max_mb" type="number" inputmode="numeric" min="1" required value="{{ app.memory_max_mb }}"></label>
+<label>CPU (% de um núcleo) <input name="cpu_quota_percent" type="number" inputmode="numeric" min="1" required value="{{ app.cpu_quota_percent }}"></label>
+<button class="btn" type="submit">Aplicar</button>
+</form>
+<p class="legend">Reescreve a unit e reinicia o app. Só administradores.</p></section>
+{% endif %}
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
 {% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
 <p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>

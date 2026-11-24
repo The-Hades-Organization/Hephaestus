@@ -47,6 +47,7 @@ como ator derruba a subida do daemon.
 | `/` | Frota: lista (com o estado de disponibilidade de cada app: glifo, rótulo e % de 24 h), painel de foco do app com problema, friso da auditoria |
 | `/apps/{nome}` | Estado, ações start/stop/restart, domínio, aliases e cabeçalhos de resposta por domínio (definir, remover da resposta ou tirar a regra), zona de perigo (remover app: digitar o nome; banco só sai com a caixa marcada) |
 | `/apps/{nome}/scale` | `POST` do formulário Escala da tela do app (instâncias; digitar o nome para reduzir). A Frota mostra `n/m saudáveis` e a tela do app a tabela de instâncias. O par não serve esta rota; no modo demonstração é só leitura |
+| `/apps/{nome}/deploy-options` e `/apps/{nome}/limites` | `POST` dos formulários "Opções de deploy" (URL de saúde, drenagem, fonte GitHub; campo vazio apaga a escolha e volta ao arquivo do daemon; pede `app.deploy`) e "Limites" (memória e CPU; reinicia o app; pede `app.limits`, só admin) na aba Visão. Somem em host remoto e no modo demonstração |
 | `/apps/{nome}/deploy-strategy` | `POST` do formulário "Estratégia de deploy" na aba Visão (azul/verde, reinício ou padrão do daemon; mostra a escolhida, a origem, o que vale agora e o motivo quando o azul/verde não vai rodar; o resultado de deploy, rollback e reinício mostra a drenagem). Pede `app.deploy`. O par não serve esta rota e a seção some em host remoto; no modo demonstração a seção aparece e a gravação responde 501 |
 | `/apps/nova` | Criar app (nome, porta ≥ 1024, memória 16–16384 MB, CPU 5–800 %, domínio opcional); admin |
 | `/apps/{nome}/banco` | Banco da app: criar, backup agora, backups e restore (digitar o nome da app) |
@@ -119,8 +120,12 @@ Com `[[peers]]` configurados, a barra ganha um seletor de host e a rota `/hosts`
 de cada host. A sessão é por host (o seletor fica no cookie) e as respostas do par saem com o cabeçalho
 `x-host`. Sem dados de um host, a faixa de saúde diz isso em vez de mostrar zeros.
 
-Só valem no host local, e devolvem 501 quando um par está selecionado: bancos, acessos, logs, env, releases,
-domínio, remover e nova app. `/hosts` não usa cache: cada abertura consulta os pares (quatro por vez). Ver
+Bancos (a lista e a aba Banco de um app) leem pelo par: o daemon remoto decide pelo papel do token de par
+(`leitor` só vê). Com um par selecionado a aba mostra "Host remoto: só leitura" e não oferece backup, restauração
+nem criação do banco; essas ações ficam no painel do próprio host.
+
+Só valem no host local, e devolvem 501 quando um par está selecionado: acessos, logs, env, releases, domínio,
+remover, nova app e as ações de banco (criar, backup, restaurar). `/hosts` não usa cache: cada abertura consulta os pares (quatro por vez). Ver
 [deploy.md](deploy.md#segunda-vps).
 
 Toda ação que muda estado (POST, PUT, DELETE) exige dois cabeçalhos que o htmx acrescenta sozinho:

@@ -52,6 +52,7 @@ pub enum Operation {
     AppStop,
     AppRestart,
     AppScale,
+    AppLimitsSet,
     AppEnvSet,
     AppEnvRollback,
     AppLogs,
@@ -62,6 +63,7 @@ pub enum Operation {
     DeployRollback,
     DeployAutoRollback,
     DeployStrategySet,
+    DeployOptionsSet,
     DomainSet,
     DomainClear,
     DomainAliasAdd,
@@ -84,6 +86,7 @@ impl Operation {
             Self::AppStop => "app.stop",
             Self::AppRestart => "app.restart",
             Self::AppScale => "app.scale",
+            Self::AppLimitsSet => "app.limits.set",
             Self::AppEnvSet => "app.env.set",
             Self::AppEnvRollback => "app.env.rollback",
             Self::AppLogs => "app.logs",
@@ -94,6 +97,7 @@ impl Operation {
             Self::DeployRollback => "deploy.rollback",
             Self::DeployAutoRollback => "deploy.auto_rollback",
             Self::DeployStrategySet => "deploy.strategy_set",
+            Self::DeployOptionsSet => "deploy.options_set",
             Self::DomainSet => "app.domain_set",
             Self::DomainClear => "app.domain_clear",
             Self::DomainAliasAdd => "app.alias_add",
@@ -326,16 +330,46 @@ fn read_rows(db: &Db, sql: &str, bind: impl rusqlite::Params) -> Result<Vec<Row>
     })
 }
 
+/// Filtros opcionais da trilha; cada um é uma igualdade exata e todos valem juntos.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditFilter {
+    pub actor: Option<String>,
+    pub operation: Option<String>,
+    pub outcome: Option<String>,
+}
+
 /// Página da trilha, do mais novo para o mais antigo. `limit` acima de [`MAX_PAGE`] é recusado.
 pub fn page(db: &Db, before_id: Option<i64>, limit: usize) -> Result<AuditPage, CoreError> {
+    page_filtered(db, before_id, limit, &AuditFilter::default())
+}
+
+/// Como [`page`], filtrando na consulta: a página sai cheia mesmo quando o filtro descarta quase
+/// tudo. Os campos vêm do JSON do registro (`actor`, `meta.op`, `outcome`).
+pub fn page_filtered(
+    db: &Db,
+    before_id: Option<i64>,
+    limit: usize,
+    filter: &AuditFilter,
+) -> Result<AuditPage, CoreError> {
     if limit == 0 || limit > MAX_PAGE {
         return Err(CoreError::invalid("limit fora de 1..=200"));
     }
     let fetch = i64::try_from(limit + 1).map_err(|_| CoreError::invalid("limit fora da faixa"))?;
     let mut rows = read_rows(
         db,
-        "SELECT id, at_ms, hash, record FROM audit_log WHERE (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2",
-        params![before_id, fetch],
+        "SELECT id, at_ms, hash, record FROM audit_log \
+         WHERE (?1 IS NULL OR id < ?1) \
+           AND (?3 IS NULL OR json_extract(record, '$.actor') = ?3) \
+           AND (?4 IS NULL OR json_extract(record, '$.meta.op') = ?4) \
+           AND (?5 IS NULL OR json_extract(record, '$.outcome') = ?5) \
+         ORDER BY id DESC LIMIT ?2",
+        params![
+            before_id,
+            fetch,
+            filter.actor,
+            filter.operation,
+            filter.outcome
+        ],
     )?;
     let has_more = rows.len() > limit;
     rows.truncate(limit);
@@ -554,6 +588,84 @@ mod tests {
         let auditor = new_auditor(&db, &fixed_clock()).unwrap();
         emit(&auditor, count);
         (db, auditor)
+    }
+
+    fn emit_with(auditor: &Auditor, outcome: AuditOutcome, op: &str) {
+        let change = RoleChange {
+            subject: "cli:u".into(),
+            role: "leitor".into(),
+            scope: None,
+        };
+        let mut meta = Attributes::new();
+        meta.insert(META_OPERATION.into(), op.into());
+        auditor
+            .role_change(
+                &Subject::of_kind("system", "system"),
+                true,
+                &change,
+                outcome,
+                &meta,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn filtered_page_is_full_when_matches_are_sparse() {
+        let db = memory_db();
+        let auditor = new_auditor(&db, &fixed_clock()).unwrap();
+        emit_with(&auditor, AuditOutcome::Applied, "app.stop");
+        for _ in 0..5 {
+            emit_with(&auditor, AuditOutcome::Applied, "app.start");
+        }
+        let filter = AuditFilter {
+            operation: Some("app.stop".into()),
+            ..AuditFilter::default()
+        };
+        let page = page_filtered(&db, None, 1, &filter).unwrap();
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].operation.as_deref(), Some("app.stop"));
+        assert_eq!(page.next_before_id, None);
+    }
+
+    #[test]
+    fn filters_combine_and_an_empty_match_is_an_empty_page() {
+        let db = memory_db();
+        let auditor = new_auditor(&db, &fixed_clock()).unwrap();
+        emit_with(&auditor, AuditOutcome::Denied, "app.stop");
+        emit_with(&auditor, AuditOutcome::Applied, "app.stop");
+        let denied_stop = AuditFilter {
+            operation: Some("app.stop".into()),
+            outcome: Some("denied".into()),
+            ..AuditFilter::default()
+        };
+        let page = page_filtered(&db, None, 10, &denied_stop).unwrap();
+        assert_eq!(page.entries.len(), 1);
+        assert_eq!(page.entries[0].outcome, "denied");
+        let nobody = AuditFilter {
+            actor: Some("cli:ninguem".into()),
+            ..AuditFilter::default()
+        };
+        assert!(
+            page_filtered(&db, None, 10, &nobody)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn filter_text_is_a_parameter_not_sql() {
+        let (db, _) = setup(2);
+        let hostile = AuditFilter {
+            actor: Some("x' OR '1'='1".into()),
+            ..AuditFilter::default()
+        };
+        assert!(
+            page_filtered(&db, None, 10, &hostile)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
     }
 
     #[test]

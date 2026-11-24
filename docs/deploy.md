@@ -40,7 +40,9 @@ A ordem importa:
 
 1. **Antes de ler o corpo**: o `Manager` decide o acesso, valida os cabeçalhos, recusa arquitetura diferente
    da da máquina e versão já publicada (409) e pega a trava da app. Uma app tem um deploy ou rollback por vez;
-   o segundo pedido recebe 409.
+   o seguinte espera na fila da app (FIFO) até `queue_wait_secs` (padrão 60 s), com no máximo `queue_max`
+   (padrão 4) esperando. Fila cheia ou espera esgotada: 409 com a posição na mensagem. A posição entra no log
+   (`deploy na fila`).
 2. **Teto**: se `Content-Length` passa de `max_release_bytes`, a resposta é 413 sem ler nada. Sem
    `Content-Length`, ou com um valor mentiroso, o corpo é cortado no teto e também responde 413. Nada do
    binário fica em memória: os pedaços vão por um canal curto até uma tarefa que grava em
@@ -207,6 +209,12 @@ nunca o timeout genérico.
 A unit é `Type=notify` com `NotifyAccess=main`, `WatchdogSec=30` e `TimeoutStartSec=60` (ver `docs/daemon.md`). Depois de
 instalar a unit nova: `systemctl daemon-reload && systemctl restart hephaestus`.
 
+Numa máquina nova a unit sobe sozinha: `StateDirectory=hephaestus` cria `/var/lib/hephaestus` (com `StateDirectoryMode=0700`: guarda `state.db`, a chave do
+histórico de ambiente e os backups, então só o root entra) e
+`ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps` cria `/srv/apps` (o `+` roda fora do sandbox). Sem isso o
+`ReadWritePaths` apontava para diretório inexistente e o systemd recusava a unit com `226/NAMESPACE`. Numa
+instalação existente os diretórios já estão lá e a troca da unit não muda nada neles.
+
 ## Subir com a máquina
 
 A unit `hephaestus-<app>.service` tem `WantedBy=multi-user.target`, mas só entra no boot se estiver habilitada.
@@ -245,6 +253,8 @@ health_timeout_secs = 5         # 1 até 60, por tentativa
 health_attempts = 10            # 1 até 120
 health_interval_secs = 1        # 1 até 30
 migration_timeout_secs = 120    # 1 até 3600
+queue_wait_secs = 60            # 0 até 600; 0 desliga a fila (409 na hora)
+queue_max = 4                   # 0 até 16 deploys esperando por app
 caddy_admin_url = "http://127.0.0.1:2019"   # só loopback
 caddy_server = "srv0"
 caddy_timeout_secs = 5          # 1 até 60
@@ -261,6 +271,13 @@ drain_secs = 10                 # sobrepõe [deploy] drain_secs neste app
 migrate = ["./migrar", "up"]    # argv, sem shell; não pode ser vazio
 migration_timeout_secs = 300
 ```
+
+`health_url`, `drain_secs` e a fonte GitHub de um app também podem ser escolhidos em tempo de execução
+(`hephaestus deploy-options`, `PUT /v1/apps/<app>/deploy-options`, a ferramenta MCP `set_deploy_options`, a
+seção do app no painel ou o `apply` do arquivo declarativo). O valor escolhido fica no SQLite e vence o
+`[deploy.apps.<app>]` acima; `--clear` volta ao arquivo. Memória e CPU de um app existente mudam por
+`hephaestus apps limits` (`PUT /v1/apps/<app>/limits`, permissão `app.limits`, só `admin`), que reescreve a unit
+e reinicia pelo fluxo de sempre.
 
 A migração roda com o diretório da release como diretório de trabalho, ambiente limpo, o arquivo `env` da
 app e `PORT`. O argv não passa por shell. Um caminho relativo é resolvido dentro da release. A saída
@@ -446,17 +463,19 @@ memory_ceiling_mb = 640
 
 ## Limites conhecidos
 
-- **Timeout da requisição.** `request_timeout_secs` vale para toda rota e tem teto de 120 s. Upload,
-  migração e checagem de saúde de um deploy podem passar disso. Nesse caso a requisição responde 408, mas a
-  tarefa continua até o fim e audita o resultado. Para deploys longos, suba `request_timeout_secs` (padrão
-  15 s) no arquivo de config. Um timeout próprio por rota fica para uma mudança no middleware.
-- **Um deploy por vez por app.** O segundo pedido recebe 409; não há fila.
+- **Timeout da requisição.** `request_timeout_secs` (padrão 15 s, teto 120 s) vale para as rotas comuns. Upload,
+  pull e rollback de release usam `deploy_request_timeout_secs` (padrão 120 s, até 3600 s), que nunca fica abaixo do
+  primeiro. Estourou: a requisição responde 408, mas a tarefa continua até o fim e audita o resultado. A espera na fila
+  de deploy conta nesse tempo.
+- **Fila de deploy curta.** Cada app aceita `queue_max` esperando por até `queue_wait_secs`; a fila vive na memória
+  do daemon e some se ele reinicia (o cliente repete o pedido).
 - **Release puxada ocupa a requisição.** O download entra no tempo da requisição: com alguma app com fonte github, o
-  timeout efetivo da requisição (de todas as rotas) é no mínimo `github_download_timeout_secs` + 60 s. O webhook responde antes e não sofre com isso.
+  timeout efetivo das rotas de deploy é no mínimo `github_download_timeout_secs` + 60 s. O webhook responde antes e não sofre com isso.
 - **Só binários ELF.** O cabeçalho é conferido, mas o conteúdo não é inspecionado além disso.
-- **Migração roda como o usuário do daemon**, não como o usuário da app. O binário enviado pode ser o próprio
-  comando de migração, então quem tem `app.deploy` executa código com a conta do daemon. Declare `migrate`
-  só em apps cujos deployers são confiáveis; baixar para o uid da app fica para uma mudança própria.
+- **Migração roda como o usuário da app.** O daemon lê o uid e o gid da app no passwd e inicia o comando com
+  eles (o daemon precisa ter privilégio para trocar de conta, como o root da unit). Quem tem `app.deploy` executa
+  código com a conta da app, não com a do daemon. O env da app é lido pelo daemon e entregue ao processo; a release
+  é legível por todos (0755).
 - **Sem `health_url`, a saúde é instantânea.** A unit `active` logo após o reinício conta como saudável; um
   binário que cai meio segundo depois não dispara o rollback automático. Declare `health_url` nas apps que
   importam.

@@ -178,7 +178,7 @@ impl Manager {
             return Err(CoreError::invalid("arquitetura diferente da desta máquina"));
         }
         self.load_app(name)?;
-        let guard = runtime.locks.acquire(name)?;
+        let guard = runtime.locks.acquire_queued(name, runtime.settings.queue)?;
         let layout = self.apps_root.layout(name)?;
         if layout.release_dir(&version)?.exists() {
             return Err(CoreError::Conflict("versão já publicada".to_string()));
@@ -290,7 +290,7 @@ impl Manager {
         let app = self.load_app(&ticket.app)?;
         let layout = self.apps_root.layout(&app.name)?;
         let release = self.install_new_release(ticket, received, &layout)?;
-        let config = runtime.settings.app(&app.name);
+        let config = self.deploy_config(&app.name)?;
         extras.migration_output =
             self.migrate_or_remove(&runtime, &config, &app, &layout, &release)?;
         let plan = self.plan_deploy(&runtime, &config, &app, &layout)?;
@@ -376,12 +376,20 @@ impl Manager {
         let Some(argv) = &config.migrate else {
             return Ok(None);
         };
+        let run_as = match self.app_credentials(app) {
+            Ok(ids) => ids,
+            Err(error) => {
+                self.discard_release(layout, &app.name, &release.version);
+                return Err(error);
+            }
+        };
         let run = MigrationRun {
             argv: argv.clone(),
             release_dir: layout.release_dir(&release.version)?,
             env_file: layout.env_file.clone(),
             port: app.port,
             timeout: runtime.settings.migration_timeout_for(config),
+            run_as,
         };
         let report = match runtime.migrations.run(&run) {
             Ok(report) => report,
@@ -679,7 +687,7 @@ impl Manager {
             "app": name.as_str(),
             "requested": request.release,
         });
-        let outcome = self.switch_back(&name, request, &mut params);
+        let outcome = self.switch_back(caller, &name, request, &mut params);
         let audit = self.record_operation(
             caller,
             &allowed.explanation,
@@ -693,12 +701,13 @@ impl Manager {
 
     fn switch_back(
         &self,
+        caller: &Caller,
         name: &AppName,
         request: &RollbackRequest,
         params: &mut serde_json::Value,
     ) -> Result<DeployReport, CoreError> {
         let runtime = Arc::clone(self.deploy_runtime()?);
-        let _guard = runtime.locks.acquire(name)?;
+        let _guard = runtime.locks.acquire_queued(name, runtime.settings.queue)?;
         let app = self.load_app(name)?;
         let layout = self.apps_root.layout(name)?;
         let undo = read_undo(&layout);
@@ -720,11 +729,11 @@ impl Manager {
             .ok_or(CoreError::NotFound)?;
         params["from"] = undo.old_current.as_ref().map(ToString::to_string).into();
         params["to"] = target.as_str().into();
-        let config = runtime.settings.app(name);
+        let config = self.deploy_config(name)?;
         if self.plan_deploy(&runtime, &config, &app, &layout)? == Plan::BlueGreen {
             let stage = Stage {
                 version: target.clone(),
-                actor: None,
+                actor: Some(caller.actor.to_string()),
                 move_current: true,
             };
             let (activation, trail) = self.switch_slot(&runtime, &config, &app, &layout, &stage)?;

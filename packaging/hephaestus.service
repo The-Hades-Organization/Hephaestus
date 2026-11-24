@@ -6,6 +6,12 @@ Wants=dbus.service
 [Service]
 Type=notify
 NotifyAccess=main
+# Cria o diretório de estado e o diretório das apps antes do sandbox: com ProtectSystem=strict, um
+# ReadWritePaths que não existe derruba a unit com 226/NAMESPACE. StateDirectory é criado antes do
+# namespace; o `+` roda o install fora do sandbox, também antes dele.
+StateDirectory=hephaestus
+StateDirectoryMode=0700
+ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps
 ExecStart=/usr/local/bin/hephaestus daemon --config /etc/hephaestus/config.toml
 Restart=on-failure
 RestartSec=2

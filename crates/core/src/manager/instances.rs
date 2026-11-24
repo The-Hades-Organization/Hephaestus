@@ -145,19 +145,22 @@ impl Manager {
     fn scale_up(&self, app: &App, target: usize) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(&app.name)?;
         let missing = target - app.instance_count();
-        let mut used = self.db.used_ports()?;
-        used.extend(
-            self.staging_ports
+        // A trava vale da leitura das portas usadas até a gravação das novas: sem ela, o deploy
+        // azul/verde de outra app reservaria a mesma porta no meio (`standby_port`).
+        let ports = {
+            let held = self
+                .staging_ports
                 .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .iter()
-                .copied(),
-        );
-        let fresh = self.instance_limits.allocate_ports(&used, missing)?;
-        let mut ports = app.extra_ports.clone();
-        ports.extend(&fresh);
-        self.write_instance_files(app, &layout, &ports)?;
-        self.db.replace_extra_ports(&app.name, &ports)?;
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut used = self.db.used_ports()?;
+            used.extend(held.iter().copied());
+            let fresh = self.instance_limits.allocate_ports(&used, missing)?;
+            let mut ports = app.extra_ports.clone();
+            ports.extend(&fresh);
+            self.write_instance_files(app, &layout, &ports)?;
+            self.db.replace_extra_ports(&app.name, &ports)?;
+            ports
+        };
         let mut scaled = app.clone();
         scaled.extra_ports = ports;
         if app.desired == DesiredState::Running {
@@ -193,13 +196,13 @@ impl Manager {
         let Some(runtime) = &self.deploy else {
             return Ok(());
         };
-        let Some(config) = runtime.settings.apps.get(app.name.as_str()) else {
+        let Some(config) = self.deploy_config_lenient(&app.name) else {
             return Ok(());
         };
         if config.health_url.is_none() {
             return Ok(());
         }
-        self.await_healthy(runtime, config, unit, Some(port))
+        self.await_healthy(runtime, &config, unit, Some(port))
             .map_err(CoreError::Unavailable)
     }
 
@@ -291,14 +294,15 @@ impl Manager {
     }
 
     fn upstreams_with(&self, app: &App, ports: &[u16]) -> Upstreams {
-        let config = self
-            .deploy
-            .as_ref()
-            .and_then(|runtime| runtime.settings.apps.get(app.name.as_str()));
+        let config = self.deploy_config_lenient(&app.name);
         Upstreams {
             ports: ports.to_vec(),
-            policy: config.map(|config| config.lb_policy).unwrap_or_default(),
+            policy: config
+                .as_ref()
+                .map(|config| config.lb_policy)
+                .unwrap_or_default(),
             health_uri: config
+                .as_ref()
                 .and_then(|config| config.health_url.as_ref())
                 .map(|url| url.path().to_string()),
         }
@@ -307,11 +311,12 @@ impl Manager {
     /// Start e stop em todas as instâncias; restart uma de cada vez, esperando cada uma.
     pub(crate) fn apply_to_instances_staged(
         &self,
+        caller: &Caller,
         app: &App,
         action: ControlAction,
         stages: &mut Vec<String>,
     ) -> Result<(), CoreError> {
-        if action == ControlAction::Restart && self.restart_without_downtime(app, stages)? {
+        if action == ControlAction::Restart && self.restart_without_downtime(caller, app, stages)? {
             return Ok(());
         }
         let mut first_error = None;
@@ -332,6 +337,7 @@ impl Manager {
     /// é sem downtime. `Ok(false)`: o plano manda reiniciar a unit do jeito de sempre.
     fn restart_without_downtime(
         &self,
+        caller: &Caller,
         app: &App,
         stages: &mut Vec<String>,
     ) -> Result<bool, CoreError> {
@@ -342,7 +348,7 @@ impl Manager {
         // O `app` do chamador foi lido antes do cadeado: um deploy no meio pode ter trocado o slot.
         let app = &self.load_app(&app.name)?;
         let layout = self.apps_root.layout(&app.name)?;
-        let config = runtime.settings.app(&app.name);
+        let config = self.deploy_config(&app.name)?;
         if self.plan_deploy(runtime, &config, app, &layout)?
             != crate::deploy::blue_green::Plan::BlueGreen
         {
@@ -353,7 +359,7 @@ impl Manager {
         };
         let stage = crate::deploy::Stage {
             version: current,
-            actor: None,
+            actor: Some(caller.actor.to_string()),
             move_current: false,
         };
         let (activation, trail) = self.switch_slot(runtime, &config, app, &layout, &stage)?;

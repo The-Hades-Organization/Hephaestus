@@ -10,14 +10,15 @@ use std::path::Path;
 
 use hephaestus_api::{
     AppList, AppView, ApplyReport, AuditPage, AvailabilityRange, AvailabilityReport, BackupList,
-    BackupView, ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome,
-    DeployReport, DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest,
-    EffectView, EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest, EnvRollbackView,
-    EnvView, EventKind, EventPage, ExportView, GrantChange, GrantList, GrantSubject, GrantTarget,
-    GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health,
-    LogLine, LogPage, PlanReport, PullReleaseRequest, ReleaseList, RemoteReleaseList,
-    RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest,
-    StepStatus, VerifyReport, WhoAmI,
+    BackupView, ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOption,
+    DeployOptionsRequest, DeployOptionsView, DeployOutcome, DeployReport, DeployStrategy,
+    DeployStrategyRequest, DeployStrategyView, DomainRequest, EffectView, EnvChange, EnvDiffView,
+    EnvHistoryView, EnvRollbackRequest, EnvRollbackView, EnvView, EventKind, EventPage, ExportView,
+    GithubOptions, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, HEADER_ARCH,
+    HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health, LimitsRequest, LogLine,
+    LogPage, PlanReport, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
+    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, StepStatus,
+    VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -25,9 +26,9 @@ use time::OffsetDateTime;
 
 use crate::cli::{
     AddGrantArgs, AppsCommand, AuditCommand, AuditFilterArgs, Cli, Command, CreateArgs, DbCommand,
-    DeployArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvRollbackArgs, EnvSetArgs,
-    EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove, HeaderCommand,
-    HealthArgs, LogsArgs, PeersCommand, RemoveArgs, RestoreArgs, RollbackArgs,
+    DeployArgs, DeployOptionsArgs, DomainCommand, EnvCommand, EnvImportArgs, EnvRollbackArgs,
+    EnvSetArgs, EnvUnsetArgs, EventsArgs, ExportFormat, GrantsAdd, GrantsCommand, GrantsRemove,
+    HeaderCommand, HealthArgs, LogsArgs, PeersCommand, RemoveArgs, RestoreArgs, RollbackArgs,
 };
 use crate::client::Client;
 use crate::error::CliError;
@@ -77,6 +78,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::DeployStrategy { app, strategy } => {
             deploy_strategy(&client, app, strategy.as_deref(), &mut printer)
         }
+        Command::DeployOptions(args) => deploy_options(&client, args, &mut printer),
         Command::Releases { app, remote } => releases(&client, app, *remote, &mut printer),
         Command::Env(command) => env(&client, command, &mut printer),
         Command::Domain(command) => domain(&client, command, &mut printer),
@@ -313,9 +315,20 @@ fn apply(
         .iter()
         .filter(|step| step.status == StepStatus::Failed)
         .count();
+    if report.audit_failed {
+        return Err(CliError::ApplyIncomplete(
+            "os passos foram aplicados, mas a auditoria do apply não foi gravada".to_string(),
+        ));
+    }
     if failed > 0 {
         return Err(CliError::ApplyIncomplete(
             "o apply parou num passo que falhou; rode de novo depois de corrigir".to_string(),
+        ));
+    }
+    if !report.complete {
+        return Err(CliError::ApplySkipped(
+            "o apply pulou campo que não se aplica a um app existente; veja os passos pulados"
+                .to_string(),
         ));
     }
     Ok(())
@@ -377,7 +390,62 @@ fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Re
                 client.send_json_slow("POST", &app_path(&args.app, "/scale"), &request)?;
             printer.show(&view, &render::app_detail(&view))
         }
+        AppsCommand::Limits(args) => {
+            let request = LimitsRequest {
+                memory_max_mb: args.memory_mb,
+                cpu_quota_percent: args.cpu_percent,
+            };
+            if request.memory_max_mb.is_none() && request.cpu_quota_percent.is_none() {
+                return Err(CliError::Usage(
+                    "informe --memory-mb, --cpu-percent ou os dois".to_string(),
+                ));
+            }
+            let view: AppView =
+                client.send_json_slow("PUT", &app_path(&args.app, "/limits"), &request)?;
+            printer.show(&view, &render::app_detail(&view))
+        }
     }
+}
+
+/// Sem flag de mudança, lê; com, grava só o que foi pedido.
+fn deploy_options(
+    client: &Client,
+    args: &DeployOptionsArgs,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let path = app_path(&args.app, "/deploy-options");
+    let request = deploy_options_request(args)?;
+    let view: DeployOptionsView = if request == DeployOptionsRequest::default() {
+        client.get(&path)?
+    } else {
+        client.send_json("PUT", &path, &request)?
+    };
+    printer.show(&view, &render::deploy_options_view(&view))
+}
+
+fn deploy_options_request(args: &DeployOptionsArgs) -> Result<DeployOptionsRequest, CliError> {
+    let github = match (&args.github_repo, &args.asset_pattern) {
+        (Some(repo), Some(pattern)) => Some(GithubOptions {
+            repo: repo.clone(),
+            asset_pattern: pattern.clone(),
+            checksums_name: args.checksums_name.clone(),
+        }),
+        _ => None,
+    };
+    let clear = args
+        .clear
+        .iter()
+        .map(|field| {
+            DeployOption::parse(field)
+                .ok_or_else(|| CliError::Usage(format!("--clear não aceita `{field}`")))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(DeployOptionsRequest {
+        health_url: args.health_url.clone(),
+        drain_secs: args.drain_secs,
+        github,
+        clear,
+    })
 }
 
 /// A remoção é destrutiva: sem `--confirm` igual ao nome do app, nem chega ao daemon.

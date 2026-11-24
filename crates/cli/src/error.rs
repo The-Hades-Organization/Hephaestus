@@ -7,8 +7,6 @@ use hephaestus_api::ErrorCode;
 
 /// Arquivo local ilegível (`plan`, `apply`): falha antes de falar com o daemon.
 pub const EXIT_FILE: u8 = 1;
-/// `plan` achou diferença entre o arquivo e o estado atual (não é falha).
-pub const EXIT_PLAN_DIFFERS: u8 = 2;
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_UNREACHABLE: u8 = 3;
 pub const EXIT_INVALID_REQUEST: u8 = 4;
@@ -26,6 +24,11 @@ pub const EXIT_START_LIMIT: u8 = 14;
 pub const EXIT_VERIFICATION_FAILED: u8 = 15;
 /// O `apply` parou num passo que falhou; o que já foi aplicado fica.
 pub const EXIT_APPLY_INCOMPLETE: u8 = 16;
+/// `plan` achou diferença entre o arquivo e o estado atual (não é falha). Não é 2 (uso inválido)
+/// nem 3 (daemon inalcançável), que a CLI já usava.
+pub const EXIT_PLAN_DIFFERS: u8 = 17;
+/// O `apply` terminou sem falha, mas pulou campo que não se aplica a um app existente.
+pub const EXIT_APPLY_SKIPPED: u8 = 18;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
@@ -49,10 +52,12 @@ pub enum CliError {
     ConfirmationRefused(String),
     /// Não leu o arquivo de configuração.
     File(String),
-    /// `plan` com diferença: saída 2, sem mensagem de erro (o diff já foi impresso).
+    /// `plan` com diferença: saída 17, sem mensagem de erro (o diff já foi impresso).
     PlanDiffers,
     /// O `apply` parou porque um passo falhou (campo não aplicável só aparece como pulado).
     ApplyIncomplete(String),
+    /// O `apply` não falhou, mas pulou campo não aplicável: o estado não convergiu por inteiro.
+    ApplySkipped(String),
 }
 
 impl CliError {
@@ -83,6 +88,7 @@ impl CliError {
             Self::File(_) => EXIT_FILE,
             Self::PlanDiffers => EXIT_PLAN_DIFFERS,
             Self::ApplyIncomplete(_) => EXIT_APPLY_INCOMPLETE,
+            Self::ApplySkipped(_) => EXIT_APPLY_SKIPPED,
             Self::Server { status, code, .. } => server_exit_code(*status, code),
         }
     }
@@ -99,6 +105,7 @@ impl CliError {
             Self::File(_) => "file_unreadable",
             Self::PlanDiffers => "plan_differs",
             Self::ApplyIncomplete(_) => "apply_incomplete",
+            Self::ApplySkipped(_) => "apply_skipped",
             Self::Server { code, .. } => code,
         }
     }
@@ -113,6 +120,7 @@ impl CliError {
             | Self::ConfirmationRefused(message)
             | Self::File(message)
             | Self::ApplyIncomplete(message)
+            | Self::ApplySkipped(message)
             | Self::Server { message, .. } => message,
             Self::PlanDiffers => "o arquivo difere do estado atual",
         }
@@ -232,6 +240,9 @@ mod tests {
             EXIT_CONFIRMATION_REFUSED,
             EXIT_START_LIMIT,
             EXIT_VERIFICATION_FAILED,
+            EXIT_APPLY_INCOMPLETE,
+            EXIT_PLAN_DIFFERS,
+            EXIT_APPLY_SKIPPED,
         ];
         let mut sorted = all.to_vec();
         sorted.sort_unstable();

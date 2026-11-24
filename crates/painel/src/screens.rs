@@ -760,6 +760,20 @@ struct AppPage {
     header_hosts: Vec<HeaderHost>,
     /// Estratégia de deploy; `None` em host remoto (a escolha vive no banco do daemon local).
     strategy: Option<StrategyPanel>,
+    /// Opções de deploy guardadas por app; `None` em host remoto e na demonstração.
+    options: Option<OptionsPanel>,
+}
+
+/// Estado do formulário de opções de deploy (`health_url`, `drain_secs`, fonte GitHub).
+struct OptionsPanel {
+    health_url: String,
+    health_source: &'static str,
+    drain_secs: String,
+    drain_source: &'static str,
+    github_repo: String,
+    github_asset_pattern: String,
+    github_checksums_name: String,
+    github_source: &'static str,
 }
 
 /// Estado do seletor de estratégia de deploy.
@@ -922,6 +936,51 @@ async fn strategy_panel(
     }))
 }
 
+fn source_label(source: hephaestus_api::StrategySource) -> &'static str {
+    match source {
+        hephaestus_api::StrategySource::Chosen => "escolhida aqui",
+        hephaestus_api::StrategySource::Config => "do arquivo de configuração",
+        _ => "padrão",
+    }
+}
+
+/// Opções de deploy do app; em host remoto e na demonstração ficam de fora.
+async fn options_panel(
+    state: &PanelState,
+    session: &Session,
+    name: &str,
+) -> Result<Option<OptionsPanel>, PanelError> {
+    if session.info.host.is_some() || state.demo {
+        return Ok(None);
+    }
+    let caller = session.caller()?;
+    let name = name.to_string();
+    let view = state
+        .blocking(move |manager| manager.deploy_options(&caller, &name))
+        .await?;
+    let (github_repo, github_asset_pattern, github_checksums_name) = match view.github.value {
+        Some(github) => (
+            github.repo,
+            github.asset_pattern,
+            github.checksums_name.unwrap_or_default(),
+        ),
+        None => Default::default(),
+    };
+    Ok(Some(OptionsPanel {
+        health_url: view.health_url.value.unwrap_or_default(),
+        health_source: source_label(view.health_url.source),
+        drain_secs: view
+            .drain_secs
+            .value
+            .map_or_else(String::new, |secs| secs.to_string()),
+        drain_source: source_label(view.drain_secs.source),
+        github_repo,
+        github_asset_pattern,
+        github_checksums_name,
+        github_source: source_label(view.github.source),
+    }))
+}
+
 pub async fn app(
     State(state): State<PanelState>,
     session: Session,
@@ -940,6 +999,7 @@ pub async fn app(
     );
     let header_hosts = header_hosts(&state, &session, &view).await?;
     let strategy = strategy_panel(&state, &session, &view.name).await?;
+    let options = options_panel(&state, &session, &view.name).await?;
     render(&AppPage {
         chrome: state.chrome(&session.info),
         name: view.name.clone(),
@@ -964,6 +1024,7 @@ pub async fn app(
         events,
         header_hosts,
         strategy,
+        options,
         app: view,
     })
 }

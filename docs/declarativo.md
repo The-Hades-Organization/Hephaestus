@@ -49,6 +49,7 @@ X-Frame-Options = false
 - Em `[domains.headers.<host>]`, um texto define o cabeçalho e `false` o tira da resposta do app. Só valem os
   nomes da lista fechada de cabeçalhos (ver `docs/deploy.md`). Para cada host listado a lista é exaustiva:
   regra que existe e não está no arquivo é removida.
+- Sem a permissão `app.env`, o `export` troca a seção `[env]` por um comentário que diz que ela foi omitida.
 - `[domains] aliases` é exaustiva da mesma forma.
 
 ## Uso
@@ -60,9 +61,10 @@ X-Frame-Options = false
 | MCP | `plan_config`, `apply_config` (`confirm: true`), `export_config` |
 | Painel | aba **Config** do app (arquivo atual e download) e `/declarativo` (colar, comparar e aplicar) |
 
-Códigos de saída do `plan` na CLI: 0 sem diferença, 2 com diferença (campo não aplicável conta), 1 para
-arquivo local ilegível. O `apply` sai 16 (`apply_incomplete`) se um passo falhou; campo não aplicável é
-pulado e o comando sai 0. `plan` e `apply` só falam com o host local.
+Códigos de saída do `plan` na CLI: 0 sem diferença, 17 com diferença (campo não aplicável conta), 1 para
+arquivo local ilegível. O `apply` sai 16 (`apply_incomplete`) se um passo falhou ou se a auditoria do `apply`
+não foi gravada (`audit_failed` no relatório; os passos aplicados valem), e 18 (`apply_skipped`) se nenhum falhou
+mas algum campo não aplicável foi pulado. `plan` e `apply` só falam com o host local.
 
 ## Como o `apply` age
 
@@ -73,24 +75,25 @@ pulado e o comando sai 0. `plan` e `apply` só falam com o host local.
    dos removidos) e estratégia.
    O primeiro passo que falha para a execução; os demais saem como pulados. O que já foi aplicado fica
    (sem rollback) e rodar de novo converge.
-4. Registra `declarative.apply` na trilha depois dos passos, com contagens e nomes de campo, nunca valores.
+4. Registra `declarative.apply` na trilha depois dos passos, com contagens, nomes de campo e as permissões dos passos, nunca valores.
 
 **Nunca faz deploy de release.** Publicar uma versão segue pelos comandos de deploy.
 
 ## Permissões
 
-Sem permissão nova. `plan` exige `app.read` (app existente) ou `app.create` (app novo). `apply` exige,
-em cada passo, a permissão da operação que o passo chama (criar, escalar, gerenciar, deploy). Um papel que
-só lê recebe `forbidden` no primeiro passo.
+`plan` exige `app.read` (app existente) ou `app.create` (app novo). `apply` exige, em cada passo, a permissão
+da operação que o passo chama (criar, escalar, gerenciar, deploy). Mudar `memory_max_mb` ou `cpu_quota_percent`
+de um app existente é a operação `app.limits.set`, com a permissão `app.limits` (só `admin`); mudar `health_url`,
+`drain_secs` ou a fonte GitHub é `app.deploy`. Um papel que só lê recebe `forbidden` no primeiro passo.
 
 ## Limites conhecidos
 
-- **Só na criação.** Porta, `memory_max_mb`, `cpu_quota_percent` e `workdir_data` valem quando o `apply` cria
-  o app. Num app existente o `plan` os compara, marca `applicable: false` com a razão e o `apply` os pula.
-- **Sem operação na API.** `health_url`, `drain_secs` e a fonte GitHub vêm do arquivo de configuração do daemon
-  (`[deploy.apps.<app>]`). O `plan` compara e marca `applicable: false`; o `apply` não os muda.
-  Mudá-los por declaração depende de operações próprias (limites por app e overrides de deploy), previstas
-  para uma unidade posterior.
+- **Porta e `workdir_data` só na criação.** Valem quando o `apply` cria o app. Num app existente o `plan` os
+  compara, marca `applicable: false` com a razão e o `apply` os pula.
+- **Limites e opções de deploy se aplicam.** `memory_max_mb` e `cpu_quota_percent` passam por `app.limits.set`
+  (reescreve a unit e reinicia o app, pelo fluxo do deploy). `health_url`, `drain_secs` e a fonte GitHub ficam
+  guardados por app no SQLite e vencem o `[deploy.apps.<app>]` do `config.toml`; token, segredo do webhook e
+  chave minisign continuam só no arquivo. `health_url` definido assim liga o azul/verde automático.
 - **Banco nunca é removido.** `provision = false` num app que já tem banco aparece como aviso, não como remoção.
 - **Env só por nome.** O arquivo não cria nem altera variável; use `env set` ou `env import`.
 - **Um app por arquivo**, e o nome do app é a chave: renomear é outro app.

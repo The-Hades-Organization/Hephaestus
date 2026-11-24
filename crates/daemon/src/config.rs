@@ -15,7 +15,7 @@ use hephaestus_core::deploy::github::{GithubSource, Secret, parse_minisign_key};
 use hephaestus_core::deploy::http::{HttpProbe, LoopbackUrl};
 use hephaestus_core::deploy::migrate::CommandMigration;
 use hephaestus_core::deploy::{
-    AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, host_arch,
+    AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, QueuePolicy, host_arch,
 };
 use hephaestus_core::logs::DEFAULT_READ_TIMEOUT_SECS;
 use hephaestus_core::postgres::PostgresSettings;
@@ -107,6 +107,8 @@ pub struct Config {
     pub cgroup_root: PathBuf,
     pub passwd_file: PathBuf,
     pub request_timeout_secs: u64,
+    /// Teto das rotas de deploy (upload, pull, rollback); nunca fica abaixo de `request_timeout_secs`.
+    pub deploy_request_timeout_secs: u64,
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
@@ -439,6 +441,7 @@ impl Default for Config {
             cgroup_root: PathBuf::from("/sys/fs/cgroup"),
             passwd_file: PathBuf::from("/etc/passwd"),
             request_timeout_secs: 15,
+            deploy_request_timeout_secs: 120,
             systemd_timeout_secs: 10,
             max_body_bytes: 64 * 1024,
             tokens: Vec::new(),
@@ -478,6 +481,10 @@ impl Config {
 
     pub const fn panel_session_ttl(&self) -> Duration {
         Duration::from_secs(self.panel_session_ttl_secs)
+    }
+
+    pub fn deploy_request_timeout(&self) -> Duration {
+        Duration::from_secs(self.deploy_request_timeout_secs).max(self.request_timeout())
     }
 
     pub fn request_timeout(&self) -> Duration {
@@ -534,6 +541,11 @@ impl Config {
             "request_timeout_secs",
             self.request_timeout_secs,
             &TIMEOUT_SECS_RANGE,
+        )?;
+        require_range(
+            "deploy_request_timeout_secs",
+            self.deploy_request_timeout_secs,
+            &DEPLOY_TIMEOUT_SECS_RANGE,
         )?;
         require_range(
             "systemd_timeout_secs",
@@ -609,6 +621,10 @@ const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
 const DRAIN_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=300;
 const SWITCH_WATCH_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=120;
 const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
+/// Espera na fila de deploy de uma app; 0 desliga a fila (o segundo deploy recebe 409 na hora).
+const QUEUE_WAIT_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=600;
+const DEPLOY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
+const QUEUE_MAX_RANGE: std::ops::RangeInclusive<usize> = 0..=16;
 
 /// `[deploy]`: limites do ciclo de deploy e o endereço da API admin do Caddy.
 #[derive(Debug, Clone, Deserialize)]
@@ -627,6 +643,10 @@ pub struct DeployConfig {
     pub drain_secs: u64,
     /// Quanto a release nova é vigiada depois da troca; se a saúde cai, a rota volta.
     pub switch_watch_secs: u64,
+    /// Quanto um deploy espera na fila de uma app ocupada antes de receber 409.
+    pub queue_wait_secs: u64,
+    /// Quantos deploys podem esperar por app; acima disso, 409.
+    pub queue_max: usize,
     /// Timeout das chamadas à API do GitHub e do download do asset.
     pub github_api_timeout_secs: u64,
     pub github_download_timeout_secs: u64,
@@ -648,6 +668,8 @@ impl Default for DeployConfig {
             caddy_timeout_secs: 5,
             drain_secs: 10,
             switch_watch_secs: 5,
+            queue_wait_secs: hephaestus_core::deploy::DEFAULT_QUEUE_WAIT.as_secs(),
+            queue_max: hephaestus_core::deploy::DEFAULT_QUEUE_MAX,
             github_api_timeout_secs: 15,
             github_download_timeout_secs: 300,
             apps: HashMap::new(),
@@ -816,6 +838,12 @@ impl DeployConfig {
             self.caddy_timeout_secs,
             &CADDY_TIMEOUT_SECS_RANGE,
         )?;
+        require_range(
+            "deploy.queue_wait_secs",
+            self.queue_wait_secs,
+            &QUEUE_WAIT_SECS_RANGE,
+        )?;
+        require_range("deploy.queue_max", self.queue_max, &QUEUE_MAX_RANGE)?;
         self.caddy()?;
         for (name, app) in &self.apps {
             AppName::parse(name).map_err(|_| {
@@ -972,6 +1000,10 @@ impl Config {
         settings.migration_timeout = Duration::from_secs(deploy.migration_timeout_secs);
         settings.drain = Duration::from_secs(deploy.drain_secs);
         settings.switch_watch = Duration::from_secs(deploy.switch_watch_secs);
+        settings.queue = QueuePolicy {
+            max_wait: Duration::from_secs(deploy.queue_wait_secs),
+            max_waiting: deploy.queue_max,
+        };
         for (name, file) in &deploy.apps {
             settings
                 .apps
@@ -1109,6 +1141,8 @@ mod tests {
     fn limits_have_bounds_on_both_ends() {
         assert!(Config::parse("request_timeout_secs = 0").is_err());
         assert!(Config::parse("request_timeout_secs = 121").is_err());
+        assert!(Config::parse("deploy_request_timeout_secs = 0").is_err());
+        assert!(Config::parse("deploy_request_timeout_secs = 3601").is_err());
         assert!(Config::parse("max_body_bytes = 1023").is_err());
         assert!(Config::parse("max_body_bytes = 1048577").is_err());
         assert!(Config::parse("socket_allowed_uids = []").is_err());
@@ -1172,6 +1206,27 @@ mod tests {
         assert!(Config::parse("[deploy]\nhealth_timeout_secs = 61").is_err());
         assert!(Config::parse("[deploy]\nmigration_timeout_secs = 3601").is_err());
         assert!(Config::parse("[deploy]\nunknown_key = 1").is_err());
+    }
+
+    #[test]
+    fn the_deploy_timeout_never_falls_below_the_default_one() {
+        let config =
+            Config::parse("request_timeout_secs = 100\ndeploy_request_timeout_secs = 30").unwrap();
+        assert_eq!(config.deploy_request_timeout(), Duration::from_secs(100));
+        assert_eq!(
+            Config::parse("").unwrap().deploy_request_timeout(),
+            Duration::from_secs(120)
+        );
+    }
+
+    #[test]
+    fn the_deploy_queue_is_bounded_and_can_be_turned_off() {
+        let off = Config::parse("[deploy]\nqueue_wait_secs = 0\nqueue_max = 0").unwrap();
+        let runtime = off.deploy_runtime().unwrap();
+        let settings = &runtime.settings;
+        assert_eq!(settings.queue.max_wait, Duration::ZERO);
+        assert!(Config::parse("[deploy]\nqueue_wait_secs = 601").is_err());
+        assert!(Config::parse("[deploy]\nqueue_max = 17").is_err());
     }
 
     #[test]

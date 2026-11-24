@@ -9,6 +9,11 @@ pub trait UserProvisioner: Send + Sync {
     fn remove_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
         Ok(())
     }
+    /// `(uid, gid)` do usuário, para rodar processos como ele (a migração). `None`: sem identidade
+    /// real (dublês de teste); o processo roda como o daemon.
+    fn credentials(&self, _user: &LinuxUser) -> Result<Option<(u32, u32)>, CoreError> {
+        Ok(None)
+    }
     /// Passa a posse de `dir` ao usuário (e ao grupo primário dele). Implementação padrão: nada a
     /// fazer (os dublês de teste não têm usuário real).
     fn own_dir(&self, _user: &LinuxUser, _dir: &std::path::Path) -> Result<(), CoreError> {

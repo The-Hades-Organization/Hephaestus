@@ -91,6 +91,8 @@ struct DatabasePage {
     /// `None` com `available`: a app ainda não tem banco.
     database: Option<DatabaseFacts>,
     backups: Vec<BackupRow>,
+    /// Host selecionado é um par: a tela só lê, as ações de banco são do host local.
+    remote: bool,
 }
 
 fn facts(view: &DatabaseView) -> DatabaseFacts {
@@ -122,15 +124,17 @@ pub async fn database(
             available: true,
             database,
             backups: backups.into_iter().map(backup_row).collect(),
+            remote: false,
         });
     }
+    let remote = session.info.host.is_some();
     let target = name.clone();
     let (available, view, backups) = state
-        .blocking(move |manager| {
-            manager.get_app(&caller, &target)?;
-            match manager.get_database(&caller, &target) {
+        .read(&session, move |backend| {
+            backend.get_app(&caller, &target)?;
+            match backend.get_database(&caller, &target) {
                 Ok(view) => {
-                    let list = manager.list_backups(&caller, &target)?;
+                    let list = backend.list_backups(&caller, &target)?;
                     Ok((true, Some(view), list.backups))
                 }
                 Err(CoreError::NotFound) => Ok((true, None, Vec::new())),
@@ -149,6 +153,7 @@ pub async fn database(
         available,
         database: view.as_ref().map(facts),
         backups: backups.into_iter().map(backup_row).collect(),
+        remote,
     })
 }
 
@@ -357,6 +362,92 @@ pub async fn strategy_set(
     let request = hephaestus_api::DeployStrategyRequest { strategy };
     state
         .blocking(move |manager| manager.set_deploy_strategy(&caller, &target, &request))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OptionsForm {
+    #[serde(default)]
+    health_url: String,
+    #[serde(default)]
+    drain_secs: String,
+    #[serde(default)]
+    github_repo: String,
+    #[serde(default)]
+    github_asset_pattern: String,
+    #[serde(default)]
+    github_checksums_name: String,
+}
+
+impl OptionsForm {
+    /// Campo vazio apaga a escolha guardada e volta ao arquivo do daemon.
+    fn request(&self) -> Result<hephaestus_api::DeployOptionsRequest, PanelError> {
+        use hephaestus_api::DeployOption;
+        let mut request = hephaestus_api::DeployOptionsRequest::default();
+        match self.health_url.trim() {
+            "" => request.clear.push(DeployOption::HealthUrl),
+            url => request.health_url = Some(url.to_string()),
+        }
+        match self.drain_secs.trim() {
+            "" => request.clear.push(DeployOption::DrainSecs),
+            secs => request.drain_secs = Some(secs.parse().map_err(|_| PanelError::Invalid)?),
+        }
+        match (self.github_repo.trim(), self.github_asset_pattern.trim()) {
+            ("", "") => request.clear.push(DeployOption::Github),
+            ("", _) | (_, "") => return Err(PanelError::Invalid),
+            (repo, pattern) => {
+                request.github = Some(hephaestus_api::GithubOptions {
+                    repo: repo.to_string(),
+                    asset_pattern: pattern.to_string(),
+                    checksums_name: Some(self.github_checksums_name.trim().to_string())
+                        .filter(|name| !name.is_empty()),
+                });
+            }
+        }
+        Ok(request)
+    }
+}
+
+pub async fn options_set(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<OptionsForm>,
+) -> Result<Response, PanelError> {
+    let request = form.request()?;
+    writable(&state)?;
+    let caller = session.caller()?;
+    let target = name.clone();
+    state
+        .blocking(move |manager| manager.set_deploy_options(&caller, &target, &request))
+        .await?;
+    Ok(redirect(format!("/apps/{name}")))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LimitsForm {
+    memory_max_mb: u32,
+    cpu_quota_percent: u32,
+}
+
+pub async fn limits_set(
+    State(state): State<PanelState>,
+    session: Session,
+    Path(name): Path<String>,
+    Form(form): Form<LimitsForm>,
+) -> Result<Response, PanelError> {
+    writable(&state)?;
+    let caller = session.caller()?;
+    let target = name.clone();
+    let request = hephaestus_api::LimitsRequest {
+        memory_max_mb: Some(form.memory_max_mb),
+        cpu_quota_percent: Some(form.cpu_quota_percent),
+    };
+    state
+        .blocking(move |manager| manager.set_limits(&caller, &target, &request))
         .await?;
     Ok(redirect(format!("/apps/{name}")))
 }

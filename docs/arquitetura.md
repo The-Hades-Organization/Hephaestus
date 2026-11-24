@@ -49,7 +49,9 @@ Corpo de requisição e tempo de cada requisição têm teto, em todas as rotas.
    mudanças de grant entram na mesma trilha, pelo `AuditSink` do Themis sobre o SQLite.
 
 A trilha é append-only e encadeada por hash (SHA-256, nível `forensic` do Themis). `GET /v1/audit/verify`
-reconfere a cadeia e acusa linha alterada ou removida.
+reconfere a cadeia e acusa linha alterada ou removida. `GET /v1/audit` aceita `actor`, `operation` e
+`outcome` (igualdade exata, até 128 caracteres, aditivos): o filtro roda na consulta SQL sobre o JSON do
+registro, então a página sai cheia mesmo quando poucas linhas casam.
 
 ## Recursos e permissões
 

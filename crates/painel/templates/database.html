@@ -11,25 +11,27 @@
 <dt>Papel</dt><dd class="mono">{{ database.role }}</dd>
 <dt>Tamanho</dt><dd>{{ database.size }}</dd>
 </dl>
-<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/backup" hx-confirm="Fazer um backup de {{ name }} agora?">Fazer backup agora</button></div>
+{% if remote %}<p class="vazio">Host remoto: só leitura. Backup, restauração e criação do banco ficam no painel do próprio host.</p>
+{% else %}<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/backup" hx-confirm="Fazer um backup de {{ name }} agora?">Fazer backup agora</button></div>{% endif %}
 <h2>Backups</h2>
 {% if backups.is_empty() %}<div class="vazio">Nenhum backup ainda. Faça o primeiro antes de mexer no banco.</div>{% else %}
 <div class="rolagem">
-<table><thead><tr><th>Criado</th><th>Origem</th><th>Tamanho</th><th><span class="sr-only">Ação</span></th></tr></thead><tbody>
-{% for backup in backups %}<tr><td>{{ backup.created_at }}</td><td>{{ backup.kind }}</td><td>{{ backup.size }}</td><td>
+<table><thead><tr><th>Criado</th><th>Origem</th><th>Tamanho</th>{% if !remote %}<th><span class="sr-only">Ação</span></th>{% endif %}</tr></thead><tbody>
+{% for backup in backups %}<tr><td>{{ backup.created_at }}</td><td>{{ backup.kind }}</td><td>{{ backup.size }}</td>{% if !remote %}<td>
 <details class="restaurar"><summary class="btn">Restaurar<span class="sr-only"> {{ backup.id }}</span></summary>
 <form class="perigo" hx-post="/apps/{{ name }}/banco/restaurar">
 <p>Restaurar <b>sobrescreve o banco atual</b>. Um backup de segurança do estado de agora é feito antes.</p>
 <input type="hidden" name="backup" value="{{ backup.id }}">
 <label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
 <button class="btn btn-danger" type="submit">Restaurar este backup</button>
-</form></details></td></tr>
+</form></details></td>{% endif %}</tr>
 {% endfor %}</tbody></table>
 </div>
 {% endif %}
 {% else %}
-<div class="vazio">{{ name }} ainda não tem banco. Criar o banco também cria o papel dedicado e grava a senha no ambiente da app.</div>
-<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/provisionar" hx-confirm="Criar o banco de {{ name }}?">Criar banco</button></div>
+{% if remote %}<div class="vazio">{{ name }} ainda não tem banco neste host.</div>
+{% else %}<div class="vazio">{{ name }} ainda não tem banco. Criar o banco também cria o papel dedicado e grava a senha no ambiente da app.</div>
+<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/provisionar" hx-confirm="Criar o banco de {{ name }}?">Criar banco</button></div>{% endif %}
 {% endif %}
 {% else %}
 {% include "unavailable.html" %}

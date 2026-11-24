@@ -6,8 +6,8 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use hephaestus_api::{
-    ApplyReport, ApplyStep, CreateAppRequest, DomainRequest, ExportView, HeaderRequest, PlanReport,
-    ScaleRequest, StepStatus,
+    ApplyReport, ApplyStep, CreateAppRequest, DeployOption, DeployOptionsRequest, DomainRequest,
+    ExportView, GithubOptions, HeaderRequest, LimitsRequest, PlanReport, ScaleRequest, StepStatus,
 };
 use sha2::{Digest, Sha256};
 
@@ -25,6 +25,27 @@ fn sha256_hex(text: &str) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// O pedido de `deploy.options_set` que leva o campo do arquivo para o SQLite.
+fn options_request(spec: &Spec, option: DeployOption) -> Result<DeployOptionsRequest, CoreError> {
+    let missing = || CoreError::invalid(format!("o arquivo não define {}", option.as_str()));
+    let mut request = DeployOptionsRequest::default();
+    match option {
+        DeployOption::HealthUrl => {
+            request.health_url = Some(spec.health_url.clone().ok_or_else(missing)?)
+        }
+        DeployOption::DrainSecs => request.drain_secs = Some(spec.drain_secs.ok_or_else(missing)?),
+        DeployOption::Github => {
+            let github = spec.github.as_ref().ok_or_else(missing)?;
+            request.github = Some(GithubOptions {
+                repo: github.repo.clone(),
+                asset_pattern: github.asset_pattern.clone(),
+                checksums_name: github.checksums_name.clone(),
+            });
+        }
+    }
+    Ok(request)
 }
 
 /// O que `plan` e `apply` precisam do app antes de comparar.
@@ -80,9 +101,8 @@ impl Manager {
                 plan.removals
             )));
         }
-        let steps = self.run_steps(caller, &resolved, confirm);
-        let complete =
-            steps.iter().all(|step| step.status == StepStatus::Applied) && plan.not_applicable == 0;
+        let (steps, permissions) = self.run_steps(caller, &resolved, confirm);
+        let all_applied = steps.iter().all(|step| step.status == StepStatus::Applied);
         let failed = steps.iter().find(|s| s.status == StepStatus::Failed);
         let result = match failed {
             Some(_) => Err(hephaestus_api::ErrorCode::Conflict),
@@ -94,6 +114,7 @@ impl Manager {
             "pending": plan.pending,
             "not_applicable": plan.not_applicable,
             "removals": plan.removals,
+            "permissions": permissions,
             "applied": steps.iter().filter(|s| s.status == StepStatus::Applied).count(),
             "fields": plan
                 .changes
@@ -102,23 +123,32 @@ impl Manager {
                 .map(|c| format!("{} {}", c.action.as_str(), c.field))
                 .collect::<Vec<_>>(),
         });
-        let audit = self.record_operation(
-            caller,
-            &resolved.explanation,
-            Operation::DeclarativeApply,
-            params,
-            started,
-            result,
-        );
-        audit?;
+        // A auditoria que falha não desfaz passos já aplicados: o relatório leva os dois fatos.
+        let audit_failed = self
+            .record_operation(
+                caller,
+                &resolved.explanation,
+                Operation::DeclarativeApply,
+                params,
+                started,
+                result,
+            )
+            .is_err();
         Ok(ApplyReport {
+            complete: all_applied && plan.not_applicable == 0 && !audit_failed,
             plan,
             steps,
-            complete,
+            audit_failed,
         })
     }
 
-    fn run_steps(&self, caller: &Caller, resolved: &Resolved, confirm: bool) -> Vec<ApplyStep> {
+    /// Os passos e as permissões que eles exercitaram (as das operações chamadas, sem repetir).
+    fn run_steps(
+        &self,
+        caller: &Caller,
+        resolved: &Resolved,
+        confirm: bool,
+    ) -> (Vec<ApplyStep>, BTreeSet<&'static str>) {
         let name = resolved.spec.name.as_str();
         let mut ordered: Vec<&Change> = resolved
             .changes
@@ -127,6 +157,7 @@ impl Manager {
             .collect();
         ordered.sort_by_key(|change| change.target.rank());
         let mut steps = Vec::with_capacity(ordered.len());
+        let mut permissions = BTreeSet::new();
         let mut stopped = false;
         for change in ordered {
             let field = change.view.field.clone();
@@ -146,6 +177,7 @@ impl Manager {
                 });
                 continue;
             }
+            permissions.extend(change.target.permission());
             match self.apply_target(caller, &resolved.spec, name, &change.target, confirm) {
                 Ok(()) => steps.push(ApplyStep {
                     field,
@@ -162,7 +194,7 @@ impl Manager {
                 }
             }
         }
-        steps
+        (steps, permissions)
     }
 
     /// Uma operação do core por passo, com o `caller` do pedido: a autorização é a dela.
@@ -257,6 +289,19 @@ impl Manager {
                     },
                 )
                 .map(|_| ()),
+            Target::Limits => self
+                .set_limits(
+                    caller,
+                    name,
+                    &LimitsRequest {
+                        memory_max_mb: spec.memory_max_mb,
+                        cpu_quota_percent: spec.cpu_quota_percent,
+                    },
+                )
+                .map(|_| ()),
+            Target::Options(option) => self
+                .set_deploy_options(caller, name, &options_request(spec, *option)?)
+                .map(|_| ()),
             Target::NotApplicable | Target::WithCreate => Ok(()),
         }
     }
@@ -295,7 +340,7 @@ impl Manager {
         let chosen = self.db.get_deploy_strategy(name)?;
         let (config, drain_secs, strategy_config) = match self.deploy_runtime() {
             Ok(runtime) => {
-                let config = runtime.settings.app(name);
+                let config = self.deploy_config(name)?;
                 let drain = runtime.settings.drain_for(&config).as_secs();
                 (Some(config.clone()), drain, config.strategy)
             }

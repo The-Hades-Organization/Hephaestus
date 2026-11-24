@@ -125,7 +125,7 @@ impl Manager {
         let runtime = self.deploy_runtime()?.clone();
         self.load_app(name)?;
         let github = self.github_of(name)?;
-        let guard = runtime.locks.acquire(name)?;
+        let guard = runtime.locks.acquire_queued(name, runtime.settings.queue)?;
         let layout = self.apps_root.layout(name)?;
         let fetched = self
             .fetch_release(&runtime, &github, name, tag, &layout)

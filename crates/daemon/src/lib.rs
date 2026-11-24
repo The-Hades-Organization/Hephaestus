@@ -197,7 +197,9 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         // A leitura de logs pode durar `read_timeout`; a requisição não pode cortá-la antes.
         request_timeout: config
             .request_timeout()
-            .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN)
+            .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN),
+        deploy_request_timeout: config
+            .deploy_request_timeout()
             .max(config.github_request_floor()),
         max_body_bytes: config.max_body_bytes,
     };

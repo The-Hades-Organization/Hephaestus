@@ -206,6 +206,7 @@ fn harness_with_retention(retention: u32) -> Harness {
     let manager = state.manager();
     let limits = Limits {
         request_timeout: Duration::from_secs(5),
+        deploy_request_timeout: Duration::from_secs(5),
         max_body_bytes: 16 * 1024,
     };
     let unix = router::build(
@@ -1072,4 +1073,21 @@ async fn seeding_is_idempotent_and_the_key_file_is_private() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[tokio::test]
+async fn export_lists_the_current_env_names_and_never_the_values() {
+    let h = with_app().await;
+    put_env(
+        &h,
+        As::Root,
+        "loja",
+        json!({ "set": { "ZETA": SECRET_VALUE, "ALFA": "1" } }),
+    )
+    .await;
+    let reply = get(&h, As::Root, "/v1/apps/loja/export").await;
+    assert_eq!(reply.status, StatusCode::OK, "{:?}", reply.body);
+    let toml = reply.body["toml"].as_str().unwrap();
+    assert!(toml.contains(r#"expect = ["ALFA", "ZETA"]"#), "{toml}");
+    assert!(!toml.contains(SECRET_VALUE));
 }

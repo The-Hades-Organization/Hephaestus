@@ -2,7 +2,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use hephaestus_api::{AuditPage, VerifyReport};
-use hephaestus_core::audit::MAX_PAGE;
+use hephaestus_core::audit::{AuditFilter, MAX_PAGE};
 use serde::Deserialize;
 
 use crate::error::ApiError;
@@ -22,6 +22,28 @@ pub fn routes() -> Router<AppState> {
 struct PageParams {
     limit: Option<usize>,
     before_id: Option<i64>,
+    actor: Option<String>,
+    operation: Option<String>,
+    outcome: Option<String>,
+}
+
+/// Texto de filtro curto e sem controle: vira parâmetro da consulta, mas o teto evita lixo.
+const MAX_FILTER_LEN: usize = 128;
+
+fn filter_of(params: &PageParams) -> Result<AuditFilter, ApiError> {
+    for value in [&params.actor, &params.operation, &params.outcome]
+        .into_iter()
+        .flatten()
+    {
+        if value.is_empty() || value.len() > MAX_FILTER_LEN || value.chars().any(char::is_control) {
+            return Err(ApiError::invalid("filtro de auditoria inválido"));
+        }
+    }
+    Ok(AuditFilter {
+        actor: params.actor.clone(),
+        operation: params.operation.clone(),
+        outcome: params.outcome.clone(),
+    })
 }
 
 /// Pedido acima do teto é recusado, não encurtado em silêncio.
@@ -42,8 +64,11 @@ async fn page(
     ApiQuery(params): ApiQuery<PageParams>,
 ) -> Result<Json<AuditPage>, ApiError> {
     let limit = page_size(params.limit)?;
+    let filter = filter_of(&params)?;
     let page = state
-        .blocking(move |manager| manager.audit_page(&caller, params.before_id, limit))
+        .blocking(move |manager| {
+            manager.audit_page_filtered(&caller, params.before_id, limit, &filter)
+        })
         .await?;
     Ok(Json(page))
 }

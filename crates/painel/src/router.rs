@@ -50,6 +50,11 @@ pub fn router(state: PanelState) -> Router {
             "/apps/{name}/deploy-strategy",
             post(app_screens::strategy_set),
         )
+        .route(
+            "/apps/{name}/deploy-options",
+            post(app_screens::options_set),
+        )
+        .route("/apps/{name}/limites", post(app_screens::limits_set))
         .route("/apps/{name}/headers", post(app_screens::header_set))
         .route(
             "/apps/{name}/headers/remover",
@@ -146,11 +151,11 @@ fn peer_serves(method: &axum::http::Method, path: &str) -> bool {
     match (method, parts.as_slice()) {
         (&Method::POST, ["host"] | ["logout"]) => true,
         (&Method::POST, ["apps", _, "start" | "stop" | "restart"]) => true,
-        (&Method::GET, [""] | ["sistema" | "auditoria" | "hosts"]) => true,
+        (&Method::GET, [""] | ["sistema" | "auditoria" | "hosts" | "bancos"]) => true,
         (&Method::GET, ["auditoria", "exportar"]) => true,
         (&Method::GET, ["auditoria", id]) => id.chars().all(|c| c.is_ascii_digit()),
         (&Method::GET, ["apps", name]) => *name != "nova",
-        (&Method::GET, ["apps", _, "metricas" | "saude" | "eventos"]) => true,
+        (&Method::GET, ["apps", _, "metricas" | "saude" | "eventos" | "banco"]) => true,
         _ => false,
     }
 }
@@ -252,6 +257,7 @@ mod tests {
         for (method, path) in [
             (Method::GET, "/"),
             (Method::GET, "/hosts"),
+            (Method::GET, "/bancos"),
             (Method::GET, "/apps/web"),
             (Method::GET, "/apps/web/saude"),
             (Method::POST, "/apps/web/restart"),
@@ -260,7 +266,6 @@ mod tests {
             assert!(peer_serves(&method, path), "{method} {path}");
         }
         for (method, path) in [
-            (Method::GET, "/bancos"),
             (Method::GET, "/apps/nova"),
             (Method::GET, "/apps/web/logs"),
             (Method::POST, "/apps/web/remover"),

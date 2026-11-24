@@ -42,9 +42,11 @@ use crate::{Clock, authz};
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 mod declarative;
+mod deploy_options;
 mod events;
 mod headers;
 mod instances;
+mod limits;
 #[path = "postgres/ops.rs"]
 mod postgres_ops;
 mod strategy;
@@ -529,6 +531,11 @@ impl Manager {
         Ok(app)
     }
 
+    /// `(uid, gid)` da conta da app, para processos que rodam como ela.
+    pub(crate) fn app_credentials(&self, app: &App) -> Result<Option<(u32, u32)>, CoreError> {
+        self.users.credentials(&app.linux_user)
+    }
+
     fn install(&self, app: &App, with_database: bool) -> Result<(), CoreError> {
         self.users.ensure_user(&app.linux_user)?;
         let layout = self.apps_root.layout(&app.name)?;
@@ -550,9 +557,11 @@ impl Manager {
         )
     }
 
-    /// Regrava a unit de um app que ganhou banco gerenciado, com a ordem de boot do PostgreSQL.
-    /// Só escreve o arquivo e recarrega o systemd; a unit em execução não reinicia.
-    pub(crate) fn reinstall_unit_with_database(&self, app: &App) -> Result<(), CoreError> {
+    /// Reescreve as units do app (slot ativo ou unit principal, e o template com várias
+    /// instâncias) a partir do estado atual: limites e ordem de boot do PostgreSQL. Só escreve os
+    /// arquivos e recarrega o systemd; a unit em execução não reinicia.
+    pub(crate) fn reinstall_units(&self, app: &App) -> Result<(), CoreError> {
+        let with_database = self.has_database(&app.name)?;
         let layout = self.apps_root.layout(&app.name)?;
         match (app.active_slot, layout.current_release()) {
             (Slot::B, Some(current)) => self.services.install_unit(
@@ -560,7 +569,7 @@ impl Manager {
                 &render_slot_unit(
                     app,
                     &layout,
-                    true,
+                    with_database,
                     &SlotUnit {
                         release_dir: &layout.release_dir(&current)?,
                         port: app.port,
@@ -568,14 +577,15 @@ impl Manager {
                     },
                 ),
             )?,
-            _ => self
-                .services
-                .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))?,
+            _ => self.services.install_unit(
+                &unit_name(&app.name),
+                &render_unit(app, &layout, with_database),
+            )?,
         }
         if app.instance_count() > 1 {
             self.services.install_unit(
                 &template_unit_name(&app.name),
-                &render_template_unit(app, &layout, true),
+                &render_template_unit(app, &layout, with_database),
             )?;
         }
         Ok(())
@@ -645,7 +655,7 @@ impl Manager {
         };
         let params = serde_json::json!({ "app": app.name.as_str(), "reason": "reconcile" });
         self.run_mutation(&caller, &explanation, Operation::AppStart, params, || {
-            self.apply_control(app, ControlAction::Start, &mut Vec::new())
+            self.apply_control(&caller, app, ControlAction::Start, &mut Vec::new())
                 .map(|_| ())
         })
     }
@@ -664,7 +674,7 @@ impl Manager {
             &allowed.explanation,
             Operation::from_control(action),
             params,
-            |stages| self.apply_control(&app, action, stages),
+            |stages| self.apply_control(caller, &app, action, stages),
         )?;
         // A troca de slot muda unit e porta: a visão sai do estado depois da mutação.
         let mut app = self.load_app(&name)?;
@@ -674,11 +684,12 @@ impl Manager {
 
     fn apply_control(
         &self,
+        caller: &Caller,
         app: &App,
         action: ControlAction,
         stages: &mut Vec<String>,
     ) -> Result<DesiredState, CoreError> {
-        self.apply_to_instances_staged(app, action, stages)?;
+        self.apply_to_instances_staged(caller, app, action, stages)?;
         let desired = match action {
             ControlAction::Start | ControlAction::Restart => DesiredState::Running,
             ControlAction::Stop => DesiredState::Stopped,
@@ -782,6 +793,23 @@ impl Manager {
             OnDeny::Forbidden,
         )?;
         audit::page(&self.db, before_id, limit)
+    }
+
+    /// Página da trilha com filtro aplicado na consulta (ator, operação e resultado exatos).
+    pub fn audit_page_filtered(
+        &self,
+        caller: &Caller,
+        before_id: Option<i64>,
+        limit: usize,
+        filter: &audit::AuditFilter,
+    ) -> Result<AuditPage, CoreError> {
+        self.guard(
+            caller,
+            PERM_AUDIT_READ,
+            &audit_resource(),
+            OnDeny::Forbidden,
+        )?;
+        audit::page_filtered(&self.db, before_id, limit, filter)
     }
 
     pub fn audit_verify(&self, caller: &Caller) -> Result<VerifyReport, CoreError> {

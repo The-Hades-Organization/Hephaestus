@@ -10,13 +10,15 @@ decisão de acesso é do daemon; a CLI só formata. `hephaestus serve` sobe o da
 | `status` | Saúde do daemon, identidade de quem pergunta e, com `system.read`, o bloco `daemon` (uptime, memória, pico). Sem a permissão (403) o bloco é omitido. `--json` traz o campo `daemon`. |
 | `whoami` | Ator, interface e papéis que o daemon enxerga. |
 | `version` | Versão da CLI. |
-| `plan <arquivo>` | Compara um `hephaestus.toml` com o estado atual, sem mudar nada. Sai 0 sem diferença e 2 com diferença. Só no host local. Ver [declarativo.md](declarativo.md). |
+| `plan <arquivo>` | Compara um `hephaestus.toml` com o estado atual, sem mudar nada. Sai 0 sem diferença e 17 com diferença. Só no host local. Ver [declarativo.md](declarativo.md). |
 | `apply <arquivo> [--yes]` | Aplica o arquivo na ordem segura; `--yes` confirma o que tira algo do ar. Sai 16 se um passo falhou. Nunca faz deploy de release. |
 | `export <app>` | Imprime o `hephaestus.toml` do estado atual (env só com nomes). |
 | `apps list` / `apps show <nome>` | Apps que você pode ver. |
 | `apps create <nome> --port --memory-mb --cpu-percent [--workdir-data] ...` | Cria um app. Padrões: 128 MB, 50% de CPU, usuário `hph-<nome>`. `--workdir-data` roda o processo com `data/` como diretório de trabalho (cria `data/files` e `data/logs`), para apps que gravam em caminhos relativos. |
 | `apps remove <nome> --confirm <nome> [--drop-database]` | Remove o app: para e remove a unit, a rota do Caddy, as releases, o env, os diretórios e o usuário `hph-<nome>`. O banco fica, salvo com `--drop-database`, que faz um backup final e então remove banco e papel (o relatório diz o id do backup). Sem `--confirm` igual ao nome, a CLI recusa sem falar com o daemon (código 13). Pode ser repetido se uma remoção foi interrompida. Exige `app.create` (só o admin). |
 | `apps scale <nome> <n> [--confirm <nome>]` | Muda quantas instâncias o app roda. Subir espera a saúde antes de entrar no balanceador; reduzir exige `--confirm` igual ao nome, tira do Caddy e depois para. `apps list` mostra `INST.` (`n/m` no ar) e `apps show` a tabela de instâncias. Permissão `app.scale` (operador e admin). |
+| `apps limits <app> [--memory-mb N] [--cpu-percent N]` | Muda o teto de memória e a quota de CPU do app: reescreve a unit e reinicia o app. Ao menos uma flag. Permissão `app.limits` (só `admin`); auditado como `app.limits.set`. |
+| `deploy-options <app> [--health-url URL] [--drain-secs N] [--github-repo R --asset-pattern P [--checksums-name N]] [--clear health_url\|drain_secs\|github]` | Sem flag, mostra `health_url`, `drain_secs` e a fonte GitHub com a origem de cada um (`escolhida` ou `do arquivo de configuração`); com flag, guarda por cima do `config.toml` do daemon (o SQLite vence; token, segredo e chave minisign seguem no arquivo). `--clear` apaga a escolha. `health_url` em loopback liga o azul/verde. Permissão `app.read` para ler e `app.deploy` para mudar; auditado como `deploy.options_set`. |
 | `deploy-strategy <app> [blue_green\|restart\|default]` | Sem valor, mostra a estratégia de deploy que vale no próximo deploy e de onde ela vem (`escolhida`, `do arquivo de configuração` ou `padrão`); com valor, escolhe (`default` apaga a escolha). Sem valor mostra também `vale agora:` e o motivo quando difere. `deploy`, `rollback`, `restart` e `env set --restart` mostram `estratégia:`, a linha `drenagem:` e, quando o azul/verde não pôde rodar, `aviso:`. Permissão `app.read` para ler e `app.deploy` para mudar. |
 | `start` / `stop` / `restart <nome>` | Controla a unit do app. O daemon limpa o estado `failed` (`reset-failed`) antes de iniciar; `restart` e `env set --restart` só voltam com a porta do app aberta (até o teto de `restart`). |
 | `deploy <nome> <binário> --version <v>` | Calcula o sha256 e a arquitetura (pelo cabeçalho ELF), envia em fluxo e ativa. Espera migração e checagem de saúde (até 5 min); se a release não sobe, o servidor volta para a anterior e o resultado diz `rolled_back`. |
@@ -71,7 +73,7 @@ Estáveis: o significado não muda, só ganham valores novos.
 |---|---|
 | 0 | Sucesso. |
 | 1 | Arquivo local ilegível (`plan`, `apply`): ausente, grande demais ou fora de UTF-8; nada foi enviado ao daemon. |
-| 2 | Uso inválido; no `plan`, o arquivo difere do estado atual (a saída traz o diff, sem mensagem de erro). |
+| 2 | Uso inválido. |
 | 3 | Daemon inalcançável (socket ausente, sem permissão, caiu no meio). |
 | 4 | Requisição inválida ou grande demais (`invalid_request`, `payload_too_large`). |
 | 5 | Negado (`unauthorized`, `forbidden`). |
@@ -83,8 +85,11 @@ Estáveis: o significado não muda, só ganham valores novos.
 | 11 | `audit verify` achou a trilha adulterada. |
 | 12 | `deploy` ou `rollback` terminou, mas a release pedida não ficou ativa (rollback automático). O relatório sai normalmente. |
 | 13 | `db restore` ou `apps remove` sem `--confirm` igual ao nome do app (`confirmation_refused`); nada foi enviado ao daemon. |
-| 16 | `apply` parou num passo que falhou (`apply_incomplete`); o relatório sai normalmente e rodar de novo converge. |
 | 14 | O systemd recusou iniciar a unit por limite de inicialização (`start_limit_hit`: rajada de starts em poucos segundos). O daemon já tentou `reset-failed`; espere alguns segundos e repita, ou veja `systemctl status hephaestus-<nome>`. |
+| 15 | A release puxada não confere com o checksum ou a assinatura (`checksum_mismatch`, `signature_invalid`). |
+| 16 | `apply` parou num passo que falhou, ou a auditoria dele não foi gravada (`apply_incomplete`); o relatório sai normalmente e rodar de novo converge. |
+| 17 | `plan`: o arquivo difere do estado atual (a saída traz o diff, sem mensagem de erro). Não é falha. |
+| 18 | `apply` terminou sem falha, mas pulou campo que não se aplica a um app existente (`apply_skipped`); o relatório lista os passos pulados. |
 
 Código de erro desconhecido (daemon mais novo que a CLI) cai no código do status HTTP.
 

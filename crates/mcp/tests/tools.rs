@@ -95,9 +95,17 @@ fn lists_every_tool_with_a_closed_schema() {
         "unset_header",
         "deploy_strategy",
         "set_deploy_strategy",
+        "deploy_options",
+        "set_deploy_options",
+        "set_limits",
         "plan_config",
         "apply_config",
         "export_config",
+        "list_env",
+        "set_env",
+        "list_releases",
+        "rollback_release",
+        "read_logs",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -402,6 +410,77 @@ async fn strategy_tools_map_to_the_strategy_route() {
 }
 
 #[tokio::test]
+async fn deploy_options_tools_map_to_the_options_route() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::DeployOptions, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::SetDeployOptions,
+        json!({"app": "web", "drain_secs": 5, "clear": ["health_url"]}),
+    )
+    .await
+    .unwrap();
+    let bad = run(
+        &fake,
+        Tool::SetDeployOptions,
+        json!({"app": "web", "clear": ["porta"]}),
+    )
+    .await;
+    assert!(matches!(bad, Err(Failure::BadArguments(_))));
+    let calls = calls_with_bodies(&fake);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1, "/v1/apps/web/deploy-options");
+    assert_eq!(calls[1].0, "PUT");
+    assert_eq!(
+        calls[1].2,
+        Some(json!({
+            "health_url": null,
+            "drain_secs": 5,
+            "github": null,
+            "clear": ["health_url"],
+        }))
+    );
+}
+
+#[tokio::test]
+async fn set_limits_without_confirm_is_refused_without_calling_the_api() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(
+        &fake,
+        Tool::SetLimits,
+        json!({"app": "web", "memory_max_mb": 128}),
+    )
+    .await;
+    let Err(Failure::Failed(message)) = outcome else {
+        panic!("esperava recusa");
+    };
+    assert!(message.starts_with("recusado:"), "{message}");
+    assert!(fake.calls().is_empty(), "a recusa não chama a API");
+}
+
+#[tokio::test]
+async fn set_limits_with_confirm_puts_the_limits() {
+    let fake = Fake::ok(json!({}));
+    run(
+        &fake,
+        Tool::SetLimits,
+        json!({"app": "web", "memory_max_mb": 128, "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    let calls = calls_with_bodies(&fake);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "PUT");
+    assert_eq!(calls[0].1, "/v1/apps/web/limits");
+    assert_eq!(
+        calls[0].2,
+        Some(json!({"memory_max_mb": 128, "cpu_quota_percent": null}))
+    );
+}
+
+#[tokio::test]
 async fn header_tools_map_to_the_header_routes() {
     let fake = Fake::ok(json!({}));
     run(&fake, Tool::ListHeaders, json!({"app": "web"}))
@@ -567,6 +646,125 @@ async fn env_rollback_sends_version_confirm_and_restart() {
             Some(json!({"version": 3, "confirm": "web", "restart": true}))
         )]
     );
+}
+
+#[tokio::test]
+async fn rollback_release_without_a_matching_confirm_never_reaches_the_api() {
+    let fake = Fake::ok(json!({}));
+    for args in [
+        json!({"app": "web"}),
+        json!({"app": "web", "release": "v1", "confirm": "outra"}),
+    ] {
+        let outcome = run(&fake, Tool::RollbackRelease, args).await;
+        assert!(matches!(outcome, Err(Failure::Failed(_))));
+    }
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn rollback_release_posts_the_release_or_null_for_the_previous() {
+    let fake = Fake::ok(json!({}));
+    run(
+        &fake,
+        Tool::RollbackRelease,
+        json!({"app": "web", "release": "v1", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    run(
+        &fake,
+        Tool::RollbackRelease,
+        json!({"app": "web", "confirm": "web"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [
+            (
+                "POST".to_string(),
+                "/v1/apps/web/rollback".to_string(),
+                Some(json!({"release": "v1"}))
+            ),
+            (
+                "POST".to_string(),
+                "/v1/apps/web/rollback".to_string(),
+                Some(json!({"release": null}))
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn set_env_without_any_variable_is_refused_before_the_api() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(&fake, Tool::SetEnv, json!({"app": "web"})).await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
+}
+
+#[tokio::test]
+async fn set_env_puts_set_unset_and_restart() {
+    let fake = Fake::ok(json!({"vars": []}));
+    run(
+        &fake,
+        Tool::SetEnv,
+        json!({"app": "web", "set": {"A": "1"}, "unset": ["B"], "restart": true}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        calls_with_bodies(&fake),
+        [(
+            "PUT".to_string(),
+            "/v1/apps/web/env".to_string(),
+            Some(json!({"set": {"A": "1"}, "unset": ["B"], "restart": true}))
+        )]
+    );
+}
+
+#[tokio::test]
+async fn list_env_list_releases_and_read_logs_read_their_routes() {
+    let fake = Fake::ok(json!({}));
+    run(&fake, Tool::ListEnv, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(&fake, Tool::ListReleases, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(&fake, Tool::ReadLogs, json!({"app": "web"}))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::ReadLogs,
+        json!({"app": "web", "lines": 20, "since": "10m"}),
+    )
+    .await
+    .unwrap();
+    let paths: Vec<String> = fake.calls().into_iter().map(|(_, path)| path).collect();
+    assert_eq!(
+        paths,
+        [
+            "/v1/apps/web/env",
+            "/v1/apps/web/releases",
+            "/v1/apps/web/logs",
+            "/v1/apps/web/logs?lines=20&since=10m",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn read_logs_refuses_a_since_that_could_escape_the_query() {
+    let fake = Fake::ok(json!({}));
+    let outcome = run(
+        &fake,
+        Tool::ReadLogs,
+        json!({"app": "web", "since": "1h&follow=true"}),
+    )
+    .await;
+    assert!(matches!(outcome, Err(Failure::BadArguments(_))));
+    assert!(fake.calls().is_empty());
 }
 
 #[tokio::test]

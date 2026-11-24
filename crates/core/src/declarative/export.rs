@@ -26,6 +26,15 @@ fn quote(text: &str) -> String {
     out
 }
 
+/// Chave TOML: sem aspas só com `A-Za-z0-9_-` (a regra das chaves simples do TOML), com aspas no resto.
+pub(super) fn key(text: &str) -> String {
+    let bare = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if bare { text.to_string() } else { quote(text) }
+}
+
 fn list<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
     let quoted: Vec<String> = items.into_iter().map(|i| quote(i.as_ref())).collect();
     format!("[{}]", quoted.join(", "))
@@ -64,11 +73,22 @@ pub fn export(state: &AppState) -> String {
         }
     }
     let _ = writeln!(out, "\n[database]\nprovision = {}", state.database);
-    if let Some(names) = &state.env_names {
-        let _ = writeln!(out, "\n[env]\nexpect = {}", list(names));
+    match &state.env_names {
+        Some(names) => {
+            let _ = writeln!(out, "\n[env]\nexpect = {}", list(names));
+        }
+        None => {
+            let _ = writeln!(
+                out,
+                "\n# [env] omitido: o token não tem a permissão app.env"
+            );
+        }
     }
-    if let Some(domain) = &state.domain {
-        let _ = writeln!(out, "\n[domains]\nprimary = {}", quote(domain.as_str()));
+    if state.domain.is_some() || !state.aliases.is_empty() || !state.headers.is_empty() {
+        let _ = writeln!(out, "\n[domains]");
+        if let Some(domain) = &state.domain {
+            let _ = writeln!(out, "primary = {}", quote(domain.as_str()));
+        }
         let _ = writeln!(
             out,
             "aliases = {}",
@@ -79,10 +99,10 @@ pub fn export(state: &AppState) -> String {
             for (name, value) in rules {
                 match value {
                     Some(value) => {
-                        let _ = writeln!(out, "{name} = {}", quote(value));
+                        let _ = writeln!(out, "{} = {}", key(name), quote(value));
                     }
                     None => {
-                        let _ = writeln!(out, "{name} = false");
+                        let _ = writeln!(out, "{} = false", key(name));
                     }
                 }
             }

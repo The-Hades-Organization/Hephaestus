@@ -142,6 +142,7 @@ fn harness() -> Harness {
     let state = AppState::new(manager);
     let limits = Limits {
         request_timeout: Duration::from_secs(5),
+        deploy_request_timeout: Duration::from_secs(5),
         max_body_bytes: 1024,
     };
     let unix = router::build(

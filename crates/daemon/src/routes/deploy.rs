@@ -11,9 +11,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use hephaestus_api::{
-    AppView, DeployReport, DeployStrategyRequest, DeployStrategyView, DomainRequest, ErrorCode,
-    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, PullReleaseRequest,
-    ReleaseList, RemoteReleaseList, RollbackRequest,
+    AppView, DeployOptionsRequest, DeployOptionsView, DeployReport, DeployStrategyRequest,
+    DeployStrategyView, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
+    HeaderList, HeaderRequest, LimitsRequest, PullReleaseRequest, ReleaseList, RemoteReleaseList,
+    RollbackRequest,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::deploy::ops::{ReleaseHeaders, UploadTicket};
@@ -42,6 +43,11 @@ pub fn routes() -> Router<AppState> {
             "/v1/apps/{name}/deploy-strategy",
             get(get_strategy).put(set_strategy),
         )
+        .route(
+            "/v1/apps/{name}/deploy-options",
+            get(get_options).put(set_options),
+        )
+        .route("/v1/apps/{name}/limits", axum::routing::put(set_limits))
         .route("/v1/apps/{name}/headers", get(list_headers).put(set_header))
         .route(
             "/v1/apps/{name}/headers/{host}/{header}",
@@ -330,6 +336,41 @@ async fn set_strategy(
 ) -> Result<Json<DeployStrategyView>, ApiError> {
     let view = state
         .blocking(move |manager| manager.set_deploy_strategy(&caller, &name, &request))
+        .await?;
+    Ok(Json(view))
+}
+
+async fn get_options(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+) -> Result<Json<DeployOptionsView>, ApiError> {
+    let view = state
+        .blocking(move |manager| manager.deploy_options(&caller, &name))
+        .await?;
+    Ok(Json(view))
+}
+
+async fn set_options(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<DeployOptionsRequest>,
+) -> Result<Json<DeployOptionsView>, ApiError> {
+    let view = state
+        .blocking(move |manager| manager.set_deploy_options(&caller, &name, &request))
+        .await?;
+    Ok(Json(view))
+}
+
+async fn set_limits(
+    State(state): State<AppState>,
+    Authed(caller): Authed,
+    Path(name): Path<String>,
+    ApiJson(request): ApiJson<LimitsRequest>,
+) -> Result<Json<AppView>, ApiError> {
+    let view = state
+        .blocking(move |manager| manager.set_limits(&caller, &name, &request))
         .await?;
     Ok(Json(view))
 }

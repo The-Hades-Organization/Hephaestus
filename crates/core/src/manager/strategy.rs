@@ -51,7 +51,7 @@ impl Manager {
         let app = self.load_app(name)?;
         let (configured, has_health_url, has_route) = match self.deploy_runtime() {
             Ok(runtime) => {
-                let config = runtime.settings.app(name);
+                let config = self.deploy_config(name)?;
                 (
                     config.strategy,
                     config.health_url.is_some(),

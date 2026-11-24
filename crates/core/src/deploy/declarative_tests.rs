@@ -248,3 +248,94 @@ fn given_a_malformed_file_when_planned_then_the_error_names_line_and_field() {
     assert!(message.contains("linha"), "{message}");
     assert!(message.contains("port"), "{message}");
 }
+
+const LOJA_WITH_LIMITS_AND_OPTIONS: &str = r#"
+version = 1
+
+[app]
+name = "loja"
+memory_max_mb = 192
+cpu_quota_percent = 70
+
+[deploy]
+drain_secs = 7
+health_url = "http://127.0.0.1:8080/saude"
+"#;
+
+#[test]
+fn given_new_limits_and_options_when_applied_then_both_are_stored_and_audited() {
+    let fx = fixture();
+    let report = apply(&fx, LOJA_WITH_LIMITS_AND_OPTIONS, false).unwrap();
+    assert!(report.complete, "{report:?}");
+    assert_eq!(status_of(&report, StepStatus::Failed), 0, "{report:?}");
+    let app = fx.manager.get_app(&root(), "loja").unwrap();
+    assert_eq!(app.memory_max_mb, 192);
+    assert_eq!(app.cpu_quota_percent, 70);
+    let options = fx.manager.deploy_options(&root(), "loja").unwrap();
+    assert_eq!(options.drain_secs.value, Some(7));
+    assert_eq!(
+        options.health_url.value.as_deref(),
+        Some("http://127.0.0.1:8080/saude")
+    );
+    let operations = operations(&fx);
+    assert!(
+        operations.iter().any(|op| op == "app.limits.set"),
+        "{operations:?}"
+    );
+    assert!(
+        operations.iter().any(|op| op == "deploy.options_set"),
+        "{operations:?}"
+    );
+}
+
+#[test]
+fn given_limits_and_options_already_applied_when_planned_again_then_there_is_no_change() {
+    let fx = fixture();
+    apply(&fx, LOJA_WITH_LIMITS_AND_OPTIONS, false).unwrap();
+    let plan = fx
+        .manager
+        .plan_config(&root(), LOJA_WITH_LIMITS_AND_OPTIONS)
+        .unwrap();
+    assert!(!plan.has_changes(), "{plan:?}");
+    assert_eq!(plan.not_applicable, 0, "{plan:?}");
+}
+
+#[test]
+fn given_an_operator_when_applying_new_limits_then_the_step_is_denied_and_nothing_changes() {
+    let fx = fixture();
+    fx.manager
+        .change_grants(
+            &root(),
+            &GrantChange::AssignRole {
+                subject: "panel:operadora".to_string(),
+                role: crate::authz::ROLE_OPERATOR.to_string(),
+            },
+        )
+        .unwrap();
+    let before = fx.manager.get_app(&root(), "loja").unwrap().memory_max_mb;
+    let report = fx
+        .manager
+        .apply_config(
+            &caller("panel:operadora"),
+            LOJA_WITH_LIMITS_AND_OPTIONS,
+            false,
+        )
+        .unwrap();
+    assert!(!report.complete, "{report:?}");
+    assert!(status_of(&report, StepStatus::Failed) >= 1, "{report:?}");
+    let after = fx.manager.get_app(&root(), "loja").unwrap().memory_max_mb;
+    assert_eq!(before, after);
+}
+
+#[test]
+fn given_a_non_loopback_health_url_when_applied_then_it_is_refused_without_storing_it() {
+    let fx = fixture();
+    let text = "version = 1\n[app]\nname = \"loja\"\n[deploy]\nhealth_url = \"http://exemplo.com/saude\"\n";
+    let error = apply(&fx, text, false).unwrap_err();
+    assert!(matches!(error, CoreError::Invalid(_)), "{error:?}");
+    let options = fx.manager.deploy_options(&root(), "loja").unwrap();
+    assert_ne!(
+        options.health_url.source,
+        hephaestus_api::StrategySource::Chosen
+    );
+}

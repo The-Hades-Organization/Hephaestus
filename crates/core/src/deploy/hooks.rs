@@ -38,8 +38,8 @@ pub enum Delivery {
 impl Manager {
     /// Configuração do webhook da app; `None` se a app não tem fonte github com segredo.
     pub fn webhook_config(&self, app: &str) -> Option<WebhookConfig> {
-        let runtime = self.deploy.as_ref()?;
-        let github = runtime.settings.apps.get(app)?.github.as_ref()?;
+        let name = crate::app::AppName::parse(app).ok()?;
+        let github = self.deploy_config_lenient(&name)?.github?;
         Some(WebhookConfig {
             secret: github.webhook_secret.clone()?,
             repo: github.repo.clone(),

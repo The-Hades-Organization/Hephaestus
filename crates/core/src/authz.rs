@@ -26,6 +26,7 @@ use crate::store::Db;
 pub const PERM_APP_READ: &str = "app.read";
 pub const PERM_APP_MANAGE: &str = "app.manage";
 pub const PERM_APP_SCALE: &str = "app.scale";
+pub const PERM_APP_LIMITS: &str = "app.limits";
 pub const PERM_APP_DEPLOY: &str = "app.deploy";
 pub const PERM_APP_ENV: &str = "app.env";
 pub const PERM_APP_LOGS: &str = "app.logs";
@@ -53,7 +54,7 @@ const META_BOOTSTRAPPED: &str = "bootstrapped";
 /// Revisão dos grants iniciais já gravada. Instalação anterior à chave está na revisão 1.
 const META_SEED_REVISION: &str = "seed_revision";
 /// Revisão atual dos grants iniciais: 2 acrescentou `system.read` ao leitor.
-pub const SEED_REVISION: u32 = 3;
+pub const SEED_REVISION: u32 = 4;
 const GRANT_ID_MAX: usize = 64;
 
 pub fn app_resource(name: &str) -> Resource {
@@ -80,6 +81,7 @@ pub fn catalog() -> Result<Catalog, CoreError> {
         .permission(app(PERM_APP_MANAGE))
         .permission(app(PERM_APP_READ).implied_by([PERM_APP_MANAGE]))
         .permission(app(PERM_APP_SCALE))
+        .permission(app(PERM_APP_LIMITS))
         .permission(app(PERM_APP_DEPLOY))
         .permission(app(PERM_APP_ENV))
         .permission(app(PERM_APP_LOGS))
@@ -109,7 +111,7 @@ pub fn build_engine() -> Result<Engine, CoreError> {
 }
 
 /// Grants iniciais com a revisão em que cada grupo nasceu. Papéis herdam: o operador tem o do leitor.
-const SEEDS: [(u32, &str, &[&str]); 5] = [
+const SEEDS: [(u32, &str, &[&str]); 6] = [
     (1, ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
     (
         1,
@@ -129,6 +131,7 @@ const SEEDS: [(u32, &str, &[&str]); 5] = [
     ),
     (2, ROLE_READER, &[PERM_SYSTEM_READ]),
     (3, ROLE_OPERATOR, &[PERM_APP_SCALE]),
+    (4, ROLE_ADMIN, &[PERM_APP_LIMITS]),
 ];
 
 /// Todos os grants iniciais, gravados no bootstrap.
@@ -839,6 +842,53 @@ mod tests {
             "cli:leitora",
             PERM_SYSTEM_READ,
             &system_resource()
+        ));
+        let count = authz.list().unwrap().grants.len();
+        authz.bootstrap().unwrap();
+        assert_eq!(authz.list().unwrap().grants.len(), count);
+    }
+
+    #[test]
+    fn given_the_seeds_when_limits_are_asked_then_only_the_admin_holds_app_limits() {
+        let authz = setup();
+        assign(&authz, "cli:op", ROLE_OPERATOR);
+        assign(&authz, "cli:ana", ROLE_READER);
+        assign(&authz, "cli:adm", ROLE_ADMIN);
+        let app = app_resource("loja");
+        assert!(can(&authz, "cli:adm", PERM_APP_LIMITS, &app));
+        assert!(!can(&authz, "cli:op", PERM_APP_LIMITS, &app));
+        assert!(!can(&authz, "cli:ana", PERM_APP_LIMITS, &app));
+    }
+
+    #[test]
+    fn given_an_installation_before_app_limits_when_booted_then_the_admin_gets_it_once() {
+        let authz = setup();
+        authz.bootstrap().unwrap();
+        assign(&authz, "cli:adm", ROLE_ADMIN);
+        let seed_id = format!("seed-{ROLE_ADMIN}-{PERM_APP_LIMITS}");
+        authz
+            .db
+            .with(|conn| {
+                conn.execute("DELETE FROM grants WHERE id = ?1", params![seed_id])?;
+                conn.execute(
+                    "UPDATE meta SET value = '3' WHERE key = ?1",
+                    params![META_SEED_REVISION],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert!(!can(
+            &authz,
+            "cli:adm",
+            PERM_APP_LIMITS,
+            &app_resource("loja")
+        ));
+        authz.bootstrap().unwrap();
+        assert!(can(
+            &authz,
+            "cli:adm",
+            PERM_APP_LIMITS,
+            &app_resource("loja")
         ));
         let count = authz.list().unwrap().grants.len();
         authz.bootstrap().unwrap();

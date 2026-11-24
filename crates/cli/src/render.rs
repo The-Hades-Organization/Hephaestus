@@ -457,6 +457,40 @@ pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
     text
 }
 
+pub fn deploy_options_view(view: &hephaestus_api::DeployOptionsView) -> String {
+    use hephaestus_api::StrategySource;
+    let source = |source: StrategySource| match source {
+        StrategySource::Chosen => "escolhida",
+        StrategySource::Config => "do arquivo de configuração",
+        _ => "padrão",
+    };
+    let github = match &view.github.value {
+        Some(github) => format!(
+            "{} ({}, checksums {})",
+            github.repo,
+            github.asset_pattern,
+            github.checksums_name.as_deref().unwrap_or("checksums.txt")
+        ),
+        None => "não definida".to_string(),
+    };
+    [
+        format!(
+            "health_url: {} ({})",
+            view.health_url.value.as_deref().unwrap_or("não definida"),
+            source(view.health_url.source)
+        ),
+        format!(
+            "drain_secs: {} ({})",
+            view.drain_secs
+                .value
+                .map_or("não definida".to_string(), |secs| secs.to_string()),
+            source(view.drain_secs.source)
+        ),
+        format!("fonte GitHub: {github} ({})", source(view.github.source)),
+    ]
+    .join("\n")
+}
+
 pub fn log_line(line: &LogLine) -> String {
     format!("{} {}", line.at, line.message)
 }

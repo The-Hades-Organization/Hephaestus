@@ -350,6 +350,23 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE app_slots; perde o slot ativo e a porta do slot parado. Antes de voltar, deixe \
                o app no slot a (`apps.port` é a porta do slot ativo) ou reinicie a unit original.",
     },
+    Migration {
+        version: 17,
+        name: "opcoes_de_deploy_por_app",
+        up: "
+            CREATE TABLE app_deploy_overrides (
+                app TEXT PRIMARY KEY REFERENCES apps(name) ON DELETE CASCADE,
+                health_url TEXT CHECK (health_url IS NULL OR length(health_url) BETWEEN 1 AND 512),
+                drain_secs INTEGER CHECK (drain_secs IS NULL OR drain_secs BETWEEN 0 AND 300),
+                github_repo TEXT,
+                github_asset_pattern TEXT,
+                github_checksums_name TEXT,
+                CHECK ((github_repo IS NULL) = (github_asset_pattern IS NULL))
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE app_deploy_overrides; perde o health_url, o drain_secs e a fonte GitHub \
+               definidos pela API (cada app volta ao `[deploy.apps.<app>]` do arquivo do daemon).",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -791,6 +808,21 @@ impl Db {
             let changed = conn.execute(
                 "UPDATE apps SET desired_state = ?2 WHERE name = ?1",
                 params![name.as_str(), desired_str(desired)],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
+    /// Grava os limites de recurso da unit. `false` se o app não existe.
+    pub fn set_limits(&self, name: &AppName, limits: Limits) -> Result<bool, CoreError> {
+        self.with(|conn| {
+            let changed = conn.execute(
+                "UPDATE apps SET memory_max_mb = ?2, cpu_quota_percent = ?3 WHERE name = ?1",
+                params![
+                    name.as_str(),
+                    limits.memory_max_mb,
+                    limits.cpu_quota_percent
+                ],
             )?;
             Ok(changed == 1)
         })

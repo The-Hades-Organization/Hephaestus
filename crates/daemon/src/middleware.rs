@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Request, State};
-use axum::http::HeaderValue;
+use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hephaestus_api::ErrorCode;
@@ -27,11 +27,33 @@ fn new_request_id() -> String {
     format!("{millis:x}-{:x}", SEQUENCE.fetch_add(1, Ordering::Relaxed))
 }
 
+/// Tempo limite por classe de rota.
+#[derive(Debug, Clone, Copy)]
+pub struct Timeouts {
+    pub default: Duration,
+    pub deploy: Duration,
+}
+
+impl Timeouts {
+    /// Upload, pull e rollback de release esperam a fila, a migração e a saúde; o resto usa o padrão.
+    fn for_request(&self, method: &Method, path: &str) -> Duration {
+        let is_deploy = method == Method::POST
+            && path.strip_prefix("/v1/apps/").is_some_and(|rest| {
+                matches!(
+                    rest.split_once('/').map(|(_, tail)| tail),
+                    Some("releases" | "releases/pull" | "rollback")
+                )
+            });
+        if is_deploy { self.deploy } else { self.default }
+    }
+}
+
 pub async fn request_context(
-    State(timeout): State<Duration>,
+    State(timeouts): State<Timeouts>,
     mut request: Request,
     next: Next,
 ) -> Response {
+    let timeout = timeouts.for_request(request.method(), request.uri().path());
     let id = new_request_id();
     request.extensions_mut().insert(RequestId(id.clone()));
     let span = tracing::info_span!(
@@ -60,6 +82,21 @@ pub async fn request_context(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_deploy_posts_get_the_long_timeout() {
+        let timeouts = Timeouts {
+            default: Duration::from_secs(15),
+            deploy: Duration::from_secs(120),
+        };
+        let long = |method, path| timeouts.for_request(&method, path) == timeouts.deploy;
+        assert!(long(Method::POST, "/v1/apps/api/releases"));
+        assert!(long(Method::POST, "/v1/apps/api/releases/pull"));
+        assert!(long(Method::POST, "/v1/apps/api/rollback"));
+        assert!(!long(Method::GET, "/v1/apps/api/releases"));
+        assert!(!long(Method::POST, "/v1/apps/api/restart"));
+        assert!(!long(Method::POST, "/v1/apps"));
+    }
 
     #[test]
     fn request_ids_are_unique_and_header_safe() {

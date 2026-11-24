@@ -62,6 +62,9 @@ pub enum Command {
         #[arg(value_parser = ["blue_green", "restart", "default"])]
         strategy: Option<String>,
     },
+    /// Opções de deploy do app (`health_url`, `drain_secs`, fonte GitHub): sem flag, mostra; com
+    /// flag, guarda por cima do arquivo do daemon.
+    DeployOptions(DeployOptionsArgs),
     /// Releases instaladas de um app; com `--remote`, as publicadas na fonte GitHub dele.
     Releases {
         app: String,
@@ -154,6 +157,45 @@ pub enum AppsCommand {
     /// Muda quantas instâncias o app roda. Subir espera a saúde antes de entrar no balanceador;
     /// reduzir tira do balanceador primeiro e exige `--confirm` com o nome do app.
     Scale(ScaleArgs),
+    /// Muda os limites de memória e CPU do app: reescreve a unit e reinicia o app. Só admin.
+    Limits(LimitsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct LimitsArgs {
+    pub app: String,
+    /// Teto de memória (`MemoryMax`) em MB.
+    #[arg(long)]
+    pub memory_mb: Option<u32>,
+    /// Quota de CPU (`CPUQuota`) em porcentagem de um núcleo.
+    #[arg(long)]
+    pub cpu_percent: Option<u32>,
+}
+
+/// Campos de `deploy-options` que `--clear` aceita.
+const DEPLOY_OPTION_FIELDS: [&str; 3] = ["health_url", "drain_secs", "github"];
+
+#[derive(Debug, Args)]
+pub struct DeployOptionsArgs {
+    pub app: String,
+    /// URL de saúde em loopback; com ela o deploy passa a ser azul/verde.
+    #[arg(long)]
+    pub health_url: Option<String>,
+    /// Segundos de drenagem da release antiga (0 a 300).
+    #[arg(long)]
+    pub drain_secs: Option<u64>,
+    /// Repositório da fonte GitHub (`dono/nome`); exige `--asset-pattern`.
+    #[arg(long, requires = "asset_pattern")]
+    pub github_repo: Option<String>,
+    /// Padrão do asset da release para esta máquina.
+    #[arg(long, requires = "github_repo")]
+    pub asset_pattern: Option<String>,
+    /// Nome do arquivo de checksums (padrão `checksums.txt`).
+    #[arg(long, requires = "github_repo")]
+    pub checksums_name: Option<String>,
+    /// Apaga a escolha guardada e volta ao arquivo do daemon (`health_url`, `drain_secs`, `github`).
+    #[arg(long, value_parser = DEPLOY_OPTION_FIELDS)]
+    pub clear: Vec<String>,
 }
 
 #[derive(Debug, Args)]

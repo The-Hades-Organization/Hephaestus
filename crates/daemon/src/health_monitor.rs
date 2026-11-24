@@ -113,15 +113,34 @@ pub async fn run_round(monitor: &Arc<Monitor>, warned: &Arc<Mutex<HashSet<String
     written
 }
 
+/// O `health_url` guardado pela API vence o do `config.toml`; se a leitura ou o valor falham, vale
+/// o do arquivo e o motivo vai para o log.
+fn health_url_for(monitor: &Monitor, app: &hephaestus_core::app::App) -> Option<LoopbackUrl> {
+    let stored = monitor
+        .db
+        .get_deploy_overrides(&app.name)
+        .and_then(|overrides| {
+            overrides
+                .health_url
+                .map(|url| LoopbackUrl::parse(&url))
+                .transpose()
+        });
+    match stored {
+        Ok(Some(url)) => Some(url),
+        Ok(None) => monitor.health_urls.get(app.name.as_str()).cloned(),
+        Err(error) => {
+            tracing::warn!(app = %app.name, error = %error, "saúde: override de health_url ilegível; usando o do arquivo");
+            monitor.health_urls.get(app.name.as_str()).cloned()
+        }
+    }
+}
+
 fn check_one(
     monitor: &Monitor,
     warned: &Mutex<HashSet<String>>,
     app: &hephaestus_core::app::App,
 ) -> bool {
-    let (target, dropped) = ProbeTarget::new(
-        app.port,
-        monitor.health_urls.get(app.name.as_str()).cloned(),
-    );
+    let (target, dropped) = ProbeTarget::new(app.port, health_url_for(monitor, app));
     if dropped
         && warned
             .lock()

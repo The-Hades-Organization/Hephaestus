@@ -1,13 +1,13 @@
 //! De onde o painel lê: o `Manager` deste host ou o daemon de um par.
 //!
-//! A trait cobre só o que o par expõe pela rota `/peer/v1`: leituras e `control_app`. Telas que
-//! precisam de mais (env, logs, releases, banco) seguem no host local e dizem isso quando o host
-//! selecionado é um par. Quem decide o acesso é sempre o daemon dono dos dados.
+//! A trait cobre só o que o par expõe pela rota `/peer/v1`: leituras (inclusive a do banco) e
+//! `control_app`. Telas que precisam de mais (env, logs, releases) e as ações destrutivas de banco
+//! seguem no host local e dizem isso quando o host selecionado é um par. Quem decide o acesso é sempre o daemon dono dos dados.
 
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, AvailabilitySummary,
-    ControlAction, DaemonStatus, ErrorCode, EventPage, EventSummary, MetricsRange, MetricsSeries,
-    MetricsSummary, ObservedState, VerifyReport, WhoAmI,
+    BackupList, ControlAction, DaemonStatus, DatabaseView, ErrorCode, EventPage, EventSummary,
+    MetricsRange, MetricsSeries, MetricsSummary, ObservedState, VerifyReport, WhoAmI,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
@@ -63,6 +63,8 @@ pub trait Backend: Send + Sync {
         &self,
         caller: &Caller,
     ) -> Result<Vec<(&'static str, ObservedState)>, CoreError>;
+    fn get_database(&self, caller: &Caller, name: &str) -> Result<DatabaseView, CoreError>;
+    fn list_backups(&self, caller: &Caller, name: &str) -> Result<BackupList, CoreError>;
 }
 
 impl Backend for Manager {
@@ -139,6 +141,12 @@ impl Backend for Manager {
         caller: &Caller,
     ) -> Result<Vec<(&'static str, ObservedState)>, CoreError> {
         Manager::host_services(self, caller)
+    }
+    fn get_database(&self, caller: &Caller, name: &str) -> Result<DatabaseView, CoreError> {
+        Manager::get_database(self, caller, name)
+    }
+    fn list_backups(&self, caller: &Caller, name: &str) -> Result<BackupList, CoreError> {
+        Manager::list_backups(self, caller, name)
     }
 }
 
@@ -336,6 +344,15 @@ impl Backend for PeerBackend {
         _caller: &Caller,
     ) -> Result<Vec<(&'static str, ObservedState)>, CoreError> {
         Err(CoreError::invalid(NOT_VIA_PEER))
+    }
+    fn get_database(&self, caller: &Caller, name: &str) -> Result<DatabaseView, CoreError> {
+        self.get(caller, &format!("/v1/apps/{}/database", segment(name)?))
+    }
+    fn list_backups(&self, caller: &Caller, name: &str) -> Result<BackupList, CoreError> {
+        self.get(
+            caller,
+            &format!("/v1/apps/{}/database/backups", segment(name)?),
+        )
     }
 }
 

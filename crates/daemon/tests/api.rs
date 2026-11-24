@@ -129,6 +129,7 @@ fn harness() -> Harness {
     let state = AppState::new(manager);
     let limits = Limits {
         request_timeout: Duration::from_secs(5),
+        deploy_request_timeout: Duration::from_secs(5),
         max_body_bytes: BODY_CAP,
     };
     let unix = router::build(
@@ -588,6 +589,104 @@ async fn reader_lists_the_headers_but_cannot_change_them() {
     )
     .await;
     assert_eq!(removed.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn given_the_limits_route_when_called_then_only_the_admin_changes_them() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let body = json!({ "memory_max_mb": 96 });
+    for secret in ["segredo-leitor", "segredo-operador"] {
+        let denied = put(&h, As::Bearer(secret), "/v1/apps/loja/limits", &body).await;
+        assert_eq!(denied.status, StatusCode::FORBIDDEN, "{secret}");
+        assert_eq!(
+            denied.code(),
+            Some(error_code(ErrorCode::Forbidden).as_str())
+        );
+    }
+    let done = put(&h, root(), "/v1/apps/loja/limits", &body).await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
+    assert_eq!(done.body["memory_max_mb"], 96);
+    assert_eq!(done.body["cpu_quota_percent"], 50);
+}
+
+#[tokio::test]
+async fn given_the_limits_route_when_the_body_has_no_limit_then_it_is_a_bad_request() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let empty = put(&h, root(), "/v1/apps/loja/limits", &json!({})).await;
+    assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{:?}", empty.body);
+    let hidden = put(
+        &h,
+        root(),
+        "/v1/apps/nada/limits",
+        &json!({ "memory_max_mb": 96 }),
+    )
+    .await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn given_the_deploy_options_route_when_called_then_reads_need_read_and_writes_need_deploy() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let read = get(
+        &h,
+        As::Bearer("segredo-leitor"),
+        "/v1/apps/loja/deploy-options",
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    assert_eq!(read.body["health_url"]["value"], Value::Null);
+    let body = json!({ "drain_secs": 12 });
+    let denied = put(
+        &h,
+        As::Bearer("segredo-leitor"),
+        "/v1/apps/loja/deploy-options",
+        &body,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let done = put(
+        &h,
+        As::Bearer("segredo-operador"),
+        "/v1/apps/loja/deploy-options",
+        &body,
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
+    assert_eq!(done.body["drain_secs"]["value"], 12);
+    assert_eq!(done.body["drain_secs"]["source"], "chosen");
+    let cleared = put(
+        &h,
+        As::Bearer("segredo-operador"),
+        "/v1/apps/loja/deploy-options",
+        &json!({ "clear": ["drain_secs"] }),
+    )
+    .await;
+    assert_eq!(cleared.status, StatusCode::OK, "{:?}", cleared.body);
+    assert_eq!(cleared.body["drain_secs"]["source"], "default");
+}
+
+#[tokio::test]
+async fn given_the_deploy_options_route_when_the_health_url_is_not_loopback_then_it_is_refused() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let refused = put(
+        &h,
+        root(),
+        "/v1/apps/loja/deploy-options",
+        &json!({ "health_url": "http://exemplo.com/saude" }),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    let hidden = get(&h, root(), "/v1/apps/nada/deploy-options").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

@@ -1337,6 +1337,39 @@ fn a_blue_green_deploy_runs_the_new_release_on_the_other_slot_and_routes_once() 
 }
 
 #[test]
+fn given_a_blue_green_rollback_when_the_stages_are_recorded_then_the_events_carry_the_actor() {
+    let fx = live_with_domain();
+    publish(&fx, "r2");
+    let who = caller("cli:ana");
+    fx.manager
+        .change_grants(
+            &root(),
+            &hephaestus_api::GrantChange::AssignRole {
+                subject: "cli:ana".to_string(),
+                role: crate::authz::ROLE_OPERATOR.to_string(),
+            },
+        )
+        .unwrap();
+    let request = hephaestus_api::RollbackRequest {
+        release: Some("r1".to_string()),
+    };
+    let report = fx.manager.rollback_release(&who, "loja", &request).unwrap();
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    let events = fx
+        .manager
+        .app_events(&root(), "loja", &crate::manager::EventsQuery::default())
+        .unwrap()
+        .events;
+    let switched: Vec<_> = events
+        .iter()
+        .filter(|event| event.release.as_deref() == Some("r1"))
+        .filter(|event| event.kind.as_str() == "deploy_switched")
+        .collect();
+    assert_eq!(switched.len(), 1, "{events:?}");
+    assert_eq!(switched[0].actor.as_deref(), Some("cli:ana"));
+}
+
+#[test]
 fn a_blue_green_deploy_reports_the_drain_and_stops_only_the_old_slot() {
     let mut config = settings();
     config.drain = Duration::from_secs(5);

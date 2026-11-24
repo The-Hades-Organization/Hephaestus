@@ -162,6 +162,74 @@ pub struct DeployStrategyRequest {
     pub strategy: Option<DeployStrategy>,
 }
 
+/// Opção de deploy por app que a API guarda (e que vence o arquivo de configuração do daemon).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeployOption {
+    HealthUrl,
+    DrainSecs,
+    Github,
+}
+
+impl DeployOption {
+    pub const ALL: [Self; 3] = [Self::HealthUrl, Self::DrainSecs, Self::Github];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::HealthUrl => "health_url",
+            Self::DrainSecs => "drain_secs",
+            Self::Github => "github",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|o| o.as_str() == text)
+    }
+}
+
+/// Fonte GitHub de um app: de onde `deploy --from-release` e o webhook puxam as releases. Token,
+/// segredo do webhook e chave minisign continuam só no arquivo do daemon.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubOptions {
+    /// `dono/nome`.
+    pub repo: String,
+    pub asset_pattern: String,
+    /// Padrão `checksums.txt`.
+    #[serde(default)]
+    pub checksums_name: Option<String>,
+}
+
+/// Um valor efetivo e de onde ele vem (`chosen`: guardado pela API; `config`: arquivo do daemon).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OptionValue<T> {
+    pub value: Option<T>,
+    pub source: StrategySource,
+}
+
+/// `GET` e `PUT /v1/apps/{nome}/deploy-options`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployOptionsView {
+    pub health_url: OptionValue<String>,
+    pub drain_secs: OptionValue<u64>,
+    pub github: OptionValue<GithubOptions>,
+}
+
+/// Corpo de `PUT /v1/apps/{nome}/deploy-options`. Campo ausente não muda; `clear` apaga a escolha
+/// e volta ao arquivo do daemon (ou ao padrão). Definir e apagar o mesmo campo é erro.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeployOptionsRequest {
+    /// URL de saúde em loopback; com ela o deploy passa a ser azul/verde.
+    #[serde(default)]
+    pub health_url: Option<String>,
+    /// Segundos de drenagem da release antiga (0 a 300).
+    #[serde(default)]
+    pub drain_secs: Option<u64>,
+    #[serde(default)]
+    pub github: Option<GithubOptions>,
+    #[serde(default)]
+    pub clear: Vec<DeployOption>,
+}
+
 /// Corpo de `POST /v1/apps/{nome}/releases/pull`: puxa uma release da fonte GitHub da app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullReleaseRequest {

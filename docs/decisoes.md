@@ -292,7 +292,7 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   7 dias e até 5000 linhas; entrega que falhou pode ser reenviada.
 - **Timeouts.** `github_api_timeout_secs` vale por chamada à API; `github_download_timeout_secs` por
   download. Com fonte github configurada, o timeout efetivo da requisição sobe para no mínimo o download mais
-  60 s (vale para todas as rotas; o `request_timeout_secs` configurado só vale se for maior).
+  60 s (só nas rotas de deploy, que têm `deploy_request_timeout_secs`; o configurado só vale se for maior).
 
 ## 20. Histórico do env
 
@@ -385,8 +385,13 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 - **Campo sem operação é visível, não escondido.** O `plan` lista com `applicable: false` e a razão; o
   `apply` pula e diz. Limites por app, `health_url`, `drain_secs` e a fonte GitHub ficam para uma unidade
   própria, com operações auditadas.
-- **Contrato da CLI.** `plan` sai 2 quando há diferença, mesmo código de "uso inválido" que a CLI já tinha; a
-  diferença é que no `plan` não há mensagem de erro. Erro de arquivo local sai 1; `apply` incompleto, 16.
+- **Contrato da CLI.** `plan` sai **17** quando há diferença (era 2, que colide com "uso inválido" do clap; 3, que
+  o orquestrador sugeriu, já é "daemon inalcançável" e o código nunca muda de significado). No `plan` não há mensagem
+  de erro. Erro de arquivo local sai 1; `apply` incompleto, 16; `apply` que pulou campo não aplicável, **18**.
+  Decidido com o dono. A tabela completa está em `docs/cli.md`.
+- **Auditoria do `apply` que falha.** O relatório volta com `audit_failed: true` e os passos aplicados, em vez de
+  um erro que os esconde; cada passo já foi auditado pela própria operação. `declarative.apply` cita em
+  `permissions` as permissões dos passos.
 - **Segredo nunca no arquivo.** Env só por nome, no `plan` e no `export`; a trilha guarda contagens e nomes de
   campo.
 
@@ -408,3 +413,35 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   O rollback seguinte é outro ciclo de slot. Alternativa descartada: drenar em tarefa solta, que exigiria liberar a
   trava e tratar duas trocas concorrentes.
 - **Auditoria por etapa** (`params["stages"]`) e `effective`/`reason` na estratégia, ambos aditivos.
+
+## Limites e opções de deploy por declaração (ev10, parte 3)
+
+- **Permissão `app.limits`, só `admin`** (seed 4 do Themis). Mudar `MemoryMax` e `CPUQuota` reescreve a unit e
+  reinicia o app, e o teto de memória protege a VPS de 1 GB; `operador` escala e reinicia, mas não eleva o teto.
+- **`app.limits.set` reinicia pelo fluxo do deploy** (azul/verde quando vale), não por `systemctl restart` direto.
+- **Override no SQLite** (migração 17, `app_deploy_overrides`): `health_url`, `drain_secs` e repo/padrão/checksums da
+  fonte GitHub. O SQLite vence o `config.toml`, como a estratégia. Token, segredo do webhook e chave minisign nunca
+  entram no banco: o override troca só a fonte e herda o segredo do arquivo.
+- **`health_url` guardado liga o azul/verde** e o monitor de saúde o consulta antes do arquivo.
+- **`DeployOption` é exaustivo** (sem `#[non_exhaustive]`): campo novo quebra a compilação de quem o trata em vez de
+  cair num braço genérico.
+
+## Dívidas da Onda 5 (ev10, partes 5c e 6)
+
+- **Fila de deploy por app, na memória do daemon.** FIFO com bilhetes, espera de `queue_wait_secs` (padrão 60) e
+  `queue_max` esperando (padrão 4). Só upload, pull e rollback esperam; remover app e mexer em instâncias seguem
+  pedindo a trava sem fila e recebem 409 (também quando já há fila: quem chegou antes passa na frente). Fila cheia ou
+  espera esgotada é 409 com a posição na mensagem. Reiniciar o daemon esvazia a fila: o cliente repete.
+- **Timeout próprio das rotas de deploy** (`deploy_request_timeout_secs`, padrão 120) em vez de subir o de todas as
+  rotas; a margem do download do GitHub só vale para elas. Vive no middleware, não no Caddy: o Caddy não corta a
+  requisição do daemon.
+- **Migração com a conta da app.** O daemon lê uid e gid no passwd e usa `setgid` e `setuid` no filho. Falha ao
+  resolver o usuário descarta a release nova, como falha de migração.
+- **A espera depois da troca da rota é o vigia, não um sleep às cegas.** Dentro de `switch_watch_secs` o daemon sonda a
+  saúde do slot novo a cada passo e desfaz a troca na primeira falha; `switch_watch_secs = 0` desliga a espera. O
+  `SIGTERM` do slot antigo só sai depois da confirmação, sem pausa extra.
+- **`connections_cut` vem da última amostra do prazo.** A amostragem encurta o passo para que uma amostra caia a
+  100 ms do fim; depois da parada da unit a contagem seria sempre zero.
+- **Ator nos eventos de rollback e de reinício** sai do `Caller`, como no deploy; antes ficava `None`.
+- **Portas novas de instância sob a mesma trava do slot parado.** `scale_up` segura `staging_ports` da leitura das
+  portas usadas até gravá-las, para o azul/verde de outra app não reservar a mesma.

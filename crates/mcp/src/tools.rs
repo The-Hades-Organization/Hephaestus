@@ -52,9 +52,17 @@ pub enum Tool {
     UnsetHeader,
     DeployStrategy,
     SetDeployStrategy,
+    DeployOptions,
+    SetDeployOptions,
+    SetLimits,
     PlanConfig,
     ApplyConfig,
     ExportConfig,
+    ListEnv,
+    SetEnv,
+    ListReleases,
+    RollbackRelease,
+    ReadLogs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +72,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 34] = [
+pub const ALL: [Tool; 42] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -96,9 +104,17 @@ pub const ALL: [Tool; 34] = [
     Tool::UnsetHeader,
     Tool::DeployStrategy,
     Tool::SetDeployStrategy,
+    Tool::DeployOptions,
+    Tool::SetDeployOptions,
+    Tool::SetLimits,
     Tool::PlanConfig,
     Tool::ApplyConfig,
     Tool::ExportConfig,
+    Tool::ListEnv,
+    Tool::SetEnv,
+    Tool::ListReleases,
+    Tool::RollbackRelease,
+    Tool::ReadLogs,
 ];
 
 impl Tool {
@@ -136,12 +152,20 @@ impl Tool {
             Self::EnvHistory => "env_history",
             Self::EnvDiff => "env_diff",
             Self::EnvRollback => "env_rollback",
+            Self::ListEnv => "list_env",
+            Self::SetEnv => "set_env",
+            Self::ListReleases => "list_releases",
+            Self::RollbackRelease => "rollback_release",
+            Self::ReadLogs => "read_logs",
             Self::ScaleApp => "scale_app",
             Self::ListHeaders => "list_headers",
             Self::SetHeader => "set_header",
             Self::UnsetHeader => "unset_header",
             Self::DeployStrategy => "deploy_strategy",
             Self::SetDeployStrategy => "set_deploy_strategy",
+            Self::DeployOptions => "deploy_options",
+            Self::SetDeployOptions => "set_deploy_options",
+            Self::SetLimits => "set_limits",
         }
     }
 
@@ -219,6 +243,15 @@ impl Tool {
             Self::SetDeployStrategy => {
                 "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova no outro slot (a/b) e só troca a rota do Caddy depois da saúde, depois drena a antiga com SIGTERM (vale também para restart, rollback e env set --restart; sem janela de erro; precisa de domínio, de uma instância e de memória para duas versões, senão segue pelo reinício e avisa; use `restart` em app que não tolera duas instâncias no ar); `restart` troca e reinicia. Sem `strategy`, volta ao arquivo de configuração ou ao padrão."
             }
+            Self::DeployOptions => {
+                "Mostra `health_url`, `drain_secs` e a fonte GitHub da app e de onde cada um vem: escolhido pela API (`chosen`) ou do arquivo de configuração do daemon (`config`)."
+            }
+            Self::SetDeployOptions => {
+                "Guarda por cima do arquivo do daemon a `health_url` (loopback; liga o deploy azul/verde automático), os `drain_secs` (0 a 300) e/ou a fonte GitHub (`github`: repo, asset_pattern, checksums_name) da app. Campo ausente não muda; `clear` apaga a escolha e volta ao arquivo. Token, segredo do webhook e chave minisign continuam só no arquivo."
+            }
+            Self::SetLimits => {
+                "Muda o teto de memória (`memory_max_mb`) e/ou a quota de CPU (`cpu_quota_percent`) da app: reescreve a unit e reinicia a app. Só admin. Destrutivo: exige confirm igual ao nome da app."
+            }
             Self::UnsetHeader => {
                 "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a sair como a app a envia."
             }
@@ -243,6 +276,23 @@ impl Tool {
                  histórico não é reescrito). Troca todas as variáveis. Destrutivo: exige confirm \
                  igual ao nome da app."
             }
+            Self::ListEnv => {
+                "Lista os nomes das variáveis de env da app. O valor sai sempre como `***`."
+            }
+            Self::SetEnv => {
+                "Grava (`set`) e/ou remove (`unset`) variáveis de env da app, com `restart` opcional. \
+                 Os valores viajam nos argumentos desta chamada; a trilha de auditoria os omite. \
+                 Chave fora dos dois campos fica como está."
+            }
+            Self::ListReleases => "Lista as releases instaladas da app; a atual vem marcada.",
+            Self::RollbackRelease => {
+                "Volta a app para a release dada (`release`) ou para a anterior, com a checagem de \
+                 saúde do fluxo normal. Destrutivo: exige confirm igual ao nome da app."
+            }
+            Self::ReadLogs => {
+                "Últimas linhas do journal da unit da app (`lines`, de 1 a 1000, padrão 100; `since` \
+                 como RFC 3339 ou `90s`, `10m`, `2h`, `1d`). Sem acompanhamento."
+            }
         }
     }
 
@@ -262,7 +312,11 @@ impl Tool {
             | Self::ListRemoteReleases
             | Self::EnvHistory
             | Self::EnvDiff
+            | Self::ListEnv
+            | Self::ListReleases
+            | Self::ReadLogs
             | Self::DeployStrategy
+            | Self::DeployOptions
             | Self::ExportConfig
             | Self::PlanConfig
             | Self::ListHeaders => Kind::Read,
@@ -274,6 +328,8 @@ impl Tool {
             | Self::SetHeader
             | Self::UnsetHeader
             | Self::SetDeployStrategy
+            | Self::SetDeployOptions
+            | Self::SetEnv
             | Self::DeployFromRelease => Kind::Write,
             Self::ApplyConfig => Kind::Destructive,
             Self::StopApp
@@ -281,6 +337,8 @@ impl Tool {
             | Self::UnsetDomain
             | Self::RestoreDatabase
             | Self::EnvRollback
+            | Self::RollbackRelease
+            | Self::SetLimits
             | Self::RemoveApp => Kind::Destructive,
         }
     }
@@ -298,9 +356,15 @@ impl Tool {
             | Self::ListBackups
             | Self::ListRemoteReleases
             | Self::EnvHistory
+            | Self::ListEnv
+            | Self::ListReleases
             | Self::DeployStrategy
+            | Self::DeployOptions
             | Self::ExportConfig
             | Self::ListHeaders => schema_of::<AppArgs>(),
+            Self::SetEnv => schema_of::<SetEnvArgs>(),
+            Self::RollbackRelease => schema_of::<RollbackReleaseArgs>(),
+            Self::ReadLogs => schema_of::<LogsArgs>(),
             Self::PlanConfig => schema_of::<PlanConfigArgs>(),
             Self::ApplyConfig => schema_of::<ApplyConfigArgs>(),
             Self::EnvDiff => schema_of::<EnvDiffArgs>(),
@@ -315,6 +379,8 @@ impl Tool {
             Self::ScaleApp => schema_of::<ScaleArgs>(),
             Self::SetHeader => schema_of::<SetHeaderArgs>(),
             Self::SetDeployStrategy => schema_of::<SetStrategyArgs>(),
+            Self::SetDeployOptions => schema_of::<SetDeployOptionsArgs>(),
+            Self::SetLimits => schema_of::<SetLimitsArgs>(),
             Self::UnsetHeader => schema_of::<UnsetHeaderArgs>(),
             Self::DeployFromRelease => schema_of::<DeployReleaseArgs>(),
             Self::ListAudit => schema_of::<AuditArgs>(),
@@ -490,6 +556,100 @@ struct SetStrategyArgs {
     /// `blue_green` ou `restart`; sem ele, volta ao arquivo de configuração ou ao padrão.
     #[serde(default)]
     strategy: Option<StrategyChoice>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetDeployOptionsArgs {
+    /// Nome da app.
+    app: String,
+    /// URL de saúde em loopback (`http://127.0.0.1:<porta>/...`).
+    #[serde(default)]
+    health_url: Option<String>,
+    /// Segundos de drenagem da release antiga (0 a 300).
+    #[serde(default)]
+    drain_secs: Option<u64>,
+    /// Fonte GitHub: `repo` (`dono/nome`), `asset_pattern` e, opcional, `checksums_name`.
+    #[serde(default)]
+    github: Option<GithubChoice>,
+    /// Campos a apagar, voltando ao arquivo do daemon.
+    #[serde(default)]
+    clear: Vec<ClearableOption>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct GithubChoice {
+    repo: String,
+    asset_pattern: String,
+    #[serde(default)]
+    checksums_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ClearableOption {
+    HealthUrl,
+    DrainSecs,
+    Github,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetEnvArgs {
+    /// Nome da app.
+    app: String,
+    /// Variáveis a gravar ou trocar (nome para valor).
+    #[serde(default)]
+    set: std::collections::BTreeMap<String, String>,
+    /// Nomes a remover.
+    #[serde(default)]
+    unset: Vec<String>,
+    /// Reinicia a app depois de gravar.
+    #[serde(default)]
+    restart: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RollbackReleaseArgs {
+    /// Nome da app.
+    app: String,
+    /// Release para a qual voltar; ausente volta para a anterior.
+    #[serde(default)]
+    release: Option<String>,
+    /// Repita o nome da app; obrigatório.
+    #[serde(default)]
+    confirm: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct LogsArgs {
+    /// Nome da app.
+    app: String,
+    /// Quantas linhas, de 1 a 1000 (padrão 100).
+    #[serde(default)]
+    lines: Option<u32>,
+    /// RFC 3339 ou duração (`90s`, `10m`, `2h`, `1d`).
+    #[serde(default)]
+    since: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetLimitsArgs {
+    /// Nome da app.
+    app: String,
+    /// Teto de memória em MB.
+    #[serde(default)]
+    memory_max_mb: Option<u32>,
+    /// Quota de CPU em porcentagem de um núcleo.
+    #[serde(default)]
+    cpu_quota_percent: Option<u32>,
+    /// Repita o nome da app; obrigatório (reinicia a app).
+    #[serde(default)]
+    confirm: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, serde::Serialize)]
@@ -786,6 +946,39 @@ pub async fn run<G: Gateway>(
             );
             fetch(gateway, origin, request).await
         }
+        Tool::DeployOptions => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/deploy-options"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::SetDeployOptions => {
+            let args: SetDeployOptionsArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/deploy-options"),
+                Some(json!({
+                    "health_url": args.health_url,
+                    "drain_secs": args.drain_secs,
+                    "github": args.github,
+                    "clear": args.clear,
+                })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::SetLimits => {
+            let args: SetLimitsArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "set_limits")?;
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/limits"),
+                Some(json!({
+                    "memory_max_mb": args.memory_max_mb,
+                    "cpu_quota_percent": args.cpu_quota_percent,
+                })),
+            );
+            fetch(gateway, origin, request).await
+        }
         Tool::ListHeaders => {
             let args: AppArgs = parse_args(args)?;
             let app = checked_app(&args.app)?;
@@ -840,6 +1033,68 @@ pub async fn run<G: Gateway>(
                 Some(to) => format!("/v1/apps/{app}/env/diff?from={}&to={to}", args.from),
                 None => format!("/v1/apps/{app}/env/diff?from={}", args.from),
             };
+            fetch(gateway, origin, ApiRequest::get(path)).await
+        }
+        Tool::ListEnv => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            fetch(
+                gateway,
+                origin,
+                ApiRequest::get(format!("/v1/apps/{app}/env")),
+            )
+            .await
+        }
+        Tool::SetEnv => {
+            let args: SetEnvArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            if args.set.is_empty() && args.unset.is_empty() {
+                return Err(Failure::BadArguments(
+                    "informe ao menos uma variável em set ou unset".to_string(),
+                ));
+            }
+            let request = ApiRequest::put(
+                format!("/v1/apps/{app}/env"),
+                Some(json!({ "set": args.set, "unset": args.unset, "restart": args.restart })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::ListReleases => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let request = ApiRequest::get(format!("/v1/apps/{app}/releases"));
+            fetch(gateway, origin, request).await
+        }
+        Tool::RollbackRelease => {
+            let args: RollbackReleaseArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            require_confirm(app, args.confirm.as_deref(), "rollback_release")?;
+            let request = ApiRequest::post(
+                format!("/v1/apps/{app}/rollback"),
+                Some(json!({ "release": args.release })),
+            );
+            fetch(gateway, origin, request).await
+        }
+        Tool::ReadLogs => {
+            let args: LogsArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            let mut path = format!("/v1/apps/{app}/logs");
+            let mut query = Vec::new();
+            if let Some(lines) = args.lines {
+                query.push(format!("lines={lines}"));
+            }
+            if let Some(since) = &args.since {
+                if !plain_query_value(since) {
+                    return Err(Failure::BadArguments(
+                        "since com valor inválido".to_string(),
+                    ));
+                }
+                query.push(format!("since={since}"));
+            }
+            if !query.is_empty() {
+                path.push('?');
+                path.push_str(&query.join("&"));
+            }
             fetch(gateway, origin, ApiRequest::get(path)).await
         }
         Tool::PlanConfig => {
@@ -1019,25 +1274,19 @@ async fn list_audit<G: Gateway>(
     if let Some(before) = args.before_id {
         path.push_str(&format!("&before_id={before}"));
     }
-    let mut page = fetch(gateway, origin, ApiRequest::get(path)).await?;
-    filter_entries(&mut page, &args);
-    Ok(page)
-}
-
-fn filter_entries(page: &mut Value, args: &AuditArgs) {
-    let Some(entries) = page.get_mut("entries").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let matches = |entry: &Value, field: &str, wanted: &Option<String>| {
-        wanted
-            .as_deref()
-            .is_none_or(|wanted| entry.get(field).and_then(Value::as_str) == Some(wanted))
-    };
-    entries.retain(|entry| {
-        matches(entry, "actor", &args.actor)
-            && matches(entry, "operation", &args.operation)
-            && matches(entry, "outcome", &args.outcome)
-    });
+    for (name, value) in [
+        ("actor", &args.actor),
+        ("operation", &args.operation),
+        ("outcome", &args.outcome),
+    ] {
+        if let Some(value) = value {
+            if !plain_query_value(value) {
+                return Err(Failure::BadArguments(format!("{name} com valor inválido")));
+            }
+            path.push_str(&format!("&{name}={value}"));
+        }
+    }
+    fetch(gateway, origin, ApiRequest::get(path)).await
 }
 
 fn summarize_fleet(apps: &Value) -> Value {
@@ -1114,22 +1363,5 @@ mod tests {
         assert_eq!(summary["total"], 3);
         assert_eq!(summary["running"], 1);
         assert_eq!(summary["failed"], 1);
-    }
-
-    #[test]
-    fn audit_filters_apply_to_the_page() {
-        let mut page = json!({"entries": [
-            {"actor": "mcp:a", "operation": "app.stop", "outcome": "applied"},
-            {"actor": "cli:root", "operation": "app.stop", "outcome": "applied"},
-        ]});
-        let args = AuditArgs {
-            limit: None,
-            before_id: None,
-            actor: Some("mcp:a".into()),
-            operation: None,
-            outcome: None,
-        };
-        filter_entries(&mut page, &args);
-        assert_eq!(page["entries"].as_array().unwrap().len(), 1);
     }
 }

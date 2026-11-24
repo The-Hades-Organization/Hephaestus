@@ -21,7 +21,7 @@ mod postgres;
 
 pub use apps::{
     AppList, AppView, ControlAction, CreateAppRequest, DesiredState, Health, InstanceView,
-    ObservedState, RemoveAppReport, RemoveAppRequest, ScaleRequest,
+    LimitsRequest, ObservedState, RemoveAppReport, RemoveAppRequest, ScaleRequest,
 };
 pub use audit::{AuditEntryView, AuditPage, VerifyReport};
 pub use authz::{
@@ -39,9 +39,10 @@ pub use declarative::{
     PlanReport, StepStatus,
 };
 pub use deploy::{
-    DeployOutcome, DeployReport, DeployStrategy, DeployStrategyRequest, DeployStrategyView,
-    DomainRequest, DrainReport, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList,
-    HeaderRequest, HeaderView, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList,
+    DeployOption, DeployOptionsRequest, DeployOptionsView, DeployOutcome, DeployReport,
+    DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest, DrainReport,
+    GithubOptions, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,
+    HeaderView, OptionValue, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList,
     RemoteReleaseView, RollbackRequest, StrategySource,
 };
 pub use env::{

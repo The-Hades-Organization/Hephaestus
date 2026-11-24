@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 const EXIT_FILE: i32 = 1;
-const EXIT_PLAN_DIFFERS: i32 = 2;
+const EXIT_PLAN_DIFFERS: i32 = 17;
+const EXIT_APPLY_SKIPPED: i32 = 18;
 const EXIT_APPLY_INCOMPLETE: i32 = 16;
 
 static NEXT_SOCKET: AtomicU32 = AtomicU32::new(0);
@@ -127,7 +128,10 @@ const APPLY_SKIPPED: &str = r#"{"plan":{"version":1,"app":"blog","app_exists":tr
 "file_sha256":"ab","changes":[{"field":"app.port","action":"change","from":"8080","to":"9090",
 "applicable":false,"note":"só na criação"}],"pending":0,"not_applicable":1,"removals":0,
 "warnings":[]},"steps":[{"field":"app.port","status":"skipped","detail":"só na criação"}],
-"complete":true}"#;
+"complete":false}"#;
+const APPLY_DONE: &str = r#"{"plan":{"version":1,"app":"blog","app_exists":true,
+"file_sha256":"ab","changes":[],"pending":0,"not_applicable":0,"removals":0,"warnings":[]},
+"steps":[],"complete":true}"#;
 
 fn config_file(name: &str, text: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -157,7 +161,7 @@ fn plan_without_differences_exits_zero_and_posts_the_text() {
 }
 
 #[test]
-fn plan_with_differences_exits_two_and_prints_the_diff() {
+fn plan_with_differences_exits_seventeen_and_prints_the_diff() {
     let file = config_file("diff", TOML);
     let daemon = FakeDaemon::start(vec![(200, PLAN_DIFF)]);
     let output = daemon.run(&["plan", file.to_str().expect("path")]);
@@ -181,13 +185,24 @@ fn plan_with_a_missing_file_exits_one_without_calling_the_daemon() {
 fn apply_confirms_only_with_yes() {
     let file = config_file("apply", TOML);
     let path = file.to_str().expect("path");
-    let daemon = FakeDaemon::start(vec![(200, APPLY_SKIPPED), (200, APPLY_SKIPPED)]);
+    let daemon = FakeDaemon::start(vec![(200, APPLY_DONE), (200, APPLY_DONE)]);
     assert!(daemon.run(&["apply", path]).status.success());
     assert!(daemon.run(&["apply", path, "--yes"]).status.success());
     let seen = daemon.finish();
     assert_eq!(seen[0].path, "/v1/declarative/apply");
     assert_eq!(seen[1].path, "/v1/declarative/apply?confirm=true");
     assert_eq!(seen[1].body, TOML);
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn apply_exits_eighteen_when_a_field_was_skipped() {
+    let file = config_file("skipped", TOML);
+    let daemon = FakeDaemon::start(vec![(200, APPLY_SKIPPED)]);
+    let output = daemon.run(&["apply", file.to_str().expect("path"), "--yes"]);
+    assert_eq!(output.status.code(), Some(EXIT_APPLY_SKIPPED));
+    assert!(stderr(&output).contains("pulou campo"));
+    daemon.finish();
     let _ = std::fs::remove_file(file);
 }
 

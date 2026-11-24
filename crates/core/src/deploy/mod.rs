@@ -19,11 +19,12 @@ mod pull;
 mod pull_tests;
 mod staged;
 pub(crate) use staged::Stage;
+pub mod overrides;
 pub mod upload;
 
-use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::app::{AppName, Arch};
 use crate::caddy::CaddyAdmin;
@@ -40,6 +41,11 @@ pub const DEFAULT_RETAIN_RELEASES: usize = 5;
 pub const DEFAULT_DRAIN: Duration = Duration::from_secs(10);
 /// Quanto a release nova é vigiada depois da troca da rota antes de a antiga ser drenada.
 pub const DEFAULT_SWITCH_WATCH: Duration = Duration::from_secs(5);
+
+/// Quanto um deploy espera na fila de uma app ocupada antes de receber 409.
+pub const DEFAULT_QUEUE_WAIT: Duration = Duration::from_secs(60);
+/// Quantos deploys podem esperar, por app.
+pub const DEFAULT_QUEUE_MAX: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthPolicy {
@@ -90,6 +96,8 @@ pub struct DeploySettings {
     pub drain: Duration,
     /// Vigia da release nova depois da troca da rota (azul/verde).
     pub switch_watch: Duration,
+    /// Fila de deploys por app (o segundo deploy espera em vez de receber 409).
+    pub queue: QueuePolicy,
     pub apps: HashMap<String, AppDeployConfig>,
 }
 
@@ -103,6 +111,10 @@ impl DeploySettings {
             migration_timeout: Duration::from_secs(120),
             drain: DEFAULT_DRAIN,
             switch_watch: DEFAULT_SWITCH_WATCH,
+            queue: QueuePolicy {
+                max_wait: DEFAULT_QUEUE_WAIT,
+                max_waiting: DEFAULT_QUEUE_MAX,
+            },
             apps: HashMap::new(),
         }
     }
@@ -133,37 +145,155 @@ pub fn host_arch() -> Option<Arch> {
     }
 }
 
-/// Um deploy ou rollback por vez por app.
+/// Um deploy ou rollback por vez por app; os seguintes esperam em fila (FIFO) com teto.
 #[derive(Default)]
-pub struct AppLocks(Arc<Mutex<HashSet<String>>>);
+pub struct AppLocks(Arc<LockTable>);
+
+#[derive(Default)]
+struct LockTable {
+    state: Mutex<LockState>,
+    released: Condvar,
+}
+
+#[derive(Default)]
+struct LockState {
+    busy: HashSet<String>,
+    /// Bilhetes de quem espera, por app, na ordem de chegada.
+    queues: HashMap<String, VecDeque<u64>>,
+    next_ticket: u64,
+}
+
+impl LockState {
+    fn is_my_turn(&self, app: &str, ticket: u64) -> bool {
+        !self.busy.contains(app)
+            && self
+                .queues
+                .get(app)
+                .is_some_and(|queue| queue.front() == Some(&ticket))
+    }
+
+    fn leave_queue(&mut self, app: &str, ticket: u64) {
+        if let Some(queue) = self.queues.get_mut(app) {
+            queue.retain(|waiting| *waiting != ticket);
+            if queue.is_empty() {
+                self.queues.remove(app);
+            }
+        }
+    }
+}
+
+/// Quanto esperar na fila de uma app e quantos podem esperar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QueuePolicy {
+    pub max_wait: Duration,
+    pub max_waiting: usize,
+}
+
+impl QueuePolicy {
+    /// Sem espera: quem encontra a app ocupada recebe 409 na hora.
+    pub const NONE: Self = Self {
+        max_wait: Duration::ZERO,
+        max_waiting: 0,
+    };
+}
 
 impl AppLocks {
-    /// `Conflict` se já há uma operação em andamento nesta app.
+    /// `Conflict` se já há uma operação em andamento nesta app (sem fila).
     pub fn acquire(&self, app: &AppName) -> Result<AppGuard, CoreError> {
-        let mut busy = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if !busy.insert(app.as_str().to_string()) {
+        let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        if state.busy.contains(app.as_str()) || state.queues.contains_key(app.as_str()) {
             return Err(CoreError::Conflict(
                 "já há um deploy em andamento nesta app".to_string(),
             ));
         }
-        Ok(AppGuard {
-            locks: Arc::clone(&self.0),
+        state.busy.insert(app.as_str().to_string());
+        Ok(self.guard(app))
+    }
+
+    /// Pega a trava da app; ocupada, entra na fila e espera até `policy.max_wait`.
+    /// `Conflict` com a posição se a fila está cheia ou a espera estoura.
+    pub fn acquire_queued(
+        &self,
+        app: &AppName,
+        policy: QueuePolicy,
+    ) -> Result<AppGuard, CoreError> {
+        let key = app.as_str();
+        let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        let queued = state.queues.get(key).map_or(0, VecDeque::len);
+        if !state.busy.contains(key) && queued == 0 {
+            state.busy.insert(key.to_string());
+            return Ok(self.guard(app));
+        }
+        if queued >= policy.max_waiting {
+            return Err(CoreError::Conflict(format!(
+                "já há um deploy em andamento nesta app e a fila está cheia ({queued} esperando)"
+            )));
+        }
+        let ticket = state.next_ticket;
+        state.next_ticket += 1;
+        state
+            .queues
+            .entry(key.to_string())
+            .or_default()
+            .push_back(ticket);
+        tracing::info!(app = key, position = queued + 1, "deploy na fila");
+        let deadline = Instant::now() + policy.max_wait;
+        while !state.is_my_turn(key, ticket) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                let position = state
+                    .queues
+                    .get(key)
+                    .and_then(|queue| queue.iter().position(|waiting| *waiting == ticket))
+                    .map_or(1, |index| index + 1);
+                state.leave_queue(key, ticket);
+                // A saída pode ter deixado outro bilhete na frente de uma trava livre.
+                self.0.released.notify_all();
+                return Err(CoreError::Conflict(format!(
+                    "a fila de deploy não andou em {}s (posição {position})",
+                    policy.max_wait.as_secs()
+                )));
+            }
+            state = self
+                .0
+                .released
+                .wait_timeout(state, left)
+                .unwrap_or_else(|p| p.into_inner())
+                .0;
+        }
+        state.leave_queue(key, ticket);
+        state.busy.insert(key.to_string());
+        Ok(self.guard(app))
+    }
+
+    /// Quantos deploys esperam por esta app.
+    pub fn waiting(&self, app: &AppName) -> usize {
+        let state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
+        state.queues.get(app.as_str()).map_or(0, VecDeque::len)
+    }
+
+    fn guard(&self, app: &AppName) -> AppGuard {
+        AppGuard {
+            table: Arc::clone(&self.0),
             app: app.as_str().to_string(),
-        })
+        }
     }
 }
 
 pub struct AppGuard {
-    locks: Arc<Mutex<HashSet<String>>>,
+    table: Arc<LockTable>,
     app: String,
 }
 
 impl Drop for AppGuard {
     fn drop(&mut self) {
-        self.locks
+        self.table
+            .state
             .lock()
             .unwrap_or_else(|p| p.into_inner())
+            .busy
             .remove(&self.app);
+        self.table.released.notify_all();
     }
 }
 
@@ -195,6 +325,75 @@ mod tests {
         assert!(locks.acquire(&other).is_ok());
         drop(guard);
         assert!(locks.acquire(&app).is_ok());
+    }
+
+    fn policy(wait_ms: u64, max_waiting: usize) -> QueuePolicy {
+        QueuePolicy {
+            max_wait: Duration::from_millis(wait_ms),
+            max_waiting,
+        }
+    }
+
+    #[test]
+    fn a_queued_acquire_waits_for_the_guard_and_then_proceeds() {
+        let locks = Arc::new(AppLocks::default());
+        let app = AppName::parse("api").unwrap();
+        let guard = locks.acquire(&app).unwrap();
+        let waiter = {
+            let (locks, app) = (Arc::clone(&locks), app.clone());
+            std::thread::spawn(move || locks.acquire_queued(&app, policy(5000, 2)).map(|_| ()))
+        };
+        while locks.waiting(&app) == 0 {
+            std::thread::yield_now();
+        }
+        drop(guard);
+        assert!(waiter.join().unwrap().is_ok());
+        assert_eq!(locks.waiting(&app), 0);
+    }
+
+    #[test]
+    fn a_full_queue_is_a_conflict_that_says_how_many_wait() {
+        let locks = Arc::new(AppLocks::default());
+        let app = AppName::parse("api").unwrap();
+        let _guard = locks.acquire(&app).unwrap();
+        let waiter = {
+            let (locks, app) = (Arc::clone(&locks), app.clone());
+            std::thread::spawn(move || locks.acquire_queued(&app, policy(300, 1)).map(|_| ()))
+        };
+        while locks.waiting(&app) == 0 {
+            std::thread::yield_now();
+        }
+        let Err(CoreError::Conflict(message)) = locks.acquire_queued(&app, policy(300, 1)) else {
+            panic!("a fila cheia deve recusar");
+        };
+        assert!(message.contains("1 esperando"), "{message}");
+        assert!(matches!(
+            waiter.join().unwrap(),
+            Err(CoreError::Conflict(_))
+        ));
+    }
+
+    #[test]
+    fn a_wait_that_runs_out_leaves_the_queue_and_reports_its_position() {
+        let locks = AppLocks::default();
+        let app = AppName::parse("api").unwrap();
+        let _guard = locks.acquire(&app).unwrap();
+        let Err(CoreError::Conflict(message)) = locks.acquire_queued(&app, policy(20, 2)) else {
+            panic!("a espera deve estourar");
+        };
+        assert!(message.contains("posição 1"), "{message}");
+        assert_eq!(locks.waiting(&app), 0);
+    }
+
+    #[test]
+    fn without_a_queue_the_second_request_conflicts_at_once() {
+        let locks = AppLocks::default();
+        let app = AppName::parse("api").unwrap();
+        let _guard = locks.acquire(&app).unwrap();
+        assert!(matches!(
+            locks.acquire_queued(&app, QueuePolicy::NONE),
+            Err(CoreError::Conflict(_))
+        ));
     }
 
     #[test]

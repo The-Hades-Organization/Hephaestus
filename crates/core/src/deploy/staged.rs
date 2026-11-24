@@ -23,6 +23,8 @@ use crate::systemd::{SlotUnit, render_slot_unit, slot_unit_name};
 
 /// Passo entre duas sondas do slot novo depois da troca da rota, e da contagem de conexões.
 const POLL: Duration = Duration::from_millis(250);
+/// A última amostra de conexões sai a esta distância do fim do prazo (o systemd mata no prazo).
+const FINAL_SAMPLE_MARGIN: Duration = Duration::from_millis(100);
 /// Folga de `TimeoutStopSec` além da drenagem, para o systemd não matar antes do prazo medido.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
@@ -443,7 +445,7 @@ impl Manager {
                     if let Some(open) = runtime.connections.established(port) {
                         latest.store(open, Ordering::Release);
                     }
-                    std::thread::sleep(POLL);
+                    std::thread::sleep(next_sample_wait(begun.elapsed(), deadline));
                 }
             });
             if let Err(error) = self.services.stop(unit) {
@@ -548,4 +550,30 @@ fn millis(duration: Duration) -> u64 {
 
 fn count_text(count: Option<u32>) -> String {
     count.map_or_else(|| "?".to_string(), |count| count.to_string())
+}
+
+/// Espera até a próxima amostra de conexões: o passo normal, mas encurtado para que uma amostra
+/// caia pouco antes do fim do prazo, que é o que `connections_cut` conta.
+fn next_sample_wait(elapsed: Duration, deadline: Duration) -> Duration {
+    let final_at = deadline.saturating_sub(FINAL_SAMPLE_MARGIN);
+    match final_at.checked_sub(elapsed) {
+        Some(left) if !left.is_zero() => POLL.min(left),
+        _ => POLL,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_sample_lands_just_before_the_deadline() {
+        let deadline = Duration::from_secs(1);
+        assert_eq!(next_sample_wait(Duration::ZERO, deadline), POLL);
+        assert_eq!(
+            next_sample_wait(Duration::from_millis(800), deadline),
+            Duration::from_millis(100)
+        );
+        assert_eq!(next_sample_wait(Duration::from_millis(900), deadline), POLL);
+    }
 }

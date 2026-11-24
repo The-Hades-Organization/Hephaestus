@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use hephaestus_api::{ChangeAction, DeployStrategy};
+use hephaestus_api::{ChangeAction, DeployOption, DeployStrategy};
 
 use super::{AppState, GithubSpec, Spec, Target, diff, env_warnings, export, plan_report};
 use crate::app::{AppName, Domain};
@@ -196,6 +196,46 @@ fn export_without_domain_or_github_still_round_trips() {
 }
 
 #[test]
+fn export_keeps_aliases_and_headers_of_an_app_without_primary_domain() {
+    let mut state = state();
+    state.domain = None;
+    // O daemon poda os cabeçalhos para os hosts declarados (`replace_hosts`):
+    // sem o principal, só sobram regras no alias.
+    let rules = state
+        .headers
+        .remove(&domain("notebook.example.com"))
+        .unwrap();
+    state
+        .headers
+        .insert(domain("www.notebook.example.com"), rules);
+    let text = export(&state);
+    assert!(text.contains("www.notebook.example.com"), "{text}");
+    assert!(text.contains("[domains.headers."), "{text}");
+    let spec = Spec::parse(&text).unwrap();
+    let rows = diff(&spec, Some(&state)).unwrap();
+    assert!(
+        rows.iter()
+            .all(|c| c.view.action == ChangeAction::Unchanged),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn export_says_when_env_names_were_left_out() {
+    let mut state = state();
+    state.env_names = None;
+    let text = export(&state);
+    assert!(text.contains("# [env] omitido"), "{text}");
+    assert!(Spec::parse(&text).is_ok());
+}
+
+#[test]
+fn export_quotes_header_names_outside_the_bare_key_alphabet() {
+    assert_eq!(super::export::key("x-frame_1"), "x-frame_1");
+    assert_eq!(super::export::key("a.b c"), "\"a.b c\"");
+}
+
+#[test]
 fn missing_app_is_created_and_needs_the_creation_fields() {
     let spec = Spec::parse(FULL).unwrap();
     let rows = actions(&spec, None);
@@ -281,21 +321,50 @@ fn changed_header_value_shows_from_and_to() {
 }
 
 #[test]
-fn daemon_config_fields_are_listed_but_not_applicable() {
+fn deploy_option_fields_are_applied_through_option_targets() {
     let mut current = state();
     current.drain_secs = 30;
     current.health_url = None;
     let spec = Spec::parse(FULL).unwrap();
     let rows = diff(&spec, Some(&current)).unwrap();
-    let blocked: Vec<&str> = rows
+    let options: Vec<(&str, Target)> = rows
         .iter()
-        .filter(|c| !c.view.applicable)
-        .map(|c| c.view.field.as_str())
+        .filter(|c| {
+            matches!(c.target, Target::Options(_)) && c.view.action != ChangeAction::Unchanged
+        })
+        .map(|c| (c.view.field.as_str(), c.target.clone()))
         .collect();
-    assert_eq!(blocked, ["deploy.drain_secs", "deploy.health_url"]);
+    assert_eq!(
+        options,
+        [
+            (
+                "deploy.drain_secs",
+                Target::Options(DeployOption::DrainSecs)
+            ),
+            (
+                "deploy.health_url",
+                Target::Options(DeployOption::HealthUrl)
+            ),
+        ]
+    );
+    assert!(rows.iter().all(|c| c.view.applicable));
     let report = plan_report(&spec, Some(&current), &rows, String::new());
-    assert_eq!((report.pending, report.not_applicable), (0, 2));
-    assert!(report.has_changes());
+    assert_eq!((report.pending, report.not_applicable), (2, 0));
+}
+
+#[test]
+fn memory_and_cpu_of_an_existing_app_go_through_the_limits_target() {
+    let mut current = state();
+    current.memory_max_mb = 128;
+    let spec = Spec::parse(FULL).unwrap();
+    let rows = diff(&spec, Some(&current)).unwrap();
+    let row = rows
+        .iter()
+        .find(|c| c.view.field == "app.memory_max_mb")
+        .unwrap();
+    assert_eq!(row.view.action, ChangeAction::Change);
+    assert!(row.view.applicable);
+    assert_eq!(row.target, Target::Limits);
 }
 
 #[test]

@@ -117,6 +117,10 @@ pub struct ApplyReport {
     pub steps: Vec<ApplyStep>,
     /// `true` quando nenhum passo falhou nem ficou por fazer.
     pub complete: bool,
+    /// Os passos rodaram, mas a trilha de auditoria do `apply` não foi gravada. Os passos
+    /// aplicados continuam valendo (cada um já foi auditado pela própria operação).
+    #[serde(default)]
+    pub audit_failed: bool,
 }
 
 /// Resultado de `GET /v1/apps/{nome}/export`: o arquivo do estado atual.

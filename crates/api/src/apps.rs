@@ -98,6 +98,15 @@ pub struct ScaleRequest {
     pub confirm: Option<String>,
 }
 
+/// Corpo de `PUT /v1/apps/{nome}/limits`. Campo ausente mantém o valor atual; ao menos um.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LimitsRequest {
+    #[serde(default)]
+    pub memory_max_mb: Option<u32>,
+    #[serde(default)]
+    pub cpu_quota_percent: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppList {
     pub apps: Vec<AppView>,

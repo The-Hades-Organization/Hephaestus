@@ -79,7 +79,7 @@ impl Manager {
                     postgres.provision(&name, &env_file)
                 })?;
                 // A unit passa a esperar o PostgreSQL do host no boot, também num banco já existente.
-                self.reinstall_unit_with_database(&app)?;
+                self.reinstall_units(&app)?;
                 Ok(created)
             },
         )?;

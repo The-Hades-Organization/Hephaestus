@@ -361,7 +361,7 @@ impl Manager {
                     view_of(&lines)
                 };
                 if change.restart {
-                    self.apply_to_instances_staged(&app, ControlAction::Restart, stages)?;
+                    self.apply_to_instances_staged(caller, &app, ControlAction::Restart, stages)?;
                 }
                 Ok(view)
             },
@@ -544,7 +544,7 @@ impl Manager {
                     )
                 };
                 if request.restart {
-                    self.apply_to_instances_staged(&app, ControlAction::Restart, stages)?;
+                    self.apply_to_instances_staged(caller, &app, ControlAction::Restart, stages)?;
                 }
                 // Sem mudança de texto não nasce versão: o env já era o daquela versão.
                 let before_version = before_version.unwrap_or(current);

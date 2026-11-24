@@ -27,6 +27,12 @@ impl UseraddProvisioner {
             .lines()
             .any(|line| line.split(':').next() == Some(user.as_str())))
     }
+
+    fn ids_of(&self, user: &LinuxUser) -> Result<(u32, u32), CoreError> {
+        let passwd = std::fs::read_to_string(&self.passwd_file)?;
+        passwd_ids(&passwd, user.as_str())
+            .ok_or_else(|| CoreError::Internal(format!("usuário {user} não está no passwd")))
+    }
 }
 
 impl UserProvisioner for UseraddProvisioner {
@@ -43,10 +49,12 @@ impl UserProvisioner for UseraddProvisioner {
         )
     }
 
+    fn credentials(&self, user: &LinuxUser) -> Result<Option<(u32, u32)>, CoreError> {
+        self.ids_of(user).map(Some)
+    }
+
     fn own_dir(&self, user: &LinuxUser, dir: &Path) -> Result<(), CoreError> {
-        let passwd = std::fs::read_to_string(&self.passwd_file)?;
-        let (uid, gid) = passwd_ids(&passwd, user.as_str())
-            .ok_or_else(|| CoreError::Internal(format!("usuário {user} não está no passwd")))?;
+        let (uid, gid) = self.ids_of(user)?;
         std::os::unix::fs::chown(dir, Some(uid), Some(gid))?;
         Ok(())
     }

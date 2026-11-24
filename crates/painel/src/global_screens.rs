@@ -122,10 +122,10 @@ pub async fn banks(
         Some(demo::databases())
     } else {
         state
-            .blocking(move |manager| {
+            .read(&session, move |backend| {
                 let mut found = Vec::new();
-                for app in manager.list_apps(&caller)? {
-                    match manager.get_database(&caller, &app.name) {
+                for app in backend.list_apps(&caller)? {
+                    match backend.get_database(&caller, &app.name) {
                         Ok(view) => found.push((app.name, view)),
                         // App sem banco ainda: fora da lista.
                         Err(CoreError::NotFound) => {}

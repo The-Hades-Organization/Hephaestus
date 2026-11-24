@@ -23,7 +23,7 @@ use hephaestus_api::{ErrorBody, ErrorCode};
 
 use crate::auth::{Authenticator, authenticate};
 use crate::error::ApiError;
-use crate::middleware::request_context;
+use crate::middleware::{Timeouts, request_context};
 use crate::routes;
 use crate::state::AppState;
 
@@ -31,6 +31,8 @@ use crate::state::AppState;
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub request_timeout: Duration,
+    /// Teto das rotas de deploy (upload, pull, rollback), que esperam fila, migração e saúde.
+    pub deploy_request_timeout: Duration,
     pub max_body_bytes: usize,
 }
 
@@ -114,7 +116,13 @@ pub fn build_with_peers(
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(limits.max_body_bytes))
-        .layer(from_fn_with_state(limits.request_timeout, request_context))
+        .layer(from_fn_with_state(
+            Timeouts {
+                default: limits.request_timeout,
+                deploy: limits.deploy_request_timeout,
+            },
+            request_context,
+        ))
         .with_state(state)
 }
 

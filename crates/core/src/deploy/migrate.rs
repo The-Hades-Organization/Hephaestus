@@ -22,6 +22,8 @@ pub struct MigrationRun {
     pub env_file: PathBuf,
     pub port: u16,
     pub timeout: Duration,
+    /// `(uid, gid)` da app: a migração roda com a conta dela, não com a do daemon.
+    pub run_as: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +59,10 @@ impl MigrationRunner for CommandMigration {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .process_group(0);
+        if let Some((uid, gid)) = run.run_as {
+            // `gid` antes de `uid`: depois de largar o root o processo não poderia mais trocar o grupo.
+            command.gid(gid).uid(uid);
+        }
         let mut child = command.spawn().map_err(|error| {
             CoreError::Conflict(format!("não consegui iniciar a migração: {error}"))
         })?;
@@ -207,6 +213,7 @@ mod tests {
             env_file: dir.join("hph-migrate-inexistente.env"),
             port: 4100,
             timeout,
+            run_as: None,
         };
         CommandMigration.run(&run).unwrap()
     }
@@ -246,6 +253,24 @@ mod tests {
     }
 
     #[test]
+    fn the_command_runs_with_the_given_uid_and_gid() {
+        use std::os::unix::fs::MetadataExt;
+        let own = std::fs::metadata("/proc/self").unwrap();
+        let run = MigrationRun {
+            argv: ["/bin/sh", "-c", "echo $(id -u):$(id -g)"]
+                .map(ToString::to_string)
+                .to_vec(),
+            release_dir: std::env::temp_dir(),
+            env_file: PathBuf::from("/nonexistent"),
+            port: 4100,
+            timeout: Duration::from_secs(5),
+            run_as: Some((own.uid(), own.gid())),
+        };
+        let report = CommandMigration.run(&run).unwrap();
+        assert_eq!(report.output.trim(), format!("{}:{}", own.uid(), own.gid()));
+    }
+
+    #[test]
     fn a_missing_binary_is_a_conflict_not_a_panic() {
         let run = MigrationRun {
             argv: vec!["./nao-existe".into()],
@@ -253,6 +278,7 @@ mod tests {
             env_file: PathBuf::from("/nonexistent"),
             port: 4100,
             timeout: Duration::from_secs(1),
+            run_as: None,
         };
         assert!(matches!(
             CommandMigration.run(&run),

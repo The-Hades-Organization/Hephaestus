@@ -1550,8 +1550,6 @@ async fn with_a_peer_selected_local_only_screens_answer_not_implemented() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     select_peer(&h, &cookie, &csrf, "alfa").await;
-    let banks = get(&h, Some(&cookie), "/bancos").await;
-    assert_eq!(banks.status, StatusCode::NOT_IMPLEMENTED, "{}", banks.body);
     let removal = send(
         &h,
         Request::builder()
@@ -1570,6 +1568,87 @@ async fn with_a_peer_selected_local_only_screens_answer_not_implemented() {
         "{}",
         removal.body
     );
+}
+
+/// Um par que responde app, banco e backups de `web`.
+fn database_peer() -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let app = r#"{"name":"web","port":3001,"linux_user":"hph-web","memory_max_mb":256,"cpu_quota_percent":100,"desired_state":"running","observed_state":"running","created_at":"2026-01-01T00:00:00Z"}"#;
+                let body = if line.contains("/database/backups") {
+                    r#"{"backups":[{"id":"b1","kind":"manual","created_at":"2026-01-02T00:00:00Z","size_bytes":2048}]}"#.to_string()
+                } else if line.contains("/database") {
+                    r#"{"name":"app_web","role":"app_web","size_bytes":4096,"last_backup":null}"#
+                        .to_string()
+                } else if line.contains("/peer/v1/apps/web") {
+                    app.to_string()
+                } else {
+                    format!(r#"{{"apps":[{app}]}}"#)
+                };
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(reply.as_bytes()).unwrap();
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn with_a_peer_selected_the_banks_screens_read_through_the_peer() {
+    let peer = database_peer();
+    let h = peer_harness(&[("alfa", &peer)]);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    select_peer(&h, &cookie, &csrf, "alfa").await;
+    let banks = get(&h, Some(&cookie), "/bancos").await;
+    assert_eq!(banks.status, StatusCode::OK, "{}", banks.body);
+    assert!(banks.body.contains("app_web"), "{}", banks.body);
+    let page = get(&h, Some(&cookie), "/apps/web/banco").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("app_web"), "{}", page.body);
+    assert!(page.body.contains("Host remoto"), "{}", page.body);
+    assert!(!page.body.contains("/banco/backup"), "{}", page.body);
+    assert!(!page.body.contains("/banco/restaurar"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn with_a_peer_selected_destructive_database_actions_answer_not_implemented() {
+    let peer = database_peer();
+    let h = peer_harness(&[("alfa", &peer)]);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    select_peer(&h, &cookie, &csrf, "alfa").await;
+    for action in ["provisionar", "backup", "restaurar"] {
+        let reply = send(
+            &h,
+            Request::builder()
+                .method(Method::POST)
+                .uri(format!("/apps/web/banco/{action}"))
+                .header(COOKIE, &cookie)
+                .header("x-csrf-token", &csrf)
+                .header("x-host", "alfa")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_IMPLEMENTED,
+            "{action}: {}",
+            reply.body
+        );
+    }
 }
 
 #[tokio::test]
@@ -1645,6 +1724,119 @@ async fn deploy_strategy_refuses_an_unknown_value_and_a_reader() {
     )
     .await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
+}
+
+const OPTIONS_FORM: &str = "health_url=http%3A%2F%2F127.0.0.1%3A3001%2Fsaude&drain_secs=9\
+&github_repo=dono%2Floja&github_asset_pattern=loja-%7Btag%7D&github_checksums_name=";
+
+#[tokio::test]
+async fn given_the_options_form_when_saved_then_the_page_shows_the_stored_values() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let saved = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/deploy-options",
+        OPTIONS_FORM,
+    )
+    .await;
+    assert!(
+        saved.status.is_success() || saved.status.is_redirection(),
+        "{}",
+        saved.body
+    );
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(
+        page.body.contains("http://127.0.0.1:3001/saude"),
+        "{}",
+        page.body
+    );
+    assert!(page.body.contains("dono/loja"), "{}", page.body);
+    assert!(page.body.contains("value=\"9\""), "{}", page.body);
+}
+
+#[tokio::test]
+async fn given_the_options_form_when_a_github_field_is_missing_or_a_reader_posts_then_it_is_refused()
+ {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let half = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/deploy-options",
+        "health_url=&drain_secs=&github_repo=dono%2Floja&github_asset_pattern=&github_checksums_name=",
+    )
+    .await;
+    assert!(half.status.is_client_error(), "{}", half.status);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/apps/loja/deploy-options",
+        OPTIONS_FORM,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn given_the_limits_form_when_saved_then_the_page_shows_the_new_limits() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let saved = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/limites",
+        "memory_max_mb=111&cpu_quota_percent=33",
+    )
+    .await;
+    assert!(
+        saved.status.is_success() || saved.status.is_redirection(),
+        "{}",
+        saved.body
+    );
+    let page = get(&h, Some(&cookie), "/apps/loja").await;
+    assert!(page.body.contains("value=\"111\""), "{}", page.body);
+    assert!(page.body.contains("value=\"33\""), "{}", page.body);
+}
+
+#[tokio::test]
+async fn given_the_limits_form_when_a_reader_posts_or_the_value_is_zero_then_it_is_refused() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/apps/loja/limites",
+        "memory_max_mb=111&cpu_quota_percent=33",
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let zero = post_form(
+        &h,
+        &cookie,
+        &csrf,
+        "/apps/loja/limites",
+        "memory_max_mb=0&cpu_quota_percent=33",
+    )
+    .await;
+    assert!(zero.status.is_client_error(), "{}", zero.status);
 }
 
 #[tokio::test]
