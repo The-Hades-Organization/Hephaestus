@@ -13,6 +13,7 @@ hephaestus version
 
 - Arquitetura: [docs/arquitetura.md](docs/arquitetura.md)
 - Decisões: [docs/decisoes.md](docs/decisoes.md)
+- Config declarativa: [docs/declarativo.md](docs/declarativo.md)
 - Saúde contínua: [docs/saude.md](docs/saude.md)
 - Teste ponta a ponta: [docs/e2e.md](docs/e2e.md)
 - Unit do daemon: [packaging/hephaestus.service](packaging/hephaestus.service)

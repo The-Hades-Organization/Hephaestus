@@ -369,3 +369,23 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   `blue_green` com `health_url`, senão `restart`.
 - **Contrato aditivo.** `strategy` e `notice` no resultado do deploy, três tipos de evento
   (`deploy_staged`, `deploy_switched`, `deploy_drained`), rota `deploy-strategy`.
+
+## 24. Config declarativa
+
+- **Um arquivo por app, campo ausente é não gerenciado.** `hephaestus.toml` não tenta ser o dono do host
+  inteiro: o `apply` só toca no que o arquivo diz. Alternativa descartada: arquivo com vários apps, que
+  mistura permissões e faz um erro parar a frota.
+- **Sem caminho paralelo.** `plan` e `apply` reusam as operações do núcleo (criar, escalar, domínio, aliases,
+  cabeçalhos, estratégia). A permissão é a da operação, passo a passo, e não existe `app.apply`: um papel que
+  não pode escalar também não escala por arquivo.
+- **Parar no primeiro erro, sem rollback.** O que foi aplicado fica e rodar de novo converge; desfazer no meio
+  deixaria o app num estado que ninguém pediu.
+- **Confirmação para o que tira algo do ar.** Instância, domínio, alias e cabeçalho removidos exigem
+  `--yes`/`confirm`. O banco nunca é removido por arquivo.
+- **Campo sem operação é visível, não escondido.** O `plan` lista com `applicable: false` e a razão; o
+  `apply` pula e diz. Limites por app, `health_url`, `drain_secs` e a fonte GitHub ficam para uma unidade
+  própria, com operações auditadas.
+- **Contrato da CLI.** `plan` sai 2 quando há diferença, mesmo código de "uso inválido" que a CLI já tinha; a
+  diferença é que no `plan` não há mensagem de erro. Erro de arquivo local sai 1; `apply` incompleto, 16.
+- **Segredo nunca no arquivo.** Env só por nome, no `plan` e no `export`; a trilha guarda contagens e nomes de
+  campo.

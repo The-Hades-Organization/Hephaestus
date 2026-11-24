@@ -45,6 +45,7 @@ fn tool_api() -> Router<AppState> {
         .merge(super::audit::routes())
         .merge(super::availability::routes())
         .merge(super::daemon::routes())
+        .merge(super::declarative::routes())
         .merge(super::grants::routes())
         .route("/v1/mcp/refusals", post(refuse))
 }
@@ -117,14 +118,12 @@ impl Gateway for InProcessGateway {
             .cloned()
             .ok_or("chamada sem identificador de requisição")?;
 
-        let body = request
-            .body
-            .as_ref()
-            .map_or_else(Body::empty, |value| Body::from(value.to_string()));
+        let body = request.wire_body().map_or_else(Body::empty, Body::from);
+        let content_type = request.content_type();
         let mut inner = axum::http::Request::builder()
             .method(request.method)
             .uri(&request.path)
-            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::CONTENT_TYPE, content_type)
             .body(body)
             .map_err(|_| "requisição interna inválida".to_string())?;
         inner.extensions_mut().insert(authenticated);

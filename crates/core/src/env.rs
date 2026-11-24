@@ -301,6 +301,20 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
 }
 
 impl Manager {
+    /// Só os nomes das variáveis do app, para a config declarativa. A checagem de `app.env` é de
+    /// quem chama.
+    pub(crate) fn env_names(
+        &self,
+        name: &AppName,
+    ) -> Result<std::collections::BTreeSet<String>, CoreError> {
+        let layout = self.apps_root.layout(name)?;
+        Ok(view_of(&read_lines(&layout.env_file)?)
+            .vars
+            .into_iter()
+            .map(|var| var.name)
+            .collect())
+    }
+
     /// Nomes das variáveis do app, com valores redigidos. Exige `app.env`.
     pub fn get_env(&self, caller: &Caller, name: &str) -> Result<EnvView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;

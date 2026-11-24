@@ -78,6 +78,22 @@ pub enum Command {
     /// Banco Postgres gerenciado de um app.
     #[command(subcommand)]
     Db(DbCommand),
+    /// Compara um hephaestus.toml com o estado atual, sem mudar nada. Sai com 0 sem diferença e
+    /// com 2 quando há; erros usam os outros códigos de saída.
+    Plan {
+        /// Arquivo `hephaestus.toml` (um app por arquivo).
+        file: PathBuf,
+    },
+    /// Aplica um hephaestus.toml na ordem segura. Parar no meio deixa o que já foi aplicado;
+    /// rodar de novo converge. Nunca faz deploy de release.
+    Apply {
+        file: PathBuf,
+        /// Confirma que o plano pode tirar algo do ar (domínio, instância, cabeçalho).
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Imprime o hephaestus.toml do estado atual de um app.
+    Export { app: String },
     /// Logs de um app, do journal da unit dele.
     Logs(LogsArgs),
     /// Disponibilidade de um app: estado, porcentagens, incidentes.

@@ -40,6 +40,7 @@ use crate::{Clock, authz};
 /// Override nomeado da decisão de acesso da reconciliação no start: o ator `system` não tem papel.
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
+mod declarative;
 mod events;
 mod headers;
 mod instances;

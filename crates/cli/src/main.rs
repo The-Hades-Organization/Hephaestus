@@ -47,7 +47,9 @@ fn main() -> ExitCode {
         _ => match commands::run(&cli, &mut std::io::stdout().lock()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
-                report(&error, cli.json);
+                if error != CliError::PlanDiffers {
+                    report(&error, cli.json);
+                }
                 ExitCode::from(error.exit_code())
             }
         },

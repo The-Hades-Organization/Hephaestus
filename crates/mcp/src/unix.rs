@@ -30,11 +30,12 @@ impl UnixGateway {
                 self.socket.display()
             )
         })?;
-        let body = request.body.as_ref().map(ToString::to_string);
+        let body = request.wire_body();
         let head = format!(
-            "{} {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            "{} {} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: {}\r\nContent-Length: {}\r\n\r\n",
             request.method,
             request.path,
+            request.content_type(),
             body.as_ref().map_or(0, String::len),
         );
         stream

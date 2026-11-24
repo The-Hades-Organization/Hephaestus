@@ -151,6 +151,72 @@ fn instance_lines(app: &AppView) -> Vec<String> {
     lines
 }
 
+pub fn plan_report(report: &hephaestus_api::PlanReport) -> String {
+    let mut lines = vec![format!(
+        "app {} ({})",
+        report.app,
+        if report.app_exists {
+            "existe"
+        } else {
+            "será criado"
+        }
+    )];
+    let rows: Vec<[String; 4]> = report
+        .changes
+        .iter()
+        .filter(|change| change.action.is_pending())
+        .map(|change| {
+            [
+                change.action.as_str().to_string(),
+                change.field.clone(),
+                change.from.clone().unwrap_or_else(|| "-".to_string()),
+                change.to.clone().unwrap_or_else(|| "-".to_string()),
+            ]
+        })
+        .collect();
+    if rows.is_empty() {
+        lines.push("sem mudança".to_string());
+    } else {
+        lines.push(table(["AÇÃO", "CAMPO", "DE", "PARA"], &rows));
+        lines.push(format!(
+            "{} a aplicar, {} fora do alcance da API, {} tiram algo do ar",
+            report.pending, report.not_applicable, report.removals
+        ));
+    }
+    for change in report.changes.iter().filter(|c| !c.applicable) {
+        if let Some(note) = &change.note {
+            lines.push(format!("não aplicável: {}: {note}", change.field));
+        }
+    }
+    for warning in &report.warnings {
+        lines.push(format!("aviso: {warning}"));
+    }
+    lines.join("\n")
+}
+
+pub fn apply_report(report: &hephaestus_api::ApplyReport) -> String {
+    let mut lines = Vec::new();
+    for step in &report.steps {
+        let status = match step.status {
+            hephaestus_api::StepStatus::Applied => "aplicado",
+            hephaestus_api::StepStatus::Skipped => "pulado",
+            hephaestus_api::StepStatus::Failed => "falhou",
+            _ => "desconhecido",
+        };
+        lines.push(match &step.detail {
+            Some(detail) => format!("{status:<9} {}: {detail}", step.field),
+            None => format!("{status:<9} {}", step.field),
+        });
+    }
+    if lines.is_empty() {
+        lines.push("nada a aplicar".to_string());
+    }
+    for warning in &report.plan.warnings {
+        lines.push(format!("aviso: {warning}"));
+    }
+    lines.join("\n")
+}
+
 pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
     if list.headers.is_empty() {
         return "nenhum cabeçalho".to_string();

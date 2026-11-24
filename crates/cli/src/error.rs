@@ -5,6 +5,10 @@
 
 use hephaestus_api::ErrorCode;
 
+/// Arquivo local ilegível (`plan`, `apply`): falha antes de falar com o daemon.
+pub const EXIT_FILE: u8 = 1;
+/// `plan` achou diferença entre o arquivo e o estado atual (não é falha).
+pub const EXIT_PLAN_DIFFERS: u8 = 2;
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_UNREACHABLE: u8 = 3;
 pub const EXIT_INVALID_REQUEST: u8 = 4;
@@ -20,6 +24,8 @@ pub const EXIT_CONFIRMATION_REFUSED: u8 = 13;
 pub const EXIT_START_LIMIT: u8 = 14;
 /// Checksum ou assinatura da release puxada não confere.
 pub const EXIT_VERIFICATION_FAILED: u8 = 15;
+/// O `apply` parou num passo que falhou; o que já foi aplicado fica.
+pub const EXIT_APPLY_INCOMPLETE: u8 = 16;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
@@ -41,6 +47,12 @@ pub enum CliError {
     DeployFailed(String),
     /// Ação destrutiva sem `--confirm` igual ao nome do app; recusada antes de falar com o daemon.
     ConfirmationRefused(String),
+    /// Não leu o arquivo de configuração.
+    File(String),
+    /// `plan` com diferença: saída 2, sem mensagem de erro (o diff já foi impresso).
+    PlanDiffers,
+    /// O `apply` parou porque um passo falhou (campo não aplicável só aparece como pulado).
+    ApplyIncomplete(String),
 }
 
 impl CliError {
@@ -68,6 +80,9 @@ impl CliError {
             Self::TrailInvalid(_) => EXIT_TRAIL_INVALID,
             Self::DeployFailed(_) => EXIT_DEPLOY_FAILED,
             Self::ConfirmationRefused(_) => EXIT_CONFIRMATION_REFUSED,
+            Self::File(_) => EXIT_FILE,
+            Self::PlanDiffers => EXIT_PLAN_DIFFERS,
+            Self::ApplyIncomplete(_) => EXIT_APPLY_INCOMPLETE,
             Self::Server { status, code, .. } => server_exit_code(*status, code),
         }
     }
@@ -81,6 +96,9 @@ impl CliError {
             Self::TrailInvalid(_) => "trail_invalid",
             Self::DeployFailed(_) => "deploy_failed",
             Self::ConfirmationRefused(_) => "confirmation_refused",
+            Self::File(_) => "file_unreadable",
+            Self::PlanDiffers => "plan_differs",
+            Self::ApplyIncomplete(_) => "apply_incomplete",
             Self::Server { code, .. } => code,
         }
     }
@@ -93,7 +111,10 @@ impl CliError {
             | Self::TrailInvalid(message)
             | Self::DeployFailed(message)
             | Self::ConfirmationRefused(message)
+            | Self::File(message)
+            | Self::ApplyIncomplete(message)
             | Self::Server { message, .. } => message,
+            Self::PlanDiffers => "o arquivo difere do estado atual",
         }
     }
 }

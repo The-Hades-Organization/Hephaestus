@@ -298,6 +298,9 @@ async fn every_route_except_health_refuses_a_request_without_identity() {
         (Method::GET, "/v1/daemon"),
         (Method::GET, "/v1/apps/loja/availability"),
         (Method::GET, "/v1/availability/summary"),
+        (Method::POST, "/v1/declarative/plan"),
+        (Method::POST, "/v1/declarative/apply"),
+        (Method::GET, "/v1/apps/loja/export"),
     ];
     for (method, path) in routes {
         let reply = call(&h, As::Nobody, method.clone(), path, None).await;
@@ -1070,4 +1073,91 @@ async fn deploy_strategy_hides_unreachable_apps_and_rejects_an_unknown_value() {
     )
     .await;
     assert_eq!(invalid.status, StatusCode::BAD_REQUEST);
+}
+
+const DIARIO_TOML: &str = "version = 1\n[app]\nname = \"diario\"\nport = 9010\n\
+    memory_max_mb = 64\ncpu_quota_percent = 50\n";
+
+async fn send_toml(h: &Harness, who: As<'_>, path: &str, toml: &str) -> Reply {
+    call(h, who, Method::POST, path, Some(toml.as_bytes().to_vec())).await
+}
+
+#[tokio::test]
+async fn plan_of_a_new_app_lists_the_creation_and_changes_nothing() {
+    let h = harness();
+    let plan = send_toml(&h, root(), "/v1/declarative/plan", DIARIO_TOML).await;
+    assert_eq!(plan.status, StatusCode::OK, "{:?}", plan.body);
+    assert_eq!(plan.body["app"], "diario");
+    assert_eq!(plan.body["app_exists"], false);
+    assert_eq!(
+        get(&h, root(), "/v1/apps/diario").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn apply_creates_the_app_and_the_export_plans_back_as_unchanged() {
+    let h = harness();
+    let applied = send_toml(&h, root(), "/v1/declarative/apply", DIARIO_TOML).await;
+    assert_eq!(applied.status, StatusCode::OK, "{:?}", applied.body);
+    assert_eq!(applied.body["complete"], true);
+    let export = get(&h, root(), "/v1/apps/diario/export").await;
+    assert_eq!(export.status, StatusCode::OK, "{:?}", export.body);
+    let toml = export.body["toml"].as_str().unwrap().to_string();
+    let plan = send_toml(&h, root(), "/v1/declarative/plan", &toml).await;
+    assert_eq!(plan.body["pending"], 0, "{:?}", plan.body);
+    assert_eq!(plan.body["app_exists"], true);
+}
+
+#[tokio::test]
+async fn a_malformed_file_is_refused_with_the_invalid_code_and_the_position() {
+    let h = harness();
+    let bad = "version = 1\n[app]\nname = \"diario\"\nport = \"x\"\n";
+    let reply = send_toml(&h, root(), "/v1/declarative/plan", bad).await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_eq!(
+        reply.code(),
+        Some(error_code(ErrorCode::InvalidRequest).as_str())
+    );
+    assert!(reply.body.to_string().contains("linha"), "{:?}", reply.body);
+}
+
+#[tokio::test]
+async fn operator_cannot_create_an_app_through_the_declarative_apply() {
+    let h = with_roles().await;
+    let operator = As::Bearer("segredo-operador");
+    let reply = send_toml(&h, operator, "/v1/declarative/apply", DIARIO_TOML).await;
+    assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.body);
+    assert_eq!(
+        get(&h, root(), "/v1/apps/diario").await.status,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn reader_plans_and_exports_an_existing_app_but_cannot_apply_changes() {
+    let h = with_roles().await;
+    create_app(&h, "loja", 9001).await;
+    let reader = || As::Bearer("segredo-leitor");
+    let export = get(&h, reader(), "/v1/apps/loja/export").await;
+    assert_eq!(export.status, StatusCode::OK, "{:?}", export.body);
+    let more = "version = 1\n[app]\nname = \"loja\"\ninstances = 2\n";
+    let plan = send_toml(&h, reader(), "/v1/declarative/plan", more).await;
+    assert_eq!(plan.status, StatusCode::OK, "{:?}", plan.body);
+    assert_eq!(plan.body["pending"], 1);
+    let applied = send_toml(&h, reader(), "/v1/declarative/apply", more).await;
+    assert_eq!(applied.body["complete"], false, "{:?}", applied.body);
+    assert_eq!(
+        get(&h, root(), "/v1/apps/loja").await.body["instances"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn export_of_an_unknown_app_looks_nonexistent() {
+    let h = with_roles().await;
+    let hidden = get(&h, As::Bearer("segredo-leitor"), "/v1/apps/nada/export").await;
+    assert_eq!(hidden.status, StatusCode::NOT_FOUND);
 }

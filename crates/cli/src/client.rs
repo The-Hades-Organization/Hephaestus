@@ -21,6 +21,8 @@ const DEPLOY_TIMEOUT: Duration = Duration::from_secs(300);
 /// Leitura de logs sem `follow`: o daemon aceita até 120 s em `[logs] read_timeout_secs` e mais 5 s
 /// de margem na requisição; o cliente espera um pouco além disso, para o erro vir do daemon.
 const LOGS_TIMEOUT: Duration = Duration::from_secs(130);
+const JSON_TYPE: &str = "application/json";
+const TEXT_TYPE: &str = "text/plain; charset=utf-8";
 const MAX_RESPONSE: u64 = 8 * 1024 * 1024;
 const MAX_HEAD_LINE: u64 = 8 * 1024;
 const MAX_HEADERS: usize = 64;
@@ -180,6 +182,21 @@ impl Client {
         decode(&self.send(method, path, Some(&bytes))?)
     }
 
+    /// POST de um texto (o `hephaestus.toml`) que o daemon lê inteiro; só no host local.
+    pub fn post_text<T: DeserializeOwned>(&self, path: &str, text: &str) -> Result<T, CliError> {
+        self.peer_unsupported()?;
+        let mut stream = self.connect(DEPLOY_TIMEOUT)?;
+        write_request_typed(&mut stream, "POST", path, Some(text.as_bytes()), TEXT_TYPE)?;
+        let mut reader = BufReader::new(stream);
+        let head = read_head(&mut reader)?;
+        let reply = read_body(&head, &mut reader)?;
+        if (200..300).contains(&head.status) {
+            decode(&reply)
+        } else {
+            Err(CliError::from_reply(head.status, &reply))
+        }
+    }
+
     /// Como [`Client::send_json`], para respostas sem corpo (204).
     pub fn send_json_empty(
         &self,
@@ -294,10 +311,20 @@ fn write_request(
     path: &str,
     body: Option<&[u8]>,
 ) -> Result<(), CliError> {
+    write_request_typed(stream, method, path, body, JSON_TYPE)
+}
+
+fn write_request_typed(
+    stream: &mut UnixStream,
+    method: &str,
+    path: &str,
+    body: Option<&[u8]>,
+    content_type: &str,
+) -> Result<(), CliError> {
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n");
     if let Some(body) = body {
         head.push_str(&format!(
-            "Content-Type: application/json\r\nContent-Length: {}\r\n",
+            "Content-Type: {content_type}\r\nContent-Length: {}\r\n",
             body.len()
         ));
     }

@@ -1,0 +1,10 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Config de {{ name }} · Hephaestus{% endblock %}
+{% block content %}
+<h1>{{ name }}</h1>
+{% include "app_tabs.html" %}
+<p class="legend">O estado atual de {{ name }} como <code>hephaestus.toml</code>. Variáveis de ambiente saem só com o nome, nunca com o valor.</p>
+<pre class="code" tabindex="0">{{ toml }}</pre>
+<p><a class="btn" href="/apps/{{ name }}/config/hephaestus.toml" download>Baixar o arquivo</a> <a class="btn" href="/declarativo">Comparar e aplicar um arquivo</a></p>
+{% endblock %}

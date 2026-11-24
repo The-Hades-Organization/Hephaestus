@@ -72,6 +72,7 @@ pub enum Operation {
     DatabaseBackup,
     DatabaseRestore,
     DatabaseOffsite,
+    DeclarativeApply,
 }
 
 impl Operation {
@@ -103,6 +104,7 @@ impl Operation {
             Self::DatabaseBackup => "database.backup",
             Self::DatabaseRestore => "database.restore",
             Self::DatabaseOffsite => "database.offsite",
+            Self::DeclarativeApply => "declarative.apply",
         }
     }
 

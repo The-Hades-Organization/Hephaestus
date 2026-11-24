@@ -48,6 +48,11 @@ impl LoopbackUrl {
         })
     }
 
+    /// A URL como texto, com o caminho (`/` quando o texto original não tinha um).
+    pub fn as_text(&self) -> String {
+        format!("{SCHEME}{}{}", self.host_header, self.path)
+    }
+
     /// A mesma origem com outro caminho (`/config/...`).
     pub fn with_path(&self, path: &str) -> Self {
         Self {

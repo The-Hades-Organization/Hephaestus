@@ -794,6 +794,7 @@ dependencies = [
  "themis",
  "thiserror",
  "time",
+ "toml",
  "tracing",
 ]
 

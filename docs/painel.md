@@ -59,6 +59,8 @@ como ator derruba a subida do daemon.
 | `/apps/{nome}/releases` | Releases e rollback. O envio do binário não é feito no navegador: segue pelo CLI ou por `POST /v1/apps/{nome}/releases` (o painel tem teto de corpo de 16 KB) |
 | `/apps/{nome}/env` | Variáveis (valores sempre redigidos) e a seção Versões: lista com instante, ator, origem e nomes alterados |
 | `/apps/{nome}/env/versoes/{n}` | Diferença de nomes da versão `n` contra a atual e o botão Voltar; `POST /apps/{nome}/env/voltar` só segue com o nome do app digitado e `app.env`. No modo demonstração é só leitura (501) |
+| `/apps/{nome}/config` | Aba Config: o `hephaestus.toml` do estado atual (env só com nomes) e o download em `/apps/{nome}/config/hephaestus.toml`. No modo demonstração mostra um arquivo de exemplo |
+| `/declarativo` | Cola um `hephaestus.toml`, compara (`POST /declarativo/plan`) e aplica (`POST /declarativo/aplicar`, com a caixa de confirmação para o que tira algo do ar). O corpo aceito nestas duas rotas é de até 64 mil caracteres; no modo demonstração o `POST` responde 501. Ver [declarativo.md](declarativo.md) |
 | `/auditoria` | Registros, filtro, selo da cadeia; `/auditoria/{id}` e `/auditoria/exportar` |
 
 O filtro da auditoria age sobre a página carregada (50 registros). Filtrar no servidor exige mudar a

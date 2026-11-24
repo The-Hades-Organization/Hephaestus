@@ -9,6 +9,7 @@ mod audit;
 mod authz;
 mod availability;
 mod daemon;
+mod declarative;
 mod deploy;
 mod env;
 mod error;
@@ -33,6 +34,10 @@ pub use availability::{
     Incident, MAX_INCIDENTS, MAX_RECENT_CHECKS, ProbeKind, StateTransition,
 };
 pub use daemon::{DaemonSampleView, DaemonStatus, PEAK_WARNING_RATIO};
+pub use declarative::{
+    ApplyReport, ApplyStep, ChangeAction, DECLARATIVE_FORMAT_VERSION, ExportView, FieldChange,
+    PlanReport, StepStatus,
+};
 pub use deploy::{
     DeployOutcome, DeployReport, DeployStrategy, DeployStrategyRequest, DeployStrategyView,
     DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,

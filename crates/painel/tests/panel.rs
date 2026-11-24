@@ -1664,3 +1664,84 @@ async fn deploy_strategy_in_demo_mode_is_shown_but_never_written() {
     .await;
     assert_eq!(write.status, StatusCode::NOT_IMPLEMENTED);
 }
+
+/// O arquivo do app `diario`, já codificado como formulário.
+const DIARIO_FORM: &str = "config=version%20%3D%201%0A%5Bapp%5D%0Aname%20%3D%20%22diario%22%0A\
+    port%20%3D%209010%0Amemory_max_mb%20%3D%2064%0Acpu_quota_percent%20%3D%2050%0A";
+
+#[tokio::test]
+async fn config_tab_shows_the_exported_file_and_offers_the_download() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let admin = session(&h, "adm").await;
+    let page = get(&h, Some(&admin), "/apps/loja/config").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("version = 1"), "{}", page.body);
+    assert!(page.body.contains("/apps/loja/config/hephaestus.toml"));
+    let file = get(&h, Some(&admin), "/apps/loja/config/hephaestus.toml").await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert!(file.body.contains("\nversion = 1"), "{}", file.body);
+    let missing = get(&h, Some(&admin), "/apps/nada/config").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn config_plan_lists_the_creation_without_changing_anything() {
+    let h = default_harness();
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    let reply = post_form(&h, &admin, &csrf, "/declarativo/plan", DIARIO_FORM).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(reply.body.contains("criar diario") || reply.body.contains("diario"));
+    assert!(reply.body.contains("app.port"), "{}", reply.body);
+    let app = get(&h, Some(&admin), "/apps/diario").await;
+    assert_eq!(app.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn config_apply_creates_the_app_and_shows_the_steps() {
+    let h = default_harness();
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    let reply = post_form(&h, &admin, &csrf, "/declarativo/aplicar", DIARIO_FORM).await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+    assert!(reply.body.contains("aplicado"), "{}", reply.body);
+    let app = get(&h, Some(&admin), "/apps/diario").await;
+    assert_eq!(app.status, StatusCode::OK, "{}", app.body);
+}
+
+#[tokio::test]
+async fn config_forms_refuse_an_empty_file_and_a_reader_who_cannot_create() {
+    let h = default_harness();
+    let admin = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &admin).await;
+    for uri in ["/declarativo/plan", "/declarativo/aplicar"] {
+        let empty = post_form(&h, &admin, &csrf, uri, "config=").await;
+        assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{uri}");
+    }
+    let reader = session(&h, "leo").await;
+    let reader_csrf = csrf_of(&h, &reader).await;
+    let denied = post_form(
+        &h,
+        &reader,
+        &reader_csrf,
+        "/declarativo/aplicar",
+        DIARIO_FORM,
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
+}
+
+#[tokio::test]
+async fn demo_mode_shows_the_config_tab_but_refuses_plan_and_apply() {
+    let h = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&h, "adm").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let page = get(&h, Some(&cookie), "/apps/notebook/config").await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    assert!(page.body.contains("version = 1"));
+    for uri in ["/declarativo/plan", "/declarativo/aplicar"] {
+        let reply = post_form(&h, &cookie, &csrf, uri, DIARIO_FORM).await;
+        assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{uri}");
+    }
+}

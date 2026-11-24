@@ -9,14 +9,15 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use hephaestus_api::{
-    AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, BackupList, BackupView,
-    ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome, DeployReport,
-    DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest, EffectView,
-    EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest, EnvRollbackView, EnvView,
-    EventKind, EventPage, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView,
-    HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health, LogLine,
-    LogPage, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport, RemoveAppRequest,
-    RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, VerifyReport, WhoAmI,
+    AppList, AppView, ApplyReport, AuditPage, AvailabilityRange, AvailabilityReport, BackupList,
+    BackupView, ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOutcome,
+    DeployReport, DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest,
+    EffectView, EnvChange, EnvDiffView, EnvHistoryView, EnvRollbackRequest, EnvRollbackView,
+    EnvView, EventKind, EventPage, ExportView, GrantChange, GrantList, GrantSubject, GrantTarget,
+    GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health,
+    LogLine, LogPage, PlanReport, PullReleaseRequest, ReleaseList, RemoteReleaseList,
+    RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest,
+    StepStatus, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -32,6 +33,9 @@ use crate::client::Client;
 use crate::error::CliError;
 use crate::render;
 use crate::trail::{self, Bounds, Filter};
+
+/// Teto do arquivo de configuração que `plan` e `apply` leem; o daemon confere o dele.
+const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 
 /// Teto do que `env set --stdin` lê: um arquivo de env cabe com folga, um disco inteiro não.
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
@@ -77,6 +81,9 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         Command::Env(command) => env(&client, command, &mut printer),
         Command::Domain(command) => domain(&client, command, &mut printer),
         Command::Db(command) => db(&client, command, &mut printer),
+        Command::Plan { file } => plan(&client, file, &mut printer),
+        Command::Apply { file, yes } => apply(&client, file, *yes, &mut printer),
+        Command::Export { app } => export_config(&client, app, &mut printer),
         Command::Logs(args) => logs(&client, args, &mut printer),
         Command::Health(args) => health(&client, args, &mut printer),
         Command::Events(args) => events(&client, args, &mut printer),
@@ -258,6 +265,65 @@ fn encode(value: &str) -> String {
 
 fn app_path(app: &str, tail: &str) -> String {
     format!("/v1/apps/{}{tail}", encode(app))
+}
+
+fn read_config(file: &Path) -> Result<String, CliError> {
+    let shown = file.display();
+    let handle = File::open(file)
+        .map_err(|error| CliError::File(format!("não consegui abrir {shown}: {error}")))?;
+    let mut text = String::new();
+    handle
+        .take(MAX_CONFIG_BYTES + 1)
+        .read_to_string(&mut text)
+        .map_err(|error| CliError::File(format!("não consegui ler {shown}: {error}")))?;
+    if text.len() as u64 > MAX_CONFIG_BYTES {
+        return Err(CliError::File(format!(
+            "{shown} passa de {MAX_CONFIG_BYTES} bytes"
+        )));
+    }
+    Ok(text)
+}
+
+fn plan(client: &Client, file: &Path, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let text = read_config(file)?;
+    let report: PlanReport = client.post_text("/v1/declarative/plan", &text)?;
+    printer.show(&report, &render::plan_report(&report))?;
+    if report.has_changes() {
+        return Err(CliError::PlanDiffers);
+    }
+    Ok(())
+}
+
+fn apply(
+    client: &Client,
+    file: &Path,
+    confirmed: bool,
+    printer: &mut Printer<'_>,
+) -> Result<(), CliError> {
+    let text = read_config(file)?;
+    let path = if confirmed {
+        "/v1/declarative/apply?confirm=true"
+    } else {
+        "/v1/declarative/apply"
+    };
+    let report: ApplyReport = client.post_text(path, &text)?;
+    printer.show(&report, &render::apply_report(&report))?;
+    let failed = report
+        .steps
+        .iter()
+        .filter(|step| step.status == StepStatus::Failed)
+        .count();
+    if failed > 0 {
+        return Err(CliError::ApplyIncomplete(
+            "o apply parou num passo que falhou; rode de novo depois de corrigir".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+fn export_config(client: &Client, app: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {
+    let view: ExportView = client.get(&app_path(app, "/export"))?;
+    printer.show(&view, &view.toml)
 }
 
 fn status(client: &Client, printer: &mut Printer<'_>) -> Result<(), CliError> {

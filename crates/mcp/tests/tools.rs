@@ -95,6 +95,9 @@ fn lists_every_tool_with_a_closed_schema() {
         "unset_header",
         "deploy_strategy",
         "set_deploy_strategy",
+        "plan_config",
+        "apply_config",
+        "export_config",
     ] {
         assert!(
             names.iter().any(|name| name == expected),
@@ -761,4 +764,58 @@ fn only_read_tools_advertise_the_host_argument() {
         let is_read = Tool::parse(&tool.name).is_some_and(|parsed| parsed.kind() == Kind::Read);
         assert_eq!(has_host, is_read, "{}", tool.name);
     }
+}
+
+const CONFIG: &str = "version = 1\n[app]\nname = \"web\"\n";
+
+#[tokio::test]
+async fn plan_config_posts_the_text_raw() {
+    let fake = Fake::ok(json!({"pending": 0}));
+    run(&fake, Tool::PlanConfig, json!({ "config": CONFIG }))
+        .await
+        .unwrap();
+    let seen = fake.seen.lock().unwrap();
+    assert_eq!(seen[0].method, http::Method::POST);
+    assert_eq!(seen[0].path, "/v1/declarative/plan");
+    assert_eq!(seen[0].wire_body().as_deref(), Some(CONFIG));
+    assert_eq!(seen[0].content_type(), "text/plain; charset=utf-8");
+}
+
+#[tokio::test]
+async fn apply_config_confirms_only_with_confirm_true() {
+    let fake = Fake::ok(json!({"complete": true}));
+    run(&fake, Tool::ApplyConfig, json!({ "config": CONFIG }))
+        .await
+        .unwrap();
+    run(
+        &fake,
+        Tool::ApplyConfig,
+        json!({ "config": CONFIG, "confirm": true }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        fake.calls(),
+        [
+            ("POST".to_string(), "/v1/declarative/apply".to_string()),
+            (
+                "POST".to_string(),
+                "/v1/declarative/apply?confirm=true".to_string()
+            ),
+        ]
+    );
+    assert_eq!(Tool::ApplyConfig.kind(), Kind::Destructive);
+    assert_eq!(Tool::PlanConfig.kind(), Kind::Read);
+}
+
+#[tokio::test]
+async fn export_config_reads_the_export_route() {
+    let fake = Fake::ok(json!({"toml": "version = 1\n"}));
+    run(&fake, Tool::ExportConfig, json!({"app": "web"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fake.calls(),
+        [("GET".to_string(), "/v1/apps/web/export".to_string())]
+    );
 }

@@ -1,0 +1,14 @@
+{% extends "layout.html" %}
+{% block nav_frota %} aria-current="page"{% endblock %}
+{% block title %}Config declarativa · Hephaestus{% endblock %}
+{% block content %}
+<h1>Config declarativa</h1>
+<p class="legend">Cole um <code>hephaestus.toml</code> (um app por arquivo). Comparar não muda nada. Aplicar segue a ordem segura, passo a passo, e nunca faz deploy de release.</p>
+<form>
+<label>Arquivo <textarea name="config" rows="16" required maxlength="65536" spellcheck="false" autocomplete="off" autocapitalize="none" placeholder="version = 1"></textarea></label>
+<label class="check"><input type="checkbox" name="confirm" value="on"> Confirmo que o plano pode tirar algo do ar (domínio, instância, cabeçalho)</label>
+<button class="btn" type="submit" hx-post="/declarativo/plan" hx-target="#resultado" hx-swap="innerHTML">Comparar</button>
+<button class="btn btn-pri" type="submit" hx-post="/declarativo/aplicar" hx-target="#resultado" hx-swap="innerHTML" hx-confirm="Aplicar este arquivo?">Aplicar</button>
+</form>
+<div id="resultado" aria-live="polite"></div>
+{% endblock %}

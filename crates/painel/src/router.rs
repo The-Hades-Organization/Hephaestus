@@ -12,6 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 
 use crate::auth::{cookie_token, csrf_guard, login, login_form, logout, select_host};
+use crate::declarative_screens;
 use crate::env_history_screens;
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
 use crate::hosts_screens;
@@ -21,6 +22,8 @@ use crate::{
 };
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
+/// Um `hephaestus.toml` colado, já codificado como formulário (até 3 bytes por caractere).
+const MAX_CONFIG_FORM_BYTES: usize = 3 * 64 * 1024 + 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub fn router(state: PanelState) -> Router {
@@ -53,6 +56,20 @@ pub fn router(state: PanelState) -> Router {
             post(app_screens::header_remove),
         )
         .route("/apps/{name}/remover", post(app_screens::remove_app))
+        .route("/apps/{name}/config", get(declarative_screens::export))
+        .route(
+            "/apps/{name}/config/hephaestus.toml",
+            get(declarative_screens::export_download),
+        )
+        .route("/declarativo", get(declarative_screens::page))
+        .route(
+            "/declarativo/plan",
+            post(declarative_screens::plan).layer(DefaultBodyLimit::max(MAX_CONFIG_FORM_BYTES)),
+        )
+        .route(
+            "/declarativo/aplicar",
+            post(declarative_screens::apply).layer(DefaultBodyLimit::max(MAX_CONFIG_FORM_BYTES)),
+        )
         .route("/apps/{name}/metricas", get(screens::metrics))
         .route(
             "/apps/{name}/saude",

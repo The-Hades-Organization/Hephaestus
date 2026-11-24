@@ -48,6 +48,9 @@ chamadas são negadas e a negação fica na trilha.
 | `list_headers` | leitura | `app` | cabeçalhos de resposta definidos ou removidos na rota de cada domínio da app |
 | `set_header` | escrita | `app`, `domain`, `name`, `value` (opcional) | define um cabeçalho de resposta no domínio; sem `value`, remove o que a app enviar. Só nomes da lista fechada e valor ASCII de uma linha até 1024 bytes; o daemon recusa com `header_not_allowed` ou `header_value_invalid` |
 | `unset_header` | escrita | `app`, `domain`, `name` | tira a regra; a resposta volta a sair como a app a envia |
+| `plan_config` | leitura | `config` (texto do `hephaestus.toml`) | compara o arquivo com o estado atual, sem mudar nada; ver [declarativo.md](declarativo.md) |
+| `apply_config` | destrutiva | `config`, `confirm` (`true` para o que tira algo do ar) | aplica o arquivo passo a passo, cada passo com a permissão da operação; sem `confirm: true` o daemon recusa um plano que remove algo; nunca faz deploy de release |
+| `export_config` | leitura | `app` | o `hephaestus.toml` do estado atual, com env só por nome |
 | `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
 
 Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de

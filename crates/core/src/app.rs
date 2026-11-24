@@ -86,7 +86,7 @@ impl LinuxUser {
 }
 
 /// Nome de host em minúsculas, com ao menos dois rótulos.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Domain(String);
 text_newtype!(Domain);
 

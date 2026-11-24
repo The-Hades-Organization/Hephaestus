@@ -39,6 +39,27 @@ impl ApiRequest {
         removes_app.then_some(REMOVE_TIMEOUT)
     }
 
+    /// Corpo como vai ao fio: um `Value::String` segue cru (texto, o `hephaestus.toml`); qualquer
+    /// outro valor segue como JSON.
+    pub fn wire_body(&self) -> Option<String> {
+        self.body.as_ref().map(|body| match body {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+    }
+
+    pub fn content_type(&self) -> &'static str {
+        match self.body {
+            Some(Value::String(_)) => "text/plain; charset=utf-8",
+            _ => "application/json",
+        }
+    }
+
+    /// POST com corpo de texto cru, sem passar por JSON.
+    pub fn post_text(path: impl Into<String>, text: impl Into<String>) -> Self {
+        Self::post(path, Some(Value::String(text.into())))
+    }
+
     pub fn get(path: impl Into<String>) -> Self {
         Self {
             method: http::Method::GET,
@@ -108,6 +129,17 @@ mod tests {
         );
         assert_eq!(ApiRequest::get("/v1/apps/ola").timeout(), None);
         assert_eq!(ApiRequest::post("/v1/apps/ola/logs", None).timeout(), None);
+    }
+
+    #[test]
+    fn text_bodies_go_raw_and_json_bodies_stay_json() {
+        let text = ApiRequest::post_text("/v1/declarative/plan", "version = 1\n");
+        assert_eq!(text.wire_body().as_deref(), Some("version = 1\n"));
+        assert_eq!(text.content_type(), "text/plain; charset=utf-8");
+        let json = ApiRequest::post("/v1/x", Some(serde_json::json!({"a": 1})));
+        assert_eq!(json.wire_body().as_deref(), Some(r#"{"a":1}"#));
+        assert_eq!(json.content_type(), "application/json");
+        assert_eq!(ApiRequest::get("/v1/x").wire_body(), None);
     }
 
     #[test]

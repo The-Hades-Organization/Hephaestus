@@ -52,6 +52,9 @@ pub enum Tool {
     UnsetHeader,
     DeployStrategy,
     SetDeployStrategy,
+    PlanConfig,
+    ApplyConfig,
+    ExportConfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +64,7 @@ pub enum Kind {
     Destructive,
 }
 
-pub const ALL: [Tool; 31] = [
+pub const ALL: [Tool; 34] = [
     Tool::ListApps,
     Tool::ShowApp,
     Tool::FleetStatus,
@@ -93,6 +96,9 @@ pub const ALL: [Tool; 31] = [
     Tool::UnsetHeader,
     Tool::DeployStrategy,
     Tool::SetDeployStrategy,
+    Tool::PlanConfig,
+    Tool::ApplyConfig,
+    Tool::ExportConfig,
 ];
 
 impl Tool {
@@ -116,6 +122,9 @@ impl Tool {
             Self::Whoami => "whoami",
             Self::SetDomain => "set_domain",
             Self::UnsetDomain => "unset_domain",
+            Self::PlanConfig => "plan_config",
+            Self::ApplyConfig => "apply_config",
+            Self::ExportConfig => "export_config",
             Self::ProvisionDatabase => "provision_database",
             Self::ShowDatabase => "show_database",
             Self::BackupDatabase => "backup_database",
@@ -165,6 +174,18 @@ impl Tool {
             }
             Self::Whoami => "Mostra o ator e os papéis com que este servidor age.",
             Self::SetDomain => "Define o domínio público de uma app.",
+            Self::PlanConfig => {
+                "Compara um hephaestus.toml (texto) com o estado atual de uma app, sem mudar nada. \
+                 Devolve os campos que diferem, os que a API não aplica e os avisos."
+            }
+            Self::ApplyConfig => {
+                "Aplica um hephaestus.toml na ordem segura, passo a passo, com a permissão de cada \
+                 operação. Nunca faz deploy de release. Se o plano tira algo do ar (domínio, \
+                 instância, cabeçalho), exige confirm: true."
+            }
+            Self::ExportConfig => {
+                "Devolve o hephaestus.toml do estado atual de uma app (sem segredos: env só nomes)."
+            }
             Self::UnsetDomain => {
                 "Remove o domínio de uma app. Destrutivo: exige confirm igual ao nome da app."
             }
@@ -242,6 +263,8 @@ impl Tool {
             | Self::EnvHistory
             | Self::EnvDiff
             | Self::DeployStrategy
+            | Self::ExportConfig
+            | Self::PlanConfig
             | Self::ListHeaders => Kind::Read,
             Self::StartApp
             | Self::SetDomain
@@ -252,6 +275,7 @@ impl Tool {
             | Self::UnsetHeader
             | Self::SetDeployStrategy
             | Self::DeployFromRelease => Kind::Write,
+            Self::ApplyConfig => Kind::Destructive,
             Self::StopApp
             | Self::RestartApp
             | Self::UnsetDomain
@@ -275,7 +299,10 @@ impl Tool {
             | Self::ListRemoteReleases
             | Self::EnvHistory
             | Self::DeployStrategy
+            | Self::ExportConfig
             | Self::ListHeaders => schema_of::<AppArgs>(),
+            Self::PlanConfig => schema_of::<PlanConfigArgs>(),
+            Self::ApplyConfig => schema_of::<ApplyConfigArgs>(),
             Self::EnvDiff => schema_of::<EnvDiffArgs>(),
             Self::EnvRollback => schema_of::<EnvRollbackArgs>(),
             Self::AppHealth => schema_of::<HealthArgs>(),
@@ -424,6 +451,23 @@ struct RemoveArgs {
     /// Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.
     #[serde(default)]
     drop_database: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PlanConfigArgs {
+    /// Conteúdo do hephaestus.toml (um app por arquivo).
+    config: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ApplyConfigArgs {
+    /// Conteúdo do hephaestus.toml (um app por arquivo).
+    config: String,
+    /// `true` confirma que o plano pode tirar algo do ar (domínio, instância, cabeçalho).
+    #[serde(default)]
+    confirm: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -797,6 +841,30 @@ pub async fn run<G: Gateway>(
                 None => format!("/v1/apps/{app}/env/diff?from={}", args.from),
             };
             fetch(gateway, origin, ApiRequest::get(path)).await
+        }
+        Tool::PlanConfig => {
+            let args: PlanConfigArgs = parse_args(args)?;
+            let request = ApiRequest::post_text("/v1/declarative/plan", args.config);
+            fetch(gateway, origin, request).await
+        }
+        Tool::ApplyConfig => {
+            let args: ApplyConfigArgs = parse_args(args)?;
+            let path = if args.confirm {
+                "/v1/declarative/apply?confirm=true"
+            } else {
+                "/v1/declarative/apply"
+            };
+            fetch(gateway, origin, ApiRequest::post_text(path, args.config)).await
+        }
+        Tool::ExportConfig => {
+            let args: AppArgs = parse_args(args)?;
+            let app = checked_app(&args.app)?;
+            fetch(
+                gateway,
+                origin,
+                ApiRequest::get(format!("/v1/apps/{app}/export")),
+            )
+            .await
         }
         Tool::EnvRollback => {
             let args: EnvRollbackArgs = parse_args(args)?;

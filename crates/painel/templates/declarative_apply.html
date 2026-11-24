@@ -1,0 +1,6 @@
+{% if complete %}<p class="notice" role="status">Aplicado. O arquivo e o estado de {{ plan.app }} batem.</p>{% else %}<p class="notice" role="status">O apply não terminou tudo. O que já foi aplicado fica; corrija e rode de novo, ele converge.</p>{% endif %}
+<h2>Passos</h2>
+<table><thead><tr><th>Campo</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>
+{% for step in steps %}<tr><td><code>{{ step.field }}</code></td><td>{{ step.status }}</td><td>{{ step.detail }}</td></tr>
+{% endfor %}</tbody></table>
+{% include "declarative_table.html" %}

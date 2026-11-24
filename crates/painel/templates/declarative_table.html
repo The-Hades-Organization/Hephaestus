@@ -1,0 +1,9 @@
+<h2>{% if plan.app_exists %}Plano para {{ plan.app }}{% else %}Plano: criar {{ plan.app }}{% endif %}</h2>
+<p class="legend">{{ plan.pending }} a aplicar, {{ plan.not_applicable }} que a API não aplica, {{ plan.removals }} que tiram algo do ar.</p>
+{% for warning in plan.warnings %}<p class="notice" role="status">{{ warning }}</p>
+{% endfor %}
+{% if plan.rows.is_empty() %}<p class="notice" role="status">Nada a comparar.</p>{% else %}
+<table><thead><tr><th>Campo</th><th>Ação</th><th>Atual</th><th>Pedido</th><th>Nota</th></tr></thead><tbody>
+{% for row in plan.rows %}<tr><td><code>{{ row.field }}</code></td><td>{{ row.action }}{% if !row.applicable %} (não aplicável){% endif %}</td><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.note }}</td></tr>
+{% endfor %}</tbody></table>
+{% endif %}

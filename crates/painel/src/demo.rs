@@ -899,6 +899,11 @@ pub fn remote_releases() -> crate::ops::RemoteReleases {
     }
 }
 
+/// O `hephaestus.toml` que o esboço exportaria para uma app de demonstração.
+pub fn export_toml(name: &str) -> String {
+    format!("version = 1\n\n[app]\nname = \"{name}\"\ninstances = 1\n\n[domains]\naliases = []\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

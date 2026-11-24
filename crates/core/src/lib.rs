@@ -14,6 +14,7 @@ pub mod authz;
 pub mod availability;
 pub mod caddy;
 pub mod daemon_metrics;
+pub mod declarative;
 pub mod deploy;
 pub mod env;
 pub mod env_history;

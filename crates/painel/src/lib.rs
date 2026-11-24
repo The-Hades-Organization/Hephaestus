@@ -5,6 +5,7 @@ pub mod auth;
 pub mod availability_screens;
 pub mod backend;
 pub mod chart;
+pub mod declarative_screens;
 pub mod demo;
 pub mod env_history_screens;
 pub mod error;

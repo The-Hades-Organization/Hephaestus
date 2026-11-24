@@ -2,6 +2,8 @@
 //! saúde e voltar sozinho se a release nova não subir. As operações do `Manager` ficam em `ops`.
 
 pub mod blue_green;
+#[cfg(test)]
+mod declarative_tests;
 pub mod elf;
 pub mod github;
 pub mod hooks;
