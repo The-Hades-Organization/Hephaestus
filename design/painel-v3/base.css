@@ -1,0 +1,68 @@
+/* Base comum dos cinco mocks: fontes do repo, tokens claro/escuro, header e navegação atuais. */
+@font-face{font-family:Marcellus;font-weight:400;font-display:swap;src:url(../../crates/painel/assets/fonts/Marcellus-400.woff2) format("woff2")}
+@font-face{font-family:Figtree;font-weight:300 900;font-display:swap;src:url(../../crates/painel/assets/fonts/Figtree-Variable.woff2) format("woff2")}
+@font-face{font-family:"Geist Mono";font-weight:100 900;font-display:swap;src:url(../../crates/painel/assets/fonts/GeistMono-Variable.woff2) format("woff2")}
+:root{color-scheme:light;
+--terracota:#FF5B14;--verniz:#1E1512;--argila:#FBF8F4;
+--bg:#FBF8F4;--surf:#F2E9E0;--surf2:#E8DACC;--ink:#1E1512;--muted:#6A4535;--line:#E1D2C4;--line2:#CDB8A6;
+--ok:#0C8458;--ok-ink:#0A7650;--err:#C4161C;--brand-ink:#C73A00;--on-fill:#FFFFFF;
+--cab-bg:#1E1512;--cab-ink:#FBF8F4;--cab-line:#1E1512;
+--titulo:Marcellus,Georgia,serif;--corpo:Figtree,system-ui,sans-serif;--mono:"Geist Mono",ui-monospace,monospace}
+/* Escuro: mesmas matizes (laranja 17°, barro 20°-25°), luminosidade invertida; o laranja da marca fica igual no
+   preenchimento e clareia só quando é texto (--brand-ink). */
+:root[data-tema=escuro]{color-scheme:dark;
+--bg:#110C0A;--surf:#1E1512;--surf2:#2A1D17;--ink:#F5ECE3;--muted:#C9AE9C;--line:#3C2D25;--line2:#5A453B;
+--ok:#36C38C;--ok-ink:#36C38C;--err:#FF7A70;--brand-ink:#FF8A55;--on-fill:#110C0A;
+--cab-bg:#1E1512;--cab-ink:#F5ECE3;--cab-line:#54403A}
+*{box-sizing:border-box;margin:0;padding:0}
+html{-webkit-text-size-adjust:100%}
+body{font-family:var(--corpo);background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45;min-height:100vh;display:flex;flex-direction:column}
+a{color:inherit;text-decoration-color:var(--muted);text-underline-offset:2px}
+a:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--brand-ink);outline-offset:2px}
+button{font:inherit;color:inherit;cursor:pointer}
+.mono{font-family:var(--mono);font-size:.92em}
+.mut{color:var(--muted)}
+/* Header: o atual (barra verniz, marca, navegação em pílulas, faixa laranja de 6 px). No escuro ele fica um degrau
+   mais claro que a página (verniz sobre #110C0A), ganha filete de 1 px em cima e embaixo e a faixa laranja. */
+.cab{background:var(--cab-bg);color:var(--cab-ink);height:84px;display:flex;align-items:center;padding:0 40px;gap:48px;border-bottom:6px solid var(--terracota);border-top:1px solid var(--cab-line);flex:none;position:relative;z-index:5}
+.marca{color:var(--cab-ink);font-family:var(--titulo);font-size:26px;letter-spacing:.16em;text-transform:uppercase;display:flex;align-items:center;gap:14px;text-decoration:none}
+.marca svg{width:34px;height:34px}.marca .ac{stroke:var(--terracota)}
+.cab nav{display:flex;gap:6px}
+.cab nav a{padding:9px 16px;color:var(--cab-ink);text-decoration:none;font-weight:600;border-radius:999px;display:inline-flex;align-items:center;min-height:44px}
+.cab nav a[aria-current="page"]{background:var(--terracota);color:#1E1512}
+.cab nav a[aria-disabled]{opacity:.62;cursor:default}
+.cab nav .ico{display:none;width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8}
+.cab .host{margin-left:auto;display:flex;align-items:center;gap:14px;font-size:14px}
+.cab .host .m{display:none}
+.hostsel{min-height:44px;border-radius:999px;border:2px solid currentColor;padding:0 16px;background:transparent;color:var(--cab-ink);font-weight:600}
+.tema{min-height:44px;min-width:44px;border-radius:999px;border:2px solid currentColor;background:transparent;color:var(--cab-ink);padding:0 14px;font-weight:600;font-size:14px}
+.ex{font-size:11px;color:var(--muted);text-align:right;padding:6px 40px 0}
+/* Pílulas de estado: forma e palavra, nunca só cor */
+.pill{display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap;background:var(--ink);color:var(--bg)}
+.pill i{width:9px;height:9px;border-radius:50%;background:var(--ok);flex:none}
+.pill.err{background:var(--err);color:var(--on-fill)}.pill.err i{background:var(--on-fill);border-radius:0;transform:rotate(45deg);width:8px;height:8px}
+.pill.wait{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--ink)}.pill.wait i{background:transparent;box-shadow:inset 0 0 0 2px var(--ink)}
+.pill.off{background:var(--line);color:var(--ink)}.pill.off i{background:var(--muted)}
+.pill.warn{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 2px var(--terracota)}.pill.warn i{background:var(--terracota);border-radius:2px}
+.btn{min-height:44px;padding:0 20px;border-radius:999px;border:2px solid var(--ink);background:transparent;font-weight:700;display:inline-flex;align-items:center;gap:8px;text-decoration:none}
+.btn.pri{background:var(--ink);color:var(--bg)}
+.btn.danger{border-color:var(--err);color:var(--err)}
+[hidden]{display:none!important}
+.screen{display:none}.screen.on{display:block}
+svg.sp{display:block}
+.sk-line{fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linejoin:round}
+.sk-area{fill:var(--line);opacity:.7}
+.sk-lim{stroke:var(--muted);stroke-dasharray:3 3;stroke-width:1}
+.hs rect{fill:var(--ok)}.hs rect.f{fill:var(--err)}.hs rect.n{fill:var(--line2)}
+@media(max-width:720px){
+.cab{height:60px;padding:0 16px;gap:12px;border-bottom-width:5px}
+.marca{font-size:16px;letter-spacing:.1em;gap:8px;min-width:0}.marca svg{width:26px;height:26px;flex:none}.cab .host{gap:8px}.tema{padding:0 10px}
+.cab nav{position:fixed;left:0;right:0;bottom:0;z-index:20;height:64px;background:var(--bg);border-top:2px solid var(--ink);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0}
+.cab nav a{flex-direction:column;justify-content:center;gap:3px;padding:0;border-radius:0;font-size:11px;color:var(--muted);min-height:0}
+.cab nav a[aria-current="page"]{background:transparent;color:var(--ink);box-shadow:inset 0 3px 0 var(--terracota)}
+.cab nav .ico{display:block}
+.cab .host .d{display:none}.cab .host .m{display:inline;font-size:12px}
+.hostsel{font-size:13px;padding:0 6px;max-width:30vw}
+.ex{padding:6px 16px 0}
+body{padding-bottom:64px}
+}
