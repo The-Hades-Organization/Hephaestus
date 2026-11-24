@@ -15,6 +15,8 @@ const CGROUP_READ_CAP: u64 = 4096;
 /// para não depender do `DefaultStartLimit*` do host (`docs/decisoes.md`).
 const START_LIMIT_INTERVAL_SECS: u32 = 10;
 const START_LIMIT_BURST: u32 = 5;
+/// `TimeoutStopSec` das units que não são de slot: o app recebe `SIGTERM` e tem este prazo.
+pub const DEFAULT_STOP_TIMEOUT_SECS: u32 = 30;
 /// Unit guarda-chuva do PostgreSQL do host (pacote Debian/Ubuntu): `Wants=` a liga e `After=` ordena depois
 /// dos clusters, porque `postgresql@<versão>-<cluster>.service` declara `Before=postgresql.service`. Assim
 /// não se fixa o nome do cluster (`16-main`).
@@ -39,10 +41,22 @@ pub fn instance_unit_name(app: &crate::app::AppName, index: usize) -> String {
     }
 }
 
-/// Unit temporária do deploy azul/verde (`hephaestus-<app>-next.service`): roda a release nova na
-/// porta temporária enquanto a unit do app segue servindo a antiga.
-pub fn candidate_unit_name(app: &crate::app::AppName) -> String {
-    format!("{UNIT_PREFIX}{app}-next.service")
+/// Unit do slot: o `a` é a unit original, o `b` é `hephaestus-<app>-b.service`. O deploy sem
+/// downtime sobe a release nova no slot parado e a rota passa para ele.
+pub fn slot_unit_name(app: &crate::app::AppName, slot: crate::app::Slot) -> String {
+    match slot {
+        crate::app::Slot::A => unit_name(app),
+        crate::app::Slot::B => format!("{UNIT_PREFIX}{app}-b.service"),
+    }
+}
+
+/// Unit da instância `index` do app, seguindo o slot ativo na instância 0.
+pub fn app_instance_unit(app: &App, index: usize) -> String {
+    if index == 0 {
+        slot_unit_name(&app.name, app.active_slot)
+    } else {
+        instance_unit_name(&app.name, index)
+    }
 }
 
 /// Subdiretório do app com um arquivo `<i>.env` por instância 1.., que leva só `PORT=`.
@@ -147,28 +161,29 @@ pub fn render_template_unit(app: &App, layout: &AppLayout, with_database: bool) 
     render(app, layout, with_database, &UnitKind::Template)
 }
 
-/// Texto da unit temporária do deploy azul/verde: usuário, limites e hardening do app, mas o
-/// binário é o da release nova (sem passar pelo link `current`) e a porta é a temporária. Sem
-/// `[Install]`: ela nunca sobe no boot.
-pub fn render_candidate_unit(
+/// O que muda numa unit de slot: o binário é o da release dada (sem passar pelo link `current`,
+/// que só anda depois da troca), a porta é a do slot e `TimeoutStopSec` acompanha a drenagem.
+pub struct SlotUnit<'a> {
+    pub release_dir: &'a Path,
+    pub port: u16,
+    pub stop_timeout_secs: u32,
+}
+
+/// Texto da unit de um slot: usuário, limites e hardening do app, com `[Install]` (o slot ativo
+/// sobe no boot; o parado só é habilitado depois da troca).
+pub fn render_slot_unit(
     app: &App,
     layout: &AppLayout,
     with_database: bool,
-    release_dir: &Path,
-    port: u16,
+    slot: &SlotUnit<'_>,
 ) -> String {
-    render(
-        app,
-        layout,
-        with_database,
-        &UnitKind::Candidate { release_dir, port },
-    )
+    render(app, layout, with_database, &UnitKind::Slot(slot))
 }
 
 enum UnitKind<'a> {
     Main,
     Template,
-    Candidate { release_dir: &'a Path, port: u16 },
+    Slot(&'a SlotUnit<'a>),
 }
 
 fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_>) -> String {
@@ -176,7 +191,7 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_
     let app_dir = layout.app_dir.display();
     let data_dir = layout.data_dir.display();
     let exec_dir = match kind {
-        UnitKind::Candidate { release_dir, .. } => release_dir.display().to_string(),
+        UnitKind::Slot(slot) => slot.release_dir.display().to_string(),
         UnitKind::Main | UnitKind::Template => format!("{app_dir}/current"),
     };
     let workdir = if app.workdir_data {
@@ -201,15 +216,16 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_
             format!("Hephaestus app {name}"),
             format!("Environment=PORT={}\n", app.port),
         ),
-        UnitKind::Candidate { port, .. } => (
-            format!("Hephaestus app {name} (release candidata)"),
-            format!("Environment=PORT={port}\n"),
+        UnitKind::Slot(slot) => (
+            format!("Hephaestus app {name} (slot)"),
+            format!("Environment=PORT={}\n", slot.port),
         ),
     };
-    let install = match kind {
-        UnitKind::Candidate { .. } => "",
-        UnitKind::Main | UnitKind::Template => "\n[Install]\nWantedBy=multi-user.target\n",
+    let stop_timeout = match kind {
+        UnitKind::Slot(slot) => slot.stop_timeout_secs,
+        UnitKind::Main | UnitKind::Template => DEFAULT_STOP_TIMEOUT_SECS,
     };
+    let install = "\n[Install]\nWantedBy=multi-user.target\n";
     format!(
         "[Unit]\n\
          Description={description}\n\
@@ -228,6 +244,8 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_
          Environment=HOME={data_dir}\n\
          Restart=on-failure\n\
          RestartSec=2\n\
+         KillSignal=SIGTERM\n\
+         TimeoutStopSec={stop_timeout}\n\
          MemoryMax={memory}M\n\
          CPUQuota={cpu}%\n\
          ProtectSystem=strict\n\
@@ -364,6 +382,7 @@ mod tests {
             aliases: Vec::new(),
             workdir_data: false,
             extra_ports: Vec::new(),
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -411,6 +430,7 @@ mod tests {
             aliases: Vec::new(),
             workdir_data: false,
             extra_ports: vec![20001],
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -431,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn candidate_unit_runs_the_new_release_on_the_temporary_port_without_install() {
+    fn slot_unit_runs_the_pinned_release_on_its_own_port_with_the_drain_deadline() {
         let dir = std::env::temp_dir().join(format!("hephaestus-unit-cand-{}", std::process::id()));
         let root = AppsRoot::open(&dir).unwrap();
         let name = AppName::parse("api").unwrap();
@@ -444,14 +464,22 @@ mod tests {
             aliases: Vec::new(),
             workdir_data: false,
             extra_ports: Vec::new(),
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
         let layout = root.layout(&name).unwrap();
         let release = layout.app_dir.join("releases/r2");
-        let unit = render_candidate_unit(&app, &layout, false, &release, 20007);
+        let slot = SlotUnit {
+            release_dir: &release,
+            port: 20007,
+            stop_timeout_secs: 20,
+        };
+        let unit = render_slot_unit(&app, &layout, false, &slot);
         for needle in [
-            "release candidata",
+            "(slot)",
+            "TimeoutStopSec=20\n",
+            "KillSignal=SIGTERM\n",
             "Environment=PORT=20007\n",
             "MemoryMax=64M",
             "CPUQuota=50%",
@@ -463,7 +491,6 @@ mod tests {
         }
         assert!(unit.contains(&release.display().to_string()), "{unit}");
         assert!(!unit.contains("/current"), "{unit}");
-        assert!(!unit.contains("[Install]"), "{unit}");
         assert!(!unit.contains("Environment=PORT=8080"), "{unit}");
     }
 
@@ -481,6 +508,7 @@ mod tests {
             aliases: Vec::new(),
             workdir_data: false,
             extra_ports: Vec::new(),
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };
@@ -511,6 +539,7 @@ mod tests {
             aliases: Vec::new(),
             workdir_data: false,
             extra_ports: Vec::new(),
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms: 0,
         };

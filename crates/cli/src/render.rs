@@ -409,10 +409,28 @@ pub fn deploy_report(report: &DeployReport) -> String {
     if let Some(reason) = &report.reason {
         lines.push(format!("motivo: {reason}"));
     }
+    if let Some(drain) = &report.drain {
+        lines.push(drain_line(drain));
+    }
+    if let Some(warning) = &report.migration_warning {
+        lines.push(format!("aviso de migração: {warning}"));
+    }
     if let Some(output) = &report.migration_output {
         lines.push(format!("migração:\n{output}"));
     }
     lines.join("\n")
+}
+
+/// Uma linha com as medidas da drenagem; `?` onde a contagem de conexões não pôde ser lida.
+pub fn drain_line(drain: &hephaestus_api::DrainReport) -> String {
+    let count = |value: Option<u32>| value.map_or_else(|| "?".to_string(), |n| n.to_string());
+    format!(
+        "drenagem: {} conexões no início, {} ms (prazo {} ms), {} cortadas pelo prazo",
+        count(drain.connections_at_start),
+        drain.drained_ms,
+        drain.deadline_ms,
+        count(drain.connections_cut)
+    )
 }
 
 pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
@@ -422,10 +440,21 @@ pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
         StrategySource::Config => "do arquivo de configuração",
         _ => "padrão",
     };
-    format!(
+    let mut text = format!(
         "estratégia de deploy: {} ({source})",
         view.strategy.as_str()
-    )
+    );
+    if let Some(effective) = view
+        .effective
+        .filter(|effective| *effective != view.strategy)
+    {
+        text.push_str(&format!(
+            "\nvale hoje: {}, porque {}",
+            effective.as_str(),
+            view.reason.as_deref().unwrap_or("uma condição não vale")
+        ));
+    }
+    text
 }
 
 pub fn log_line(line: &LogLine) -> String {
@@ -718,9 +747,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn drain_line_shows_the_measures_and_a_question_mark_when_unmeasured() {
+        let measured = hephaestus_api::DrainReport {
+            deadline_ms: 30_000,
+            connections_at_start: Some(4),
+            drained_ms: 1_200,
+            connections_cut: Some(0),
+        };
+        assert_eq!(
+            drain_line(&measured),
+            "drenagem: 4 conexões no início, 1200 ms (prazo 30000 ms), 0 cortadas pelo prazo"
+        );
+        let unmeasured = hephaestus_api::DrainReport {
+            connections_at_start: None,
+            connections_cut: None,
+            ..measured
+        };
+        assert!(drain_line(&unmeasured).contains("? conexões no início"));
+        assert!(drain_line(&unmeasured).contains("? cortadas"));
+    }
+
+    #[test]
     fn strategy_view_names_the_strategy_and_where_it_came_from() {
         use hephaestus_api::{DeployStrategy, DeployStrategyView, StrategySource};
-        let view = |strategy, source| DeployStrategyView { strategy, source };
+        let view = |strategy, source| DeployStrategyView {
+            strategy,
+            source,
+            effective: None,
+            reason: None,
+        };
         assert_eq!(
             strategy_view(&view(DeployStrategy::BlueGreen, StrategySource::Chosen)),
             "estratégia de deploy: blue_green (escolhida)"

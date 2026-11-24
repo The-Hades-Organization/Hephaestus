@@ -14,7 +14,7 @@ use hephaestus_core::daemon_metrics::{self, SelfProbe};
 use hephaestus_core::events;
 use hephaestus_core::metrics::{SAMPLE_INTERVAL_SECS, Sample};
 use hephaestus_core::store::Db;
-use hephaestus_core::systemd::{ServiceManager, instance_unit_name, observed_from};
+use hephaestus_core::systemd::{ServiceManager, app_instance_unit, observed_from};
 use tokio::sync::watch;
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
@@ -33,13 +33,7 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
     for app in apps {
         let sample = sample_app(services, &app, now_ms);
         // Eventos observados (queda, falta de memória, reinício do systemd) saem da mesma rodada.
-        if let Err(error) = events::observe::record_observation(
-            db,
-            services,
-            &app.name,
-            app.instance_count(),
-            now_ms,
-        ) {
+        if let Err(error) = events::observe::record_observation(db, services, &app, now_ms) {
             tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei eventos");
         }
         match db.insert_sample(&app.name, &sample) {
@@ -62,7 +56,7 @@ fn sample_app(services: &dyn ServiceManager, app: &App, now_ms: i64) -> Sample {
         health: HealthResult::NotRunning,
     };
     for (index, port) in app.ports().into_iter().enumerate() {
-        let unit = instance_unit_name(&app.name, index);
+        let unit = app_instance_unit(app, index);
         let running = services
             .status(&unit)
             .is_ok_and(|status| observed_from(&status) == ObservedState::Running);

@@ -18,7 +18,7 @@ use crate::authz::PERM_APP_LOGS;
 use crate::error::CoreError;
 use crate::iso_utc;
 use crate::manager::Manager;
-use crate::systemd::unit_name;
+use crate::systemd::app_instance_unit;
 
 pub const DEFAULT_LINES: usize = 100;
 pub const MAX_LINES: usize = 1000;
@@ -301,7 +301,7 @@ impl Manager {
         query: &LogQuery,
     ) -> Result<OpenedLogs, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_LOGS)?;
-        self.load_app(&name)?;
+        let unit = app_instance_unit(&self.load_app(&name)?, 0);
         let params = serde_json::json!({
             "app": name.as_str(),
             "lines": query.lines,
@@ -315,7 +315,7 @@ impl Manager {
             params,
             || {
                 self.logs
-                    .open(&unit_name(&name), query, now_ms)
+                    .open(&unit, query, now_ms)
                     .map(|stream| OpenedLogs { stream })
             },
         )
@@ -341,12 +341,12 @@ impl Manager {
         query: &LogQuery,
     ) -> Result<LogPage, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_LOGS)?;
-        self.load_app(&name)?;
+        let unit = app_instance_unit(&self.load_app(&name)?, 0);
         if query.lines == 0 {
             return Ok(LogPage { lines: Vec::new() });
         }
         let now_ms = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
-        let stream = self.logs.open(&unit_name(&name), query, now_ms)?;
+        let stream = self.logs.open(&unit, query, now_ms)?;
         self.collect_page(OpenedLogs { stream }, query.lines)
     }
 

@@ -127,6 +127,7 @@ fn harness() -> Harness {
         caddy: None,
         locks: AppLocks::default(),
         releases: std::sync::Arc::new(hephaestus_core::deploy::github::NoReleaseSource),
+        connections: std::sync::Arc::new(hephaestus_core::deploy::connections::ProcNetCounter),
     };
     let manager = Manager::new(ManagerDeps {
         db: Db::open_in_memory(&clock).unwrap(),

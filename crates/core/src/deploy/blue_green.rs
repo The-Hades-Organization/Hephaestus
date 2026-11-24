@@ -99,6 +99,26 @@ fn plan_blue_green(input: &PlanInput<'_>, source: StrategySource) -> Plan {
     }
 }
 
+/// Por que o azul/verde não vale hoje para o app, quando a estratégia efetiva é azul/verde.
+/// `None`: o deploy vai usá-lo (ou a estratégia efetiva já é o reinício).
+pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
+    let (strategy, _) = effective_strategy(input.chosen, input.configured, input.has_health_url);
+    if strategy != DeployStrategy::BlueGreen {
+        return None;
+    }
+    if let Some(missing) = missing_precondition(input) {
+        return Some(missing.to_string());
+    }
+    input
+        .limits
+        .check_memory(input.other_apps_mb, input.app_memory_mb, VERSIONS_IN_WINDOW)
+        .err()
+        .map(|error| match error {
+            CoreError::Conflict(reason) => format!("duas versões no ar, {reason}"),
+            other => other.to_string(),
+        })
+}
+
 /// Azul/verde vale para um app de uma instância que já serve por uma rota do Caddy.
 fn missing_precondition(input: &PlanInput<'_>) -> Option<&'static str> {
     if input.instances != 1 {
@@ -122,6 +142,20 @@ mod tests {
             memory_ceiling_mb: ceiling,
             ..InstanceLimits::default()
         }
+    }
+
+    #[test]
+    fn the_blocker_names_why_the_default_blue_green_falls_back_to_restart() {
+        let limits = limits(1024);
+        let mut input = input(&limits);
+        assert_eq!(blue_green_blocker(&input), None);
+        input.has_route = false;
+        assert_eq!(
+            blue_green_blocker(&input).as_deref(),
+            Some("o app não tem domínio no Caddy")
+        );
+        input.has_health_url = false;
+        assert_eq!(blue_green_blocker(&input), None, "o padrão já é o reinício");
     }
 
     fn input(limits: &InstanceLimits) -> PlanInput<'_> {

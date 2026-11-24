@@ -76,6 +76,28 @@ pub struct DeployReport {
     /// seguiu pelo reinício.
     #[serde(default)]
     pub notice: Option<String>,
+    /// Drenagem da release antiga, quando o deploy foi azul/verde e a troca ficou.
+    #[serde(default)]
+    pub drain: Option<DrainReport>,
+    /// Há migração de esquema pendente na release nova e duas versões ficaram no ar juntas
+    /// (o esquema precisa ser compatível com as duas: expandir, depois contrair).
+    #[serde(default)]
+    pub migration_warning: Option<String>,
+}
+
+/// O que a drenagem da release antiga mediu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrainReport {
+    /// Prazo de drenagem configurado, em ms.
+    pub deadline_ms: u64,
+    /// Conexões estabelecidas na porta da antiga quando a drenagem começou. `None` se não deu
+    /// para medir.
+    pub connections_at_start: Option<u32>,
+    /// Tempo entre o início da drenagem e a parada da antiga, em ms.
+    pub drained_ms: u64,
+    /// Conexões ainda abertas quando o prazo venceu e a antiga foi morta. `None` se não deu
+    /// para medir.
+    pub connections_cut: Option<u32>,
 }
 
 /// Como o deploy troca a release de um app de uma instância.
@@ -123,6 +145,13 @@ pub struct DeployStrategyView {
     /// A estratégia que o próximo deploy vai tentar.
     pub strategy: DeployStrategy,
     pub source: StrategySource,
+    /// O que o próximo deploy vai fazer de fato: igual a `strategy`, ou `restart` quando uma
+    /// condição do azul/verde não vale hoje. Ausente em servidor anterior a esta medida.
+    #[serde(default)]
+    pub effective: Option<DeployStrategy>,
+    /// Por que `effective` difere de `strategy` (domínio, instâncias, memória).
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 /// Corpo de `PUT /v1/apps/{nome}/deploy-strategy`. `strategy: null` volta à configuração ou ao

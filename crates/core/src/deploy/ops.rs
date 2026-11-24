@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hephaestus_api::{
-    AppView, DeployOutcome, DeployReport, DeployStrategy, DesiredState, DomainRequest, ErrorCode,
-    ObservedState, ReleaseList, ReleaseView, RollbackRequest,
+    AppView, DeployOutcome, DeployReport, DeployStrategy, DesiredState, DomainRequest, DrainReport,
+    ErrorCode, ObservedState, ReleaseList, ReleaseView, RollbackRequest,
 };
 use themis::Explanation;
 
@@ -38,6 +38,8 @@ const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
 /// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
 const NEW_INSTANCE_TIMEOUT: Duration = Duration::from_secs(30);
 const NEW_INSTANCE_POLL: Duration = Duration::from_millis(100);
+const MSG_MIGRATION_TWO_VERSIONS: &str = "a migração rodou com a release antiga ainda no ar: o \
+    esquema precisa servir às duas versões (expandir, depois contrair)";
 const MSG_START_LIMIT: &str =
     "o systemd recusou iniciar a unit: reinícios demais num intervalo curto";
 
@@ -99,14 +101,16 @@ impl Drop for UploadTicket {
 }
 
 /// Saída da ativação de uma release, antes de virar `DeployReport`.
-pub(super) struct Activation {
-    pub(super) outcome: DeployOutcome,
-    pub(super) current: Option<Version>,
-    pub(super) health_ok: bool,
-    pub(super) reason: Option<String>,
+pub(crate) struct Activation {
+    pub(crate) outcome: DeployOutcome,
+    pub(crate) current: Option<Version>,
+    pub(crate) health_ok: bool,
+    pub(crate) reason: Option<String>,
     /// Há volta automática a registrar na auditoria (só o reinício a faz; no azul/verde a
     /// release antiga nunca saiu do ar).
-    pub(super) audit_rollback: bool,
+    pub(crate) audit_rollback: bool,
+    /// Medidas da drenagem da release antiga (só no deploy sem downtime que ficou).
+    pub(crate) drain: Option<DrainReport>,
 }
 
 /// Fatos do deploy que só aparecem durante a ativação e entram na auditoria e no relatório.
@@ -114,6 +118,8 @@ pub(super) struct Activation {
 struct DeployExtras {
     migration_output: Option<String>,
     audit_rollback: bool,
+    /// Etapas da troca de slot, para a auditoria.
+    stages: Vec<String>,
 }
 
 impl Manager {
@@ -219,12 +225,16 @@ impl Manager {
         if let Some(output) = &extras.migration_output {
             params["migration_output"] = output.clone().into();
         }
+        if !extras.stages.is_empty() {
+            params["stages"] = extras.stages.clone().into();
+        }
         if let Ok(report) = &outcome {
             params["outcome"] = serde_json::to_value(report.outcome)?;
             params["health_ok"] = report.health_ok.into();
             params["reason"] = report.reason.clone().into();
             params["strategy"] = serde_json::to_value(report.strategy)?;
             params["notice"] = report.notice.clone().into();
+            params["drain"] = serde_json::to_value(report.drain)?;
         }
         let audit = self.record_operation(
             &ticket.caller,
@@ -285,13 +295,21 @@ impl Manager {
             self.migrate_or_remove(&runtime, &config, &app, &layout, &release)?;
         let plan = self.plan_deploy(&runtime, &config, &app, &layout)?;
         let mut notice = None;
+        let mut migration_warning = None;
         let activation = match &plan {
             Plan::BlueGreen => {
                 let stage = Stage {
                     version: release.version.clone(),
-                    actor: ticket.caller.actor.to_string(),
+                    actor: Some(ticket.caller.actor.to_string()),
+                    move_current: true,
                 };
-                self.activate_blue_green(&runtime, &config, &app, &layout, &stage)?
+                let (activation, trail) =
+                    self.switch_slot(&runtime, &config, &app, &layout, &stage)?;
+                extras.stages = trail.into_lines();
+                if config.migrate.is_some() && activation.outcome == DeployOutcome::Activated {
+                    migration_warning = Some(MSG_MIGRATION_TWO_VERSIONS.to_string());
+                }
+                activation
             }
             Plan::Restart { notice: text } => {
                 notice.clone_from(text);
@@ -311,6 +329,8 @@ impl Manager {
             migration_output: None,
             strategy: Some(plan.strategy()),
             notice,
+            drain: activation.drain,
+            migration_warning,
         })
     }
 
@@ -407,6 +427,7 @@ impl Manager {
                     health_ok: true,
                     reason: None,
                     audit_rollback: false,
+                    drain: None,
                 });
             }
             Err(reason) => reason,
@@ -448,6 +469,7 @@ impl Manager {
             health_ok: false,
             reason: Some(reason),
             audit_rollback: true,
+            drain: None,
         })
     }
 
@@ -474,6 +496,7 @@ impl Manager {
         config: &AppDeployConfig,
         app: &App,
     ) -> Result<(), String> {
+        self.repin_active_unit(runtime, app)?;
         for (unit, port) in self.instance_targets(app) {
             self.restart_instance_and_check(runtime, config, app, &unit, port)?;
         }
@@ -484,6 +507,36 @@ impl Manager {
                 "não consegui gravar o estado desejado".to_string()
             })?;
         Ok(())
+    }
+
+    /// Depois de uma troca de slot a unit ativa roda `releases/<v>` fixa, não o link `current`.
+    /// O reinício simples troca só o link: sem refazer a unit, ele subiria o binário antigo.
+    fn repin_active_unit(&self, runtime: &DeployRuntime, app: &App) -> Result<(), String> {
+        let slots_used = self.db.standby_port(&app.name).map_err(|error| {
+            tracing::warn!(app = %app.name, error = %error, "não consegui ler os slots do app");
+            "não consegui ler os slots do app".to_string()
+        })?;
+        if slots_used.is_none() {
+            return Ok(());
+        }
+        let layout = self.apps_root.layout(&app.name).map_err(|error| {
+            tracing::warn!(app = %app.name, error = %error, "layout do app indisponível");
+            "layout do app indisponível".to_string()
+        })?;
+        let Some(current) = layout.current_release() else {
+            return Ok(());
+        };
+        let dir = layout
+            .release_dir(&current)
+            .map_err(|_| "release atual indisponível".to_string())?;
+        self.install_slot_unit(
+            app,
+            &layout,
+            app.active_slot,
+            &dir,
+            app.port,
+            runtime.settings.drain,
+        )
     }
 
     pub(super) fn restart_instance_and_check(
@@ -645,8 +698,8 @@ impl Manager {
         params: &mut serde_json::Value,
     ) -> Result<DeployReport, CoreError> {
         let runtime = Arc::clone(self.deploy_runtime()?);
-        let app = self.load_app(name)?;
         let _guard = runtime.locks.acquire(name)?;
+        let app = self.load_app(name)?;
         let layout = self.apps_root.layout(name)?;
         let undo = read_undo(&layout);
         let target = match &request.release {
@@ -665,10 +718,31 @@ impl Manager {
             .into_iter()
             .find(|release| release.version == target)
             .ok_or(CoreError::NotFound)?;
-        point_links(&layout, &target, undo.old_current.as_ref())?;
         params["from"] = undo.old_current.as_ref().map(ToString::to_string).into();
         params["to"] = target.as_str().into();
         let config = runtime.settings.app(name);
+        if self.plan_deploy(&runtime, &config, &app, &layout)? == Plan::BlueGreen {
+            let stage = Stage {
+                version: target.clone(),
+                actor: None,
+                move_current: true,
+            };
+            let (activation, trail) = self.switch_slot(&runtime, &config, &app, &layout, &stage)?;
+            params["stages"] = trail.into_lines().into();
+            return Ok(DeployReport {
+                outcome: activation.outcome,
+                release: release_view(&layout, name, &release, activation.current.as_ref()),
+                current: activation.current.map(|version| version.to_string()),
+                health_ok: activation.health_ok,
+                reason: activation.reason,
+                migration_output: None,
+                strategy: Some(DeployStrategy::BlueGreen),
+                notice: None,
+                drain: activation.drain,
+                migration_warning: None,
+            });
+        }
+        point_links(&layout, &target, undo.old_current.as_ref())?;
         let health = self.restart_and_check(&runtime, &config, &app);
         Ok(DeployReport {
             outcome: DeployOutcome::Activated,
@@ -679,6 +753,8 @@ impl Manager {
             migration_output: None,
             strategy: Some(DeployStrategy::Restart),
             notice: None,
+            drain: None,
+            migration_warning: None,
         })
     }
 

@@ -1,68 +1,61 @@
-//! Deploy azul/verde de um app de uma instância: a release nova sobe numa porta temporária, passa
-//! na saúde e só então a rota do Caddy muda; a antiga é drenada e a nova volta para a porta oficial.
-//! A decisão (qual estratégia, se cabe na memória) mora em `blue_green`; aqui só se executa.
+//! Troca de release sem downtime de um app de uma instância, por slots alternados `a`/`b`: a release
+//! sobe no slot parado (outra unit, outra porta), passa na saúde, a rota do Caddy muda numa única
+//! atualização, o `current` anda e o slot antigo é drenado com `SIGTERM`. O slot que entrou vira o
+//! ativo e a porta dele vira `apps.port`: não há segundo reinício. Serve ao deploy, ao rollback, ao
+//! `restart` e ao `env set --restart`. A decisão (estratégia, memória) mora em `blue_green`.
 
-use std::collections::HashSet;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use hephaestus_api::{DeployOutcome, DesiredState, EventKind};
+use hephaestus_api::{DeployOutcome, DesiredState, DrainReport, EventKind};
 
 use super::blue_green::{Plan, PlanInput, plan};
 use super::install::{point_links, read_undo, restore_links};
 use super::ops::Activation;
 use super::{AppDeployConfig, DeployRuntime};
-use crate::app::{App, AppName, Version};
+use crate::app::{App, AppName, Slot, Version};
 use crate::error::CoreError;
 use crate::events::{NewEvent, shorten};
 use crate::layout::AppLayout;
 use crate::manager::{Manager, now_ms};
-use crate::systemd::{candidate_unit_name, render_candidate_unit, unit_name};
+use crate::systemd::{SlotUnit, render_slot_unit, slot_unit_name};
 
-/// Passo entre duas sondas da release nova depois da troca da rota.
-const WATCH_POLL: Duration = Duration::from_secs(1);
+/// Passo entre duas sondas do slot novo depois da troca da rota, e da contagem de conexões.
+const POLL: Duration = Duration::from_millis(250);
+/// Folga de `TimeoutStopSec` além da drenagem, para o systemd não matar antes do prazo medido.
+const STOP_GRACE: Duration = Duration::from_secs(2);
 
-/// Quem fez o deploy e qual versão, para os eventos de etapa.
-pub(super) struct Stage {
-    pub(super) version: Version,
-    pub(super) actor: String,
+/// Quem pediu a troca e a versão que vai ao ar, para os eventos de etapa.
+pub(crate) struct Stage {
+    pub(crate) version: Version,
+    pub(crate) actor: Option<String>,
+    /// `true`: o `current` anda para `version` quando a troca é confirmada (deploy e rollback).
+    /// `false`: reinício da release atual (restart e env), com os links como estão.
+    pub(crate) move_current: bool,
 }
 
-/// Porta temporária reservada em memória; libera ao sair de escopo, com sucesso ou falha.
-pub(crate) struct StagingPort {
-    held: Arc<Mutex<HashSet<u16>>>,
-    port: u16,
-    /// A candidata segue de pé nesta porta: não liberar até o daemon reiniciar.
-    kept: bool,
-}
+/// Etapas da troca, uma linha por etapa, para a trilha de auditoria.
+#[derive(Default)]
+pub(crate) struct Trail(Vec<String>);
 
-impl StagingPort {
-    pub(crate) const fn port(&self) -> u16 {
-        self.port
+impl Trail {
+    fn step(&mut self, started: Instant, text: impl Into<String>) {
+        self.0.push(format!(
+            "{}ms {}",
+            started.elapsed().as_millis(),
+            text.into()
+        ));
     }
 
-    /// Mantém a porta reservada depois do deploy, porque a candidata continua servindo nela.
-    fn keep(&mut self) {
-        self.kept = true;
-    }
-}
-
-impl Drop for StagingPort {
-    fn drop(&mut self) {
-        if self.kept {
-            return;
-        }
-        self.held
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.port);
+    pub(crate) fn into_lines(self) -> Vec<String> {
+        self.0
     }
 }
 
 impl Manager {
-    /// Reúne os fatos do app e pergunta ao planejador puro como este deploy deve ser feito.
-    pub(super) fn plan_deploy(
+    /// Reúne os fatos do app e pergunta ao planejador puro como a troca deve ser feita.
+    pub(crate) fn plan_deploy(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
@@ -84,75 +77,88 @@ impl Manager {
         }))
     }
 
-    fn reserve_staging_port(&self) -> Result<StagingPort, CoreError> {
-        let mut held = self
-            .staging_ports
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut used = self.db.used_ports()?;
-        used.extend(held.iter().copied());
-        let port = self.instance_limits.allocate_ports(&used, 1)?[0];
-        held.insert(port);
-        Ok(StagingPort {
-            held: Arc::clone(&self.staging_ports),
-            port,
-            kept: false,
-        })
+    /// Porta do slot parado: a guardada, ou uma nova da faixa de instâncias, gravada de uma vez.
+    fn standby_port(&self, app: &App) -> Result<u16, CoreError> {
+        if let Some(port) = self.db.standby_port(&app.name)? {
+            return Ok(port);
+        }
+        let port = {
+            let _held = self
+                .staging_ports
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let used = self.db.used_ports()?;
+            let port = self.instance_limits.allocate_ports(&used, 1)?[0];
+            self.db.reserve_standby_port(&app.name, port)?;
+            port
+        };
+        Ok(port)
     }
 
-    /// Troca a release sem janela de erro: sobe a nova ao lado, confere a saúde, troca a rota,
-    /// vigia, drena a antiga e leva a nova para a porta oficial. Falha antes da troca não muda
-    /// nada para o usuário; falha depois dela devolve a rota para a antiga, ainda viva.
-    pub(super) fn activate_blue_green(
+    /// Sobe a release no slot parado, troca a rota, vigia, confirma (links, slot, boot) e drena o
+    /// slot antigo. Falha em qualquer passo antes da confirmação deixa rota, `current`, slot e
+    /// unit antiga como estavam; o resultado diz o motivo.
+    pub(crate) fn switch_slot(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
         app: &App,
         layout: &AppLayout,
         stage: &Stage,
-    ) -> Result<Activation, CoreError> {
-        let candidate = candidate_unit_name(&app.name);
+    ) -> Result<(Activation, Trail), CoreError> {
+        let started = Instant::now();
+        let mut trail = Trail::default();
+        let drain = runtime.settings.drain_for(config);
+        let (old_slot, new_slot) = (app.active_slot, app.active_slot.other());
+        let (old_unit, new_unit) = (
+            slot_unit_name(&app.name, old_slot),
+            slot_unit_name(&app.name, new_slot),
+        );
+        let old_port = app.port;
+        let new_port = self.standby_port(app)?;
+        let old_release = layout.current_release();
         let release_dir = layout.release_dir(&stage.version)?;
-        let mut staging = self.reserve_staging_port()?;
-        self.discard_candidate(&app.name, &candidate);
-        if let Err(reason) = self.start_candidate(
+
+        self.discard_slot(&app.name, &new_unit);
+        if let Err(reason) = self.start_slot(
             runtime,
             config,
             app,
             layout,
+            new_slot,
             &release_dir,
-            &candidate,
-            &staging,
+            new_port,
+            drain,
         ) {
-            self.discard_candidate(&app.name, &candidate);
-            return Ok(self.untouched(layout, reason));
+            self.discard_slot(&app.name, &new_unit);
+            trail.step(started, format!("subida falhou: {reason}"));
+            return Ok((self.untouched(layout, reason), trail));
         }
+        trail.step(
+            started,
+            format!(
+                "subida e saúde ok: slot {} na porta {new_port}",
+                new_slot.as_str()
+            ),
+        );
         self.record_stage(
             app,
             stage,
             EventKind::DeployStaged,
             format!(
-                "subiu na porta temporária {} e passou na saúde",
-                staging.port()
+                "subiu no slot {} (porta {new_port}) e passou na saúde",
+                new_slot.as_str()
             ),
         );
 
-        let undo = read_undo(layout);
-        let previous = undo
-            .old_current
-            .as_ref()
-            .filter(|old| **old != stage.version);
-        if let Err(error) = point_links(layout, &stage.version, previous) {
-            self.restore_links_logged(layout, &undo);
-            self.discard_candidate(&app.name, &candidate);
-            return Err(error);
-        }
-        if let Err(error) = self.sync_route_to(app, &[staging.port()]) {
+        if let Err(error) = self.sync_route_to(app, &[new_port]) {
             tracing::warn!(app = %app.name, error = %error, "o Caddy recusou a troca da rota");
-            self.restore_links_logged(layout, &undo);
-            self.discard_candidate(&app.name, &candidate);
-            return Ok(self.untouched(layout, "o Caddy recusou a troca da rota".to_string()));
+            self.discard_slot(&app.name, &new_unit);
+            trail.step(started, "troca de rota recusada pelo Caddy");
+            let reason = "o Caddy recusou a troca da rota".to_string();
+            return Ok((self.untouched(layout, reason), trail));
         }
+        trail.step(started, format!("rota na porta {new_port}"));
         self.record_stage(
             app,
             stage,
@@ -160,34 +166,130 @@ impl Manager {
             "a rota passou para a release nova".to_string(),
         );
 
-        if let Err(reason) = self.watch_candidate(
+        if let Err(reason) = self.watch_slot(
             runtime,
             config,
-            &candidate,
-            staging.port(),
+            &new_unit,
+            new_port,
             runtime.settings.switch_watch,
         ) {
-            let activation = self.back_to_old(app, layout, &undo, &candidate, reason);
-            self.keep_port_if_alive(&mut staging, &candidate);
-            return Ok(activation);
+            trail.step(started, format!("vigia falhou: {reason}"));
+            let activation = self.back_to_old(app, layout, &new_unit, reason);
+            return Ok((activation, trail));
         }
+        trail.step(started, "vigia ok");
 
-        let drain = runtime.settings.drain_for(config);
-        std::thread::sleep(drain);
-        let activation = self.fold_back(runtime, config, app, stage, &candidate, drain);
-        self.keep_port_if_alive(&mut staging, &candidate);
-        Ok(activation)
+        if let Err(reason) = self.confirm(
+            app,
+            layout,
+            stage,
+            (old_slot, &old_unit),
+            (new_slot, &new_unit),
+        ) {
+            trail.step(started, format!("confirmação falhou: {reason}"));
+            let activation = self.back_to_old(app, layout, &new_unit, reason);
+            return Ok((activation, trail));
+        }
+        trail.step(started, "slot, links e boot confirmados");
+
+        let report = self.drain_slot(
+            runtime,
+            &DrainTarget {
+                app,
+                layout,
+                slot: old_slot,
+                unit: &old_unit,
+                port: old_port,
+                release: old_release.as_ref(),
+                deadline: drain,
+            },
+        );
+        trail.step(
+            started,
+            format!(
+                "drenagem: {} conexões no início, {} ms, {} cortadas; slot {} parado",
+                count_text(report.connections_at_start),
+                report.drained_ms,
+                count_text(report.connections_cut),
+                old_slot.as_str()
+            ),
+        );
+        self.record_stage(
+            app,
+            stage,
+            EventKind::DeployDrained,
+            format!(
+                "a release antiga foi drenada em {} ms ({} conexões no início, {} cortadas pelo prazo)",
+                report.drained_ms,
+                count_text(report.connections_at_start),
+                count_text(report.connections_cut)
+            ),
+        );
+        let activation = Activation {
+            outcome: DeployOutcome::Activated,
+            current: Some(stage.version.clone()),
+            health_ok: true,
+            reason: None,
+            audit_rollback: false,
+            drain: Some(report),
+        };
+        Ok((activation, trail))
     }
 
-    /// Candidata ainda ativa (a unit oficial ou a volta da rota falhou): a porta não pode ir
-    /// para outro app ou instância.
-    fn keep_port_if_alive(&self, staging: &mut StagingPort, candidate: &str) {
-        let alive = self
-            .services
-            .status(candidate)
-            .is_ok_and(|status| status.active_state == "active");
-        if alive {
-            staging.keep();
+    /// Passo atômico da confirmação: os links andam, o banco troca o slot (e `apps.port`) e o
+    /// boot passa para a unit nova. Qualquer falha desfaz o que já andou.
+    fn confirm(
+        &self,
+        app: &App,
+        layout: &AppLayout,
+        stage: &Stage,
+        old: (Slot, &str),
+        new: (Slot, &str),
+    ) -> Result<(), String> {
+        let undo = read_undo(layout);
+        if stage.move_current {
+            let previous = undo
+                .old_current
+                .as_ref()
+                .filter(|old| **old != stage.version);
+            if let Err(error) = point_links(layout, &stage.version, previous) {
+                tracing::warn!(app = %app.name, error = %error, "não consegui trocar o current");
+                self.restore_links_if(stage.move_current, layout, &undo);
+                return Err("não consegui trocar o current".to_string());
+            }
+        }
+        if let Err(error) = self.db.swap_slot(&app.name, old.0, new.0) {
+            tracing::warn!(app = %app.name, error = %error, "não consegui gravar o slot");
+            self.restore_links_if(stage.move_current, layout, &undo);
+            return Err("não consegui gravar o slot ativo".to_string());
+        }
+        if let Err(error) = self.sync_boot(new.1, DesiredState::Running) {
+            tracing::warn!(app = %app.name, error = %error, "não consegui habilitar a unit nova no boot");
+            self.undo_swap(app, new.0, old.0);
+            self.restore_links_if(stage.move_current, layout, &undo);
+            return Err("não consegui habilitar a unit nova no boot".to_string());
+        }
+        if let Err(error) = self.sync_boot(old.1, DesiredState::Stopped) {
+            // A antiga vai parar de qualquer jeito; no boot a unit nova já está habilitada.
+            tracing::warn!(app = %app.name, error = %error, "não consegui desabilitar a unit antiga");
+        }
+        Ok(())
+    }
+
+    fn undo_swap(&self, app: &App, from: Slot, to: Slot) {
+        if let Err(error) = self.db.swap_slot(&app.name, from, to) {
+            tracing::error!(app = %app.name, error = %error, "não consegui desfazer a troca de slot");
+        }
+    }
+
+    fn restore_links_if(
+        &self,
+        move_current: bool,
+        layout: &AppLayout,
+        undo: &super::install::SwitchUndo,
+    ) {
+        if move_current {
+            self.restore_links_logged(layout, undo);
         }
     }
 
@@ -199,147 +301,202 @@ impl Manager {
             health_ok: false,
             reason: Some(reason),
             audit_rollback: false,
+            drain: None,
         }
     }
 
-    /// A saúde da release nova caiu depois da troca: a rota volta para a antiga, ainda de pé.
+    /// A saúde do slot novo caiu depois da troca da rota (ou a confirmação falhou): a rota volta
+    /// para o slot antigo, ainda de pé, e o novo para.
     fn back_to_old(
         &self,
         app: &App,
         layout: &AppLayout,
-        undo: &super::install::SwitchUndo,
-        candidate: &str,
+        new_unit: &str,
         reason: String,
     ) -> Activation {
         let restored = self.sync_route_to(app, &app.ports());
-        self.restore_links_logged(layout, undo);
         let reason = match restored {
             Ok(()) => {
-                self.discard_candidate(&app.name, candidate);
+                self.discard_slot(&app.name, new_unit);
                 reason
             }
             Err(error) => {
-                // A rota segue na release nova: parar a candidata a deixaria sem resposta.
+                // A rota segue no slot novo: parar a unit dele a deixaria sem resposta.
                 tracing::error!(app = %app.name, error = %error, "não consegui devolver a rota à release anterior");
                 format!("{reason}; a rota não voltou para a release anterior")
             }
         };
         Activation {
             outcome: DeployOutcome::RolledBack,
-            current: undo.old_current.clone(),
+            current: layout.current_release(),
             health_ok: false,
             reason: Some(reason),
             audit_rollback: true,
+            drain: None,
         }
     }
 
-    /// Reinicia a unit oficial já na release nova, devolve a rota à porta oficial e para a
-    /// candidata. Se algo falha aqui, a release nova continua servindo pela porta temporária.
-    fn fold_back(
-        &self,
-        runtime: &DeployRuntime,
-        config: &AppDeployConfig,
-        app: &App,
-        stage: &Stage,
-        candidate: &str,
-        drain: Duration,
-    ) -> Activation {
-        let activated = |reason: Option<String>| Activation {
-            outcome: DeployOutcome::Activated,
-            current: Some(stage.version.clone()),
-            health_ok: true,
-            reason,
-            audit_rollback: false,
-        };
-        let official = unit_name(&app.name);
-        if let Err(reason) =
-            self.restart_instance_and_check(runtime, config, app, &official, app.port)
-        {
-            return activated(Some(format!(
-                "a release nova segue na porta temporária: a unit oficial não voltou ({reason})"
-            )));
-        }
-        if let Err(error) = self.sync_route(app) {
-            tracing::warn!(app = %app.name, error = %error, "não consegui devolver a rota à porta oficial");
-            return activated(Some(
-                "a release nova segue na porta temporária: o Caddy recusou a volta à porta oficial"
-                    .to_string(),
-            ));
-        }
-        std::thread::sleep(drain);
-        self.discard_candidate(&app.name, candidate);
-        self.record_stage(
-            app,
-            stage,
-            EventKind::DeployDrained,
-            format!(
-                "a release antiga foi drenada ({}s) e parada",
-                drain.as_secs()
-            ),
-        );
-        activated(None)
-    }
-
+    /// Grava a unit do slot e a inicia; espera porta (sem `health_url`) e saúde.
     #[allow(clippy::too_many_arguments)]
-    fn start_candidate(
+    fn start_slot(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
         app: &App,
         layout: &AppLayout,
+        slot: Slot,
         release_dir: &Path,
-        candidate: &str,
-        staging: &StagingPort,
+        port: u16,
+        drain: Duration,
+    ) -> Result<(), String> {
+        let unit = slot_unit_name(&app.name, slot);
+        self.install_slot_unit(app, layout, slot, release_dir, port, drain)?;
+        self.reset_failed(&unit);
+        self.services.start(&unit).map_err(|error| {
+            tracing::warn!(app = %app.name, error = %error, "a unit do slot novo não iniciou");
+            "a unit do slot novo não iniciou".to_string()
+        })?;
+        if config.health_url.is_none() {
+            self.await_port(port)?;
+        }
+        self.await_healthy(runtime, config, &unit, Some(port))
+    }
+
+    pub(super) fn install_slot_unit(
+        &self,
+        app: &App,
+        layout: &AppLayout,
+        slot: Slot,
+        release_dir: &Path,
+        port: u16,
+        drain: Duration,
     ) -> Result<(), String> {
         let with_database = self.has_database(&app.name).map_err(|error| {
             tracing::warn!(app = %app.name, error = %error, "banco do app indisponível");
             "não consegui conferir o banco do app".to_string()
         })?;
-        let contents =
-            render_candidate_unit(app, layout, with_database, release_dir, staging.port());
-        self.services.install_unit(candidate, &contents).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "não consegui gravar a unit candidata");
-            "não consegui gravar a unit candidata".to_string()
-        })?;
-        self.reset_failed(candidate);
-        self.services.start(candidate).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "a unit candidata não iniciou");
-            "a unit candidata não iniciou".to_string()
-        })?;
-        if config.health_url.is_none() {
-            self.await_port(staging.port())?;
-        }
-        self.await_healthy(runtime, config, candidate, Some(staging.port()))
+        let timeout = (drain + STOP_GRACE).as_secs().max(1);
+        let contents = render_slot_unit(
+            app,
+            layout,
+            with_database,
+            &SlotUnit {
+                release_dir,
+                port,
+                stop_timeout_secs: u32::try_from(timeout).unwrap_or(u32::MAX),
+            },
+        );
+        self.services
+            .install_unit(&slot_unit_name(&app.name, slot), &contents)
+            .map_err(|error| {
+                tracing::warn!(app = %app.name, error = %error, "não consegui gravar a unit do slot");
+                "não consegui gravar a unit do slot".to_string()
+            })
     }
 
-    /// Sonda a candidata a cada segundo durante `window`; uma falha já conta. Ao menos uma sonda.
-    fn watch_candidate(
+    /// Sonda o slot novo a cada passo durante `window`; uma falha já conta. Ao menos uma sonda.
+    fn watch_slot(
         &self,
         runtime: &DeployRuntime,
         config: &AppDeployConfig,
-        candidate: &str,
+        unit: &str,
         port: u16,
         window: Duration,
     ) -> Result<(), String> {
         let policy = runtime.settings.health_for(config);
         let deadline = Instant::now() + window;
         loop {
-            self.probe_once(runtime, config, candidate, Some(port), policy.timeout)?;
+            self.probe_once(runtime, config, unit, Some(port), policy.timeout)?;
             if Instant::now() >= deadline {
                 return Ok(());
             }
-            std::thread::sleep(WATCH_POLL);
+            std::thread::sleep(POLL);
         }
     }
 
-    /// Para e remove a unit temporária; sobra de um deploy interrompido também sai. Melhor
-    /// esforço, com log: nada aqui pode derrubar o deploy.
-    fn discard_candidate(&self, app: &AppName, candidate: &str) {
-        if let Err(error) = self.services.stop(candidate) {
-            tracing::warn!(app = %app, error = %error, "não consegui parar a unit candidata");
+    /// Drena o slot antigo: refaz a unit com o `TimeoutStopSec` do prazo atual, conta as conexões,
+    /// manda `SIGTERM` (`stop`) e espera a unit sair. O systemd mata no prazo; o que ainda estava
+    /// aberto nesse instante é o que o prazo cortou.
+    fn drain_slot(&self, runtime: &DeployRuntime, target: &DrainTarget<'_>) -> DrainReport {
+        let DrainTarget {
+            app,
+            layout,
+            slot,
+            unit,
+            port,
+            release,
+            deadline,
+        } = *target;
+        if let Some(release) = release
+            && let Ok(dir) = layout.release_dir(release)
+            && let Err(reason) = self.install_slot_unit(app, layout, slot, &dir, port, deadline)
+        {
+            tracing::warn!(app = %app.name, %reason, "unit antiga mantida com o prazo anterior");
         }
-        if let Err(error) = self.services.remove_unit(candidate) {
-            tracing::warn!(app = %app, error = %error, "não consegui remover a unit candidata");
+        let at_start = runtime.connections.established(port);
+        let latest = AtomicU32::new(at_start.unwrap_or(0));
+        let done = AtomicBool::new(false);
+        let begun = Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Acquire) {
+                    if let Some(open) = runtime.connections.established(port) {
+                        latest.store(open, Ordering::Release);
+                    }
+                    std::thread::sleep(POLL);
+                }
+            });
+            if let Err(error) = self.services.stop(unit) {
+                tracing::warn!(app = %app.name, error = %error, "não consegui parar a unit antiga");
+            }
+            if let Err(error) = self.await_stopped_within(unit, deadline + STOP_GRACE) {
+                tracing::warn!(app = %app.name, error = %error, "a unit antiga não confirmou a parada");
+            }
+            done.store(true, Ordering::Release);
+        });
+        let drained = begun.elapsed();
+        let timed_out = drained >= deadline;
+        DrainReport {
+            deadline_ms: millis(deadline),
+            connections_at_start: at_start,
+            drained_ms: millis(drained),
+            connections_cut: at_start.map(|_| {
+                if timed_out {
+                    latest.load(Ordering::Acquire)
+                } else {
+                    0
+                }
+            }),
+        }
+    }
+
+    fn await_stopped_within(&self, unit: &str, within: Duration) -> Result<(), CoreError> {
+        let deadline = Instant::now() + within;
+        loop {
+            let stopped = self.services.status(unit).map_or(true, |status| {
+                !matches!(
+                    crate::systemd::observed_from(&status),
+                    hephaestus_api::ObservedState::Running
+                        | hephaestus_api::ObservedState::Transitioning
+                )
+            });
+            if stopped {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(CoreError::Unavailable(
+                    "a unit não parou a tempo".to_string(),
+                ));
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    /// Para a unit do slot (sobra de um deploy interrompido também sai). Melhor esforço, com log:
+    /// nada aqui pode derrubar o deploy. O arquivo da unit fica: o próximo ciclo o regrava.
+    fn discard_slot(&self, app: &AppName, unit: &str) {
+        if let Err(error) = self.services.stop(unit) {
+            tracing::warn!(app = %app, error = %error, "não consegui parar a unit do slot");
         }
     }
 
@@ -362,14 +519,33 @@ impl Manager {
             app: app.name.clone(),
             kind,
             at_ms,
-            actor: Some(stage.actor.clone()),
+            actor: stage.actor.clone(),
             detail: Some(shorten(&detail)),
             audit_id: None,
             release: Some(stage.version.to_string()),
-            dedup: format!("stage:{}:{}", stage.version, kind.as_str()),
+            dedup: format!("stage:{}:{}:{at_ms}", stage.version, kind.as_str()),
         };
         if let Err(error) = self.db.insert_event(&event) {
             tracing::warn!(app = %app.name, error = %error, "não consegui gravar o evento de etapa");
         }
     }
+}
+
+/// O slot que sai do ar e o prazo que ele tem.
+struct DrainTarget<'a> {
+    app: &'a App,
+    layout: &'a AppLayout,
+    slot: Slot,
+    unit: &'a str,
+    port: u16,
+    release: Option<&'a Version>,
+    deadline: Duration,
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn count_text(count: Option<u32>) -> String {
+    count.map_or_else(|| "?".to_string(), |count| count.to_string())
 }

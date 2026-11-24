@@ -214,10 +214,10 @@ impl Tool {
                 "Define um cabeçalho de resposta num domínio da app (ou, sem `value`, remove o que a app enviar). Só nomes da lista permitida (Access-Control-Allow-*, Cache-Control, Content-Security-Policy, Permissions-Policy, Referrer-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options); valor em uma linha ASCII de até 1024 bytes."
             }
             Self::DeployStrategy => {
-                "Mostra a estratégia de deploy da app (blue_green ou restart) e de onde ela vem: escolhida, do arquivo de configuração ou padrão."
+                "Mostra a estratégia de deploy da app (blue_green ou restart) e de onde ela vem: escolhida, do arquivo de configuração ou padrão. `effective` e `reason` dizem o que o próximo deploy faz de fato hoje (reinício quando falta domínio, release em execução ou memória)."
             }
             Self::SetDeployStrategy => {
-                "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova numa porta temporária e só troca a rota do Caddy depois da saúde (sem janela de erro; precisa de domínio, de uma instância e de memória para duas versões, senão o deploy segue pelo reinício e avisa); `restart` troca e reinicia. Sem `strategy`, volta ao arquivo de configuração ou ao padrão."
+                "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova no outro slot (a/b) e só troca a rota do Caddy depois da saúde, depois drena a antiga com SIGTERM (vale também para restart, rollback e env set --restart; sem janela de erro; precisa de domínio, de uma instância e de memória para duas versões, senão segue pelo reinício e avisa; use `restart` em app que não tolera duas instâncias no ar); `restart` troca e reinicia. Sem `strategy`, volta ao arquivo de configuração ou ao padrão."
             }
             Self::UnsetHeader => {
                 "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a sair como a app a envia."

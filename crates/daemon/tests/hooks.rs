@@ -198,6 +198,7 @@ fn harness(with_secret: bool) -> Harness {
         caddy: None,
         locks: AppLocks::default(),
         releases: Arc::new(OneRelease::new("v1.0.0")),
+        connections: Arc::new(hephaestus_core::deploy::connections::ProcNetCounter),
     };
     let manager = Manager::new(ManagerDeps {
         db: Db::open_in_memory(&clock).unwrap(),

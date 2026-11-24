@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Clock;
 use crate::app::{
-    App, AppName, Domain, Limits, LinuxUser, NewApp, Release, desired_parse, desired_str,
+    App, AppName, Domain, Limits, LinuxUser, NewApp, Release, Slot, desired_parse, desired_str,
 };
 use crate::app::{Arch, DesiredState, Sha256Hex, Version};
 use crate::error::CoreError;
@@ -337,6 +337,19 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE app_deploy_options; perde a estratégia de deploy escolhida por app (cada app \
                volta à configuração ou ao padrão: azul/verde com `health_url`, senão reinício).",
     },
+    Migration {
+        version: 16,
+        name: "slots_de_deploy",
+        up: "
+            CREATE TABLE app_slots (
+                app TEXT PRIMARY KEY REFERENCES apps(name) ON DELETE CASCADE,
+                active TEXT NOT NULL CHECK (active IN ('a', 'b')),
+                standby_port INTEGER NOT NULL UNIQUE
+            ) STRICT, WITHOUT ROWID;
+        ",
+        down: "DROP TABLE app_slots; perde o slot ativo e a porta do slot parado. Antes de voltar, deixe \
+               o app no slot a (`apps.port` é a porta do slot ativo) ou reinicie a unit original.",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -423,7 +436,8 @@ impl Db {
             row.map(|row| {
                 let aliases = aliases_of(conn, name.as_str())?;
                 let extra = extra_ports_of(conn, name.as_str())?;
-                App::try_from_row(row, aliases, extra)
+                let slot = slot_of(conn, name.as_str())?;
+                App::try_from_row(row, aliases, extra, slot)
             })
             .transpose()
         })
@@ -439,17 +453,86 @@ impl Db {
                 .map(|row| {
                     let aliases = aliases_of(conn, &row.name)?;
                     let extra = extra_ports_of(conn, &row.name)?;
-                    App::try_from_row(row, aliases, extra)
+                    let slot = slot_of(conn, &row.name)?;
+                    App::try_from_row(row, aliases, extra, slot)
                 })
                 .collect()
+        })
+    }
+
+    /// Porta do slot parado, se o app já fez um deploy sem downtime.
+    pub fn standby_port(&self, app: &AppName) -> Result<Option<u16>, CoreError> {
+        self.with(|conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT standby_port FROM app_slots WHERE app = ?1",
+                    params![app.as_str()],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+    }
+
+    /// Guarda a porta do slot parado (o slot ativo segue sendo o `a`). Só vale uma vez por app.
+    pub fn reserve_standby_port(&self, app: &AppName, port: u16) -> Result<(), CoreError> {
+        self.with(|conn| {
+            conn.execute(
+                "INSERT INTO app_slots (app, active, standby_port) VALUES (?1, 'a', ?2) \
+                 ON CONFLICT(app) DO NOTHING",
+                params![app.as_str(), port],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Confirma a troca de slot numa transação: `apps.port` passa a ser a do slot que entrou e o
+    /// slot que saiu guarda a porta antiga. Falha se não há porta reservada ou se o slot ativo
+    /// não é o esperado (outra troca correu no meio).
+    pub fn swap_slot(&self, app: &AppName, from: Slot, to: Slot) -> Result<(), CoreError> {
+        self.with(|conn| {
+            let tx = conn.transaction()?;
+            let (active, standby): (String, u16) = tx
+                .query_row(
+                    "SELECT active, standby_port FROM app_slots WHERE app = ?1",
+                    params![app.as_str()],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or(CoreError::NotFound)?;
+            if active != from.as_str() {
+                return Err(CoreError::Conflict("o slot ativo mudou".to_string()));
+            }
+            let current: u16 = tx.query_row(
+                "SELECT port FROM apps WHERE name = ?1",
+                params![app.as_str()],
+                |row| row.get(0),
+            )?;
+            // O UNIQUE de `standby_port` e a chave de `apps.port` não aceitam as duas portas
+            // ao mesmo tempo: libera a do slot parado antes de gravar a do ativo.
+            tx.execute(
+                "UPDATE app_slots SET standby_port = -1 WHERE app = ?1",
+                params![app.as_str()],
+            )?;
+            tx.execute(
+                "UPDATE apps SET port = ?2 WHERE name = ?1",
+                params![app.as_str(), standby],
+            )?;
+            tx.execute(
+                "UPDATE app_slots SET active = ?2, standby_port = ?3 WHERE app = ?1",
+                params![app.as_str(), to.as_str(), current],
+            )?;
+            tx.commit()?;
+            Ok(())
         })
     }
 
     /// Toda porta registrada: a da instância 0 de cada app e as das demais instâncias.
     pub fn used_ports(&self) -> Result<Vec<u16>, CoreError> {
         self.with(|conn| {
-            let mut statement =
-                conn.prepare("SELECT port FROM apps UNION ALL SELECT port FROM app_instances")?;
+            let mut statement = conn.prepare(
+                "SELECT port FROM apps UNION ALL SELECT port FROM app_instances \
+                 UNION ALL SELECT standby_port FROM app_slots",
+            )?;
             let rows = statement.query_map([], |row| row.get(0))?;
             Ok(rows.collect::<Result<_, _>>()?)
         })
@@ -795,6 +878,20 @@ fn aliases_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<String>, Cor
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn slot_of(conn: &rusqlite::Connection, app: &str) -> Result<Slot, CoreError> {
+    let text: Option<String> = conn
+        .query_row(
+            "SELECT active FROM app_slots WHERE app = ?1",
+            params![app],
+            |row| row.get(0),
+        )
+        .optional()?;
+    text.map_or(Ok(Slot::A), |text| {
+        Slot::parse(&text)
+            .ok_or_else(|| CoreError::Internal(format!("slot desconhecido no banco: {text}")))
+    })
+}
+
 fn extra_ports_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<u16>, CoreError> {
     let mut statement =
         conn.prepare("SELECT port FROM app_instances WHERE app = ?1 ORDER BY idx")?;
@@ -812,6 +909,7 @@ impl App {
         row: AppRow,
         aliases: Vec<String>,
         extra_ports: Vec<u16>,
+        active_slot: Slot,
     ) -> Result<Self, CoreError> {
         Ok(Self {
             name: AppName::parse(&row.name).map_err(corrupt)?,
@@ -830,6 +928,7 @@ impl App {
                 .collect::<Result<_, _>>()?,
             workdir_data: row.workdir_data,
             extra_ports,
+            active_slot,
             desired: desired_parse(&row.desired_state)?,
             created_at_ms: row.created_at_ms,
         })
@@ -1208,5 +1307,64 @@ pub(crate) mod tests {
             let result = db.with(|conn| Ok(conn.execute(sql, [])?));
             assert!(result.is_err(), "{sql} deveria falhar");
         }
+    }
+
+    fn app_with_standby(db: &Db) -> AppName {
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        db.reserve_standby_port(&name, 20001).unwrap();
+        name
+    }
+
+    #[test]
+    fn a_new_app_starts_on_slot_a_without_a_standby_port() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        assert_eq!(db.get_app(&name).unwrap().unwrap().active_slot, Slot::A);
+        assert_eq!(db.standby_port(&name).unwrap(), None);
+    }
+
+    #[test]
+    fn swapping_slots_exchanges_the_app_port_and_the_standby_port() {
+        let db = memory_db();
+        let name = app_with_standby(&db);
+        db.swap_slot(&name, Slot::A, Slot::B).unwrap();
+        let app = db.get_app(&name).unwrap().unwrap();
+        assert_eq!((app.port, app.active_slot), (20001, Slot::B));
+        assert_eq!(db.standby_port(&name).unwrap(), Some(8080));
+        db.swap_slot(&name, Slot::B, Slot::A).unwrap();
+        let app = db.get_app(&name).unwrap().unwrap();
+        assert_eq!((app.port, app.active_slot), (8080, Slot::A));
+        assert_eq!(db.standby_port(&name).unwrap(), Some(20001));
+    }
+
+    #[test]
+    fn swapping_from_a_slot_that_is_not_active_is_a_conflict() {
+        let db = memory_db();
+        let name = app_with_standby(&db);
+        let error = db.swap_slot(&name, Slot::B, Slot::A).unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)), "{error:?}");
+        assert_eq!(db.get_app(&name).unwrap().unwrap().port, 8080);
+    }
+
+    #[test]
+    fn swapping_without_a_reserved_standby_port_is_not_found() {
+        let db = memory_db();
+        db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
+            .unwrap();
+        let name = AppName::parse("loja").unwrap();
+        let error = db.swap_slot(&name, Slot::A, Slot::B).unwrap_err();
+        assert!(matches!(error, CoreError::NotFound), "{error:?}");
+    }
+
+    #[test]
+    fn the_standby_port_counts_as_used() {
+        let db = memory_db();
+        app_with_standby(&db);
+        let used = db.used_ports().unwrap();
+        assert!(used.contains(&20001) && used.contains(&8080), "{used:?}");
     }
 }

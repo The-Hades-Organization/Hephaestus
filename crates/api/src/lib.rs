@@ -40,9 +40,9 @@ pub use declarative::{
 };
 pub use deploy::{
     DeployOutcome, DeployReport, DeployStrategy, DeployStrategyRequest, DeployStrategyView,
-    DomainRequest, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,
-    HeaderView, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList, RemoteReleaseView,
-    RollbackRequest, StrategySource,
+    DomainRequest, DrainReport, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList,
+    HeaderRequest, HeaderView, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList,
+    RemoteReleaseView, RollbackRequest, StrategySource,
 };
 pub use env::{
     ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,

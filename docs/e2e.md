@@ -18,6 +18,9 @@ percorre o ciclo de um app de verdade. Roda em `pull_request`, em `push` na `mai
   `logs --lines 3` dentro do prazo de `[logs] read_timeout_secs`; `db provision/backup/backups/restore`
   (com e sem `--confirm`, conferindo os dados); MCP pelo socket (`list_apps` e `restart_app` com e sem
   `confirm`); `domain set` e `unset` com `curl` em `:18080`; `audit verify`.
+- **Zero downtime:** um segundo app (`zd`, com domínio e `deploy-strategy blue_green`) recebe um laço de `curl` pelo Caddy
+  durante deploy, `restart` e `rollback`; nenhum pedido pode falhar (502 ou timeout) e cada resposta traz a versão esperada
+  depois de cada troca.
 - **Rajada de restarts:** sete `restart` seguidos, sem pausa, passam do limite de início do systemd (5 em 10 s);
   o restart seguinte tem de funcionar e a unit ficar `active`.
 - **Boot:** a unit do app fica `enabled` com o app em `running` e traz `After=`/`Wants=` de `postgresql.service` (o app tem

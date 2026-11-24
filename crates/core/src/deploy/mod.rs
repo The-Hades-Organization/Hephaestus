@@ -2,6 +2,7 @@
 //! saúde e voltar sozinho se a release nova não subir. As operações do `Manager` ficam em `ops`.
 
 pub mod blue_green;
+pub mod connections;
 #[cfg(test)]
 mod declarative_tests;
 pub mod elf;
@@ -17,6 +18,7 @@ mod pull;
 #[cfg(test)]
 mod pull_tests;
 mod staged;
+pub(crate) use staged::Stage;
 pub mod upload;
 
 use std::collections::{HashMap, HashSet};
@@ -27,6 +29,7 @@ use crate::app::{AppName, Arch};
 use crate::caddy::CaddyAdmin;
 use crate::error::CoreError;
 
+use self::connections::ConnectionCounter;
 use self::github::{GithubSource, ReleaseSource};
 use self::http::{HealthProbe, LoopbackUrl};
 use self::migrate::MigrationRunner;
@@ -174,6 +177,8 @@ pub struct DeployRuntime {
     pub locks: AppLocks,
     /// Fonte das releases puxadas (GitHub); só é chamada para apps com `github` configurado.
     pub releases: Arc<dyn ReleaseSource>,
+    /// Conexões abertas na porta da release antiga, medidas na drenagem.
+    pub connections: Arc<dyn ConnectionCounter>,
 }
 
 #[cfg(test)]

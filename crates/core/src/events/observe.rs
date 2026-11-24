@@ -10,7 +10,7 @@ use super::NewEvent;
 use crate::app::AppName;
 use crate::error::CoreError;
 use crate::store::Db;
-use crate::systemd::{ServiceManager, instance_unit_name, observed_from};
+use crate::systemd::{ServiceManager, app_instance_unit, observed_from};
 
 /// Reinícios do systemd entre duas amostras a partir dos quais o app está num laço de quedas.
 pub const RESTART_BURST_MIN: u32 = 3;
@@ -111,13 +111,13 @@ fn increase<T: Into<u64> + Copy>(before: Option<T>, after: Option<T>) -> Option<
 pub fn record_observation(
     db: &Db,
     services: &dyn ServiceManager,
-    app: &AppName,
-    instances: usize,
+    target: &crate::app::App,
     at_ms: i64,
 ) -> Result<usize, CoreError> {
+    let app = &target.name;
     let mut recorded = 0;
-    for index in 0..instances.max(1) {
-        let unit = instance_unit_name(app, index);
+    for index in 0..target.instance_count() {
+        let unit = app_instance_unit(target, index);
         let observed = services
             .status(&unit)
             .map_or(ObservedState::Unknown, |status| observed_from(&status));

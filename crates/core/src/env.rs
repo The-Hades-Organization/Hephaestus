@@ -339,12 +339,12 @@ impl Manager {
             "restart": change.restart,
         });
         let layout = self.apps_root.layout(&name)?;
-        self.run_mutation(
+        self.run_mutation_staged(
             caller,
             &allowed.explanation,
             Operation::AppEnvSet,
             params,
-            || {
+            |stages| {
                 let view = {
                     let _guard = lock_writes()?;
                     let before = read_text(&layout.env_file)?;
@@ -361,7 +361,7 @@ impl Manager {
                     view_of(&lines)
                 };
                 if change.restart {
-                    self.apply_to_instances(&app, ControlAction::Restart)?;
+                    self.apply_to_instances_staged(&app, ControlAction::Restart, stages)?;
                 }
                 Ok(view)
             },
@@ -513,12 +513,12 @@ impl Manager {
             "restart": request.restart,
         });
         let layout = self.apps_root.layout(&name)?;
-        self.run_mutation(
+        self.run_mutation_staged(
             caller,
             &allowed.explanation,
             Operation::AppEnvRollback,
             params,
-            || {
+            |stages| {
                 if request.confirm != name.as_str() {
                     return Err(CoreError::invalid(
                         "confirmação não confere: informe o nome do app",
@@ -544,7 +544,7 @@ impl Manager {
                     )
                 };
                 if request.restart {
-                    self.apply_to_instances(&app, ControlAction::Restart)?;
+                    self.apply_to_instances_staged(&app, ControlAction::Restart, stages)?;
                 }
                 // Sem mudança de texto não nasce versão: o env já era o daquela versão.
                 let before_version = before_version.unwrap_or(current);

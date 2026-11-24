@@ -141,6 +141,40 @@ corpo="$(curl -sS --max-time 3 --header "Host: ${HOST}" http://127.0.0.1:18080/ 
 [[ "${corpo}" != *"e2e v1"* ]] || falha "domínio removido ainda serve o app"
 printf 'ok: domínio removido não serve mais o app\n'
 
+passo "zero downtime: deploy, restart e rollback com carga contínua pelo Caddy"
+ZD=zd
+ZD_HOST=zd.e2e.test
+hephaestus apps create "${ZD}" --port 19003
+hephaestus deploy "${ZD}" "${APPS_DIR}/ola-v1" --version v1
+hephaestus domain set "${ZD}" "${ZD_HOST}"
+hephaestus deploy-strategy "${ZD}" blue_green
+http_imediato 18080 "v1" "${ZD_HOST}"
+CARGA="$(mktemp)"
+(
+  while [[ ! -e "${CARGA}.fim" ]]; do
+    curl -sS --max-time 3 -o /dev/null --write-out '%{http_code}\n' \
+      --header "Host: ${ZD_HOST}" http://127.0.0.1:18080/ >>"${CARGA}" 2>/dev/null || echo 000 >>"${CARGA}"
+    sleep 0.05
+  done
+) &
+CARGA_PID=$!
+hephaestus deploy "${ZD}" "${APPS_DIR}/ola-v2" --version v2 | tee /dev/stderr | grep -q 'blue_green' \
+  || falha "deploy não usou blue_green"
+http_imediato 18080 "v2" "${ZD_HOST}"
+hephaestus restart "${ZD}"
+http_imediato 18080 "v2" "${ZD_HOST}"
+hephaestus rollback "${ZD}"
+http_imediato 18080 "v1" "${ZD_HOST}"
+touch "${CARGA}.fim"
+wait "${CARGA_PID}"
+TOTAL_PEDIDOS="$(wc -l <"${CARGA}")"
+FALHAS="$(grep -vc '^200$' "${CARGA}" || true)"
+((TOTAL_PEDIDOS > 20)) || falha "carga fez só ${TOTAL_PEDIDOS} pedidos"
+[[ "${FALHAS}" == "0" ]] || falha "${FALHAS} de ${TOTAL_PEDIDOS} pedidos falharam durante a troca de slot"
+printf 'ok: %s pedidos sem falha em deploy, restart e rollback\n' "${TOTAL_PEDIDOS}"
+rm -f "${CARGA}" "${CARGA}.fim"
+hephaestus apps remove "${ZD}" --confirm "${ZD}"
+
 passo "audit verify"
 hephaestus --json audit verify | jq -e '.ok == true'
 hephaestus audit list --limit 5

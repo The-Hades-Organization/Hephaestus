@@ -764,6 +764,8 @@ struct AppPage {
 
 /// Estado do seletor de estratégia de deploy.
 struct StrategyPanel {
+    /// Estratégia que vale hoje e o motivo, quando difere da escolhida.
+    fallback: Option<String>,
     current: &'static str,
     source: &'static str,
     chosen: &'static str,
@@ -879,6 +881,12 @@ async fn strategy_panel(
         hephaestus_api::DeployStrategyView {
             strategy: hephaestus_api::DeployStrategy::BlueGreen,
             source: hephaestus_api::StrategySource::Default,
+            effective: Some(if name == "bot-avisos" {
+                hephaestus_api::DeployStrategy::Restart
+            } else {
+                hephaestus_api::DeployStrategy::BlueGreen
+            }),
+            reason: (name == "bot-avisos").then(|| "o app não tem health_url".to_string()),
         }
     } else {
         let caller = session.caller()?;
@@ -892,7 +900,18 @@ async fn strategy_panel(
         hephaestus_api::StrategySource::Config => "do arquivo de configuração",
         _ => "padrão",
     };
+    let fallback = view
+        .effective
+        .filter(|effective| *effective != view.strategy)
+        .map(|effective| {
+            format!(
+                "Vale hoje: {}, porque {}.",
+                effective.as_str(),
+                view.reason.as_deref().unwrap_or("uma condição não vale")
+            )
+        });
     Ok(Some(StrategyPanel {
+        fallback,
         current: view.strategy.as_str(),
         source,
         chosen: if view.source == hephaestus_api::StrategySource::Chosen {

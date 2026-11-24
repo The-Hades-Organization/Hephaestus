@@ -50,7 +50,7 @@
 </select></label>
 <button class="btn" type="submit">Salvar</button>
 </form>
-<p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}). Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa.</p></section>
+<p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}).{% if let Some(fallback) = strategy.fallback %} <strong>{{ fallback }}</strong>{% endif %} Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa. App que não tolera duas instâncias no ar (job agendado, LISTEN duplicado, lock em arquivo) deve usar o reinício.</p></section>
 {% endif %}
 <section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
 {% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}

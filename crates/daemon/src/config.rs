@@ -987,6 +987,7 @@ impl Config {
                 api: Duration::from_secs(deploy.github_api_timeout_secs),
                 download: Duration::from_secs(deploy.github_download_timeout_secs),
             })),
+            connections: Arc::new(hephaestus_core::deploy::connections::ProcNetCounter),
         }))
     }
 }

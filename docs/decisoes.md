@@ -356,7 +356,7 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
 ## 23. Deploy sem downtime
 
 - **Azul/verde só com uma instância.** Com várias, o deploy em sequência (#27) já mantém instâncias no ar.
-- **Volta à porta oficial.** A release nova sobe numa porta temporária e leva a rota; depois a unit oficial
+- **Volta à porta oficial (substituída pela §25).** A release nova sobe numa porta temporária e leva a rota; depois a unit oficial
   reinicia nela, a rota volta para `apps.port` e a candidata para. Alternativa descartada: deixar o app na porta
   temporária, o que muda a porta de quem depende dela (firewall, `health_url`, outros serviços). Custo da
   escolha: duas drenagens e um reinício a mais, tudo com o usuário atendido pela release que está de pé.
@@ -389,3 +389,22 @@ Lacunas do produto que impediam trazer o app da VPS vps-b; o roteiro está em `d
   diferença é que no `plan` não há mensagem de erro. Erro de arquivo local sai 1; `apply` incompleto, 16.
 - **Segredo nunca no arquivo.** Env só por nome, no `plan` e no `export`; a trilha guarda contagens e nomes de
   campo.
+
+## 25. Zero downtime completo (slots)
+
+- **Slots alternados `a`/`b`, sem segundo reinício.** A release nova sobe no slot parado, a rota passa a apontar para
+  ele e ele vira o ativo (`apps.port` acompanha). Alternativa descartada (§23): voltar a release nova para a porta
+  oficial com um reinício extra, que derrubava streams de novo e somava duas drenagens. Custo da escolha: a porta do app
+  muda a cada troca; quem depende dela deve usar o domínio (a rota) ou ler `apps.port`.
+- **Tabela `app_slots`** (migração 16): slot ativo e `standby_port`. O slot `a` é a unit do app; o `b` é `-b`.
+- **`current` só muda na confirmação**, depois da troca de rota e do vigia. Falha antes: rota, `current`, slot e unit
+  antiga intactos (nit do review da #29).
+- **Mesmo fluxo em deploy, rollback, restart e env.** Só a release alvo muda. O padrão continua automático
+  (`blue_green` com `health_url`, senão `restart`), diferente do que a issue #20 propunha; decisão do dono.
+- **Drenagem por `SIGTERM` e prazo.** `TimeoutStopSec` = `drain_secs` + 2 s, `KillSignal=SIGTERM`. Conexões contadas em
+  `/proc/net/tcp{,6}` por porta, sem métricas do Caddy e sem processo extra; cortadas = última amostra se o prazo
+  venceu. WebSocket fecha com 1001 e SSE avisa e fecha: contrato do app, em `deploy.md`.
+- **Limite aceito: drenagem síncrona.** Roda sob a trava do app, então não há "rollback imediato com a antiga viva".
+  O rollback seguinte é outro ciclo de slot. Alternativa descartada: drenar em tarefa solta, que exigiria liberar a
+  trava e tratar duas trocas concorrentes.
+- **Auditoria por etapa** (`params["stages"]`) e `effective`/`reason` na estratégia, ambos aditivos.

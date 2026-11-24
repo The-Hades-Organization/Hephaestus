@@ -184,6 +184,41 @@ pub struct Release {
     pub created_at_ms: i64,
 }
 
+/// Slot do app de uma instância: cada slot é uma unit com a sua porta, e o deploy sem downtime
+/// sobe a release nova no slot parado e passa a rota para ele (`docs/decisoes.md` §25).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Slot {
+    /// A unit original `hephaestus-<app>.service`.
+    #[default]
+    A,
+    /// A unit `hephaestus-<app>-b.service`.
+    B,
+}
+
+impl Slot {
+    pub const fn other(self) -> Self {
+        match self {
+            Self::A => Self::B,
+            Self::B => Self::A,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::A => "a",
+            Self::B => "b",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "a" => Some(Self::A),
+            "b" => Some(Self::B),
+            _ => None,
+        }
+    }
+}
+
 /// Limites de recurso da unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -220,6 +255,8 @@ pub struct App {
     pub workdir_data: bool,
     /// Portas das instâncias 1.. (a instância 0 usa `port`). Vazio: o app tem uma instância só.
     pub extra_ports: Vec<u16>,
+    /// Slot que serve a instância 0; a porta dele é `port`.
+    pub active_slot: Slot,
     pub desired: DesiredState,
     pub created_at_ms: i64,
 }

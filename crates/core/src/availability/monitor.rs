@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::deploy::http::{LoopbackUrl, exchange};
 use crate::error::CoreError;
 use crate::store::Db;
-use crate::systemd::{ServiceManager, instance_unit_name, observed_from};
+use crate::systemd::{ServiceManager, app_instance_unit, observed_from};
 
 /// Para onde a sonda aponta.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -172,7 +172,7 @@ fn check_instances(
         .into_iter()
         .enumerate()
         .map(|(index, port)| {
-            let unit = instance_unit_name(&app.name, index);
+            let unit = app_instance_unit(app, index);
             match services.status(&unit) {
                 Ok(status) if observed_from(&status) == ObservedState::Running => {
                     let instance_target = ProbeTarget {

@@ -14,7 +14,7 @@ use hephaestus_api::{
 use themis::{Auditor, Decision, Effect, Explanation, Reason};
 
 use crate::actor::{Actor, Caller};
-use crate::app::{App, AppName, NewApp};
+use crate::app::{App, AppName, NewApp, Slot};
 use crate::audit::{self, Operation, OperationReport, access_meta};
 use crate::authz::{
     Access, Authz, PERM_APP_CREATE, PERM_APP_MANAGE, PERM_APP_READ, PERM_AUDIT_READ,
@@ -33,7 +33,8 @@ use crate::logs::{self, JournalctlSource, LogSource};
 use crate::postgres::service::PostgresService;
 use crate::store::Db;
 use crate::systemd::{
-    ServiceManager, observed_from, render_template_unit, render_unit, template_unit_name, unit_name,
+    DEFAULT_STOP_TIMEOUT_SECS, ServiceManager, SlotUnit, app_instance_unit, observed_from,
+    render_slot_unit, render_template_unit, render_unit, template_unit_name, unit_name,
 };
 use crate::{Clock, authz};
 
@@ -314,7 +315,7 @@ impl Manager {
         let observed_state = instances::aggregate_state(&instances);
         let memory_bytes = instances::sum_optional(instances.iter().map(|i| i.memory_bytes));
         let cpu_usage_usec = instances::sum_optional(instances.iter().map(|i| i.cpu_usage_usec));
-        let details = self.services.details(&unit_name(&app.name));
+        let details = self.services.details(&app_instance_unit(app, 0));
         // `.ok()` deliberado: raiz e nome já foram validados; se o layout não resolve, o app só
         // aparece sem versão atual.
         let current_release = self
@@ -491,6 +492,12 @@ impl Manager {
 
     /// Insere a linha, prepara usuário, disco e unit; se a instalação falha, desfaz a linha.
     fn register_and_install(&self, request: &CreateAppRequest) -> Result<App, CoreError> {
+        // `<app>-b` é o nome da unit do slot b de `<app>`: um app com esse nome colidiria com ela.
+        if request.name.ends_with("-b") {
+            return Err(CoreError::invalid(
+                "nome de app não pode terminar em -b (reservado para o slot b da unit)",
+            ));
+        }
         if self.instance_limits.port_range.contains(&request.port) {
             return Err(CoreError::invalid(
                 "porta dentro da faixa reservada às instâncias extras",
@@ -509,6 +516,7 @@ impl Manager {
             aliases: Vec::new(),
             workdir_data: new.workdir_data,
             extra_ports: Vec::new(),
+            active_slot: crate::app::Slot::A,
             desired: DesiredState::Stopped,
             created_at_ms,
         };
@@ -546,8 +554,24 @@ impl Manager {
     /// Só escreve o arquivo e recarrega o systemd; a unit em execução não reinicia.
     pub(crate) fn reinstall_unit_with_database(&self, app: &App) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(&app.name)?;
-        self.services
-            .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))?;
+        match (app.active_slot, layout.current_release()) {
+            (Slot::B, Some(current)) => self.services.install_unit(
+                &app_instance_unit(app, 0),
+                &render_slot_unit(
+                    app,
+                    &layout,
+                    true,
+                    &SlotUnit {
+                        release_dir: &layout.release_dir(&current)?,
+                        port: app.port,
+                        stop_timeout_secs: DEFAULT_STOP_TIMEOUT_SECS,
+                    },
+                ),
+            )?,
+            _ => self
+                .services
+                .install_unit(&unit_name(&app.name), &render_unit(app, &layout, true))?,
+        }
         if app.instance_count() > 1 {
             self.services.install_unit(
                 &template_unit_name(&app.name),
@@ -621,7 +645,8 @@ impl Manager {
         };
         let params = serde_json::json!({ "app": app.name.as_str(), "reason": "reconcile" });
         self.run_mutation(&caller, &explanation, Operation::AppStart, params, || {
-            self.apply_control(app, ControlAction::Start).map(|_| ())
+            self.apply_control(app, ControlAction::Start, &mut Vec::new())
+                .map(|_| ())
         })
     }
 
@@ -632,21 +657,28 @@ impl Manager {
         action: ControlAction,
     ) -> Result<AppView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
-        let mut app = self.load_app(&name)?;
+        let app = self.load_app(&name)?;
         let params = serde_json::json!({ "app": name.as_str() });
-        let desired = self.run_mutation(
+        let desired = self.run_mutation_staged(
             caller,
             &allowed.explanation,
             Operation::from_control(action),
             params,
-            || self.apply_control(&app, action),
+            |stages| self.apply_control(&app, action, stages),
         )?;
+        // A troca de slot muda unit e porta: a visão sai do estado depois da mutação.
+        let mut app = self.load_app(&name)?;
         app.desired = desired;
         Ok(self.view(&app))
     }
 
-    fn apply_control(&self, app: &App, action: ControlAction) -> Result<DesiredState, CoreError> {
-        self.apply_to_instances(app, action)?;
+    fn apply_control(
+        &self,
+        app: &App,
+        action: ControlAction,
+        stages: &mut Vec<String>,
+    ) -> Result<DesiredState, CoreError> {
+        self.apply_to_instances_staged(app, action, stages)?;
         let desired = match action {
             ControlAction::Start | ControlAction::Restart => DesiredState::Running,
             ControlAction::Stop => DesiredState::Stopped,
@@ -656,6 +688,27 @@ impl Manager {
             return Err(CoreError::NotFound);
         }
         Ok(desired)
+    }
+
+    /// Como `run_mutation`, para operação que troca de release sem downtime: as etapas da troca
+    /// (subida, saúde, rota, drenagem) que `run` anotar entram em `params.stages`.
+    pub(crate) fn run_mutation_staged<T>(
+        &self,
+        caller: &Caller,
+        explanation: &Explanation,
+        operation: Operation,
+        mut params: serde_json::Value,
+        run: impl FnOnce(&mut Vec<String>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let started = Instant::now();
+        let mut stages = Vec::new();
+        let outcome = run(&mut stages);
+        if !stages.is_empty() {
+            params["stages"] = stages.into();
+        }
+        let result = outcome.as_ref().map(|_| ()).map_err(CoreError::code);
+        let audit = self.record_operation(caller, explanation, operation, params, started, result);
+        settle(outcome, audit)
     }
 
     /// Executa a operação, mede e grava o fato na trilha mesmo quando ela falha. Se a operação deu
@@ -1541,6 +1594,13 @@ mod tests {
     }
 
     #[test]
+    fn an_app_name_ending_in_b_is_refused_because_it_collides_with_a_slot_unit() {
+        let fx = fixture();
+        let result = fx.manager.create_app(&root(), &request("loja-b", 8081));
+        assert!(matches!(result, Err(CoreError::Invalid(_))), "{result:?}");
+    }
+
+    #[test]
     fn remove_tears_everything_down_and_is_audited() {
         let fx = fixture();
         fx.manager
@@ -1559,7 +1619,12 @@ mod tests {
         assert!(!fx.root.join("loja").exists());
         assert_eq!(
             fx.services.removed.lock().unwrap().as_slice(),
-            ["hephaestus-loja.service", "hephaestus-loja@.service"]
+            [
+                "hephaestus-loja.service",
+                "hephaestus-loja-b.service",
+                "hephaestus-loja@.service"
+            ],
+            "remover apaga as units dos dois slots e o modelo"
         );
         assert_eq!(fx.users.removed.lock().unwrap().as_slice(), ["hph-loja"]);
         let entry = trail(&fx)

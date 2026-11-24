@@ -285,6 +285,7 @@ pub(super) fn fixture_full(
         caddy: Some(caddy.clone()),
         locks: AppLocks::default(),
         releases,
+        connections: Arc::new(crate::deploy::connections::ProcNetCounter),
     };
     let manager = Manager::new(ManagerDeps {
         db: memory_db(),
@@ -1285,7 +1286,10 @@ const HOST: &str = "loja.exemplo.com";
 
 /// App no ar com a release `r1` e domínio: o próximo deploy é azul/verde.
 fn live_with_domain() -> Fixture {
-    let fx = fixture();
+    live_with_domain_on(fixture())
+}
+
+fn live_with_domain_on(fx: Fixture) -> Fixture {
     assert_eq!(publish(&fx, "r1").current.as_deref(), Some("r1"));
     fx.manager
         .set_domain(&root(), "loja", &domain(HOST))
@@ -1306,8 +1310,11 @@ fn event_kinds(fx: &Fixture) -> Vec<String> {
         .collect()
 }
 
+const SLOT_A: &str = "hephaestus-loja.service";
+const SLOT_B: &str = "hephaestus-loja-b.service";
+
 #[test]
-fn a_blue_green_deploy_moves_the_route_to_the_candidate_and_back() {
+fn a_blue_green_deploy_runs_the_new_release_on_the_other_slot_and_routes_once() {
     let fx = live_with_domain();
     let report = publish(&fx, "r2");
     assert_eq!(report.outcome, DeployOutcome::Activated);
@@ -1315,16 +1322,12 @@ fn a_blue_green_deploy_moves_the_route_to_the_candidate_and_back() {
     assert_eq!(report.notice, None);
     assert_eq!(current_of(&fx).as_deref(), Some("r2"));
     let ports = fx.caddy.ports.lock().unwrap().clone();
-    assert_eq!(ports.len(), 2, "{ports:?}");
-    assert_ne!(ports[0], vec![8080], "primeiro a porta temporária");
-    assert_eq!(ports[1], vec![8080], "depois a porta oficial");
+    assert_eq!(ports.len(), 1, "uma troca de rota só: {ports:?}");
+    assert_ne!(ports[0], vec![8080], "a rota vai para a porta do slot novo");
     assert_eq!(
         fx.services.unit_log.lock().unwrap().as_slice(),
-        [
-            "remove hephaestus-loja-next.service",
-            "install hephaestus-loja-next.service",
-            "remove hephaestus-loja-next.service"
-        ]
+        [format!("install {SLOT_B}"), format!("install {SLOT_A}"),],
+        "sobe no slot b e refaz a unit do slot a com o prazo da drenagem"
     );
     let kinds = event_kinds(&fx);
     for kind in ["deploy_staged", "deploy_switched", "deploy_drained"] {
@@ -1334,17 +1337,45 @@ fn a_blue_green_deploy_moves_the_route_to_the_candidate_and_back() {
 }
 
 #[test]
-fn the_candidate_unit_has_the_temporary_port_and_no_install_section() {
+fn a_blue_green_deploy_reports_the_drain_and_stops_only_the_old_slot() {
+    let mut config = settings();
+    config.drain = Duration::from_secs(5);
+    let fx = live_with_domain_on(fixture_with(config));
+    let report = publish(&fx, "r2");
+    let drain = report.drain.expect("medidas da drenagem");
+    assert_eq!(drain.deadline_ms, 5_000, "{drain:?}");
+    let active = fx.services.active.lock().unwrap().clone();
+    assert_eq!(active.get(SLOT_B), Some(&true));
+    assert_eq!(active.get(SLOT_A), Some(&false));
+}
+
+#[test]
+fn the_next_blue_green_deploy_goes_back_to_the_first_slot() {
+    let fx = live_with_domain();
+    publish(&fx, "r2");
+    fx.services.unit_log.lock().unwrap().clear();
+    let report = publish(&fx, "r3");
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    assert_eq!(
+        fx.services
+            .unit_log
+            .lock()
+            .unwrap()
+            .first()
+            .map(String::as_str),
+        Some(format!("install {SLOT_A}").as_str())
+    );
+}
+
+#[test]
+fn the_old_slot_unit_gets_sigterm_and_a_stop_timeout_after_the_drain_deadline() {
     let fx = live_with_domain();
     publish(&fx, "r2");
     let unit = fx.services.last_unit.lock().unwrap().clone();
-    let staging = fx.caddy.ports.lock().unwrap()[0][0];
-    assert!(unit.contains(&format!("PORT={staging}")), "{unit}");
-    assert!(
-        unit.contains("/r2/") || unit.contains("releases/r2"),
-        "{unit}"
-    );
-    assert!(!unit.contains("[Install]"), "{unit}");
+    assert!(unit.contains("PORT=8080"), "{unit}");
+    assert!(unit.contains("releases/r1"), "{unit}");
+    assert!(unit.contains("KillSignal=SIGTERM"), "{unit}");
+    assert!(unit.contains("TimeoutStopSec="), "{unit}");
     assert!(unit.contains("MemoryMax=64M"), "{unit}");
 }
 
@@ -1362,14 +1393,13 @@ fn a_failing_candidate_health_changes_nothing_for_the_user() {
         "a rota não mudou"
     );
     assert_eq!(
-        fx.services
-            .unit_log
-            .lock()
-            .unwrap()
-            .last()
-            .map(String::as_str),
-        Some("remove hephaestus-loja-next.service")
+        fx.services.unit_log.lock().unwrap().as_slice(),
+        [format!("install {SLOT_B}")],
+        "a unit do slot a nem foi tocada"
     );
+    let active = fx.services.active.lock().unwrap().clone();
+    assert_eq!(active.get(SLOT_B), Some(&false));
+    assert_eq!(active.get(SLOT_A), Some(&true));
     assert!(!operations(&fx).contains(&"deploy.auto_rollback".to_string()));
     assert!(!event_kinds(&fx).contains(&"deploy_switched".to_string()));
 }
@@ -1377,7 +1407,7 @@ fn a_failing_candidate_health_changes_nothing_for_the_user() {
 #[test]
 fn a_candidate_that_does_not_start_changes_nothing_for_the_user() {
     let fx = live_with_domain();
-    *fx.services.fail_start.lock().unwrap() = Some("hephaestus-loja-next.service".to_string());
+    *fx.services.fail_start.lock().unwrap() = Some(SLOT_B.to_string());
     let report = publish(&fx, "r2");
     assert_eq!(report.outcome, DeployOutcome::RolledBack);
     assert_eq!(current_of(&fx).as_deref(), Some("r1"));
@@ -1474,6 +1504,29 @@ fn a_chosen_restart_strategy_skips_blue_green() {
     assert_eq!(report.strategy, Some(DeployStrategy::Restart));
     assert!(fx.caddy.ports.lock().unwrap().is_empty());
     assert!(operations(&fx).contains(&"deploy.strategy_set".to_string()));
+}
+
+#[test]
+fn a_restart_deploy_after_a_slot_switch_runs_the_new_release_not_the_pinned_one() {
+    let fx = live_with_domain();
+    publish(&fx, "r2");
+    fx.manager
+        .set_deploy_strategy(
+            &root(),
+            "loja",
+            &DeployStrategyRequest {
+                strategy: Some(DeployStrategy::Restart),
+            },
+        )
+        .unwrap();
+    let report = publish(&fx, "r3");
+    assert_eq!(report.strategy, Some(DeployStrategy::Restart));
+    let unit = fx.services.last_unit.lock().unwrap().clone();
+    assert!(
+        unit.contains("releases/r3"),
+        "a unit fixa a release atual: {unit}"
+    );
+    assert!(!unit.contains("releases/r2"), "{unit}");
 }
 
 #[test]

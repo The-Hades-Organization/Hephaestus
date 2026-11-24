@@ -12,7 +12,7 @@ use crate::caddy::Upstreams;
 use crate::error::CoreError;
 use crate::layout::AppLayout;
 use crate::systemd::{
-    INSTANCE_ENV_DIR, instance_env, instance_unit_name, observed_from, render_template_unit,
+    INSTANCE_ENV_DIR, app_instance_unit, instance_env, observed_from, render_template_unit,
     template_unit_name,
 };
 
@@ -53,7 +53,7 @@ impl Manager {
         app.ports()
             .into_iter()
             .enumerate()
-            .map(|(index, port)| (instance_unit_name(&app.name, index), port))
+            .map(|(index, port)| (app_instance_unit(app, index), port))
             .collect()
     }
 
@@ -305,11 +305,15 @@ impl Manager {
     }
 
     /// Start e stop em todas as instâncias; restart uma de cada vez, esperando cada uma.
-    pub(crate) fn apply_to_instances(
+    pub(crate) fn apply_to_instances_staged(
         &self,
         app: &App,
         action: ControlAction,
+        stages: &mut Vec<String>,
     ) -> Result<(), CoreError> {
+        if action == ControlAction::Restart && self.restart_without_downtime(app, stages)? {
+            return Ok(());
+        }
         let mut first_error = None;
         for (unit, port) in self.instance_targets(app) {
             let outcome = self.apply_to_instance(&unit, port, action);
@@ -322,6 +326,42 @@ impl Manager {
             }
         }
         first_error.map_or(Ok(()), Err)
+    }
+
+    /// Reinício pelo mesmo fluxo do deploy (slot parado, saúde, rota, drenagem) quando o plano
+    /// é sem downtime. `Ok(false)`: o plano manda reiniciar a unit do jeito de sempre.
+    fn restart_without_downtime(
+        &self,
+        app: &App,
+        stages: &mut Vec<String>,
+    ) -> Result<bool, CoreError> {
+        let Some(runtime) = self.deploy.as_ref() else {
+            return Ok(false);
+        };
+        let _guard = runtime.locks.acquire(&app.name)?;
+        // O `app` do chamador foi lido antes do cadeado: um deploy no meio pode ter trocado o slot.
+        let app = &self.load_app(&app.name)?;
+        let layout = self.apps_root.layout(&app.name)?;
+        let config = runtime.settings.app(&app.name);
+        if self.plan_deploy(runtime, &config, app, &layout)?
+            != crate::deploy::blue_green::Plan::BlueGreen
+        {
+            return Ok(false);
+        }
+        let Some(current) = layout.current_release() else {
+            return Ok(false);
+        };
+        let stage = crate::deploy::Stage {
+            version: current,
+            actor: None,
+            move_current: false,
+        };
+        let (activation, trail) = self.switch_slot(runtime, &config, app, &layout, &stage)?;
+        stages.extend(trail.into_lines());
+        match activation.reason {
+            Some(reason) => Err(CoreError::Unavailable(reason)),
+            None => Ok(true),
+        }
     }
 
     fn apply_to_instance(

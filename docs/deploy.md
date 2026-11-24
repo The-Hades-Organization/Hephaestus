@@ -60,39 +60,85 @@ A ordem importa:
 Se a conexão cai ou o teto estoura no meio do corpo, o arquivo parcial é apagado e a recusa fica na
 auditoria.
 
-## Deploy azul/verde
+## Deploy azul/verde (slots)
 
-App de uma instância com domínio no Caddy troca de release sem janela de erro. Cada passo vira um evento
-na linha do tempo do app:
+App de uma instância com domínio no Caddy troca de release sem janela de erro. A mesma troca vale para
+`deploy`, `rollback`, `restart`, `env set --restart` e o reinício pelo painel ou MCP: muda só a release alvo (a nova no
+deploy, a anterior no rollback, a atual no restart e no env).
 
-1. A release nova sobe como unit temporária `hephaestus-<app>-next.service`, com os mesmos limites e hardening
-   da unit do app, numa porta temporária da faixa `[instances]`. A unit não tem `[Install]`: não sobe no boot.
-2. Roda a migração (se declarada) e a checagem de saúde na porta temporária. Passou: evento `deploy_staged`.
-3. O Caddy troca o upstream da rota (`PATCH` no `@id`, nunca remover-e-criar) para a porta temporária.
-   O daemon vigia a candidata por `switch_watch_secs`; se a saúde cai, a rota volta para a release antiga, que
-   segue viva, e a resposta é `rolled_back`. Evento `deploy_switched` quando a troca fica.
-4. A release antiga é drenada por `drain_secs` (padrão 10 s). O `current` aponta para a release nova, a unit
-   oficial reinicia nela e a rota volta para a porta oficial; passada a drenagem, a candidata para.
-   Evento `deploy_drained`.
+**Slots.** O app tem dois slots alternados. `a` é `hephaestus-<app>.service`; `b` é `hephaestus-<app>-b.service`, na
+porta de reserva (`standby_port`, da faixa `[instances]`). `apps.port` é a porta do slot ativo e a rota do Caddy
+aponta para ela. Cada troca sobe a release alvo no slot parado e vira o ativo; o que era ativo vira o parado. Não há
+segundo reinício e a release nova nunca volta para uma porta "oficial" fixa.
+Por isso nenhum app novo pode ter nome terminado em `-b`: `api-b` colidiria com a unit do slot `b` de `api`.
+App já existente com esse nome precisa ser recriado com outro nome antes de usar azul/verde.
 
-A porta oficial do app (`apps.port`) não muda: quem depende dela (outro serviço, firewall, `health_url`)
-continua achando o app onde sempre achou. O custo é uma segunda drenagem e um reinício a mais da unit oficial,
-descritos em `decisoes.md` §23.
+Cada passo vira evento e linha da `stages` na auditoria (`params["stages"]`):
 
-Falha antes da troca (candidata não sobe, migração ou saúde falham, Caddy recusa): a unit temporária é
-removida, o usuário não vê nada e a resposta é `rolled_back` com o motivo e evento `deploy_failed`.
+1. A unit do slot parado é refeita pinada na release alvo, com os mesmos limites e hardening da unit do app,
+   `KillSignal=SIGTERM` e `TimeoutStopSec` = `drain_secs` + 2 s, e sobe.
+2. Roda a migração (se declarada, só no deploy) e a checagem de saúde na porta do slot. Passou: `deploy_staged`.
+3. O Caddy troca o upstream da rota (`PATCH` no `@id`, uma troca só, nunca remover-e-criar). O daemon vigia o slot novo
+   por `switch_watch_secs`; se a saúde cai, a rota volta ao slot antigo, que segue vivo, e a resposta é `rolled_back`.
+   Passou: `deploy_switched`.
+4. Confirmação: só agora o `current` e os links mudam, o slot novo vira o ativo no banco (`app_slots`, migração 16),
+   a unit nova é habilitada e a antiga desabilitada.
+5. Drenagem: a unit antiga é refeita com o prazo e recebe `SIGTERM`. O daemon conta as conexões estabelecidas na porta
+   dela (`/proc/net/tcp` e `tcp6`, sem processo extra nem métrica do Caddy), espera o processo sair ou o prazo
+   (`drain_secs`, padrão 10 s) e mede. Evento `deploy_drained`.
 
-**Estratégia por app.** `deploy.strategy` é `blue_green` ou `restart`. Padrão: `blue_green` quando o app tem
-`health_url`, senão `restart`. A ordem de decisão é: escolha feita pela API, CLI, MCP ou painel
+O resultado traz `drain`: prazo, conexões ao começar, tempo gasto e conexões cortadas pelo prazo (`?` quando não deu para
+medir; a CLI mostra a linha `drenagem:`).
+
+Falha em qualquer passo antes da confirmação (slot novo não sobe, migração ou saúde falham, Caddy recusa): rota,
+`current`, slot ativo e unit antiga ficam intactos; o slot novo é parado e a resposta é `rolled_back` com o motivo e
+evento `deploy_failed`.
+
+**Contrato com o app: conexões longas.** O app recebe `SIGTERM` quando deixa de ser o ativo. Para respeitar a
+drenagem, ele deve parar de aceitar conexões novas, avisar quem está ligado e terminar sozinho dentro do prazo.
+WebSocket: feche com o código `1001` (going away); o cliente reconecta e cai no slot novo. SSE: envie um evento final
+(por exemplo `event: reconnect`) e feche; o cliente reabre a conexão. Quem não sair no prazo leva `SIGKILL` e a
+conexão conta como cortada. Aumente `drain_secs` se as sessões do app são longas.
+
+**Limite conhecido.** A drenagem roda dentro da chamada que segura a trava do app, então não existe "rollback imediato
+com a antiga viva": o rollback seguinte é um novo ciclo de slot (também sem downtime), pedido depois da drenagem.
+
+**Apps com mais de uma instância.** O azul/verde não vale (o reinício em sequência já mantém instâncias no ar).
+Tabela de risco:
+
+| Situação | O que acontece | Risco |
+| --- | --- | --- |
+| 1 instância, domínio, `health_url` | azul/verde, sem janela | pico de memória de duas versões |
+| 1 instância, sem domínio | reinício | janela curta sem resposta |
+| 2+ instâncias | reinício em sequência | capacidade reduzida durante a troca, sem janela total |
+| memória não comporta duas versões | reinício, com `notice` | janela curta |
+
+**Estratégia por app.** `deploy.strategy` é `blue_green` ou `restart`. Padrão (continua automático): `blue_green`
+quando o app tem `health_url`, senão `restart`. A ordem de decisão é: escolha feita pela API, CLI, MCP ou painel
 (`hephaestus deploy-strategy <app> [blue_green|restart|default]`; `GET`/`PUT /v1/apps/{app}/deploy-strategy`;
 ferramentas `deploy_strategy` e `set_deploy_strategy`), depois `[deploy.apps.<app>] strategy`, depois o padrão.
-`default` apaga a escolha. Ler pede `app.read`; mudar pede `app.deploy`.
+`default` apaga a escolha. `deploy-strategy <app> restart` desliga o azul/verde para o app. Ler pede `app.read`; mudar
+pede `app.deploy`. A leitura traz `effective` e `reason`: o que o próximo deploy vai fazer de fato e por que difere do
+escolhido.
 
 **Quando o daemon cai no reinício.** Azul/verde exige uma instância, domínio com Caddy, uma release em
 execução e memória para duas versões: durante a janela somam-se dois `MemoryMax`, e o daemon recusa o modo se
-isso passa de `[instances] memory_ceiling_mb`. Nesses casos o deploy segue pelo reinício e o resultado traz
-`notice` dizendo o porquê (o aviso só aparece se a estratégia foi pedida ou se a memória não comporta). O
-resultado traz também `strategy`, a que de fato rodou.
+isso passa de `[instances] memory_ceiling_mb`. Nesses casos a operação segue pelo reinício e o resultado traz
+`notice` dizendo o porquê. O resultado traz também `strategy`, a que de fato rodou.
+
+**Expandir e contrair.** Ao passar de 1 para N instâncias o app sai do azul/verde (reinício em sequência); ao voltar a 1,
+o slot ativo vira a unit do app e o outro fica parado.
+
+### Passos na VPS (ensaio no `notebook`)
+
+1. Declare `health_url` do app (`[deploy.apps.<app>] health_url`) e reinicie o daemon; confira com
+   `hephaestus deploy-strategy <app>` (`effective: blue_green`).
+2. Faça um `restart` com um `curl` em laço no domínio do app; nenhum 502 pode aparecer.
+3. Meça o pico de memória durante a troca (`hephaestus status` e `systemctl show -p MemoryCurrent`) e confira o
+   `memory_ceiling_mb`.
+4. Leia o `deploy_drained` (linha `drenagem:` da CLI): se `conexões cortadas` não é zero, aumente `drain_secs` ou
+   ajuste o app para encerrar com `SIGTERM`.
+5. Só então ligue nos apps de produção.
 
 ## Saúde e rollback automático
 
@@ -418,12 +464,9 @@ memory_ceiling_mb = 640
   existe antes de a antiga sair, e se o Caddy recusa o banco volta ao valor anterior. Mover um domínio
   *entre* apps segue 409 (pediria permissão nos dois).
 - **Azul/verde só com uma instância.** App com várias instâncias usa o deploy em sequência. Sem domínio, sem
-  Caddy ou sem release em execução, o deploy é o reinício.
-- **Rollback manual é por reinício.** Depois de um azul/verde bem-sucedido, `rollback` volta a release pelo
-  caminho do reinício (janela curta), não pelo azul/verde.
-- **Candidata que fica viva.** Se a unit oficial não volta, ou o Caddy recusa a volta da rota à porta oficial,
-  depois da troca, a release nova segue servindo pela porta temporária e `reason` diz isso. A porta temporária
-  não é gravada no banco; o próximo deploy limpa a unit `-next`.
+  Caddy ou sem release em execução, a operação é o reinício.
+- **Rollback, restart e env usam os slots.** Mesmo fluxo do deploy, com a release alvo certa; a drenagem é
+  síncrona, então o rollback seguinte é um novo ciclo de slot (`decisoes.md` §25).
 - **Memória.** A janela do azul/verde soma dois `MemoryMax`; o `memory_ceiling_mb` é conferido antes.
 - **Instâncias: histórico só do agregado.** A série de métricas e a disponibilidade são do app (soma de
   CPU e memória; app no ar se ao menos uma instância responde, com "k/n instâncias saudáveis" no detalhe). O
