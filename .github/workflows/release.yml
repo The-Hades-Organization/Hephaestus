@@ -41,7 +41,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/hephaestus" "dist/hephaestus-${{ matrix.target }}"
           (cd dist && sha256sum "hephaestus-${{ matrix.target }}" > SHA256SUMS)
           cat dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hephaestus-${{ matrix.target }}
           path: dist/

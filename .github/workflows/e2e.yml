@@ -47,7 +47,7 @@ jobs:
         run: sudo tests/e2e/coleta.sh "${RUNNER_TEMP}/e2e-diagnostico"
       - name: Upload diagnostics
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: e2e-diagnostico
           path: ${{ runner.temp }}/e2e-diagnostico
