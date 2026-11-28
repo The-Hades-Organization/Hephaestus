@@ -218,13 +218,22 @@ impl PeerBackend {
 const NOT_VIA_PEER: &str = "não disponível via par";
 
 /// Erro do par vira o `CoreError` de mesmo código; o resto vira falha de origem externa.
+/// Os códigos que têm variante própria voltam a ela: um `not_found` do par é "não encontrado"
+/// aqui também, e não "par fora do ar".
 pub fn peer_error(error: PeerError) -> CoreError {
     match error {
         PeerError::Api {
             code: Some(code),
             message,
             ..
-        } => CoreError::source(code, message),
+        } => match code {
+            ErrorCode::NotFound => CoreError::NotFound,
+            ErrorCode::Forbidden => CoreError::Forbidden,
+            ErrorCode::Conflict => CoreError::Conflict(message),
+            ErrorCode::InvalidRequest => CoreError::Invalid(message),
+            ErrorCode::GrantRejected => CoreError::GrantRejected(message),
+            code => CoreError::source(code, message),
+        },
         other => CoreError::source(ErrorCode::UpstreamUnavailable, other.short()),
     }
 }
@@ -383,5 +392,37 @@ mod tests {
         for bad in ["", "a/b", "..", "a?x=1", "a b", "a%2f"] {
             assert!(segment(bad).is_err(), "{bad}");
         }
+    }
+
+    fn api(code: ErrorCode) -> PeerError {
+        PeerError::Api {
+            status: 0,
+            code: Some(code),
+            message: "m".to_string(),
+        }
+    }
+
+    #[test]
+    fn peer_error_keeps_the_meaning_of_contract_codes() {
+        assert!(matches!(
+            peer_error(api(ErrorCode::NotFound)),
+            CoreError::NotFound
+        ));
+        assert!(matches!(
+            peer_error(api(ErrorCode::Forbidden)),
+            CoreError::Forbidden
+        ));
+        assert!(matches!(
+            peer_error(api(ErrorCode::Conflict)),
+            CoreError::Conflict(_)
+        ));
+        assert!(matches!(
+            peer_error(api(ErrorCode::InvalidRequest)),
+            CoreError::Invalid(_)
+        ));
+        assert!(matches!(
+            peer_error(PeerError::Timeout),
+            CoreError::Source(ErrorCode::UpstreamUnavailable, _)
+        ));
     }
 }
