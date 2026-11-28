@@ -1,26 +1,130 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Hephaestus: one Rust binary that runs your Rust apps on a small VPS, without Docker." width="100%">
+</p>
+
 # Hephaestus
 
-Um binário Rust que gerencia apps Rust (API HTTP e PostgreSQL) numa VPS pequena, sem Docker.
+[![CI](https://github.com/The-Hades-Organization/Hephaestus/actions/workflows/ci.yml/badge.svg)](https://github.com/The-Hades-Organization/Hephaestus/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Rust 1.93+](https://img.shields.io/badge/rust-1.93%2B-orange.svg)
 
-Esta é a fundação: modelo de app, estado em SQLite, auditoria encadeada por hash, autorização pelo
-[Themis](https://github.com/The-Hades-Organization/Themis), driver systemd e a API do daemon.
+**English** · [Português (Brasil)](README.pt-BR.md)
 
+Hephaestus is a single Rust binary that manages Rust apps (an HTTP API and a PostgreSQL database each) on a small VPS, without Docker. It creates apps, deploys releases, starts, stops and restarts them, reads their logs and resource use, keeps their environment variables and databases, and records every change in an audit trail you can verify.
+
+It is for one person who runs their own Rust apps on one machine, or a few, and wants to know within seconds whether everything is up and to fix a failure without opening a terminal. The CLI, an MCP server for AI agents and a web panel all call the same daemon API, so they offer the same operations and the same permissions.
+
+[Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
+
+> [!NOTE]
+> Hephaestus is pre-1.0. The first release is [v0.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0), and nothing promises API stability yet.
+>
+> - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; continuous health checks; the event timeline. CI also runs an end-to-end test against real systemd.
+> - **Still open:** per-app domains and TLS in the panel (domains are set through the CLI, MCP or the config file), and metrics beyond the 7 days of samples that the daemon keeps.
+
+## Install
+
+You need a Linux host with systemd, a native PostgreSQL if you want managed databases, and Caddy if you want public domains. The daemon runs as root because it creates Linux users and installs systemd units for each app.
+
+The [release workflow](.github/workflows/release.yml) builds two static musl binaries, `hephaestus-x86_64-unknown-linux-musl` and `hephaestus-aarch64-unknown-linux-musl`, with a `SHA256SUMS` file. A `v*` tag also creates the GitHub release, which carries both files.
+
+```sh
+# Download the binary for your architecture and SHA256SUMS from the latest release, then:
+sha256sum --check --ignore-missing SHA256SUMS
+sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
 ```
-hephaestus daemon [--config /etc/hephaestus/config.toml]   # sobe o serviço
-hephaestus status [--socket /run/hephaestus/api.sock]      # saúde e identidade, pelo socket
-hephaestus version
+
+To build from source, you need Rust 1.93 or newer (`rust-toolchain.toml` pins 1.93.0):
+
+```sh
+cargo build --release --locked -p hephaestus
 ```
 
-- Arquitetura: [docs/arquitetura.md](docs/arquitetura.md)
-- Decisões: [docs/decisoes.md](docs/decisoes.md)
-- Config declarativa: [docs/declarativo.md](docs/declarativo.md)
-- Saúde contínua: [docs/saude.md](docs/saude.md)
-- Teste ponta a ponta: [docs/e2e.md](docs/e2e.md)
-- Unit do daemon: [packaging/hephaestus.service](packaging/hephaestus.service)
+Set up the daemon:
 
-Desenvolvimento: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings` e
-`cargo test --workspace --locked`.
+```sh
+sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
+sudo install -m 0600 config.toml /etc/hephaestus/config.toml
+sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now hephaestus.service
+```
 
-Binários: o workflow `release.yml` gera `hephaestus-x86_64-unknown-linux-musl` e
-`hephaestus-aarch64-unknown-linux-musl` (com `SHA256SUMS`) em qualquer branch:
-`gh workflow run release.yml --ref <branch>`. Numa tag `v*` ele também cria a GitHub release.
+A minimal `config.toml`; every key is documented in [deploy.md](docs/deploy.md) and [panel.md](docs/panel.md):
+
+```toml
+socket_allowed_uids = [0]   # who may use the unix socket (default: root)
+http_port = 8787            # loopback only
+```
+
+## Quick start
+
+Run these as root, which the default `socket_allowed_uids` allows. The CLI talks to the daemon through `/run/hephaestus/api.sock`; the first `cli:root` caller becomes `admin`.
+
+```sh
+hephaestus status                              # health and identity
+hephaestus apps create shop --port 9010        # unit, user and directories for the app
+hephaestus deploy shop ./shop-binary --version v1
+hephaestus env set shop --stdin < shop.env --restart
+hephaestus logs shop -n 50
+hephaestus health shop                         # availability and incidents
+hephaestus audit verify                        # checks the hash chain
+```
+
+`hephaestus deploy` installs the binary as a release under `/srv/apps/shop/releases/v1/` and points `current` at it. With a health URL configured, a failed release rolls back by itself. Other commands include `rollback`, `releases`, `domain`, `db`, `scale`, `events`, `plan`, `apply`, `export`, `grants` and `peers`; [cli.md](docs/cli.md) lists them all.
+
+## Three interfaces
+
+All three call the same `/v1` API. The daemon decides access and writes the audit record, whichever interface was used.
+
+| Interface | How it connects | Actor in the audit trail |
+|---|---|---|
+| CLI | `hephaestus <command>` over the unix socket | `cli:<OS user>` |
+| MCP | `hephaestus mcp` over stdio, or `POST /mcp` on loopback with an `mcp` token | `cli:<OS user>` or `mcp:<token name>` |
+| Panel | Web UI on `127.0.0.1`, with a password login | `panel:<user>` |
+
+- **CLI.** Every operation, with `--json` for machine output and `--host` to act on a configured peer host. See [cli.md](docs/cli.md).
+- **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. See [mcp.md](docs/mcp.md).
+- **Panel.** Server-rendered HTML with htmx, embedded in the binary, with no JavaScript build. It lists the fleet and shows per-app state, logs, metrics, health, events, environment, releases, databases and the audit trail. It listens only on loopback; reach it from elsewhere through an SSH tunnel. See [panel.md](docs/panel.md).
+
+## Audit trail
+
+Every mutation is authorized and recorded by [Strig](https://github.com/The-Hades-Organization/Strig), the authorization library from the same organization. The trail is append-only and chained by SHA-256 hashes at Strig's `forensic` level, so a changed or removed record breaks the chain. `hephaestus audit verify` (and `GET /v1/audit/verify`) rechecks it and names the kind of break.
+
+Roles are `admin`, `operador` (operator) and `leitor` (reader). A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. Environment variable values never appear in the API, the audit trail or the panel. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
+
+## Documentation
+
+| Page | Covers |
+|---|---|
+| [Architecture](docs/architecture.md) | Crates, request flow, permissions, disk layout |
+| [CLI](docs/cli.md) | Every command, flag and exit code |
+| [Daemon](docs/daemon.md) | Self-metrics, watchdog, memory peak |
+| [Declarative config](docs/declarative.md) | `hephaestus.toml`: `plan`, `apply`, `export` |
+| [Deploy](docs/deploy.md) | Releases, blue/green, rollback, domains, GitHub releases, instances, a second VPS |
+| [Events](docs/events.md) | Per-app event timeline |
+| [MCP](docs/mcp.md) | Transports and tools |
+| [Migration](docs/migration.md) | Moving a Docker Compose app to Hephaestus |
+| [Panel](docs/panel.md) | Screens, login, sessions |
+| [PostgreSQL](docs/postgres.md) | Managed databases and backups |
+| [Health](docs/health.md) | Continuous availability checks |
+| [End-to-end test](docs/e2e.md) | The CI run against real systemd |
+| [Decisions](docs/decisions.md) | Why the design is the way it is |
+
+The documentation under `docs/` is written in English. The CLI, the panel, the MCP tool descriptions and the code comments are still in Brazilian Portuguese.
+
+## Contributing
+
+Issues and pull requests are welcome in English or Brazilian Portuguese. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. CI runs:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+## Security and license
+
+Report vulnerabilities privately through GitHub Security Advisories, never in a public issue. See [SECURITY.md](SECURITY.md).
+
+Hephaestus is released under the [MIT License](LICENSE).

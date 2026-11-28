@@ -1,0 +1,53 @@
+name: Bug report
+description: A command, tool, screen or API call that does not behave as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Security problems (access granted when it should not be, a change missing from the audit trail) go through SECURITY.md, not here.
+        Issues are welcome in English or Portuguese. Remove tokens, password hashes and environment variable values before you paste anything.
+  - type: dropdown
+    id: interface
+    attributes:
+      label: Interface
+      options:
+        - CLI
+        - MCP
+        - Panel
+        - Daemon or API
+        - Deploy or release binaries
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: The command, tool call, request or steps in the panel that show the problem.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened
+      description: The output or behavior you got, and the daemon log lines around it (`journalctl -u hephaestus`).
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The output of `hephaestus version`.
+      placeholder: 0.1.0 or a commit hash
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Distribution, architecture, and the Caddy and PostgreSQL versions if they are involved.
