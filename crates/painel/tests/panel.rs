@@ -1114,7 +1114,7 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
         (
             "/bancos",
             "href=\"/bancos\" aria-current=\"page\"",
-            "hph_vps-a",
+            "hph_vps_a",
         ),
         (
             "/acessos",
