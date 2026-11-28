@@ -1,6 +1,6 @@
 # Migrating the production app to Hephaestus
 
-This guide moves the app that runs today under Docker Compose with nginx (the vps-b VPS) to Hephaestus. The result is a systemd unit with its own user, a managed PostgreSQL 16 database, and Caddy with TLS.
+This guide moves the app that runs today under Docker Compose with nginx (the `vps-b` VPS) to Hephaestus. The result is a systemd unit with its own user, a managed PostgreSQL 16 database, and Caddy with TLS.
 
 The scripts live in `tools/migracao/`. They accept `--dry-run`, never print values from `.env`, and can be run again safely.
 

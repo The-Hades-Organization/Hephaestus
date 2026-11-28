@@ -36,10 +36,10 @@ provision = true
 expect = ["SECRET_KEY", "DATABASE_URL"]
 
 [domains]
-primary = "notebook.exemplo.com"
-aliases = ["www.notebook.exemplo.com"]
+primary = "app.example.com"
+aliases = ["www.app.example.com"]
 
-[domains.headers."notebook.exemplo.com"]
+[domains.headers."app.example.com"]
 Cache-Control = "no-store"
 X-Frame-Options = false
 ```
