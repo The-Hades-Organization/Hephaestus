@@ -65,7 +65,7 @@ jobs:
           crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
           echo "tag=$tag workspace=$crate"
           test "$tag" = "$crate"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: hephaestus-*
           path: artifacts
