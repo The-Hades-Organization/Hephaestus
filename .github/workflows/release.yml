@@ -27,15 +27,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - name: Instala o toolchain do rust-toolchain.toml
+      - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - name: Instala o musl-gcc (o runner de cada alvo é nativo, sem cross)
+      - name: Install musl-gcc (each target runs on a native runner, no cross-compiling)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p hephaestus
-      - name: Empacota o binário com o SHA256SUMS
+      - name: Package the binary with SHA256SUMS
         run: |
           mkdir dist
           cp "target/${{ matrix.target }}/release/hephaestus" "dist/hephaestus-${{ matrix.target }}"
@@ -59,7 +59,7 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
-      - name: Confere a tag com a versão do workspace
+      - name: Check the tag against the workspace version
         run: |
           tag="${TAG#v}"
           crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
@@ -68,15 +68,15 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: hephaestus-*
-          path: artefatos
-      - name: Junta os binários e refaz o SHA256SUMS
+          path: artifacts
+      - name: Merge the binaries and rebuild SHA256SUMS
         run: |
           mkdir dist
-          cp artefatos/*/hephaestus-* dist/
+          cp artifacts/*/hephaestus-* dist/
           test "$(ls dist | wc -l)" -eq 2
           (cd dist && sha256sum hephaestus-* > SHA256SUMS)
           ls -l dist
-      - name: Cria a release ou atualiza os arquivos
+      - name: Create the release or update its files
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
