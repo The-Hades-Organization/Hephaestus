@@ -22,30 +22,30 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Instala o toolchain do rust-toolchain.toml
+      - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Compila o hephaestus
+      - name: Build hephaestus
         run: cargo build --release --locked -p hephaestus
-      - name: Compila o app de teste em três releases
+      - name: Build the test app in three releases
         run: |
           mkdir -p target/e2e-apps
           E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
           E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
           E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento
-      - name: Instala Postgres, Caddy e o daemon
+      - name: Install Postgres, Caddy and the daemon
         run: sudo --preserve-env=HEPH_BIN tests/e2e/setup.sh
         env:
           HEPH_BIN: ${{ github.workspace }}/target/release/hephaestus
-      - name: Roteiro
+      - name: Run the script
         run: sudo --preserve-env=APPS_DIR,RESUMO tests/e2e/run.sh
         env:
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
           RESUMO: ${{ github.step_summary }}
-      - name: Coleta o diagnóstico
+      - name: Collect diagnostics
         if: failure()
         run: sudo tests/e2e/coleta.sh "${RUNNER_TEMP}/e2e-diagnostico"
-      - name: Publica o diagnóstico
+      - name: Upload diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
