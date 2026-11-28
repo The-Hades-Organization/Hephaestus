@@ -1,60 +1,70 @@
-# O próprio daemon
+# The daemon itself
 
-O daemon se mede e mostra o resultado nas três interfaces: `GET /v1/daemon`, `hephaestus status` (bloco
-`daemon`), a ferramenta MCP `daemon_status` e a tela `/sistema` do painel. Exige a permissão `system.read`
-(admin, operador e leitor). Leitura não gera registro na trilha.
+The daemon measures itself and shows the result in three interfaces: `GET /v1/daemon`, `hephaestus status`
+(the `daemon` block), the MCP tool `daemon_status`, and the panel's `/sistema` screen. It requires the
+`system.read` permission (admin, operator and reader). Reading writes nothing to the audit trail.
 
-## Amostras
+## Samples
 
-Uma amostra por minuto, na tabela `daemon_samples` (migração 8, reversível; o `down` apaga o histórico),
-com retenção de 7 dias (a mesma das métricas dos apps; a poda roda a cada amostra). Cada amostra guarda:
+One sample per minute goes into the `daemon_samples` table (migration 8, reversible; its `down` deletes the
+history). Retention is 7 days, the same as the app metrics, and pruning runs on every sample.
 
-- RSS, threads e descritores abertos do processo, lidos de `/proc/self`;
-- CPU acumulada do processo; a porcentagem é calculada entre amostras vizinhas (USER_HZ = 100);
-- tamanho do arquivo SQLite;
-- número de registros da trilha (`sqlite_sequence`), não bytes;
-- `memory.current`, `memory.peak` e swap da cgroup da unit, quando legíveis.
+Each sample holds:
 
-## Resposta de `/v1/daemon`
+- RSS, threads and open file descriptors of the process, read from `/proc/self`;
+- the process's cumulative CPU. The percentage is computed between neighboring samples (USER_HZ = 100);
+- the size of the SQLite file;
+- the number of audit-trail records (`sqlite_sequence`), not bytes;
+- `memory.current`, `memory.peak` and swap of the unit's cgroup, when readable.
 
-Versão, pid, instante de subida, uptime, `MemoryMax` da cgroup, pico, `peak_ratio`, `peak_warning`, a leitura
-mais recente e a série do `range` pedido (`1h`, `24h` ou `7d`; padrão `1h`). `peak_warning` fica ligado
-quando o pico passa de 80% do teto. Campos que dependem da cgroup vêm ausentes quando ela não é legível.
+## Response of `/v1/daemon`
 
-## Painel
+The response carries:
 
-`/sistema` mostra uptime, versão, pid, picos, o aviso de 80% e dois gráficos SVG gerados no servidor: memória
-(com a linha do `MemoryMax`) e CPU. Quem não tem `system.read` não vê a seção do daemon.
+- version, pid, start time and uptime;
+- the cgroup's `MemoryMax`, the peak, `peak_ratio` and `peak_warning`;
+- the latest reading;
+- the series for the requested `range` (`1h`, `24h` or `7d`; default `1h`).
+
+`peak_warning` turns on when the peak passes 80% of the ceiling. Fields that depend on the cgroup are absent
+when it is not readable.
+
+## Panel
+
+`/sistema` shows uptime, version, pid, peaks, the 80% warning and two SVG charts rendered on the server:
+memory (with the `MemoryMax` line) and CPU. A user without `system.read` does not see the daemon section.
 
 ## Watchdog
 
-A unit é `Type=notify` com `NotifyAccess=main` e `WatchdogSec=30`. O daemon fala o protocolo `sd_notify`
-direto no socket `NOTIFY_SOCKET`, sem crate:
+The unit is `Type=notify` with `NotifyAccess=main` and `WatchdogSec=30`. The daemon speaks the `sd_notify`
+protocol directly on the `NOTIFY_SOCKET` socket, with no crate:
 
-- `READY=1` depois de o socket unix e a porta HTTP estarem de pé;
-- `WATCHDOG=1` a cada metade de `WATCHDOG_USEC` (15 s), de uma tarefa do runtime: se o runtime travar, as
-  mensagens param e o systemd reinicia o daemon;
-- `STOPPING=1` ao começar o desligamento.
+- `READY=1` once the unix socket and the HTTP port are up;
+- `WATCHDOG=1` every half of `WATCHDOG_USEC` (15 s), from a runtime task. If the runtime hangs, the messages
+  stop and systemd restarts the daemon;
+- `STOPPING=1` when shutdown begins.
 
-Fora do systemd (sem `NOTIFY_SOCKET`), nada disso faz nada.
+Outside systemd (no `NOTIFY_SOCKET`), none of this does anything.
 
-## Pico de memória na subida
+## Memory peak at startup
 
-Medido na vps-b: `MemoryPeak` igual ao `MemoryMax` (64 MB) logo depois do restart. A causa era o hash de
-senha do painel (argon2 aloca a memória inteira do hash): um hash fictício calculado na subida e logins
-simultâneos somavam acima do teto. Agora não há hash fictício na subida e só uma verificação de senha roda
-por vez. Antes e depois estão no report da entrega.
+Measured on the `vps-b` host: `MemoryPeak` equal to `MemoryMax` (64 MB) right after a restart. The cause was
+the panel's password hash: argon2 allocates the whole hash memory at once, and a dummy hash computed at
+startup plus simultaneous logins added up past the ceiling.
 
-## Eventos observados
+Now there is no dummy hash at startup, and only one password verification runs at a time. The before and
+after numbers are in the delivery report.
 
-A cada amostra o daemon também compara o estado de cada app com a leitura anterior e grava os eventos
-observados (queda, reinícios em sequência, falta de memória). Retenção em `[events] retention_days`
-(1 a 365, padrão 30), podada a cada amostra; ver [eventos.md](eventos.md).
+## Observed events
 
-## Limites conhecidos
+On each sample the daemon also compares each app's state with the previous reading and records the observed
+events (a crash, consecutive restarts, running out of memory). Retention is `[events] retention_days` (1 to
+365, default 30), pruned on every sample. See [events.md](events.md).
 
-- `memory.peak` exige kernel 5.19 ou mais novo; sem ele o pico é o maior `memory.current` amostrado
-  (perde picos entre amostras).
-- A CPU usa `USER_HZ = 100`; é uma média por minuto, não um instante.
-- A trilha é medida em registros, não em bytes.
-- Sem alertas nem linha do tempo de eventos: ficam para a próxima unidade.
+## Known limits
+
+- `memory.peak` needs kernel 5.19 or newer. Without it, the peak is the largest `memory.current` sampled,
+  which misses peaks between samples.
+- CPU uses `USER_HZ = 100` and is a per-minute average, not an instant.
+- The audit trail is measured in records, not bytes.
+- No alerts and no event timeline: they are left for the next unit.
