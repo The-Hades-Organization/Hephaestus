@@ -2,7 +2,7 @@
 //!
 //! O token resolve duas coisas no servidor: o nome do host de origem e o papel (`leitor` ou
 //! `operador`). O usuário do painel de origem vem num cabeçalho e só complementa o ator
-//! (`peer:<host>/<usuário>`); ele nunca altera o papel. A decisão de acesso continua sendo do Themis,
+//! (`peer:<host>/<usuário>`); ele nunca altera o papel. A decisão de acesso continua sendo do Strig,
 //! no `Manager`, e a trilha deste host registra quem agiu e de onde.
 
 use std::collections::HashMap;

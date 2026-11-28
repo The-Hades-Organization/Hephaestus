@@ -12,7 +12,7 @@ impl Manager {
     /// Grava na trilha que `caller` tentou `action` em `name` sem confirmar e foi recusado.
     ///
     /// Passa pela mesma checagem de `control_app`: quem não enxerga a app recebe 404 e quem não pode
-    /// geri-la, 403, sem registro de recusa (o que o Themis já audita como negação). A operação
+    /// geri-la, 403, sem registro de recusa (o que o Strig já audita como negação). A operação
     /// gravada é a que se tentou, com resultado `invalid_request`.
     pub fn record_refusal(
         &self,

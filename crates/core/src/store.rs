@@ -1,7 +1,7 @@
 //! Estado em SQLite (modo WAL) com migrações versionadas embutidas no binário.
 //!
 //! Instantes são `INTEGER` em milissegundos UTC (`iso_utc` formata para a borda). Toda consulta usa
-//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Themis nunca
+//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Strig nunca
 //! segura esse lock, porque o sink de auditoria usa o mesmo `Db`.
 
 use std::path::Path;

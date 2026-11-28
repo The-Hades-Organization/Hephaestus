@@ -54,7 +54,7 @@ struct Resolved {
     state: Option<AppState>,
     changes: Vec<Change>,
     sha256: String,
-    explanation: themis::Explanation,
+    explanation: strig::Explanation,
 }
 
 impl Manager {

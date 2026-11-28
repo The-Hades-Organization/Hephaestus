@@ -3,7 +3,7 @@
 //! # Como uma unidade registra suas rotas
 //!
 //! 1. Crie `routes/<unidade>.rs` com `pub fn routes() -> Router<AppState>`. Cada handler recebe
-//!    `Authed(caller)` e chama o `Manager`: a decisão de acesso do Themis acontece lá, antes de o
+//!    `Authed(caller)` e chama o `Manager`: a decisão de acesso do Strig acontece lá, antes de o
 //!    recurso ser carregado, e a mutação termina na trilha de auditoria. O handler não decide nada.
 //! 2. Declare o módulo em `routes/mod.rs`.
 //! 3. Acrescente **uma linha** `.merge(routes::<unidade>::routes())` em [`authenticated_routes`].

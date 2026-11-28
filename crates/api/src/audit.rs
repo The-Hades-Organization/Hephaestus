@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// Um registro da trilha. Vem do `AuditRecord` do Themis (nível `forensic`); os campos de
+/// Um registro da trilha. Vem do `AuditRecord` do Strig (nível `forensic`); os campos de
 /// operação do Hephaestus saem do `meta` dele.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditEntryView {
@@ -9,7 +9,7 @@ pub struct AuditEntryView {
     pub at: String,
     /// `cli:<usuário>`, `panel:<usuário>`, `mcp:<token>` ou `system`.
     pub actor: String,
-    /// Ação do Themis (`grant_add`, `role_assign`, `decision`...).
+    /// Ação do Strig (`grant_add`, `role_assign`, `decision`...).
     pub action: String,
     pub object: String,
     /// `applied`, `rejected`, `allowed` ou `denied`.

@@ -4,7 +4,7 @@
 
 use hephaestus_api::DeployReport;
 use rusqlite::params;
-use themis::{Decision, Effect, Reason};
+use strig::{Decision, Effect, Reason};
 
 use super::github::Secret;
 use crate::actor::{Actor, Caller};

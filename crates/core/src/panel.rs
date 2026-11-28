@@ -7,7 +7,7 @@
 use std::time::Instant;
 
 use hephaestus_api::ErrorCode;
-use themis::{Decision, Effect, Reason, Request, Subject};
+use strig::{Decision, Effect, Reason, Request, Subject};
 
 use crate::actor::Actor;
 use crate::audit::{Operation, OperationReport};

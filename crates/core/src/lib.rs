@@ -2,8 +2,8 @@
 //!
 //! - [`app`], [`layout`]: modelo de app e layout no disco.
 //! - [`store`]: estado em SQLite com migrações embutidas.
-//! - [`authz`]: autorização pelo Themis (catálogo, papéis, grants, governança).
-//! - [`audit`]: trilha única, o `AuditSink` do Themis sobre o SQLite.
+//! - [`authz`]: autorização pelo Strig (catálogo, papéis, grants, governança).
+//! - [`audit`]: trilha única, o `AuditSink` do Strig sobre o SQLite.
 //! - [`systemd`], [`host`]: drivers atrás de traits, para testar sem systemd nem root.
 //! - [`manager`]: a fachada que o daemon chama; toda operação passa por autorização e auditoria aqui.
 

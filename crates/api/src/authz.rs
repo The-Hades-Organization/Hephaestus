@@ -50,7 +50,7 @@ pub struct GrantList {
     pub assignments: Vec<RoleAssignmentView>,
 }
 
-/// Mudança de grant ou de papel. Toda mudança passa pela governança do Themis.
+/// Mudança de grant ou de papel. Toda mudança passa pela governança do Strig.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 #[non_exhaustive]

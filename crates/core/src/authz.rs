@@ -1,7 +1,7 @@
-//! Autorização do Hephaestus pelo Themis: catálogo, papéis, grants e governança.
+//! Autorização do Hephaestus pelo Strig: catálogo, papéis, grants e governança.
 //!
-//! Decisão de acesso é sempre do `Engine` do Themis, avaliada antes de carregar o recurso. Grants só
-//! e papéis só mudam pela `Governance` do Themis (`docs/decisoes.md`). Tudo que muda cai na trilha
+//! Decisão de acesso é sempre do `Engine` do Strig, avaliada antes de carregar o recurso. Grants só
+//! e papéis só mudam pela `Governance` do Strig (`docs/decisions.md`). Tudo que muda cai na trilha
 //! única (`audit`).
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use hephaestus_api::{
     EffectView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, RoleAssignmentView,
 };
 use rusqlite::params;
-use themis::{
+use strig::{
     Attributes, AuditOutcome, Auditor, Catalog, CatalogConformance, Context, Effect, Engine,
     Explanation, Governance, Grant, Invariant, Mutation, NoLockout, PermissionDef, Proposal,
     Request, RequirePermission, Resource, RoleAssignment, RoleChange, RoleGraph, Subject,
@@ -593,10 +593,7 @@ impl Authz {
         let target = current
             .into_iter()
             .fold(Subject::user(id), Subject::with_role);
-        let role = RoleAssignment {
-            role: role.to_string(),
-            scope: None,
-        };
+        let role = RoleAssignment::new(role);
         Ok(if assign {
             Mutation::AssignRole {
                 subject: target,
@@ -611,7 +608,7 @@ impl Authz {
     }
 }
 
-/// Ninguém atribui nem revoga papel de si mesmo. O `NoSelfManagement` do Themis também recusa
+/// Ninguém atribui nem revoga papel de si mesmo. O `NoSelfManagement` do Strig também recusa
 /// mudança de grant que valha para o ator, e como `admin` herda `operador` e `leitor`, um admin
 /// ficaria sem poder mexer nos grants desses papéis; por isso o Hephaestus só usa a parte de papel.
 struct NoSelfRoleChange;
@@ -668,8 +665,8 @@ fn grant_from_view(view: &GrantView) -> Result<Grant, CoreError> {
         GrantSubject::Any => SubjectMatcher::Any,
     };
     let target = match (view.target.kind.as_str(), &view.target.id) {
-        (kind, None) if kind == themis::GLOBAL => TargetSelector::global(),
-        (kind, _) if kind == themis::GLOBAL => {
+        (kind, None) if kind == strig::GLOBAL => TargetSelector::global(),
+        (kind, _) if kind == strig::GLOBAL => {
             return Err(CoreError::invalid("alvo global não tem id"));
         }
         (kind, None) => TargetSelector::kind(kind),

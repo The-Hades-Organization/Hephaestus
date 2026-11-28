@@ -1,16 +1,16 @@
-//! Trilha única de auditoria: o `AuditSink` do Themis sobre a tabela `audit_log` do SQLite.
+//! Trilha única de auditoria: o `AuditSink` do Strig sobre a tabela `audit_log` do SQLite.
 //!
-//! O encadeamento por hash é o do Themis (nível `forensic`, `Auditor::resume_chain`,
-//! `themis::audit::verify_chain`); aqui só há armazenamento, leitura paginada e a verificação em
+//! O encadeamento por hash é o do Strig (nível `forensic`, `Auditor::resume_chain`,
+//! `strig::audit::verify_chain`); aqui só há armazenamento, leitura paginada e a verificação em
 //! lotes. Mutações do Hephaestus entram como registros `decision` com os dados da operação no `meta`
-//! (`docs/decisoes.md`). A tabela rejeita `UPDATE` e `DELETE` por trigger.
+//! (`docs/decisions.md`). A tabela rejeita `UPDATE` e `DELETE` por trigger.
 
 use std::sync::Arc;
 
 use hephaestus_api::{AuditEntryView, AuditPage, ControlAction, ErrorCode, VerifyReport};
 use rusqlite::{OptionalExtension, params};
-use themis::audit::{ChainError, record_hash, verify_chain};
-use themis::{
+use strig::audit::{ChainError, record_hash, verify_chain};
+use strig::{
     Attributes, AuditAction, AuditError, AuditLevel, AuditOutcome, AuditRecord, AuditSink, Auditor,
     Value,
 };
@@ -191,7 +191,7 @@ fn redact_at(value: &serde_json::Value, depth: usize) -> serde_json::Value {
     }
 }
 
-/// Grava cada registro do Themis como uma linha de `audit_log`.
+/// Grava cada registro do Strig como uma linha de `audit_log`.
 pub struct SqliteAuditSink {
     db: Db,
 }
@@ -268,6 +268,20 @@ const fn action_text(action: AuditAction) -> &'static str {
         AuditAction::RoleAssign => "role_assign",
         AuditAction::RoleRevoke => "role_revoke",
         AuditAction::Decision => "decision",
+        AuditAction::ExclusiveAcquire => "exclusive_acquire",
+        AuditAction::ExclusivePreempt => "exclusive_preempt",
+        AuditAction::ExclusiveRelease => "exclusive_release",
+        AuditAction::ExclusiveExpire => "exclusive_expire",
+        AuditAction::MutationPropose => "mutation_propose",
+        AuditAction::MutationApprove => "mutation_approve",
+        AuditAction::MutationReject => "mutation_reject",
+        AuditAction::MutationExpire => "mutation_expire",
+        AuditAction::ElevationReview => "elevation_review",
+        AuditAction::RecertOpen => "recert_open",
+        AuditAction::RecertDecide => "recert_decide",
+        AuditAction::RecertClose => "recert_close",
+        // O enum do Strig é `non_exhaustive`: ação futura aparece com um nome visível, não some.
+        _ => "unknown",
     }
 }
 
@@ -277,6 +291,7 @@ const fn outcome_text(outcome: AuditOutcome) -> &'static str {
         AuditOutcome::Rejected => "rejected",
         AuditOutcome::Allowed => "allowed",
         AuditOutcome::Denied => "denied",
+        AuditOutcome::Pending => "pending",
     }
 }
 
@@ -514,7 +529,7 @@ fn parse_batch(rows: &[Row], after_id: i64, first_batch: bool) -> (Vec<AuditReco
     (records, problem)
 }
 
-/// `verify_chain` do Themis numa janela com o último registro do lote anterior como sobreposição.
+/// `verify_chain` do Strig numa janela com o último registro do lote anterior como sobreposição.
 fn chain_problem(
     rows: &[Row],
     records: &[AuditRecord],
@@ -534,6 +549,9 @@ fn chain_problem(
         ChainError::Tampered { index } => (index, BadReason::Tampered),
         ChainError::Broken { index } => (index, BadReason::BrokenLink),
         ChainError::Unchained { index } => (index, BadReason::Unchained),
+        // As âncoras só existem na verificação com âncora, que esta janela não usa; se vierem,
+        // o elo da janela não fecha.
+        ChainError::AnchorMismatch | ChainError::HeadMismatch => (0, BadReason::BrokenLink),
     };
     let row = rows.get(index.saturating_sub(overlap)).or(rows.first())?;
     Some((row.id, reason))
@@ -548,7 +566,7 @@ pub fn hash_matches(record: &AuditRecord) -> bool {
 mod tests {
     use super::*;
     use crate::store::tests::{fixed_clock, memory_db};
-    use themis::{RoleChange, Subject};
+    use strig::{RoleChange, Subject};
 
     fn emit(auditor: &Auditor, count: usize) {
         for n in 0..count {

@@ -1,5 +1,5 @@
 //! Casos de uso do banco gerenciado: provisionar, fazer backup (com cópia externa e retenção) e
-//! restaurar com volta ao estado anterior. Não conhece Themis nem auditoria: quem decide e registra
+//! restaurar com volta ao estado anterior. Não conhece Strig nem auditoria: quem decide e registra
 //! é o `Manager`, que chama este serviço.
 
 use std::collections::{HashMap, HashSet};

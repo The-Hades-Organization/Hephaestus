@@ -1,6 +1,6 @@
 //! Contrato HTTP do Hephaestus, versão `/v1`.
 //!
-//! Regras de evolução (`docs/arquitetura.md`): campo novo é opcional (`#[serde(default)]`), enum só
+//! Regras de evolução (`docs/architecture.md`): campo novo é opcional (`#[serde(default)]`), enum só
 //! ganha variantes, e remover ou mudar o sentido de algo exige `/v2`. Os tipos não dependem do
 //! domínio: o daemon converte.
 

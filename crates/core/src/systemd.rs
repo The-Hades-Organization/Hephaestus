@@ -12,7 +12,7 @@ use crate::layout::AppLayout;
 const UNIT_PREFIX: &str = "hephaestus-";
 const CGROUP_READ_CAP: u64 = 4096;
 /// Janela e teto de inicializações da unit: os mesmos valores padrão do systemd, escritos na unit
-/// para não depender do `DefaultStartLimit*` do host (`docs/decisoes.md`).
+/// para não depender do `DefaultStartLimit*` do host (`docs/decisions.md`).
 const START_LIMIT_INTERVAL_SECS: u32 = 10;
 const START_LIMIT_BURST: u32 = 5;
 /// `TimeoutStopSec` das units que não são de slot: o app recebe `SIGTERM` e tem este prazo.
