@@ -1,6 +1,6 @@
 # Diagnóstico do painel atual
 
-Base: `crates/painel/templates/` (fleet, app, app_tabs, hosts), `docs/painel.md`.
+Base: `crates/painel/templates/` (fleet, app, app_tabs, hosts), `docs/panel.md`.
 
 ## O que cada tela mostra hoje
 

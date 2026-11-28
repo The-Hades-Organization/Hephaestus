@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Hephaestus: um binário Rust que gerencia seus apps Rust numa VPS pequena, sem Docker." width="100%">
+  <img src="assets/banner.svg" alt="Hephaestus: um binário Rust que gerencia seus apps Rust numa VPS pequena, sem Docker. CLI, servidor MCP e painel web, uma só trilha de auditoria." width="100%">
 </p>
 
 # Hephaestus
