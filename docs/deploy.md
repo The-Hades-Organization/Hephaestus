@@ -1,457 +1,543 @@
 # Deploy
 
-Esta página descreve o ciclo de deploy: enviar um binário, instalá-lo como release, trocar o `current`,
-conferir a saúde, voltar sozinho se a release nova não sobe, voltar à mão para outra release e ligar um
-domínio. As operações são métodos do `Manager` (`crates/core/src/deploy/ops.rs`); as rotas só traduzem
-HTTP (`crates/daemon/src/routes/deploy.rs`).
+This page covers the deploy cycle: upload a binary, install it as a release, switch `current`, check health,
+roll back on its own if the new release does not come up, roll back by hand to another release, and attach a
+domain. The operations are methods of the `Manager` (`crates/core/src/deploy/ops.rs`); the routes only
+translate HTTP (`crates/daemon/src/routes/deploy.rs`).
 
-## Rotas
+## Routes
 
-| Rota | Permissão | Resposta |
+| Route | Permission | Response |
 | --- | --- | --- |
-| `GET /v1/apps/{nome}/releases` | `app.read` | `ReleaseList`, da mais nova para a mais antiga, com `current` marcado, tamanho e quem publicou. |
-| `POST /v1/apps/{nome}/releases` | `app.deploy` | `201` com `DeployReport`. |
-| `POST /v1/apps/{nome}/releases/pull` | `app.deploy` | `201` com `DeployReport`. Corpo `{ "release": "<tag>" }` ou `"latest"`. Ver [Deploy puxado do GitHub](#deploy-puxado-do-github-releases). |
-| `GET /v1/apps/{nome}/releases/remote` | `app.deploy` | `RemoteReleaseList`: as últimas releases do repositório, com o asset que serve a esta máquina e `installed`. |
-| `POST /v1/hooks/github/{nome}` | assinatura HMAC | Webhook de CI; só existe com segredo configurado e só no listener HTTP. |
-| `POST /v1/apps/{nome}/rollback` | `app.deploy` | `200` com `DeployReport`. Corpo `{ "release": "<versão>" }`; `null` volta para a anterior. |
-| `PUT /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
-| `DELETE /v1/apps/{nome}/domain` | `app.manage` | `AppView`. Remove também os aliases. |
-| `POST /v1/apps/{nome}/aliases` | `app.manage` | `AppView`. Corpo `{ "domain": "<host>" }`. |
-| `DELETE /v1/apps/{nome}/aliases/{host}` | `app.manage` | `AppView`. |
-| `GET /v1/apps/{nome}/headers` | `app.read` | `HeaderList`: `{ host, name, value }` por regra; `value: null` manda remover o cabeçalho da resposta. |
-| `PUT /v1/apps/{nome}/headers` | `app.manage` | `HeaderList`. Corpo `{ "host", "name", "value" }`; sem `value`, remove o cabeçalho da resposta. Repetir `host` e `name` troca o valor. |
-| `DELETE /v1/apps/{nome}/headers/{host}/{nome}` | `app.manage` | `HeaderList`. Tira a regra; remover uma que não existe não muda nada. |
+| `GET /v1/apps/{name}/releases` | `app.read` | `ReleaseList`, newest first, with `current` marked, plus size and publisher. |
+| `POST /v1/apps/{name}/releases` | `app.deploy` | `201` with `DeployReport`. |
+| `POST /v1/apps/{name}/releases/pull` | `app.deploy` | `201` with `DeployReport`. Body `{ "release": "<tag>" }` or `"latest"`. See [Deploy pulled from GitHub Releases](#deploy-pulled-from-github-releases). |
+| `GET /v1/apps/{name}/releases/remote` | `app.deploy` | `RemoteReleaseList`: the repository's latest releases, with the asset that fits this machine and `installed`. |
+| `POST /v1/hooks/github/{name}` | HMAC signature | CI webhook. Exists only with a secret configured, and only on the HTTP listener. |
+| `POST /v1/apps/{name}/rollback` | `app.deploy` | `200` with `DeployReport`. Body `{ "release": "<version>" }`; `null` goes back to the previous one. |
+| `PUT /v1/apps/{name}/domain` | `app.manage` | `AppView`. Body `{ "domain": "<host>" }`. |
+| `DELETE /v1/apps/{name}/domain` | `app.manage` | `AppView`. Also removes the aliases. |
+| `POST /v1/apps/{name}/aliases` | `app.manage` | `AppView`. Body `{ "domain": "<host>" }`. |
+| `DELETE /v1/apps/{name}/aliases/{host}` | `app.manage` | `AppView`. |
+| `GET /v1/apps/{name}/headers` | `app.read` | `HeaderList`: `{ host, name, value }` per rule; `value: null` means the response header is removed. |
+| `PUT /v1/apps/{name}/headers` | `app.manage` | `HeaderList`. Body `{ "host", "name", "value" }`; without `value`, it removes the response header. Repeating `host` and `name` replaces the value. |
+| `DELETE /v1/apps/{name}/headers/{host}/{name}` | `app.manage` | `HeaderList`. Drops the rule; removing one that does not exist changes nothing. |
 
-Quem não enxerga a app recebe 404; quem a enxerga mas não tem a permissão recebe 403. O papel `leitor` só
-lista; `operador` e `admin` fazem o resto.
+Callers who cannot see the app get 404. Callers who can see it but lack the permission get 403. The `leitor`
+(reader) role can only list; `operador` (operator) and `admin` do everything else.
 
-## Fluxo do upload
+## Upload flow
 
-O corpo da requisição é o binário, sem JSON nem multipart. Os metadados vão em cabeçalhos:
+The request body is the binary, with no JSON or multipart. Metadata travels in headers:
 
-| Cabeçalho | Conteúdo |
+| Header | Content |
 | --- | --- |
-| `x-hephaestus-version` | Nome da release. Vira nome de diretório: sem separador e sem começar por ponto. |
-| `x-hephaestus-sha256` | SHA-256 do corpo, em hexadecimal minúsculo. |
-| `x-hephaestus-arch` | `x86_64` ou `aarch64`. Tem de ser a arquitetura da máquina. |
+| `x-hephaestus-version` | Release name. It becomes a directory name: no separator, and it cannot start with a dot. |
+| `x-hephaestus-sha256` | SHA-256 of the body, lowercase hexadecimal. |
+| `x-hephaestus-arch` | `x86_64` or `aarch64`. Must match the machine's architecture. |
 
-A ordem importa:
+Order matters:
 
-1. **Antes de ler o corpo**: o `Manager` decide o acesso, valida os cabeçalhos, recusa arquitetura diferente
-   da da máquina e versão já publicada (409) e pega a trava da app. Uma app tem um deploy ou rollback por vez;
-   o seguinte espera na fila da app (FIFO) até `queue_wait_secs` (padrão 60 s), com no máximo `queue_max`
-   (padrão 4) esperando. Fila cheia ou espera esgotada: 409 com a posição na mensagem. A posição entra no log
-   (`deploy na fila`).
-2. **Teto**: se `Content-Length` passa de `max_release_bytes`, a resposta é 413 sem ler nada. Sem
-   `Content-Length`, ou com um valor mentiroso, o corpo é cortado no teto e também responde 413. Nada do
-   binário fica em memória: os pedaços vão por um canal curto até uma tarefa que grava em
-   `.incoming/<versão>.part` (0600) e calcula o SHA-256 no caminho.
-3. **Conferência**: o SHA-256 calculado tem de ser o informado, e o cabeçalho ELF tem de ser de 64 bits,
-   little-endian e da arquitetura declarada. Falhou: 400 e nada fica instalado.
-4. **Instalação**: o binário vai para `releases/<versão>/<app>` (0755), junto de `release.json`, e a
-   release entra na tabela `releases`.
-5. **Migração**, se a app declara uma (veja a config): roda antes da troca. Falhou ou estourou o tempo: a
-   release nova é removida e a resposta é 409. O `current` não muda.
-6. **Troca**: `previous` passa a apontar para o antigo `current`, e `current` para a release nova, cada link
-   por rename atômico.
-7. **Saúde**: o daemon reinicia a unit e confere a saúde (próxima seção).
-8. **Retenção**: com a release ativada, as mais antigas além de `retain_releases` são apagadas. A `current`
-   e a `previous` nunca saem.
+1. **Before reading the body.** The `Manager` decides access, validates the headers, refuses an architecture
+   that differs from the machine's and a version already published (409), and takes the app's lock. An app has
+   one deploy or rollback at a time. The next one waits in the app's queue (FIFO) for up to `queue_wait_secs`
+   (default 60 s), with at most `queue_max` (default 4) waiting. A full queue or an expired wait is 409 with
+   the position in the message. The position is logged (`deploy na fila`).
+2. **Cap.** If `Content-Length` exceeds `max_release_bytes`, the response is 413 without reading anything. With
+   no `Content-Length`, or a lying one, the body is cut at the cap and also answers 413. Nothing of the binary
+   stays in memory: chunks go through a short channel to a task that writes `.incoming/<version>.part` (0600)
+   and computes the SHA-256 on the way.
+3. **Check.** The computed SHA-256 must match the one sent, and the ELF header must be 64-bit, little-endian
+   and of the declared architecture. If it fails, the answer is 400 and nothing is installed.
+4. **Install.** The binary goes to `releases/<version>/<app>` (0755), next to `release.json`, and the release
+   enters the `releases` table.
+5. **Migration**, if the app declares one (see the config). It runs before the switch. If it fails or times
+   out, the new release is removed and the response is 409. `current` does not change.
+6. **Switch.** `previous` points to the old `current`, and `current` to the new release, each link by atomic
+   rename.
+7. **Health.** The daemon restarts the unit and checks health (next section).
+8. **Retention.** With the release activated, releases older than `retain_releases` are deleted. `current` and
+   `previous` never go.
 
-Se a conexão cai ou o teto estoura no meio do corpo, o arquivo parcial é apagado e a recusa fica na
-auditoria.
+If the connection drops or the cap is exceeded midway through the body, the partial file is deleted and the
+refusal stays in the audit trail.
 
-## Deploy azul/verde (slots)
+## Blue/green deploy (slots)
 
-App de uma instância com domínio no Caddy troca de release sem janela de erro. A mesma troca vale para
-`deploy`, `rollback`, `restart`, `env set --restart` e o reinício pelo painel ou MCP: muda só a release alvo (a nova no
-deploy, a anterior no rollback, a atual no restart e no env).
+An app with one instance and a domain in Caddy switches releases with no error window. The same switch applies
+to `deploy`, `rollback`, `restart`, `env set --restart` and a restart from the panel or MCP. Only the target
+release changes: the new one on deploy, the previous one on rollback, the current one on restart and env.
 
-**Slots.** O app tem dois slots alternados. `a` é `hephaestus-<app>.service`; `b` é `hephaestus-<app>-b.service`, na
-porta de reserva (`standby_port`, da faixa `[instances]`). `apps.port` é a porta do slot ativo e a rota do Caddy
-aponta para ela. Cada troca sobe a release alvo no slot parado e vira o ativo; o que era ativo vira o parado. Não há
-segundo reinício e a release nova nunca volta para uma porta "oficial" fixa.
-Por isso nenhum app novo pode ter nome terminado em `-b`: `api-b` colidiria com a unit do slot `b` de `api`.
-App já existente com esse nome precisa ser recriado com outro nome antes de usar azul/verde.
+### Slots
 
-Cada passo vira evento e linha da `stages` na auditoria (`params["stages"]`):
+The app has two alternating slots:
 
-1. A unit do slot parado é refeita pinada na release alvo, com os mesmos limites e hardening da unit do app,
-   `KillSignal=SIGTERM` e `TimeoutStopSec` = `drain_secs` + 2 s, e sobe.
-2. Roda a migração (se declarada, só no deploy) e a checagem de saúde na porta do slot. Passou: `deploy_staged`.
-3. O Caddy troca o upstream da rota (`PATCH` no `@id`, uma troca só, nunca remover-e-criar). O daemon vigia o slot novo
-   por `switch_watch_secs`; se a saúde cai, a rota volta ao slot antigo, que segue vivo, e a resposta é `rolled_back`.
-   Passou: `deploy_switched`.
-4. Confirmação: só agora o `current` e os links mudam, o slot novo vira o ativo no banco (`app_slots`, migração 16),
-   a unit nova é habilitada e a antiga desabilitada.
-5. Drenagem: a unit antiga é refeita com o prazo e recebe `SIGTERM`. O daemon conta as conexões estabelecidas na porta
-   dela (`/proc/net/tcp` e `tcp6`, sem processo extra nem métrica do Caddy), espera o processo sair ou o prazo
-   (`drain_secs`, padrão 10 s) e mede. Evento `deploy_drained`.
+- `a` is `hephaestus-<app>.service`.
+- `b` is `hephaestus-<app>-b.service`, on the standby port (`standby_port`, from the `[instances]` range).
 
-O resultado traz `drain`: prazo, conexões ao começar, tempo gasto e conexões cortadas pelo prazo (`?` quando não deu para
-medir; a CLI mostra a linha `drenagem:`).
+`apps.port` is the active slot's port, and the Caddy route points to it. Each switch starts the target release
+on the stopped slot and makes it the active one; the previous active slot becomes the stopped one. There is no
+second restart, and the new release never moves back to a fixed "official" port.
 
-Falha em qualquer passo antes da confirmação (slot novo não sobe, migração ou saúde falham, Caddy recusa): rota,
-`current`, slot ativo e unit antiga ficam intactos; o slot novo é parado e a resposta é `rolled_back` com o motivo e
-evento `deploy_failed`.
+For that reason no new app may have a name ending in `-b`: `api-b` would collide with the unit of `api`'s slot
+`b`. An existing app with such a name must be recreated under another name before using blue/green.
 
-**Contrato com o app: conexões longas.** O app recebe `SIGTERM` quando deixa de ser o ativo. Para respeitar a
-drenagem, ele deve parar de aceitar conexões novas, avisar quem está ligado e terminar sozinho dentro do prazo.
-WebSocket: feche com o código `1001` (going away); o cliente reconecta e cai no slot novo. SSE: envie um evento final
-(por exemplo `event: reconnect`) e feche; o cliente reabre a conexão. Quem não sair no prazo leva `SIGKILL` e a
-conexão conta como cortada. Aumente `drain_secs` se as sessões do app são longas.
+### Stages
 
-**Limite conhecido.** A drenagem roda dentro da chamada que segura a trava do app, então não existe "rollback imediato
-com a antiga viva": o rollback seguinte é um novo ciclo de slot (também sem downtime), pedido depois da drenagem.
+Each stage becomes an event and a row in `stages` in the audit trail (`params["stages"]`):
 
-**Apps com mais de uma instância.** O azul/verde não vale (o reinício em sequência já mantém instâncias no ar).
-Tabela de risco:
+1. The stopped slot's unit is rebuilt pinned to the target release, with the same limits and hardening as the
+   app's unit, `KillSignal=SIGTERM` and `TimeoutStopSec` = `drain_secs` + 2 s, and it starts.
+2. The migration runs (if declared, and only on deploy), and then the health check on the slot's port. If it
+   passes: `deploy_staged`.
+3. Caddy swaps the route's upstream (`PATCH` on the `@id`, a single swap, never remove-and-create). The daemon
+   watches the new slot for `switch_watch_secs`. If health drops, the route returns to the old slot, which is
+   still alive, and the response is `rolled_back`. If it holds: `deploy_switched`.
+4. Confirmation. Only now do `current` and the links change, the new slot becomes the active one in the
+   database (`app_slots`, migration 16), the new unit is enabled and the old one disabled.
+5. Draining. The old unit is rebuilt with the deadline and receives `SIGTERM`. The daemon counts established
+   connections on its port (`/proc/net/tcp` and `tcp6`, with no extra process and no Caddy metrics), waits for
+   the process to exit or for the deadline (`drain_secs`, default 10 s), and measures. Event `deploy_drained`.
 
-| Situação | O que acontece | Risco |
+The result carries `drain`: the deadline, connections at the start, time spent, and connections cut by the
+deadline (`?` when it could not be measured; the CLI shows it on the `drenagem:` line).
+
+A failure at any stage before confirmation (the new slot does not start, migration or health fails, Caddy
+refuses) leaves the route, `current`, the active slot and the old unit intact. The new slot is stopped, and the
+response is `rolled_back` with the reason and a `deploy_failed` event.
+
+### Contract with the app: long-lived connections
+
+The app receives `SIGTERM` when it stops being the active one. To honor draining, it should stop accepting new
+connections, tell whoever is connected, and exit on its own within the deadline.
+
+- **WebSocket:** close with code `1001` (going away). The client reconnects and lands on the new slot.
+- **SSE:** send a final event (for example `event: reconnect`) and close. The client reopens the connection.
+
+An app that does not exit in time gets `SIGKILL`, and the connection counts as cut. Raise `drain_secs` if the
+app's sessions are long.
+
+### Known limit
+
+Draining runs inside the call that holds the app's lock, so there is no "immediate rollback with the old one
+alive". The next rollback is a new slot cycle (also with no downtime), requested after the drain.
+
+### Apps with more than one instance
+
+Blue/green does not apply (the sequential restart already keeps instances up). Risk table:
+
+| Situation | What happens | Risk |
 | --- | --- | --- |
-| 1 instância, domínio, `health_url` | azul/verde, sem janela | pico de memória de duas versões |
-| 1 instância, sem domínio | reinício | janela curta sem resposta |
-| 2+ instâncias | reinício em sequência | capacidade reduzida durante a troca, sem janela total |
-| memória não comporta duas versões | reinício, com `notice` | janela curta |
+| 1 instance, domain, `health_url` | blue/green, no window | memory peak of two versions |
+| 1 instance, no domain | restart | short window with no response |
+| 2+ instances | sequential restart | reduced capacity during the switch, no total window |
+| memory cannot hold two versions | restart, with `notice` | short window |
 
-**Estratégia por app.** `deploy.strategy` é `blue_green` ou `restart`. Padrão (continua automático): `blue_green`
-quando o app tem `health_url`, senão `restart`. A ordem de decisão é: escolha feita pela API, CLI, MCP ou painel
-(`hephaestus deploy-strategy <app> [blue_green|restart|default]`; `GET`/`PUT /v1/apps/{app}/deploy-strategy`;
-ferramentas `deploy_strategy` e `set_deploy_strategy`), depois `[deploy.apps.<app>] strategy`, depois o padrão.
-`default` apaga a escolha. `deploy-strategy <app> restart` desliga o azul/verde para o app. Ler pede `app.read`; mudar
-pede `app.deploy`. A leitura traz `effective` e `reason`: o que o próximo deploy vai fazer de fato e por que difere do
-escolhido.
+### Strategy per app
 
-**Quando o daemon cai no reinício.** Azul/verde exige uma instância, domínio com Caddy, uma release em
-execução e memória para duas versões: durante a janela somam-se dois `MemoryMax`, e o daemon recusa o modo se
-isso passa de `[instances] memory_ceiling_mb`. Nesses casos a operação segue pelo reinício e o resultado traz
-`notice` dizendo o porquê. O resultado traz também `strategy`, a que de fato rodou.
+`deploy.strategy` is `blue_green` or `restart`. The default (still automatic) is `blue_green` when the app has
+a `health_url`, otherwise `restart`.
 
-**Expandir e contrair.** Ao passar de 1 para N instâncias o app sai do azul/verde (reinício em sequência); ao voltar a 1,
-o slot ativo vira a unit do app e o outro fica parado.
+The decision order is:
 
-### Passos na VPS (ensaio no `notebook`)
+1. The choice made through the API, CLI, MCP or panel:
+   - `hephaestus deploy-strategy <app> [blue_green|restart|default]`
+   - `GET`/`PUT /v1/apps/{app}/deploy-strategy`
+   - the `deploy_strategy` and `set_deploy_strategy` tools
+2. `[deploy.apps.<app>] strategy`.
+3. The default.
 
-1. Declare `health_url` do app (`[deploy.apps.<app>] health_url`) e reinicie o daemon; confira com
+`default` erases the choice. `deploy-strategy <app> restart` turns blue/green off for the app. Reading needs
+`app.read`; changing needs `app.deploy`. The read returns `effective` and `reason`: what the next deploy will
+actually do, and why it differs from the chosen value.
+
+### When the daemon falls back to restart
+
+Blue/green requires one instance, a domain in Caddy, a running release, and memory for two versions. During the
+window two `MemoryMax` values add up, and the daemon refuses the mode if that exceeds
+`[instances] memory_ceiling_mb`. In those cases the operation proceeds as a restart, and the result carries a
+`notice` saying why. The result also carries `strategy`, the one that actually ran.
+
+### Expanding and contracting
+
+Going from 1 to N instances takes the app out of blue/green (sequential restart). Going back to 1, the active
+slot becomes the app's unit and the other stays stopped.
+
+### Steps on the VPS (trial on `notebook`)
+
+1. Declare the app's `health_url` (`[deploy.apps.<app>] health_url`) and restart the daemon. Confirm with
    `hephaestus deploy-strategy <app>` (`effective: blue_green`).
-2. Faça um `restart` com um `curl` em laço no domínio do app; nenhum 502 pode aparecer.
-3. Meça o pico de memória durante a troca (`hephaestus status` e `systemctl show -p MemoryCurrent`) e confira o
-   `memory_ceiling_mb`.
-4. Leia o `deploy_drained` (linha `drenagem:` da CLI): se `conexões cortadas` não é zero, aumente `drain_secs` ou
-   ajuste o app para encerrar com `SIGTERM`.
-5. Só então ligue nos apps de produção.
+2. Do a `restart` while running a `curl` loop against the app's domain. No 502 may appear.
+3. Measure the memory peak during the switch (`hephaestus status` and `systemctl show -p MemoryCurrent`) and
+   check `memory_ceiling_mb`.
+4. Read `deploy_drained` (the CLI's `drenagem:` line). If the cut-connections count is not zero, raise
+   `drain_secs` or change the app to exit on `SIGTERM`.
+5. Only then turn it on for production apps.
 
-## Saúde e rollback automático
+## Health and automatic rollback
 
-Sem `health_url` na app, a saúde é a unit estar `active` e a porta da app aceitar conexão TCP em 127.0.0.1 depois do reinício (até 30 s). Com `health_url`, é um `GET`
-nessa URL, que tem de responder 2xx. O daemon tenta até `health_attempts` vezes, esperando
-`health_interval_secs` entre as tentativas, com `health_timeout_secs` em cada uma.
+Without a `health_url`, health means the unit is `active` and the app's port accepts a TCP connection on
+127.0.0.1 after the restart (up to 30 s). With a `health_url`, it is a `GET` on that URL, which must answer
+2xx. The daemon tries up to `health_attempts` times, waiting `health_interval_secs` between attempts, with
+`health_timeout_secs` on each.
 
-Se nenhuma tentativa passa, a release nova não fica no ar:
+If no attempt passes, the new release does not stay up:
 
-- Havia `current` antes: os links voltam ao que eram, a unit reinicia e a resposta é `201` com
-  `outcome: "rolled_back"`, `health_ok: false`, `current` com a versão restaurada e `reason` com o motivo.
-  A release rejeitada continua instalada e listada, para investigação.
-- Era o primeiro deploy: não há para onde voltar. O `current` fica sem existir, a unit é parada e o estado
-  desejado vira `stopped`. `current` na resposta é `null`.
+- **There was a `current` before.** The links return to what they were, the unit restarts, and the response is
+  `201` with `outcome: "rolled_back"`, `health_ok: false`, `current` set to the restored version, and `reason`
+  with the cause. The rejected release stays installed and listed, for investigation.
+- **It was the first deploy.** There is nowhere to go back to. `current` ends up nonexistent, the unit is
+  stopped, and the desired state becomes `stopped`. `current` in the response is `null`.
 
-Se restaurar os links ou reiniciar a unit também falha, a resposta é um erro, não `rolled_back`: o estado
-precisa de olho humano.
+If restoring the links or restarting the unit also fails, the response is an error, not `rolled_back`: the
+state needs a human.
 
-## Rollback manual
+## Manual rollback
 
-`POST .../rollback` troca para a release pedida, ou para a `previous` se `release` é `null`. Responde 409
-se a pedida já é a atual ou se não há anterior, e 404 se a versão não existe. Diferente do deploy, o
-rollback manual **não desfaz** a troca quando a saúde falha: devolve `health_ok: false` e `reason`, e quem
-pediu decide o que fazer.
+`POST .../rollback` switches to the requested release, or to `previous` if `release` is `null`. It answers 409
+if the requested one is already current or there is no previous one, and 404 if the version does not exist.
 
-## Domínios
+Unlike deploy, manual rollback **does not undo** the switch when health fails. It returns `health_ok: false`
+and `reason`, and the caller decides what to do.
 
-`PUT .../domain` grava o domínio no banco e cria a rota no Caddy pela API admin. O host tem de estar em
-minúsculas, sem esquema nem porta, com rótulos DNS válidos. Domínio já usado por outra app responde 409.
-Se o Caddy recusa, o banco volta ao valor anterior e a resposta é 503. `DELETE` remove a rota e limpa o campo.
+## Domains
 
-**Aliases.** Um app pode atender outros hosts além do principal (até 8): `POST .../aliases` acrescenta e
-`DELETE .../aliases/{host}` remove. O alias exige o domínio principal e entra na mesma rota do Caddy (`match.host`
-com todos os hosts). Repetir um alias, ou remover um que não existe, não muda nada. O host é único entre
-principais e aliases de todos os apps (409). `DELETE .../domain` apaga a rota inteira, aliases incluídos.
+`PUT .../domain` writes the domain to the database and creates the route in Caddy through the admin API. The
+host must be lowercase, with no scheme or port, and made of valid DNS labels. A domain already used by another
+app answers 409. If Caddy refuses, the database returns to its previous value and the response is 503.
+`DELETE` removes the route and clears the field.
 
-**Cabeçalhos de resposta.** Cada domínio (principal ou alias) pode definir (`set`) ou remover (`delete`) cabeçalhos na
-resposta da app. As regras ficam na tabela `domain_headers` (migração 14) e a rota do Caddy ganha um handler
-`subroute` com um handler `headers` por host, antes do `reverse_proxy` (vale também com várias instâncias).
-O motivo típico é `Access-Control-Allow-Origin: *` na mídia. Só passam:
-`Access-Control-Allow-*`, `Cache-Control`, `Content-Security-Policy`, `Permissions-Policy`, `Referrer-Policy`,
-`Strict-Transport-Security`, `X-Content-Type-Options` e `X-Frame-Options`; outro nome responde 400
-`header_not_allowed`. O valor é ASCII imprimível de uma linha, de 1 a 1024 bytes (senão 400 `header_value_invalid`).
-Cada mudança grava no banco, aplica no Caddy (PATCH antes de POST, como na escala) e desfaz o banco se o Caddy
-recusa (503). Ao reiniciar o daemon a rota é recriada com as regras. Auditoria: `app.header_set` e
-`app.header_unset`, com host, nome e valor (cabeçalho de resposta não é segredo).
+### Aliases
 
-Limites conhecidos: lista de nomes fixa no código; até 32 regras por app; uma regra por host e nome; sem regra por
-caminho nem CORS dinâmico (a origem da requisição não é refletida); quando um alias ou o domínio sai, as regras
-daquele host são apagadas junto; o painel mostra e edita as regras só no host local.
+An app can serve hosts besides the primary one (up to 8). `POST .../aliases` adds one and
+`DELETE .../aliases/{host}` removes one.
 
-## Depois do reinício
+- An alias requires the primary domain and joins the same Caddy route (`match.host` with all hosts).
+- Repeating an alias, or removing one that does not exist, changes nothing.
+- A host is unique across the primaries and aliases of all apps (409).
+- `DELETE .../domain` deletes the whole route, aliases included.
 
-`deploy` e `rollback` só respondem "saúde: ok" quando a unit reiniciada é outra instância: o daemon espera
-o `ActiveEnterTimestamp` da unit mudar (até 30 s) antes de checar a saúde. Assim a checagem não acerta o
-processo antigo, que ainda serve enquanto o systemd o encerra. Sem `health_url`, o daemon ainda espera a
-porta da app aceitar conexão (até 30 s), porque a unit fica `active` antes de o app abri-la; `restart` faz
-o mesmo e responde `systemd_unavailable` se a porta não abrir. `env set --restart` usa a mesma espera.
+### Response headers
 
-Antes de cada start ou restart o daemon roda `reset-failed` na unit. Se o systemd ainda assim recusar por
-limite de inicialização (5 starts em 10 s), a resposta é `start_limit_hit` (HTTP 409, código 14 na CLI),
-nunca o timeout genérico.
+Each domain (primary or alias) can set (`set`) or remove (`delete`) headers on the app's response. The rules
+live in the `domain_headers` table (migration 14), and the Caddy route gains a `subroute` handler with one
+`headers` handler per host, before the `reverse_proxy` (this also holds with several instances). The typical
+reason is `Access-Control-Allow-Origin: *` on media.
 
-## Unit com watchdog
+- **Allowed names:** `Access-Control-Allow-*`, `Cache-Control`, `Content-Security-Policy`,
+  `Permissions-Policy`, `Referrer-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options` and
+  `X-Frame-Options`. Any other name answers 400 `header_not_allowed`.
+- **Value:** printable ASCII on one line, 1 to 1024 bytes (otherwise 400 `header_value_invalid`).
+- **Applying a change:** it is written to the database, applied in Caddy (PATCH before POST, as in scaling),
+  and the database change is undone if Caddy refuses (503). Restarting the daemon recreates the route with the
+  rules.
+- **Audit:** `app.header_set` and `app.header_unset`, with host, name and value (a response header is not a
+  secret).
 
-A unit é `Type=notify` com `NotifyAccess=main`, `WatchdogSec=30` e `TimeoutStartSec=60` (ver `docs/daemon.md`). Depois de
-instalar a unit nova: `systemctl daemon-reload && systemctl restart hephaestus`.
+Known limits:
 
-Numa máquina nova a unit sobe sozinha: `StateDirectory=hephaestus` cria `/var/lib/hephaestus` (com `StateDirectoryMode=0700`: guarda `state.db`, a chave do
-histórico de ambiente e os backups, então só o root entra) e
-`ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps` cria `/srv/apps` (o `+` roda fora do sandbox). Sem isso o
-`ReadWritePaths` apontava para diretório inexistente e o systemd recusava a unit com `226/NAMESPACE`. Numa
-instalação existente os diretórios já estão lá e a troca da unit não muda nada neles.
+- The list of names is fixed in code.
+- There are at most 32 rules per app, and one rule per host and name.
+- There is no per-path rule and no dynamic CORS (the request's origin is not reflected).
+- When an alias or the domain leaves, that host's rules are deleted with it.
+- The panel shows and edits the rules only on the local host.
 
-## Subir com a máquina
+## After the restart
 
-A unit `hephaestus-<app>.service` tem `WantedBy=multi-user.target`, mas só entra no boot se estiver habilitada.
-O daemon a mantém de acordo com o estado desejado: `start`, `restart` e deploy com sucesso fazem `enable`;
-`stop`, o rollback do primeiro deploy e a remoção do app fazem `disable`.
+`deploy` and `rollback` answer "health: ok" only when the restarted unit is a different instance. The daemon
+waits for the unit's `ActiveEnterTimestamp` to change (up to 30 s) before checking health, so the check does
+not hit the old process, which keeps serving while systemd shuts it down.
 
-Quando o daemon sobe, ele reconcilia: app com desejado `running` e unit parada ou falhada é iniciado, e a unit
-é habilitada (cobre app criado antes desta regra). Cada início sai no log (`app com estado desejado running
-estava parado; iniciado`) e na trilha como `app.start` do ator `system`. Falha de um app não derruba o
-daemon.
+Without a `health_url`, the daemon also waits for the app's port to accept a connection (up to 30 s), because
+the unit is `active` before the app opens it. `restart` does the same and answers `systemd_unavailable` if the
+port does not open. `env set --restart` uses the same wait.
 
-App com banco gerenciado (`db provision`) ganha `After=postgresql.service` e `Wants=postgresql.service` na
-unit: a `postgresql.service` do pacote Debian/Ubuntu é a guarda-chuva dos clusters, e cada
-`postgresql@<versão>-<cluster>.service` declara `Before=` nela, então o nome do cluster não precisa ser fixado.
-O `db provision` regrava a unit com essas linhas (sem reiniciar o app), inclusive num banco já existente.
+Before every start or restart, the daemon runs `reset-failed` on the unit. If systemd still refuses because of
+the start limit (5 starts in 10 s), the response is `start_limit_hit` (HTTP 409, code 14 in the CLI), never
+the generic timeout.
 
-## Remover um app
+## Unit with watchdog
 
-`DELETE /v1/apps/{nome}` com `{"confirm": "<nome>", "drop_database": false}` (`app.create`, só o admin). A ordem é:
-parada da unit (esperando o fim), backup final e remoção do banco (só com `drop_database`), remoção da unit
-(`daemon-reload`), rota do Caddy, diretório do app (releases, env, rollback), usuário `hph-<nome>`, grants
-`app:<nome>` e, por último, a linha no banco de estado; por isso uma remoção interrompida volta a aparecer e
-pode ser repetida. `drop_database` sem o banco gerenciado configurado responde conflito antes de tocar em
-qualquer coisa. Fica na trilha como `app.remove`.
+The unit is `Type=notify` with `NotifyAccess=main`, `WatchdogSec=30` and `TimeoutStartSec=60` (see
+[Daemon](daemon.md)). After installing the new unit, run:
 
-## Configuração
+```sh
+systemctl daemon-reload && systemctl restart hephaestus
+```
 
-Tudo em `[deploy]` é opcional. Os valores abaixo são os padrões, com a faixa aceita; a subida do daemon
-falha com mensagem se algo sai da faixa.
+On a new machine the unit comes up on its own:
+
+- `StateDirectory=hephaestus` creates `/var/lib/hephaestus`. With `StateDirectoryMode=0700` it holds
+  `state.db`, the env-history key and the backups, so only root gets in.
+- `ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps` creates `/srv/apps` (the `+` runs outside the
+  sandbox).
+
+Without these, `ReadWritePaths` pointed at a nonexistent directory and systemd refused the unit with
+`226/NAMESPACE`. On an existing installation the directories are already there, and swapping the unit changes
+nothing in them.
+
+## Starting with the machine
+
+The `hephaestus-<app>.service` unit has `WantedBy=multi-user.target`, but it enters the boot only if enabled.
+The daemon keeps it in line with the desired state: `start`, `restart` and a successful deploy run `enable`;
+`stop`, the first deploy's rollback and app removal run `disable`.
+
+When the daemon starts, it reconciles. An app whose desired state is `running` but whose unit is stopped or
+failed is started, and the unit is enabled (which covers apps created before this rule). Each start goes to
+the log (`app com estado desejado running estava parado; iniciado`) and to the trail as `app.start` by the
+`system` actor. One app's failure does not bring the daemon down.
+
+An app with a managed database (`db provision`) gets `After=postgresql.service` and
+`Wants=postgresql.service` in its unit. The Debian/Ubuntu package's `postgresql.service` is the umbrella for
+the clusters, and each `postgresql@<version>-<cluster>.service` declares `Before=` on it, so the cluster name
+does not need to be fixed. `db provision` rewrites the unit with those lines (without restarting the app),
+including on an existing database.
+
+## Removing an app
+
+`DELETE /v1/apps/{name}` with `{"confirm": "<name>", "drop_database": false}` (`app.create`, admin only). The
+order is:
+
+1. Stop the unit (waiting for it to finish).
+2. Final backup and database removal (only with `drop_database`).
+3. Remove the unit (`daemon-reload`).
+4. Remove the Caddy route.
+5. Remove the app directory (releases, env, rollback).
+6. Remove the `hph-<name>` user.
+7. Remove the `app:<name>` grants.
+8. Remove the row in the state database.
+
+The row goes last, so an interrupted removal shows up again and can be repeated. `drop_database` without the
+managed database configured answers a conflict before touching anything. The removal is recorded in the trail
+as `app.remove`.
+
+## Configuration
+
+Everything under `[deploy]` is optional. The values below are the defaults, with the accepted range; daemon
+startup fails with a message if anything is out of range.
 
 ```toml
 [deploy]
-max_release_bytes = 134217728   # 1024 até 2 GiB
-retain_releases = 5             # 2 até 100
-health_timeout_secs = 5         # 1 até 60, por tentativa
-health_attempts = 10            # 1 até 120
-health_interval_secs = 1        # 1 até 30
-migration_timeout_secs = 120    # 1 até 3600
-queue_wait_secs = 60            # 0 até 600; 0 desliga a fila (409 na hora)
-queue_max = 4                   # 0 até 16 deploys esperando por app
-caddy_admin_url = "http://127.0.0.1:2019"   # só loopback
+max_release_bytes = 134217728   # 1024 to 2 GiB
+retain_releases = 5             # 2 to 100
+health_timeout_secs = 5         # 1 to 60, per attempt
+health_attempts = 10            # 1 to 120
+health_interval_secs = 1        # 1 to 30
+migration_timeout_secs = 120    # 1 to 3600
+queue_wait_secs = 60            # 0 to 600; 0 turns the queue off (immediate 409)
+queue_max = 4                   # 0 to 16 deploys waiting per app
+caddy_admin_url = "http://127.0.0.1:2019"   # loopback only
 caddy_server = "srv0"
-caddy_timeout_secs = 5          # 1 até 60
-drain_secs = 10                 # drenagem da release antiga no azul/verde; faixa validada na subida
-switch_watch_secs = 5           # vigia da candidata depois da troca da rota
+caddy_timeout_secs = 5          # 1 to 60
+drain_secs = 10                 # draining of the old release in blue/green; range checked at startup
+switch_watch_secs = 5           # watch on the candidate after the route switch
 
-# Por app; o nome tem de ser um nome de app válido.
+# Per app; the name must be a valid app name.
 [deploy.apps.loja]
-health_url = "http://127.0.0.1:8080/saude"  # só http em loopback
+health_url = "http://127.0.0.1:8080/saude"  # http on loopback only
 health_timeout_secs = 3
 health_attempts = 20
-strategy = "blue_green"         # ou "restart"; sem isso, blue_green com health_url
-drain_secs = 10                 # sobrepõe [deploy] drain_secs neste app
-migrate = ["./migrar", "up"]    # argv, sem shell; não pode ser vazio
+strategy = "blue_green"         # or "restart"; without it, blue_green with a health_url
+drain_secs = 10                 # overrides [deploy] drain_secs for this app
+migrate = ["./migrar", "up"]    # argv, no shell; cannot be empty
 migration_timeout_secs = 300
 ```
 
-`health_url`, `drain_secs` e a fonte GitHub de um app também podem ser escolhidos em tempo de execução
-(`hephaestus deploy-options`, `PUT /v1/apps/<app>/deploy-options`, a ferramenta MCP `set_deploy_options`, a
-seção do app no painel ou o `apply` do arquivo declarativo). O valor escolhido fica no SQLite e vence o
-`[deploy.apps.<app>]` acima; `--clear` volta ao arquivo. Memória e CPU de um app existente mudam por
-`hephaestus apps limits` (`PUT /v1/apps/<app>/limits`, permissão `app.limits`, só `admin`), que reescreve a unit
-e reinicia pelo fluxo de sempre.
+An app's `health_url`, `drain_secs` and GitHub source can also be chosen at runtime:
 
-A migração roda com o diretório da release como diretório de trabalho, ambiente limpo, o arquivo `env` da
-app e `PORT`. O argv não passa por shell. Um caminho relativo é resolvido dentro da release. A saída
-(stdout e stderr, até cerca de 1 KiB do fim) volta em `migration_output`.
+- `hephaestus deploy-options`
+- `PUT /v1/apps/<app>/deploy-options`
+- the MCP tool `set_deploy_options`
+- the app's section in the panel
+- `apply` of the declarative file
 
-## Deploy puxado do GitHub Releases
+The chosen value is kept in SQLite and wins over `[deploy.apps.<app>]` above; `--clear` returns to the file.
+Memory and CPU of an existing app change through `hephaestus apps limits` (`PUT /v1/apps/<app>/limits`,
+permission `app.limits`, `admin` only), which rewrites the unit and restarts through the usual flow.
 
-Em vez de enviar o binário, o daemon pode buscá-lo numa release do GitHub. O caminho reaproveita todo o
-fluxo do upload (ELF e arquitetura, migração, saúde, rollback automático, auditoria, eventos); só muda de
-onde o binário vem. A versão instalada é a tag da release.
+### Migration
 
-### O que o repositório do app publica
+The migration runs with the release directory as the working directory, a clean environment, the app's `env`
+file and `PORT`. The argv does not go through a shell. A relative path is resolved inside the release. The
+output (stdout and stderr, up to about the last 1 KiB) comes back in `migration_output`.
 
-Em cada release, na mesma tag que vira a versão:
+## Deploy pulled from GitHub Releases
 
-1. O binário, com o nome que o `asset_pattern` produz (`{tag}`, `{arch}` = `x86_64`/`aarch64`, `{target}` =
-   `x86_64-unknown-linux-musl`/`aarch64-unknown-linux-musl`). Ex.: `loja-{tag}-{arch}`.
-2. `SHA256SUMS` (nome configurável), no formato de `sha256sum`: `<hex>  <nome do asset>` por linha. Obrigatório.
-3. Com chave minisign configurada: `<asset>.minisig`, assinando o binário. A assinatura passa a ser exigida.
+Instead of uploading the binary, the daemon can fetch it from a GitHub release. The path reuses the whole
+upload flow (ELF and architecture, migration, health, automatic rollback, audit, events); only the source of
+the binary changes. The installed version is the release's tag.
+
+### What the app's repository publishes
+
+On each release, under the same tag that becomes the version:
+
+1. The binary, named as `asset_pattern` produces it (`{tag}`, `{arch}` = `x86_64`/`aarch64`, `{target}` =
+   `x86_64-unknown-linux-musl`/`aarch64-unknown-linux-musl`). Example: `loja-{tag}-{arch}`.
+2. `SHA256SUMS` (the name is configurable), in `sha256sum` format: `<hex>  <asset name>` per line. Required.
+3. With a minisign key configured: `<asset>.minisig`, signing the binary. The signature then becomes required.
 
 ```sh
 sha256sum loja-v1.2.0-x86_64 loja-v1.2.0-aarch64 > SHA256SUMS
-minisign -Sm loja-v1.2.0-x86_64 loja-v1.2.0-aarch64      # opcional, gera os .minisig
+minisign -Sm loja-v1.2.0-x86_64 loja-v1.2.0-aarch64      # optional, produces the .minisig files
 gh release create v1.2.0 loja-v1.2.0-* SHA256SUMS loja-v1.2.0-*.minisig
 ```
 
-### Configuração
+### Source configuration
 
 ```toml
 [deploy]
-github_api_timeout_secs = 15        # 1 até 120, por chamada à API
-github_download_timeout_secs = 300  # 10 até 3600, por download
+github_api_timeout_secs = 15        # 1 to 120, per API call
+github_download_timeout_secs = 300  # 10 to 3600, per download
 
 [deploy.apps.loja.github]
 repo = "acme/loja"
 asset_pattern = "loja-{tag}-{arch}"
-checksums_name = "SHA256SUMS"            # padrão
-minisign_public_key = "RWQf6LRC..."      # opcional; com ela a assinatura é exigida
-token_file = "/etc/hephaestus/loja.gh-token"            # opcional, repositório privado
-webhook_secret_file = "/etc/hephaestus/loja.gh-webhook" # opcional; liga o webhook
-webhook_workflow_run = false             # aceita também workflow_run concluído
+checksums_name = "SHA256SUMS"            # default
+minisign_public_key = "RWQf6LRC..."      # optional; with it the signature is required
+token_file = "/etc/hephaestus/loja.gh-token"            # optional, private repository
+webhook_secret_file = "/etc/hephaestus/loja.gh-webhook" # optional; turns the webhook on
+webhook_workflow_run = false             # also accepts a completed workflow_run
 ```
 
-`token_file` e `webhook_secret_file` são arquivos com modo `0600` (dono do daemon); o daemon recusa subir se
-o arquivo tiver qualquer acesso de grupo ou outros. Os segredos nunca ficam no TOML e nunca aparecem em log, auditoria ou resposta.
+`token_file` and `webhook_secret_file` are files with mode `0600` (owned by the daemon's user). The daemon
+refuses to start if the file has any group or other access. Secrets never go in the TOML and never appear in a
+log, the audit trail or a response.
 
-### Chamadas e limites
+### Calls and limits
 
-- `hephaestus deploy loja --from-release v1.2.0` (ou `latest`), `hephaestus releases loja --remote`, a ferramenta
-  MCP `deploy_from_release`/`list_remote_releases` e a aba Releases do painel usam a mesma rota.
-- A saída é só HTTPS e só para `api.github.com`, `github.com`, `objects.githubusercontent.com` e
-  `release-assets.githubusercontent.com`. O redirect (até 3) só segue para esses hosts.
-- O binário respeita `max_release_bytes`; o `SHA256SUMS` e a assinatura têm tetos próprios (1 MiB e 4 KiB).
-- Divergência recusa sem instalar nada e deixa registro na trilha: `checksum_mismatch` e `signature_invalid`
-  (422, CLI sai com 15), `release_not_found` (404), `upstream_unavailable` (502, falha de rede ou da API).
-- A release já instalada com a mesma tag responde 409.
+- `hephaestus deploy loja --from-release v1.2.0` (or `latest`), `hephaestus releases loja --remote`, the MCP
+  tools `deploy_from_release` and `list_remote_releases`, and the panel's Releases tab all use the same route.
+- Outbound traffic is HTTPS only, and only to `api.github.com`, `github.com`, `objects.githubusercontent.com`
+  and `release-assets.githubusercontent.com`. A redirect (up to 3) is followed only to those hosts.
+- The binary respects `max_release_bytes`; `SHA256SUMS` and the signature have caps of their own (1 MiB and
+  4 KiB).
+- A mismatch refuses without installing anything and leaves a record in the trail: `checksum_mismatch` and
+  `signature_invalid` (422, the CLI exits 15), `release_not_found` (404), `upstream_unavailable` (502, a
+  network or API failure).
+- A release already installed under the same tag answers 409.
 
-### Webhook de CI
+### CI webhook
 
-`POST /v1/hooks/github/{app}` dispara o mesmo deploy quando o repositório publica uma release. A
-autenticação é a assinatura `X-Hub-Signature-256` (HMAC-SHA256 do corpo com o segredo da app, comparação em
-tempo constante); sem assinatura válida a resposta é 401 e nada roda.
+`POST /v1/hooks/github/{app}` triggers the same deploy when the repository publishes a release.
+Authentication is the `X-Hub-Signature-256` signature (HMAC-SHA256 of the body with the app's secret, compared
+in constant time). Without a valid signature the response is 401 and nothing runs.
 
-- Eventos: `release` com `action: published` (rascunho e pré-release são ignorados) e, se
-  `webhook_workflow_run = true`, `workflow_run` concluído com sucesso numa branch/tag que seja uma versão.
-  `ping` responde `pong`.
-- `repository.full_name` tem de ser o `repo` configurado; outro repositório recebe 403.
-- Idempotente por `X-GitHub-Delivery`, guardado no SQLite (7 dias, até 5000 linhas). Uma entrega repetida
-  responde `duplicate`; uma que falhou pode ser reentregue.
-- Responde 202 na hora; o deploy roda em segundo plano, com o ator `github:<repo>` na trilha.
-- Corpo até 1 MiB e 60 pedidos por minuto por app, contando os de assinatura inválida.
-- App inexistente e app sem webhook respondem 404 igual.
+- **Events:** `release` with `action: published` (drafts and pre-releases are ignored) and, if
+  `webhook_workflow_run = true`, a `workflow_run` completed successfully on a branch or tag that is a version.
+  `ping` answers `pong`.
+- **Repository:** `repository.full_name` must be the configured `repo`; any other repository gets 403.
+- **Idempotency:** by `X-GitHub-Delivery`, stored in SQLite (7 days, up to 5000 rows). A repeated delivery
+  answers `duplicate`; one that failed can be redelivered.
+- **Response:** 202 immediately. The deploy runs in the background, with the actor `github:<repo>` in the
+  trail.
+- **Limits:** body up to 1 MiB and 60 requests per minute per app, counting the ones with an invalid
+  signature.
+- **Unknown app:** an app that does not exist and one without a webhook both answer 404, identically.
 
-No repositório: Settings → Webhooks, URL `https://<host>/v1/hooks/github/<app>`, `application/json`, o mesmo
-segredo do arquivo, evento "Releases".
+In the repository, go to Settings → Webhooks and set the URL `https://<host>/v1/hooks/github/<app>`, the
+content type `application/json`, the same secret as the file, and the "Releases" event.
 
-### Expor só o webhook pelo Caddy
+### Exposing only the webhook through Caddy
 
-O painel e a API ficam em loopback. Para o GitHub alcançar só o webhook, o host público do Caddy encaminha
-apenas esse prefixo:
+The panel and the API stay on loopback. For GitHub to reach only the webhook, Caddy's public host forwards
+just that prefix:
 
-```
-hooks.exemplo.com {
+```caddyfile
+hooks.example.com {
     @hook path /v1/hooks/github/*
     reverse_proxy @hook 127.0.0.1:8787
     respond 404
 }
 ```
 
-A rota só existe no listener HTTP e só se alguma app configurou `webhook_secret_file`.
+The route exists only on the HTTP listener, and only if some app configured `webhook_secret_file`.
 
-## Histórico do env
+## Env history
 
-Cada mudança do `env` de um app (`env set`, `unset`, `import`, rollback do histórico e o banco provisionado
-que injeta `DATABASE_URL`) vira uma versão numerada. Os valores de cada versão ficam cifrados no SQLite
-(XChaCha20-Poly1305); a tela, a CLI e a API mostram só nomes.
+Every change to an app's `env` (`env set`, `unset`, `import`, a history rollback, and the provisioned database
+that injects `DATABASE_URL`) becomes a numbered version. Each version's values are stored encrypted in SQLite
+(XChaCha20-Poly1305); the screen, the CLI and the API show only names.
 
 ```toml
 [env_history]
-key_file = "/var/lib/hephaestus/env-history.key"   # caminho absoluto; modo 0600
-retention_versions = 50                             # 1 a 500, por app
+key_file = "/var/lib/hephaestus/env-history.key"   # absolute path; mode 0600
+retention_versions = 50                             # 1 to 500, per app
 ```
 
-Tudo é opcional. O daemon cria a chave na primeira subida, com modo 0600, e inicia o histórico de cada app com
-uma versão `baseline` do `env` atual. Não há passo manual na VPS.
+Everything is optional. The daemon creates the key on first startup, with mode 0600, and starts each app's
+history with a `baseline` version of the current `env`. There is no manual step on the VPS.
 
-Limites, sem rodeio:
+Limits, plainly:
 
-- **Perder a chave é perder os valores do histórico**, não o env atual: o arquivo `env` do app não depende
-  dela. Se o arquivo some, o daemon cria uma chave nova na subida e as versões antigas ficam ilegíveis: o `env rollback` para elas falha (conflito, "a chave do histórico mudou"); nomes e diff continuam vindo. Arquivo com permissão aberta ou mal formado impede a subida.
-  Faça backup do `key_file` junto com o `state.db`; um sem o outro não restaura valores.
-- **Quem lê a chave e o `state.db` lê os valores antigos.** Os dois ficam sob o usuário do daemon, 0600.
-- **Remover o app apaga o histórico** dele.
-- **Só as últimas `retention_versions` ficam**; as mais antigas são podadas a cada gravação.
-- **Mudança feita direto no arquivo `env`**, fora do Hephaestus, não cria versão; ela aparece como alteração
-  na próxima versão que o Hephaestus gravar.
+- **Losing the key means losing the history's values**, not the current env: the app's `env` file does not
+  depend on it. If the file disappears, the daemon creates a new key at startup and the old versions become
+  unreadable. `env rollback` to them fails (a conflict, "the history key changed"); names and diff still come
+  back. A file with open permissions or a malformed one blocks startup. Back up `key_file` together with
+  `state.db`: one without the other does not restore values.
+- **Whoever reads the key and `state.db` reads the old values.** Both stay under the daemon's user, 0600.
+- **Removing the app deletes its history.**
+- **Only the last `retention_versions` are kept**; older ones are pruned on every write.
+- **A change made directly in the `env` file**, outside Hephaestus, creates no version. It shows up as a
+  change in the next version Hephaestus writes.
 
-## Layout no disco
+## Disk layout
 
-```
+```text
 <apps>/<app>/
-  current -> releases/<versão>      # release no ar
-  previous -> releases/<versão>     # a anterior, destino do rollback sem alvo
-  releases/<versão>/<app>           # o binário (0755)
-  releases/<versão>/release.json    # { "size_bytes": ..., "published_by": ... }
-  .incoming/<versão>.part           # upload em andamento (0700 no diretório)
-  env                               # variáveis da app (0600)
-  data/                             # dados persistentes (0750, dono hph-<app>), fora de releases/
+  current -> releases/<version>      # release in service
+  previous -> releases/<version>     # the one before, target of a rollback with no target
+  releases/<version>/<app>           # the binary (0755)
+  releases/<version>/release.json    # { "size_bytes": ..., "published_by": ... }
+  .incoming/<version>.part           # upload in progress (0700 on the directory)
+  env                                # the app's variables (0600)
+  data/                              # persistent data (0750, owned by hph-<app>), outside releases/
 ```
 
-`data/` não é tocado por deploy nem por rollback. A unit o libera para escrita (`ReadWritePaths`), exporta
-`HEPHAESTUS_DATA_DIR` e `HOME` apontando para ele e, com `apps create --workdir-data`, usa-o como
-`WorkingDirectory` (padrão: `current/`), criando `data/files` e `data/logs`. O `ExecStart` segue sendo o
-binário da release. `apps remove` apaga o diretório do app, `data/` incluído. Só apps criados depois desta
-versão têm a unit com essas linhas: a unit é escrita no `create`.
+`data/` is untouched by deploy and rollback. The unit makes it writable (`ReadWritePaths`), exports
+`HEPHAESTUS_DATA_DIR` and `HOME` pointing to it and, with `apps create --workdir-data`, uses it as the
+`WorkingDirectory` (default: `current/`), creating `data/files` and `data/logs`. `ExecStart` remains the
+release's binary. `apps remove` deletes the app directory, `data/` included. Only apps created after this
+version have the unit with those lines: the unit is written at `create`.
 
-`release.json` guarda o tamanho e o ator que publicou, porque a tabela `releases` não tem essas colunas. A
-listagem lê de lá; se o arquivo falta, usa o tamanho do binário no disco e deixa o autor vazio.
+`release.json` stores the size and the publishing actor, because the `releases` table has no such columns. The
+listing reads from it; if the file is missing, it uses the binary's size on disk and leaves the author empty.
 
-## Auditoria
+## Audit
 
-Cada operação entra na trilha, com o resultado e a duração:
+Every operation enters the trail, with its result and duration:
 
-| Operação | Quando |
+| Operation | When |
 | --- | --- |
-| `deploy.release` | Todo upload que passou da autorização, ok ou recusado (cabeçalho, teto, SHA, ELF, migração). Os parâmetros trazem app, versão, SHA-256, arquitetura, tamanho e o resultado da saúde. |
-| `deploy.auto_rollback` | A release nova não ficou no ar e a anterior foi restaurada. Traz a versão restaurada e o motivo. |
-| `deploy.rollback` | Rollback manual, com `from` e `to`. |
-| `deploy.release` (puxada) | Mesma operação, com `source` `{ kind: github, repo, release }` nos parâmetros; o ator é quem chamou, ou `github:<repo>` no webhook. |
-| `app.domain_set` | Domínio ligado. |
-| `app.domain_clear` | Domínio removido. |
+| `deploy.release` | Every upload that got past authorization, accepted or refused (header, cap, SHA, ELF, migration). The parameters carry app, version, SHA-256, architecture, size and the health result. |
+| `deploy.auto_rollback` | The new release did not stay up and the previous one was restored. Carries the restored version and the reason. |
+| `deploy.rollback` | Manual rollback, with `from` and `to`. |
+| `deploy.release` (pulled) | The same operation, with `source` `{ kind: github, repo, release }` in the parameters. The actor is the caller, or `github:<repo>` on the webhook. |
+| `app.domain_set` | Domain attached. |
+| `app.domain_clear` | Domain removed. |
 
-## Várias instâncias
+## Multiple instances
 
-`hephaestus apps scale <app> <n>` (API `POST /v1/apps/{app}/scale`, ferramenta MCP `scale_app`, formulário
-na tela do app) muda quantas instâncias o app roda, de 1 ao teto `[instances] max_per_app`.
+`hephaestus apps scale <app> <n>` (API `POST /v1/apps/{app}/scale`, MCP tool `scale_app`, the form on the
+app's screen) changes how many instances the app runs, from 1 up to the `[instances] max_per_app` cap.
 
-- **Instância 0 não muda.** É a unit `hephaestus-<app>.service` de sempre, na porta `apps.port`. As demais são
-  `hephaestus-<app>@<i>.service`, do template `hephaestus-<app>@.service` (mesmos limites de recurso e
-  hardening por instância), com `PORT` em `/srv/apps/<app>/instances/<i>.env`. App com 1 instância não troca de
-  unit: a migração é transparente e o notebook da vps-b segue como está. O daemon grava o template na primeira
-  escala (nenhum passo manual na VPS além de reiniciar o daemon na atualização).
-- **Portas** vêm da faixa `[instances] port_start`..`port_end` (padrão 20000-20999), registradas na tabela
-  `app_instances` e sem colisão com as portas dos apps.
-- **Subir:** inicia as novas, espera a porta de cada uma e só então atualiza o Caddy. **Reduzir:**
-  exige `--confirm <app>`, tira do Caddy primeiro e depois para as instâncias.
-- **Teto de memória:** o daemon recusa (409) escalar se a soma de instâncias x `MemoryMax` de todos os apps
-  passa de `[instances] memory_ceiling_mb` (padrão 640, para a VPS de 1 GB).
-- **Caddy:** a rota do domínio vira um `reverse_proxy` para todas as instâncias, com `lb_policy`
-  (`[deploy.apps.<app>] lb_policy`: `round_robin` padrão, `least_conn`, `random`, `ip_hash`, `first`), saúde ativa
-  no caminho do `health_url` (quando há) e passiva (instância que falha repetidamente sai da rotação). A rota
-  existente é trocada no lugar (`PATCH` no `@id`) e só criada se não existe: não há janela sem rota.
-- **start/stop/restart/deploy/rollback** agem em todas as instâncias; restart e deploy vão em sequência, uma
-  de cada vez, esperando a saúde de cada.
+- **Instance 0 does not change.** It is the usual `hephaestus-<app>.service` unit on port `apps.port`. The
+  others are `hephaestus-<app>@<i>.service`, from the `hephaestus-<app>@.service` template (the same resource
+  limits and hardening per instance), with `PORT` in `/srv/apps/<app>/instances/<i>.env`. An app with 1
+  instance keeps its unit: the migration is transparent, and the vps-b notebook stays as it is. The daemon
+  writes the template on the first scale (no manual step on the VPS beyond restarting the daemon on upgrade).
+- **Ports** come from the `[instances] port_start`..`port_end` range (default 20000-20999), recorded in the
+  `app_instances` table and never colliding with the apps' ports.
+- **Scaling up:** starts the new ones, waits for each one's port, and only then updates Caddy.
+- **Scaling down:** requires `--confirm <app>`, removes them from Caddy first, and then stops the instances.
+- **Memory ceiling:** the daemon refuses (409) to scale if instances × `MemoryMax` summed over all apps exceeds
+  `[instances] memory_ceiling_mb` (default 640, for the 1 GB VPS).
+- **Caddy:** the domain's route becomes a `reverse_proxy` to all instances, with `lb_policy`
+  (`[deploy.apps.<app>] lb_policy`: `round_robin` by default, `least_conn`, `random`, `ip_hash`, `first`),
+  active health on the `health_url` path (when there is one) and passive health (an instance that fails
+  repeatedly leaves the rotation). The existing route is swapped in place (`PATCH` on the `@id`) and only
+  created if it does not exist: there is no window without a route.
+- **start/stop/restart/deploy/rollback** act on all instances. Restart and deploy go in sequence, one at a
+  time, waiting for each one's health.
 
 ```toml
 [instances]
@@ -461,74 +547,84 @@ port_end = 20999
 memory_ceiling_mb = 640
 ```
 
-## Limites conhecidos
+## Known limits
 
-- **Timeout da requisição.** `request_timeout_secs` (padrão 15 s, teto 120 s) vale para as rotas comuns. Upload,
-  pull e rollback de release usam `deploy_request_timeout_secs` (padrão 120 s, até 3600 s), que nunca fica abaixo do
-  primeiro. Estourou: a requisição responde 408, mas a tarefa continua até o fim e audita o resultado. A espera na fila
-  de deploy conta nesse tempo.
-- **Fila de deploy curta.** Cada app aceita `queue_max` esperando por até `queue_wait_secs`; a fila vive na memória
-  do daemon e some se ele reinicia (o cliente repete o pedido).
-- **Release puxada ocupa a requisição.** O download entra no tempo da requisição: com alguma app com fonte github, o
-  timeout efetivo das rotas de deploy é no mínimo `github_download_timeout_secs` + 60 s. O webhook responde antes e não sofre com isso.
-- **Só binários ELF.** O cabeçalho é conferido, mas o conteúdo não é inspecionado além disso.
-- **Migração roda como o usuário da app.** O daemon lê o uid e o gid da app no passwd e inicia o comando com
-  eles (o daemon precisa ter privilégio para trocar de conta, como o root da unit). Quem tem `app.deploy` executa
-  código com a conta da app, não com a do daemon. O env da app é lido pelo daemon e entregue ao processo; a release
-  é legível por todos (0755).
-- **Sem `health_url`, a saúde é instantânea.** A unit `active` logo após o reinício conta como saudável; um
-  binário que cai meio segundo depois não dispara o rollback automático. Declare `health_url` nas apps que
-  importam.
-- **Troca de domínio do mesmo app é atômica.** `set_route` troca a rota no lugar (`PATCH` no `@id`): a nova
-  existe antes de a antiga sair, e se o Caddy recusa o banco volta ao valor anterior. Mover um domínio
-  *entre* apps segue 409 (pediria permissão nos dois).
-- **Azul/verde só com uma instância.** App com várias instâncias usa o deploy em sequência. Sem domínio, sem
-  Caddy ou sem release em execução, a operação é o reinício.
-- **Rollback, restart e env usam os slots.** Mesmo fluxo do deploy, com a release alvo certa; a drenagem é
-  síncrona, então o rollback seguinte é um novo ciclo de slot (`decisoes.md` §25).
-- **Memória.** A janela do azul/verde soma dois `MemoryMax`; o `memory_ceiling_mb` é conferido antes.
-- **Instâncias: histórico só do agregado.** A série de métricas e a disponibilidade são do app (soma de
-  CPU e memória; app no ar se ao menos uma instância responde, com "k/n instâncias saudáveis" no detalhe). O
-  estado por instância só existe ao vivo (`AppView.instances`); eventos levam "instância N" no detalhe. Logs ao
-  vivo são só da instância 0. Restore de banco é recusado com mais de uma instância.
-- **Upload parado segura a trava da app** até o timeout da requisição.
+- **Request timeout.** `request_timeout_secs` (default 15 s, cap 120 s) applies to ordinary routes. Release
+  upload, pull and rollback use `deploy_request_timeout_secs` (default 120 s, up to 3600 s), which is never
+  below the first. When it runs out, the request answers 408, but the task continues to the end and audits the
+  result. The wait in the deploy queue counts toward this time.
+- **Short deploy queue.** Each app accepts `queue_max` waiting for up to `queue_wait_secs`. The queue lives in
+  the daemon's memory and disappears if it restarts (the client repeats the request).
+- **A pulled release occupies the request.** The download counts toward the request time: with any app that
+  has a GitHub source, the effective timeout of the deploy routes is at least `github_download_timeout_secs` +
+  60 s. The webhook answers first and does not suffer from this.
+- **ELF binaries only.** The header is checked, but the content is not inspected beyond that.
+- **The migration runs as the app's user.** The daemon reads the app's uid and gid from passwd and starts the
+  command with them (the daemon needs the privilege to switch accounts, like the unit's root). Whoever holds
+  `app.deploy` runs code as the app's account, not the daemon's. The app's env is read by the daemon and
+  handed to the process; the release is world-readable (0755).
+- **Without a `health_url`, health is instantaneous.** A unit that is `active` right after the restart counts
+  as healthy; a binary that dies half a second later does not trigger the automatic rollback. Declare a
+  `health_url` on the apps that matter.
+- **A domain swap on the same app is atomic.** `set_route` swaps the route in place (`PATCH` on the `@id`):
+  the new one exists before the old one leaves, and if Caddy refuses, the database returns to its previous
+  value. Moving a domain *between* apps still answers 409 (it would need permission on both).
+- **Blue/green only with one instance.** An app with several instances uses the sequential deploy. Without a
+  domain, without Caddy or without a running release, the operation is a restart.
+- **Rollback, restart and env use the slots.** The same flow as deploy, with the right target release. Draining
+  is synchronous, so the next rollback is a new slot cycle ([Decisions](decisions.md) §25).
+- **Memory.** The blue/green window adds up two `MemoryMax` values; `memory_ceiling_mb` is checked first.
+- **Instances: history only for the aggregate.** The metrics series and availability belong to the app (summed
+  CPU and memory; the app is up if at least one instance answers, with "k/n healthy instances" in the
+  detail). Per-instance state exists only live (`AppView.instances`); events carry "instance N" in the
+  detail. Live logs cover instance 0 only. A database restore is refused with more than one instance.
+- **A stalled upload holds the app's lock** until the request timeout.
 
-## Segunda VPS
+## Second VPS
 
-Um painel ou CLI pode ler (e, com `role = "operador"`, operar) outra VPS. Nada disso liga sozinho: sem
-`[[peers]]` no host local e sem token de par no outro, nada muda.
+A panel or CLI can read another VPS (and, with `role = "operador"`, operate it). None of this turns on by
+itself: without `[[peers]]` on the local host and without a peer token on the other, nothing changes.
 
-No **par** (a VPS consultada):
+On the **peer** (the VPS being queried):
 
-1. Gere o token e o hash: `openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum`.
-2. Acrescente ao config do daemon:
+1. Generate the token and its hash:
+
+   ```sh
+   openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum
+   ```
+
+2. Add to the daemon's config:
+
    ```toml
    [[tokens]]
    name = "vps-b-painel"
    kind = "peer"
-   role = "leitor"        # ou "operador"; par nunca é admin
+   role = "leitor"        # or "operador"; a peer is never admin
    sha256 = "<hash>"
    ```
-3. No Caddy, exponha só `/peer/*` e feche o resto:
-   ```
+
+3. In Caddy, expose only `/peer/*` and close the rest, without stripping the prefix, then restart the daemon:
+
+   ```caddyfile
    handle /peer/* { reverse_proxy 127.0.0.1:8787 }
    respond 404
    ```
-   Sem strip do prefixo. Reinicie o daemon.
 
-No **host local**:
+On the **local host**:
 
-1. Grave o token em um arquivo com modo 0600.
-2. Declare o par:
+1. Save the token in a file with mode 0600.
+2. Declare the peer:
+
    ```toml
    [[peers]]
    name = "vps-b"
    url = "https://vps-b.example.com"
    token_file = "/etc/hephaestus/peer-vps-b.token"
-   timeout_secs = 5       # 1 a 60
-   ca_file = "/etc/hephaestus/vps-b-ca.pem"   # opcional: confia só nesse PEM
+   timeout_secs = 5       # 1 to 60
+   ca_file = "/etc/hephaestus/vps-b-ca.pem"   # optional: trusts only this PEM
    ```
-3. Teste com `hephaestus peers status` (sai com 3 se algum par não responde).
 
-Limites no par: `peer_rate_per_minute` (padrão 600) e `peer_max_body_bytes` (padrão 64 KiB). Veja
-[decisoes.md](decisoes.md), seção 21.
+3. Test with `hephaestus peers status` (exits 3 if any peer does not answer).
+
+Limits on the peer: `peer_rate_per_minute` (default 600) and `peer_max_body_bytes` (default 64 KiB). See
+[Decisions](decisions.md), section 21.
