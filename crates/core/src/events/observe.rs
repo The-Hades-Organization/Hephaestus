@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, params};
 use super::NewEvent;
 use crate::app::AppName;
 use crate::error::CoreError;
-use crate::store::Db;
+use crate::store::{Db, instance_column};
 use crate::systemd::{ServiceManager, app_instance_unit, observed_from};
 
 /// Reinícios do systemd entre duas amostras a partir dos quais o app está num laço de quedas.
@@ -170,7 +170,7 @@ impl Db {
                 .query_row(
                     "SELECT observed, restarts, oom_kills FROM event_cursors_by_instance \
                      WHERE app = ?1 AND idx = ?2",
-                    params![app.as_str(), instance],
+                    params![app.as_str(), instance_column(instance)?],
                     |row| {
                         Ok((
                             row.get::<_, Option<String>>(0)?,
@@ -204,7 +204,7 @@ impl Db {
                  oom_kills = excluded.oom_kills",
                 params![
                     app.as_str(),
-                    instance,
+                    instance_column(instance)?,
                     observed_text(cursor.observed),
                     cursor.restarts,
                     cursor.oom_kills.and_then(|v| i64::try_from(v).ok()),

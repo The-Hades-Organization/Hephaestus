@@ -21,6 +21,12 @@ use crate::headers::{MAX_HEADERS_PER_APP, ResponseHeader};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
+/// rusqlite 0.41 não liga `usize` a uma coluna: o índice de instância vira `i64` ou a operação falha.
+pub(crate) fn instance_column(index: usize) -> Result<i64, CoreError> {
+    i64::try_from(index)
+        .map_err(|_| CoreError::Invalid("índice de instância fora do limite".into()))
+}
+
 /// Uma migração. `down` é o texto de como voltar e se perde dado: migração aplicada não se edita e
 /// o código anterior continua rodando sobre o esquema novo (só se adiciona, remove-se depois).
 pub struct Migration {
@@ -583,7 +589,7 @@ impl Db {
                 }
                 tx.execute(
                     "INSERT INTO app_instances (app, idx, port) VALUES (?1, ?2, ?3)",
-                    params![name.as_str(), position + 1, port],
+                    params![name.as_str(), instance_column(position + 1)?, port],
                 )?;
             }
             tx.commit()?;
