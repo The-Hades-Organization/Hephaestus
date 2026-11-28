@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t d">
+  <title id="t">hephaestus</title>
+  <desc id="d">The hephaestus mark, an anvil with a spark, on a tile that follows the system light or dark appearance.</desc>
+  <style>.bg{fill:#ECD3BA}.edge{fill:none;stroke:#CFAF90;stroke-width:2}.brand{fill:#C25B32}.ink{fill:#17110E}.mute{fill:#7A4A2C}@media (prefers-color-scheme: dark){.bg{fill:#17110E}.edge{fill:none;stroke:#3B2A20;stroke-width:2}.brand{fill:#E0734A}.ink{fill:#ECD3BA}.mute{fill:#C9AE93}}</style>
+  <rect class="bg" width="512" height="512" rx="112"/>
+  <rect class="edge" x="1" y="1" width="510" height="510" rx="111"/>
+  <g transform="translate(64 64) scale(6.0)"><path class="ink" d="M3 23 L17 18 H59 V28 H43 C40.5 28 40.5 33 40.5 37 H51 V47 H13 V37 H24 C24 33 24 28 21.5 28 H17 Z"/><path class="brand" d="M42 4 L47 9 L42 14 L37 9 Z"/></g>
+</svg>
