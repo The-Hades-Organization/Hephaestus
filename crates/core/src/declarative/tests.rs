@@ -201,13 +201,8 @@ fn export_keeps_aliases_and_headers_of_an_app_without_primary_domain() {
     state.domain = None;
     // O daemon poda os cabeçalhos para os hosts declarados (`replace_hosts`):
     // sem o principal, só sobram regras no alias.
-    let rules = state
-        .headers
-        .remove(&domain("vps-a.example.com"))
-        .unwrap();
-    state
-        .headers
-        .insert(domain("www.vps-a.example.com"), rules);
+    let rules = state.headers.remove(&domain("vps-a.example.com")).unwrap();
+    state.headers.insert(domain("www.vps-a.example.com"), rules);
     let text = export(&state);
     assert!(text.contains("www.vps-a.example.com"), "{text}");
     assert!(text.contains("[domains.headers."), "{text}");

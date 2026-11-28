@@ -1314,14 +1314,7 @@ async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     assert!(page.body.contains("Restaurar"));
     let backup = post_form(&h, &cookie, &csrf, "/apps/vps-a/banco/backup", "").await;
     assert_eq!(backup.status, StatusCode::NOT_IMPLEMENTED);
-    let removed = post_form(
-        &h,
-        &cookie,
-        &csrf,
-        "/apps/vps-a/remover",
-        "confirm=vps-a",
-    )
-    .await;
+    let removed = post_form(&h, &cookie, &csrf, "/apps/vps-a/remover", "confirm=vps-a").await;
     assert_eq!(removed.status, StatusCode::NOT_IMPLEMENTED);
 }
 
