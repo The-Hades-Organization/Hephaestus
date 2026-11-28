@@ -1,81 +1,119 @@
-# Servidor MCP
+# MCP server
 
-O Hephaestus expõe suas operações a agentes pelo Model Context Protocol, em dois transportes. As
-ferramentas chamam a API `/v1`; quem decide acesso e grava auditoria é sempre o daemon.
+Hephaestus exposes its operations to agents through the Model Context Protocol, over two transports. The tools call the `/v1` API; the daemon always decides access and writes the audit record.
 
-## Transportes
+## Transports
 
-- **stdio:** `hephaestus mcp` serve MCP em stdin/stdout e fala com o daemon pelo socket unix. O ator na
-  trilha é o do socket (`cli:<usuário>`).
-- **HTTP:** `POST /mcp` no listener de loopback, com `Authorization: Bearer <token>` de um token do tipo
-  `mcp`. O ator na trilha é `mcp:<nome-do-token>`. Token de painel recebe 403; Bearer inválido, 401. O
-  servidor é stateless e responde em JSON; o cliente manda `Accept: application/json, text/event-stream`.
+| Transport | How it is served | Actor in the trail |
+|---|---|---|
+| **stdio** | `hephaestus mcp` serves MCP on stdin/stdout and talks to the daemon over the unix socket. | The socket's actor (`cli:<user>`). |
+| **HTTP** | `POST /mcp` on the loopback listener, with `Authorization: Bearer <token>` from a token of type `mcp`. | `mcp:<token-name>`. |
 
-O token precisa de papel (`admin`, `operador` ou `leitor`) atribuído ao sujeito `mcp:<nome>`; sem papel, as
-chamadas são negadas e a negação fica na trilha.
+On HTTP, a panel token gets 403 and an invalid Bearer gets 401. The server is stateless and answers in JSON; the client sends `Accept: application/json, text/event-stream`.
 
-## Ferramentas
+The token needs a role (`admin`, `operador` or `leitor`) assigned to the subject `mcp:<name>`. Without a role, calls are denied and the denial is recorded in the trail.
 
-| Ferramenta | Tipo | Argumentos | Faz |
+## Tools
+
+Tool kinds:
+
+- **read** changes nothing.
+- **write** changes state.
+- **destructive** needs `confirm` (see [Destructive actions](#destructive-actions)).
+
+### Apps and fleet
+
+| Tool | Kind | Arguments | What it does |
 |---|---|---|---|
-| `list_apps` | leitura | nenhum | lista as apps visíveis |
-| `show_app` | leitura | `app` | detalhe de uma app (inclui `aliases`) |
-| `fleet_status` | leitura | nenhum | contagem de apps por estado |
-| `start_app` | escrita | `app` | inicia a app |
-| `stop_app` | destrutiva | `app`, `confirm` | para a app |
-| `restart_app` | destrutiva | `app`, `confirm` | reinicia a app |
-| `list_audit` | leitura | `limit`, `before_id`, `actor`, `operation`, `outcome` | página da trilha; `actor`, `operation` e `outcome` filtram na consulta SQL (igualdade exata), então a página sai cheia |
-| `verify_audit` | leitura | nenhum | verifica a cadeia de hashes |
-| `whoami` | leitura | nenhum | identidade e papéis do chamador |
-| `set_domain` | escrita | `app`, `domain` | define o domínio da app |
-| `unset_domain` | destrutiva | `app`, `confirm` | remove o domínio da app |
-| `provision_database` | escrita | `app` | cria o banco da app, se não existir |
-| `show_database` | leitura | `app` | nome, papel, tamanho e último backup |
-| `backup_database` | escrita | `app` | backup manual do banco |
-| `list_backups` | leitura | `app` | backups do banco, do mais novo ao mais antigo |
-| `restore_database` | destrutiva | `app`, `backup`, `confirm` | restaura o banco a partir de um backup |
-| `app_health` | leitura | `app`, `range` (opcional: `24h`, `7d`, `30d`; padrão `24h`) | disponibilidade da app: estado, porcentagens, incidentes e últimas checagens |
-| `list_events` | leitura | `app` (opcional), `since`, `types`, `limit` (1 a 200), `before_id` | eventos da linha do tempo de uma app ou de todas; ver `docs/eventos.md` |
-| `daemon_status` | leitura | `range` (opcional: `1h`, `24h`, `7d`; padrão `1h`) | o próprio daemon: uptime, versão, memória, picos, CPU e série de amostras |
-| `remove_app` | destrutiva | `app`, `confirm`, `drop_database` (opcional, padrão `false`) | remove a app do servidor (unit, rota, releases, env, diretórios, usuário); com `drop_database`, faz um backup final e remove banco e papel |
-| `env_history` | leitura | `app` | versões do env (instante, ator, interface, origem e nomes alterados), sem valores |
-| `env_diff` | leitura | `app`, `from`, `to` (opcional) | diferença de nomes entre duas versões; sem `to`, a mais recente |
-| `env_rollback` | destrutiva | `app`, `version`, `confirm`, `restart` (opcional, padrão `false`) | volta o env a uma versão, gravando uma versão nova |
-| `deploy_from_release` | escrita | `app`, `release` (opcional: tag ou `latest`; padrão `latest`) | deploy de uma release do GitHub configurada para a app: baixa, confere sha256 e assinatura e segue o fluxo normal (saúde, rollback); ver `docs/deploy.md` |
-| `scale_app` | escrita | `app`, `instances`, `confirm` (obrigatório ao reduzir) | muda quantas instâncias a app roda; subir espera a saúde antes de entrar no balanceador, reduzir tira do balanceador primeiro; o daemon confere o `confirm` e o teto de instâncias e de memória |
-| `deploy_strategy` | leitura | `app` | estratégia de deploy que vale no próximo deploy (`blue_green` ou `restart`), a origem (`chosen`, `config`, `default`), o que vale de fato (`effective`) e por que difere (`reason`) |
-| `deploy_options` | leitura | `app` | `health_url`, `drain_secs` e fonte GitHub da app, cada um com a origem (`chosen` ou `config`) |
-| `set_deploy_options` | escrita | `app`, `health_url`, `drain_secs`, `github` (`repo`, `asset_pattern`, `checksums_name`), `clear` | guarda as opções por cima do arquivo do daemon; campo ausente não muda, `clear` apaga a escolha |
-| `set_limits` | destrutiva | `app`, `memory_max_mb`, `cpu_quota_percent`, `confirm` | reescreve a unit e reinicia a app; exige `confirm` igual ao nome e a permissão `app.limits` (só admin) |
-| `set_deploy_strategy` | escrita | `app`, `strategy` (`blue_green`, `restart` ou `null` para voltar ao padrão) | escolhe a estratégia do app; o resultado de `deploy`, `rollback` e `restart_app` traz `strategy`, a `drain` (conexões, tempo, cortadas) e, quando cai no reinício, `notice` |
-| `list_headers` | leitura | `app` | cabeçalhos de resposta definidos ou removidos na rota de cada domínio da app |
-| `set_header` | escrita | `app`, `domain`, `name`, `value` (opcional) | define um cabeçalho de resposta no domínio; sem `value`, remove o que a app enviar. Só nomes da lista fechada e valor ASCII de uma linha até 1024 bytes; o daemon recusa com `header_not_allowed` ou `header_value_invalid` |
-| `unset_header` | escrita | `app`, `domain`, `name` | tira a regra; a resposta volta a sair como a app a envia |
-| `list_env` | leitura | `app` | nomes das variáveis de env; o valor sai sempre como `***` |
-| `set_env` | escrita | `app`, `set` (nome para valor), `unset` (nomes), `restart` (opcional) | grava e remove variáveis de env; os valores viajam nos argumentos da chamada e a trilha os omite; ao menos uma variável em `set` ou `unset` |
-| `list_releases` | leitura | `app` | releases instaladas, com a atual marcada |
-| `rollback_release` | destrutiva | `app`, `release` (opcional; padrão a anterior), `confirm` | volta para a release dada ou para a anterior, com a checagem de saúde do fluxo normal |
-| `read_logs` | leitura | `app`, `lines` (1 a 1000, padrão 100), `since` (RFC 3339 ou `90s`, `10m`, `2h`, `1d`) | últimas linhas do journal da unit, sem acompanhamento |
-| `plan_config` | leitura | `config` (texto do `hephaestus.toml`) | compara o arquivo com o estado atual, sem mudar nada; ver [declarativo.md](declarativo.md) |
-| `apply_config` | destrutiva | `config`, `confirm` (`true` para o que tira algo do ar) | aplica o arquivo passo a passo, cada passo com a permissão da operação; sem `confirm: true` o daemon recusa um plano que remove algo; nunca faz deploy de release |
-| `export_config` | leitura | `app` | o `hephaestus.toml` do estado atual, com env só por nome |
-| `list_remote_releases` | leitura | `app` | últimas releases publicadas no repositório GitHub da app |
+| `list_apps` | read | none | Lists the visible apps. |
+| `show_app` | read | `app` | Detail of one app (includes `aliases`). |
+| `fleet_status` | read | none | App count by state. |
+| `start_app` | write | `app` | Starts the app. |
+| `stop_app` | destructive | `app`, `confirm` | Stops the app. |
+| `restart_app` | destructive | `app`, `confirm` | Restarts the app. |
+| `remove_app` | destructive | `app`, `confirm`, `drop_database` (optional, default `false`) | Removes the app from the server (unit, route, releases, env, directories, user). With `drop_database`, takes a final backup and removes the database and role. |
+| `scale_app` | write | `app`, `instances`, `confirm` (required when scaling down) | Changes how many instances the app runs. Scaling up waits for health before an instance joins the balancer; scaling down takes it out of the balancer first. The daemon checks `confirm` and the instance and memory ceilings. |
+| `set_limits` | destructive | `app`, `memory_max_mb`, `cpu_quota_percent`, `confirm` | Rewrites the unit and restarts the app. Needs `confirm` equal to the name and the `app.limits` permission (admin only). |
 
-Os esquemas de entrada são fechados (`additionalProperties: false`): argumento desconhecido é erro de
-protocolo. Nome de app fora de `[A-Za-z0-9_-]{1,64}` é rejeitado antes de chegar à API.
+### Identity, audit and the daemon
 
-## Ações destrutivas
+| Tool | Kind | Arguments | What it does |
+|---|---|---|---|
+| `whoami` | read | none | The caller's identity and roles. |
+| `list_audit` | read | `limit`, `before_id`, `actor`, `operation`, `outcome` | A page of the trail. `actor`, `operation` and `outcome` filter in the SQL query (exact match), so the page comes back full. |
+| `verify_audit` | read | none | Checks the hash chain. |
+| `daemon_status` | read | `range` (optional: `1h`, `24h`, `7d`; default `1h`) | The daemon itself: uptime, version, memory, peaks, CPU and the sample series. |
+| `app_health` | read | `app`, `range` (optional: `24h`, `7d`, `30d`; default `24h`) | App availability: state, percentages, incidents and the latest checks. See [health.md](health.md). |
+| `list_events` | read | `app` (optional), `since`, `types`, `limit` (1 to 200), `before_id` | Timeline events for one app or all of them. See [events.md](events.md). |
 
-`stop_app`, `restart_app`, `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits` e `remove_app` só agem com `confirm` igual ao nome da app. Sem ele (ou com valor diferente), a
-ferramenta devolve um erro de ferramenta pedindo o reenvio. Em `stop_app` e `restart_app` a recusa é
-auditada com a operação tentada e `result` `invalid_request`; em `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits` e `remove_app` ela
-só é recusada no servidor MCP, sem chamada ao daemon e sem registro na trilha (o endpoint de recusas só
-conhece as ações de controle). Falha da operação (404, negação, erro do daemon) volta como erro de
-ferramenta com `codigo: mensagem`. `remove_app` é irreversível: sem `drop_database` o banco fica e a remoção
-pode ser repetida; o daemon espera a unit parar (até 30 s) e o servidor MCP aguarda até 130 s pela resposta.
+### Domains and headers
 
-## Limites conhecidos
+| Tool | Kind | Arguments | What it does |
+|---|---|---|---|
+| `set_domain` | write | `app`, `domain` | Sets the app's domain. |
+| `unset_domain` | destructive | `app`, `confirm` | Removes the app's domain. |
+| `list_headers` | read | `app` | Response headers set or stripped on each of the app's domain routes. |
+| `set_header` | write | `app`, `domain`, `name`, `value` (optional) | Sets a response header on the domain; without `value`, strips whatever the app sends. Only names from the closed list and a one-line ASCII value up to 1024 bytes; the daemon refuses with `header_not_allowed` or `header_value_invalid`. |
+| `unset_header` | write | `app`, `domain`, `name` | Drops the rule; the response goes out as the app sends it. |
 
-- Não há ferramenta para enviar o binário de uma release (upload): use a CLI, ou `deploy_from_release` quando a app tem fonte GitHub. Logs só em leitura pontual; o acompanhamento (`-f`) fica na CLI.
-- `host` (nome de um `[[peers]]`) existe só nas ferramentas de leitura do MCP por stdio; o ator de origem é
-  `mcp-<usuário>`. O MCP HTTP do daemon não tem pares: lá `host` responde "par desconhecido".
+### Database
+
+| Tool | Kind | Arguments | What it does |
+|---|---|---|---|
+| `provision_database` | write | `app` | Creates the app's database if it does not exist. |
+| `show_database` | read | `app` | Name, role, size and last backup. |
+| `backup_database` | write | `app` | Manual database backup. |
+| `list_backups` | read | `app` | Database backups, newest first. |
+| `restore_database` | destructive | `app`, `backup`, `confirm` | Restores the database from a backup. |
+
+### Env, releases and deploy
+
+| Tool | Kind | Arguments | What it does |
+|---|---|---|---|
+| `list_env` | read | `app` | Env variable names; the value is always `***`. |
+| `set_env` | write | `app`, `set` (name to value), `unset` (names), `restart` (optional) | Writes and removes env variables. Values travel in the call's arguments and the trail omits them. At least one variable in `set` or `unset`. |
+| `env_history` | read | `app` | Env versions (time, actor, interface, source and changed names), without values. |
+| `env_diff` | read | `app`, `from`, `to` (optional) | Name differences between two versions; without `to`, the latest. |
+| `env_rollback` | destructive | `app`, `version`, `confirm`, `restart` (optional, default `false`) | Returns the env to a version by writing a new version. |
+| `list_releases` | read | `app` | Installed releases, with the current one marked. |
+| `list_remote_releases` | read | `app` | Latest releases published in the app's GitHub repository. |
+| `deploy_from_release` | write | `app`, `release` (optional: tag or `latest`; default `latest`) | Deploys a release from the GitHub repository configured for the app: downloads it, checks the sha256 and signature, and follows the normal flow (health, rollback). See [deploy.md](deploy.md). |
+| `rollback_release` | destructive | `app`, `release` (optional; default the previous one), `confirm` | Goes back to the given release or the previous one, with the normal flow's health check. |
+| `deploy_strategy` | read | `app` | The strategy that applies to the next deploy (`blue_green` or `restart`), its origin (`chosen`, `config`, `default`), what holds in practice (`effective`) and why it differs (`reason`). |
+| `set_deploy_strategy` | write | `app`, `strategy` (`blue_green`, `restart` or `null` to return to the default) | Sets the app's strategy. The result of `deploy`, `rollback` and `restart_app` carries `strategy`, the `drain` (connections, time, cut) and, when it falls back to a restart, `notice`. |
+| `deploy_options` | read | `app` | The app's `health_url`, `drain_secs` and GitHub source, each with its origin (`chosen` or `config`). |
+| `set_deploy_options` | write | `app`, `health_url`, `drain_secs`, `github` (`repo`, `asset_pattern`, `checksums_name`), `clear` | Stores the options over the daemon's file. A missing field is unchanged; `clear` erases the choice. |
+| `read_logs` | read | `app`, `lines` (1 to 1000, default 100), `since` (RFC 3339 or `90s`, `10m`, `2h`, `1d`) | Last lines of the unit's journal, with no following. |
+
+### Declarative config
+
+| Tool | Kind | Arguments | What it does |
+|---|---|---|---|
+| `plan_config` | read | `config` (text of the `hephaestus.toml`) | Compares the file with the current state and changes nothing. See [declarative.md](declarative.md). |
+| `apply_config` | destructive | `config`, `confirm` (`true` for anything that takes something offline) | Applies the file step by step, each step with its operation's permission. Without `confirm: true` the daemon refuses a plan that removes something. Never deploys a release. |
+| `export_config` | read | `app` | The `hephaestus.toml` of the current state, with env by name only. |
+
+## Input schemas
+
+Input schemas are closed (`additionalProperties: false`): an unknown argument is a protocol error. An app name outside `[A-Za-z0-9_-]{1,64}` is rejected before it reaches the API.
+
+## Destructive actions
+
+`stop_app`, `restart_app`, `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits` and `remove_app` act only with a `confirm` equal to the app name. Without it (or with another value), the tool returns a tool error asking for a resend.
+
+How a refusal is recorded depends on the tool:
+
+| Tools | Refusal |
+|---|---|
+| `stop_app`, `restart_app` | Audited with the attempted operation and `result` `invalid_request`. |
+| `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits`, `remove_app` | Refused only in the MCP server, with no call to the daemon and no trail record (the refusals endpoint knows only the control actions). |
+
+A failed operation (404, denial, daemon error) comes back as a tool error shaped `code: message`.
+
+`remove_app` is irreversible. Without `drop_database` the database stays and the removal can be repeated. The daemon waits for the unit to stop (up to 30 s), and the MCP server waits up to 130 s for the reply.
+
+## Known limits
+
+- **No upload tool.** There is no tool to send a release binary: use the CLI, or `deploy_from_release` when the app has a GitHub source.
+- **Logs are one-shot.** Following (`-f`) stays in the CLI.
+- **`host` is stdio-only.** The name of a `[[peers]]` entry exists only on the read tools of the stdio MCP, and the originating actor is `mcp-<user>`. The daemon's HTTP MCP has no peers: there, `host` answers "par desconhecido" (unknown peer).

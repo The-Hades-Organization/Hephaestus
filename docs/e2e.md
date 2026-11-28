@@ -1,42 +1,62 @@
-# Teste ponta a ponta
+# End-to-end test
 
-O workflow `.github/workflows/e2e.yml` instala o Hephaestus num runner `ubuntu-24.04` (systemd e root) e
-percorre o ciclo de um app de verdade. Roda em `pull_request`, em `push` na `main` e sob demanda
-(`workflow_dispatch`). A meta é terminar em cerca de 8 minutos.
+The workflow `.github/workflows/e2e.yml` installs Hephaestus on an `ubuntu-24.04` runner (systemd and root)
+and walks through the life cycle of a real app. It runs on `pull_request`, on `push` to `main`, and on demand
+(`workflow_dispatch`). The target is to finish in about 8 minutes.
 
-## O que cobre
+## What it covers
 
-- **Instalação:** binário release, a unit de `packaging/hephaestus.service` (com `MemoryMax=64M`),
-  Postgres 16 só por socket (papel `hephaestus` SUPERUSER, `root` mapeado por peer) e Caddy com config
-  JSON (admin em `127.0.0.1:2019`, servidor em `:18080`, sem TLS).
-- **App de teste** (`tests/e2e/app/ola.rs`, só biblioteca padrão): responde `<MENSAGEM> <versão>` na
-  `PORT`. A versão e uma espera antes de abrir a porta entram na compilação; o roteiro usa `v1`, `v2` e
-  uma variante que espera 5 s.
-- **Roteiro** (`tests/e2e/run.sh`), com asserção em cada passo: `apps create`; deploy de duas releases;
-  `env set --restart`; `restart` e deploy com `curl` imediato à porta do app, com 200 na primeira
-  tentativa, inclusive na variante lenta; `rollback` (anterior e `--release`); `releases`;
-  `logs --lines 3` dentro do prazo de `[logs] read_timeout_secs`; `db provision/backup/backups/restore`
-  (com e sem `--confirm`, conferindo os dados); MCP pelo socket (`list_apps` e `restart_app` com e sem
-  `confirm`); `domain set` e `unset` com `curl` em `:18080`; `audit verify`.
-- **Zero downtime:** um segundo app (`zd`, com domínio e `deploy-strategy blue_green`) recebe um laço de `curl` pelo Caddy
-  durante deploy, `restart` e `rollback`; nenhum pedido pode falhar (502 ou timeout) e cada resposta traz a versão esperada
-  depois de cada troca.
-- **Rajada de restarts:** sete `restart` seguidos, sem pausa, passam do limite de início do systemd (5 em 10 s);
-  o restart seguinte tem de funcionar e a unit ficar `active`.
-- **Boot:** a unit do app fica `enabled` com o app em `running` e traz `After=`/`Wants=` de `postgresql.service` (o app tem
-  banco); com a unit parada à mão e o daemon reiniciado, o app volta sozinho, com `app.start` do ator `system` na
-  trilha; `stop` desabilita a unit e `start` a habilita de novo.
-- **Remoção de app** (`apps remove`): sem `--confirm` igual ao nome sai com 13 e nada some; com `--confirm`
-  somem a unit, o usuário `hph-<app>`, `/srv/apps/<app>`, a rota do Caddy e a porta, e o banco fica; com
-  `--drop-database` (numa segunda app, com domínio) o relatório traz o backup final e banco e papel somem do
-  Postgres. A trilha tem `app.remove` e `audit verify` segue verde.
-- **Em falha**, o artefato `e2e-diagnostico` traz o journal do daemon, do Caddy e das apps e a trilha de
-  auditoria (`tests/e2e/coleta.sh`).
+### Setup
 
-## Rodar localmente
+- **Install:** the release binary, the unit from `packaging/hephaestus.service` (with `MemoryMax=64M`),
+  Postgres 16 over a socket only (role `hephaestus` SUPERUSER, `root` mapped by peer), and Caddy with a JSON
+  config (admin on `127.0.0.1:2019`, server on `:18080`, no TLS).
+- **Test app** (`tests/e2e/app/ola.rs`, standard library only): answers `<MESSAGE> <version>` on `PORT`. The
+  version and a wait before the port opens are compiled in. The script uses `v1`, `v2` and a variant that
+  waits 5 s.
 
-O setup instala pacotes, mascara serviços e cria usuários: **rode só numa VM descartável** (Ubuntu 24.04
-com systemd), nunca na máquina de trabalho.
+### Script
+
+`tests/e2e/run.sh` asserts at every step:
+
+1. `apps create`.
+2. Deploy of two releases.
+3. `env set --restart`.
+4. `restart` and deploy with an immediate `curl` to the app's port, returning 200 on the first attempt,
+   including on the slow variant.
+5. `rollback` (previous, and `--release`).
+6. `releases`.
+7. `logs --lines 3` within the `[logs] read_timeout_secs` deadline.
+8. `db provision/backup/backups/restore`, with and without `--confirm`, checking the data.
+9. MCP over the socket: `list_apps` and `restart_app`, with and without `confirm`.
+10. `domain set` and `unset`, with `curl` on `:18080`.
+11. `audit verify`.
+
+### Scenarios
+
+- **Zero downtime.** A second app (`zd`, with a domain and `deploy-strategy blue_green`) receives a `curl`
+  loop through Caddy during deploy, `restart` and `rollback`. No request may fail (502 or timeout), and each
+  response carries the expected version after every switch.
+- **Restart burst.** Seven `restart`s in a row, with no pause, go past systemd's start limit (5 in 10 s).
+  The next restart must work and the unit must end `active`.
+- **Boot.** The app's unit is `enabled` while the app is `running`, and carries `After=`/`Wants=` on
+  `postgresql.service` (the app has a database). With the unit stopped by hand and the daemon restarted, the
+  app comes back on its own, with `app.start` by the `system` actor in the trail. `stop` disables the unit
+  and `start` enables it again.
+- **App removal** (`apps remove`):
+  - Without a `--confirm` equal to the name, it exits 13 and nothing is removed.
+  - With `--confirm`, the unit, the `hph-<app>` user, `/srv/apps/<app>`, the Caddy route and the port go away,
+    and the database stays.
+  - With `--drop-database` (on a second app, with a domain), the report carries the final backup and the
+    database and role disappear from Postgres.
+  - The trail has `app.remove` and `audit verify` stays green.
+- **On failure**, the artifact `e2e-diagnostico` carries the journal of the daemon, Caddy and the apps, and the
+  audit trail (`tests/e2e/coleta.sh`).
+
+## Running locally
+
+The setup installs packages, masks services and creates users. **Run it only on a disposable VM** (Ubuntu
+24.04 with systemd), never on a work machine.
 
 ```sh
 cargo build --release --locked -p hephaestus
@@ -48,4 +68,4 @@ sudo HEPH_BIN="$PWD/target/release/hephaestus" tests/e2e/setup.sh
 sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/run.sh
 ```
 
-Precisa de `jq`, `curl` e `python3`. O setup não é idempotente: recrie a VM para repetir.
+It needs `jq`, `curl` and `python3`. The setup is not idempotent: recreate the VM to run it again.

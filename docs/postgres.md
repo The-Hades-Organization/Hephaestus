@@ -1,92 +1,104 @@
-# Banco Postgres gerenciado
+# Managed Postgres database
 
-Cada app pode ter um banco próprio no PostgreSQL 16 da máquina: um papel e um banco `app_<nome>` (o `-`
-do nome vira `_`), com `DATABASE_URL` gravada no env do app. O daemon também faz backup agendado e
-manual, aplica retenção, copia para fora da VPS (opcional) e restaura com volta ao estado anterior.
-O recurso vem desligado: `[postgres] enabled = false`. Sem ele, as rotas de banco respondem `409`.
+Each app can have its own database in the machine's PostgreSQL 16: a role and a database named
+`app_<name>` (a `-` in the name becomes `_`), with `DATABASE_URL` written into the app's env.
 
-## Instalação no host (Ubuntu 24.04)
+The daemon also takes scheduled and manual backups, applies retention, optionally copies them off the VPS,
+and restores with a return to the previous state.
 
-1. Instale o PostgreSQL 16 do repositório PGDG (`postgresql-16`, `postgresql-client-16`).
-2. Crie o papel administrativo, superusuário, com o nome do usuário do daemon:
+The feature is off by default (`[postgres] enabled = false`). While it is off, the database routes answer
+`409`.
+
+## Host setup (Ubuntu 24.04)
+
+1. Install PostgreSQL 16 from the PGDG repository (`postgresql-16`, `postgresql-client-16`).
+2. Create the administrative role, a superuser named after the daemon's user:
 
    ```sql
    CREATE ROLE hephaestus SUPERUSER LOGIN;
    ```
 
-3. Em `pg_hba.conf`, antes das outras linhas `local`, deixe o root do host entrar como `hephaestus` pelo
-   socket, e os apps só com senha:
+3. In `pg_hba.conf`, above the other `local` lines, let the host's root in as `hephaestus` over the
+   socket, and let apps in with a password only:
 
-   ```
+   ```text
    local   all   hephaestus   peer map=hephaestus-root
    local   all   all          scram-sha-256
    ```
 
-4. Em `pg_ident.conf`:
+4. In `pg_ident.conf`:
 
-   ```
+   ```text
    hephaestus-root   root   hephaestus
    ```
 
-5. Sem TCP: `listen_addresses = ''` e `log_statement = 'none'` em `postgresql.conf` (a senha de um app
-   viaja em SQL de provisão e não pode ir para o log). Recarregue o serviço.
+5. Turn TCP off: set `listen_addresses = ''` and `log_statement = 'none'` in `postgresql.conf`. An app's
+   password travels in provisioning SQL and must not reach the log. Reload the service.
 
-O daemon roda como root e fala com o servidor pelo socket local (`/var/run/postgresql`). A senha de cada
-app só passa pela entrada padrão do `psql`, nunca por argumento de linha de comando.
+The daemon runs as root and talks to the server over the local socket (`/var/run/postgresql`). Each app's
+password goes only through `psql`'s standard input, never through a command-line argument.
 
-## Configuração
+## Configuration
 
-Seção `[postgres]` do arquivo de config do daemon. Campo desconhecido é erro.
+The `[postgres]` section of the daemon config file. An unknown field is an error.
 
-| Campo | Padrão | O que faz |
+| Field | Default | What it does |
 | --- | --- | --- |
-| `enabled` | `false` | Liga o recurso. Só quando ligado a seção é validada. |
-| `admin_user` | `hephaestus` | Papel administrativo. |
-| `socket_dir` | `/var/run/postgresql` | Pasta do socket; entra na `DATABASE_URL` dos apps. |
-| `bin_dir` | `PATH` | Pasta de `psql`, `pg_dump` e `pg_restore`. |
-| `backup_dir` | `/var/lib/hephaestus/backups` | Onde ficam os dumps, um subdiretório por app. |
-| `backup_hour_utc` | `3` | Hora (0 a 23, UTC) do backup agendado. |
-| `app_backup_hours` | vazio | Hora por app, no lugar da padrão. |
-| `keep_daily` / `keep_weekly` | `7` / `4` | Retenção: o último backup de cada um dos N dias e das N semanas. |
-| `offsite_command` | ausente | Comando de cópia externa. |
-| `offsite_timeout_secs` | `300` | Teto da cópia externa. |
-| `command_timeout_secs` | `3600` | Teto de cada `psql`, `pg_dump` e `pg_restore`. |
-| `health_attempts` | `15` | Tentativas (1 s cada) de conferir o app depois de um restore. |
+| `enabled` | `false` | Turns the feature on. The section is validated only when this is on. |
+| `admin_user` | `hephaestus` | Administrative role. |
+| `socket_dir` | `/var/run/postgresql` | Socket directory. It goes into the apps' `DATABASE_URL`. |
+| `bin_dir` | `PATH` | Directory of `psql`, `pg_dump`, and `pg_restore`. |
+| `backup_dir` | `/var/lib/hephaestus/backups` | Where dumps live, one subdirectory per app. |
+| `backup_hour_utc` | `3` | Hour (0 to 23, UTC) of the scheduled backup. |
+| `app_backup_hours` | empty | Per-app hour, replacing the default. |
+| `keep_daily` / `keep_weekly` | `7` / `4` | Retention: the last backup of each of the last N days and N weeks. |
+| `offsite_command` | unset | Off-site copy command. |
+| `offsite_timeout_secs` | `300` | Cap on the off-site copy. |
+| `command_timeout_secs` | `3600` | Cap on each `psql`, `pg_dump`, and `pg_restore`. |
+| `health_attempts` | `15` | Attempts (1 s apart) to check the app after a restore. |
 
-A unit do daemon já tem `/var/lib/hephaestus` em `ReadWritePaths`, então o `backup_dir` padrão funciona.
-Outro caminho exige ajustar a unit.
+The daemon's unit already lists `/var/lib/hephaestus` in `ReadWritePaths`, so the default `backup_dir`
+works. Any other path means editing the unit.
 
-## Rotas
+## Routes
 
-Todas sob `/v1/apps/{nome}/database`, com a mesma autorização das demais rotas de app: sem papel o app é
-`404`; ler exige `app.read`; criar, fazer backup e restaurar exigem `app.manage` (leitor recebe `403`).
+All routes sit under `/v1/apps/{name}/database` and use the same authorization as the other app routes:
 
-| Rota | Efeito |
+- With no role, the app answers `404`.
+- Reading needs `app.read`.
+- Creating, backing up, and restoring need `app.manage`. A reader gets `403`.
+
+| Route | Effect |
 | --- | --- |
-| `POST /database` | Cria papel e banco e grava `DATABASE_URL`. `201` se criou algo, `200` se já estava tudo no lugar (a senha não muda). |
-| `GET /database` | Nome, papel, tamanho e último backup. Nunca devolve a senha. |
-| `GET /database/backups` | Backups do app, do mais novo para o mais antigo. |
-| `POST /database/backups` | Backup manual. `201`. |
-| `POST /database/restore` | Corpo `{ "backup": "<id>", "confirm": "<nome do app>" }`. |
+| `POST /database` | Creates the role and the database and writes `DATABASE_URL`. `201` if it created anything, `200` if everything was already in place (the password does not change). |
+| `GET /database` | Name, role, size, and last backup. Never returns the password. |
+| `GET /database/backups` | The app's backups, newest first. |
+| `POST /database/backups` | Manual backup. `201`. |
+| `POST /database/restore` | Body `{ "backup": "<id>", "confirm": "<app name>" }`. |
 
-O env do app é regravado de forma atômica, modo 0600, preservando as outras chaves.
+The app's env is rewritten atomically with mode 0600, and the other keys are kept.
 
-## Backup
+## Backups
 
-O dump (`pg_dump`, formato custom) é escrito num arquivo parcial e só vira backup por renomeação, então
-um dump interrompido não aparece na listagem. Depois vêm a cópia externa e a retenção. A retenção nunca
-apaga o backup recém-criado. Falha na cópia externa não desfaz o backup local: ela é registrada à parte
-na auditoria como `database.offsite`.
+The dump (`pg_dump`, custom format) is written to a partial file and becomes a backup only by rename, so an
+interrupted dump never shows up in the listing. The off-site copy and retention follow.
 
-O agendador roda no daemon, com checagem a cada minuto. Ele faz o backup do app quando o horário de
-hoje (UTC) já passou e não há backup (agendado ou manual) desde esse horário. Se a tentativa falha,
-espera uma hora antes de tentar de novo. A trilha registra esses backups com o ator `system`, e a decisão do Themis aparece como override
-nomeado `hephaestus-scheduler`.
+Retention never deletes the backup it just made. A failed off-site copy does not undo the local backup. It
+is recorded separately in the audit trail as `database.offsite`.
 
-### Cópia externa com rclone
+### Scheduler
 
-`offsite_command` é um comando sem shell, com os placeholders `{arquivo}` (obrigatório), `{app}` e
-`{nome}` (nome do arquivo de backup):
+The scheduler runs inside the daemon and checks every minute. It backs up an app when today's scheduled
+time (UTC) has passed and there is no backup (scheduled or manual) since that time. If an attempt fails, it
+waits an hour before trying again.
+
+The audit trail records these backups with the actor `system`, and the Strig decision appears as a named
+override, `hephaestus-scheduler`.
+
+### Off-site copy with rclone
+
+`offsite_command` is a command run without a shell. It takes the placeholders `{arquivo}` (required,
+the dump file), `{app}`, and `{nome}` (the backup file's name):
 
 ```toml
 [postgres]
@@ -94,32 +106,33 @@ enabled = true
 offsite_command = "rclone copyto {arquivo} offsite:hephaestus/{app}/{nome}"
 ```
 
-Configure o remoto `offsite` com `rclone config` como o usuário do daemon.
+Set up the `offsite` remote with `rclone config`, as the daemon's user.
 
-## Restore, passo a passo
+## Restore, step by step
 
-1. `GET /database/backups` e escolha o id.
-2. `POST /database/restore` com o id e `confirm` igual ao nome do app. Qualquer outro `confirm` dá `400`,
-   não muda nada e fica na auditoria.
-3. O daemon, em ordem: para o app (se estava rodando), faz um dump de segurança (`pre-restore`),
-   restaura o backup escolhido, sobe o app e espera ele responder em `127.0.0.1:<porta>`.
-4. Se o restore ou a conferência de saúde falham, o daemon restaura o dump de segurança e sobe o app de
-   novo. A resposta é `409` e o estado anterior fica no banco. Se a própria volta falha, a resposta é
-   `500` e o dump de segurança continua em `backup_dir` para restauração manual.
-5. Sucesso devolve o backup restaurado, o dump de segurança e `healthy`. App que estava parado continua
-   parado.
+1. `GET /database/backups` and pick the id.
+2. `POST /database/restore` with the id and a `confirm` equal to the app's name. Any other `confirm` gives
+   `400`, changes nothing, and is recorded in the audit trail.
+3. The daemon then, in order: stops the app (if it was running), takes a safety dump (`pre-restore`),
+   restores the chosen backup, starts the app, and waits for it to answer on `127.0.0.1:<port>`.
+4. If the restore or the health check fails, the daemon restores the safety dump and starts the app again.
+   The response is `409` and the previous state stays in the database. If the rollback itself fails, the
+   response is `500` and the safety dump stays in `backup_dir` for a manual restore.
+5. On success the response has the restored backup, the safety dump, and `healthy`. An app that was
+   stopped stays stopped.
 
-Só uma operação de banco por app roda por vez; outra concorrente recebe `409`.
+Only one database operation per app runs at a time. A concurrent one gets `409`.
 
-## Limitações
+## Limitations
 
-- A requisição HTTP tem teto de 15 s, mas um dump ou restore longo não é cancelado por ele: a operação
-  continua no servidor e termina e é auditada normalmente, mesmo que o cliente já tenha recebido
-  timeout. O limite real é `command_timeout_secs`.
-- O restore sobrescreve o banco atual; o dump de segurança é a única rede.
-- Os testes de API usam `PgAdmin` falso. Nenhum teste fala com um PostgreSQL real.
-- `pg_restore --clean --if-exists` só remove objetos que estão no dump: tabelas criadas depois do backup
-  continuam no banco. O restore roda numa transação única, então uma falha não deixa o banco pela metade.
-- Parar o daemon durante um dump ou restore longo não espera a operação terminar.
-- A retenção conta os dumps `pre-restore` e os manuais nos mesmos baldes diários e semanais dos agendados.
-- Um comando de cópia externa que deixa processo filho com o pipe aberto pode segurar o app ocupado.
+- The HTTP request has a 15 s cap, but a long dump or restore is not cancelled by it. The operation keeps
+  running on the server, finishes, and is audited as usual, even if the client already got a timeout. The
+  real limit is `command_timeout_secs`.
+- A restore overwrites the current database. The safety dump is the only safety net.
+- The API tests use a fake `PgAdmin`. No test talks to a real PostgreSQL.
+- `pg_restore --clean --if-exists` removes only objects that are in the dump. Tables created after the
+  backup stay in the database. The restore runs in a single transaction, so a failure does not leave the
+  database half-restored.
+- Stopping the daemon during a long dump or restore does not wait for the operation to finish.
+- Retention counts `pre-restore` and manual dumps in the same daily and weekly buckets as scheduled ones.
+- An off-site copy command that leaves a child process holding the pipe open can keep the app busy.
