@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
+
+## [Unreleased]
+
+### Added
+
+- Public repository front: `README.md` and `README.pt-BR.md`, `CONTRIBUTING.md`, `SECURITY.md`, this changelog, issue templates and a pull request template.
+
+### Changed
+
+- The documentation under `docs/` is in English, with new file names. The CLI, the panel, the MCP tool descriptions and the code comments stay in Brazilian Portuguese.
+
+## [0.1.0] - 2026-11-28
+
+First release. The binary `hephaestus` manages Rust apps on a small VPS, without Docker, through a CLI, an MCP server and a web panel over one daemon API. The workspace is pre-1.0 and the API is not stable.
+
+### Added
+
+- **Core and daemon.** App model, state in SQLite (WAL, migrations embedded in the binary), systemd driver over D-Bus, and the daemon API under `/v1`. The API listens on a unix socket (mode 0600, client uid read with `SO_PEERCRED`) and on HTTP at `127.0.0.1` with bearer tokens stored as SHA-256 hashes. Every request has a body size cap and a time limit.
+- **Authorization and audit.** Every operation is authorized by Strig before the resource loads. A resource out of reach answers as if it did not exist, and a decision that cannot be evaluated denies. Roles are `admin`, `operador` and `leitor`. Mutations, denials and grant changes go into an append-only audit trail chained by SHA-256 hashes, which `audit verify` rechecks and which can be listed, filtered and exported (JSON lines and CSV).
+- **CLI.** App lifecycle (`apps`, `start`, `stop`, `restart`), `deploy`, `rollback`, `releases`, `env`, `domain`, `db`, `logs`, `health`, `events`, `audit`, `grants`, `peers` and `whoami`, with `--json` output and stable exit codes.
+- **MCP server.** `hephaestus mcp` over stdio, and `POST /mcp` on loopback with an `mcp` token. Destructive tools require a `confirm` argument, and what an agent does lands in the same audit trail.
+- **Web panel.** Server-rendered with axum, askama and htmx, embedded in the binary: fleet view, per-app state, logs over SSE, metrics, health, events, environment, releases, databases, domains, scale, limits, declarative config, audit trail and a system page for the daemon itself. Login with argon2id password hashes, CSRF protection, session cookies and a login rate limit. A read-only demo mode serves sample data.
+- **Deploys.** Upload a release or pull one from GitHub Releases (checksum check, optional minisign signature, webhook), run a migration, check health, and roll back automatically when the new release fails. Blue/green slots with a Caddy upstream switch give zero-downtime deploys for single-instance apps with a domain. Several instances per app are balanced by Caddy.
+- **Domains.** Public domain and aliases per app through the Caddy admin API, and response headers per domain.
+- **Managed PostgreSQL.** One database and role per app on a native PostgreSQL, with backups and restore.
+- **Environment variables.** Stored with mode 0600, never shown by the API, the panel or the audit trail, with a versioned history (encrypted values) that supports diff and rollback.
+- **Continuous health.** Periodic checks per app, availability percentages for 24 hours, 7 days and 30 days, and incidents.
+- **Event timeline.** Deploys, crashes, restarts, out-of-memory kills and health changes per app.
+- **Daemon self-metrics.** Memory, CPU, file descriptors and database size sampled every minute and kept for 7 days. The unit is `Type=notify` with a watchdog.
+- **Declarative config.** A `hephaestus.toml` per app, with `plan`, `apply` and `export`, from the CLI, the panel and MCP.
+- **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
+- **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
+
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0
