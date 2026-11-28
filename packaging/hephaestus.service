@@ -1,30 +1,30 @@
 [Unit]
-Description=Hephaestus: gerenciador de apps Rust
+Description=Hephaestus: Rust app manager
 After=network.target dbus.service
 Wants=dbus.service
 
 [Service]
 Type=notify
 NotifyAccess=main
-# Cria o diretório de estado e o diretório das apps antes do sandbox: com ProtectSystem=strict, um
-# ReadWritePaths que não existe derruba a unit com 226/NAMESPACE. StateDirectory é criado antes do
-# namespace; o `+` roda o install fora do sandbox, também antes dele.
+# Create the state directory and the apps directory before the sandbox: with ProtectSystem=strict, a
+# ReadWritePaths entry that does not exist fails the unit with 226/NAMESPACE. StateDirectory is created
+# before the namespace; the `+` prefix runs install outside the sandbox, also before it.
 StateDirectory=hephaestus
 StateDirectoryMode=0700
 ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps
 ExecStart=/usr/local/bin/hephaestus daemon --config /etc/hephaestus/config.toml
 Restart=on-failure
 RestartSec=2
-# O daemon manda READY=1 depois de abrir o socket e a porta, e WATCHDOG=1 a cada 15 s a partir do
-# laço de eventos: se ele travar, o systemd o reinicia.
+# The daemon sends READY=1 after opening the socket and the port, and WATCHDOG=1 every 15 s from the
+# event loop: if it hangs, systemd restarts it.
 WatchdogSec=30
 TimeoutStartSec=60
-# Roda como root: cria usuários Linux e instala units por app.
+# Runs as root: it creates Linux users and installs per-app units.
 User=root
 RuntimeDirectory=hephaestus
 RuntimeDirectoryMode=0755
 MemoryMax=64M
-# Hardening compatível com o que o daemon faz.
+# Hardening compatible with what the daemon does.
 ProtectSystem=strict
 ReadWritePaths=/etc /srv/apps /var/lib/hephaestus /run/hephaestus
 ProtectHome=true

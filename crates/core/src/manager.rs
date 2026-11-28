@@ -11,7 +11,7 @@ use hephaestus_api::{
     AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
     GrantList, ObservedState, VerifyReport, WhoAmI,
 };
-use themis::{Auditor, Decision, Effect, Explanation, Reason};
+use strig::{Auditor, Decision, Effect, Explanation, Reason};
 
 use crate::actor::{Actor, Caller};
 use crate::app::{App, AppName, NewApp, Slot};
@@ -250,7 +250,7 @@ impl Manager {
         caller: &Caller,
         access: Access,
         permission: &str,
-        resource: &themis::Resource,
+        resource: &strig::Resource,
         on_deny: OnDeny,
     ) -> Result<Allowed, CoreError> {
         let explanation = access.explain(permission, resource);
@@ -274,7 +274,7 @@ impl Manager {
         &self,
         caller: &Caller,
         permission: &str,
-        resource: &themis::Resource,
+        resource: &strig::Resource,
         on_deny: OnDeny,
     ) -> Result<Allowed, CoreError> {
         let access = self.access_for(caller)?;
@@ -865,7 +865,7 @@ impl Manager {
         })
     }
 
-    /// Para o daemon e os testes: a constante do admin inicial, documentada em `docs/decisoes.md`.
+    /// Para o daemon e os testes: a constante do admin inicial, documentada em `docs/decisions.md`.
     pub const BOOTSTRAP_ADMIN: &'static str = authz::BOOTSTRAP_ADMIN;
 }
 
@@ -1123,16 +1123,16 @@ mod tests {
     #[test]
     fn workdir_data_creates_files_and_logs_and_keeps_the_unit_there() {
         let fx = fixture();
-        let mut spec = request("notebook", 8081);
+        let mut spec = request("vps-a", 8081);
         spec.workdir_data = true;
         fx.manager.create_app(&root(), &spec).unwrap();
-        let data = fx.root.join("notebook/data");
+        let data = fx.root.join("vps-a/data");
         assert!(data.join("files").is_dir());
         assert!(data.join("logs").is_dir());
         let units = fx.services.unit_texts.lock().unwrap();
         let unit = units.last().unwrap();
         assert!(unit.contains("WorkingDirectory="), "{unit}");
-        assert!(unit.contains("/notebook/data\n"), "{unit}");
+        assert!(unit.contains("/vps-a/data\n"), "{unit}");
     }
 
     #[test]

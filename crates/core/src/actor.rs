@@ -58,7 +58,7 @@ pub enum PeerRole {
 }
 
 impl PeerRole {
-    /// O nome do papel no catálogo do Themis.
+    /// O nome do papel no catálogo do Strig.
     pub const fn role_name(self) -> &'static str {
         match self {
             Self::Reader => crate::authz::ROLE_READER,

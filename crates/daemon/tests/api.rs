@@ -1,4 +1,4 @@
-//! A API inteira por `tower::oneshot`: autenticação, autorização do Themis em cada rota, 404
+//! A API inteira por `tower::oneshot`: autenticação, autorização do Strig em cada rota, 404
 //! escondido, tetos de corpo e de página, verificação da trilha e grants. Sem rede, sem systemd:
 //! o `Manager` roda sobre SQLite em memória com um supervisor falso.
 

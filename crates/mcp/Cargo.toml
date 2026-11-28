@@ -1,11 +1,16 @@
 [package]
 name = "hephaestus-mcp"
-description = "Servidor MCP do Hephaestus: ferramentas para agentes operarem a VPS."
+description = "Hephaestus MCP server: tools for agents to operate the VPS."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 hephaestus-api.workspace = true

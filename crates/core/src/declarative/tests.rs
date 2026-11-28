@@ -9,7 +9,7 @@ const FULL: &str = r#"
 version = 1
 
 [app]
-name = "notebook"
+name = "vps-a"
 port = 3099
 memory_max_mb = 256
 cpu_quota_percent = 100
@@ -22,8 +22,8 @@ drain_secs = 10
 health_url = "http://127.0.0.1:3099/health"
 
 [github]
-repo = "acme/notebook"
-asset_pattern = "notebook-{tag}-{arch}"
+repo = "acme/vps-a"
+asset_pattern = "vps-a-{tag}-{arch}"
 
 [database]
 provision = true
@@ -32,10 +32,10 @@ provision = true
 expect = ["SESSION_SECRET", "DATABASE_URL"]
 
 [domains]
-primary = "notebook.example.com"
-aliases = ["www.notebook.example.com"]
+primary = "vps-a.example.com"
+aliases = ["www.vps-a.example.com"]
 
-[domains.headers."notebook.example.com"]
+[domains.headers."vps-a.example.com"]
 x-frame-options = "DENY"
 cache-control = false
 "#;
@@ -46,7 +46,7 @@ fn domain(text: &str) -> Domain {
 
 fn state() -> AppState {
     AppState {
-        name: AppName::parse("notebook").unwrap(),
+        name: AppName::parse("vps-a").unwrap(),
         port: 3099,
         memory_max_mb: 256,
         cpu_quota_percent: 100,
@@ -57,16 +57,16 @@ fn state() -> AppState {
         drain_secs: 10,
         health_url: Some("http://127.0.0.1:3099/health".to_string()),
         github: Some(GithubSpec {
-            repo: "acme/notebook".to_string(),
-            asset_pattern: "notebook-{tag}-{arch}".to_string(),
+            repo: "acme/vps-a".to_string(),
+            asset_pattern: "vps-a-{tag}-{arch}".to_string(),
             checksums_name: Some("SHA256SUMS".to_string()),
         }),
         database: true,
         env_names: Some(["DATABASE_URL", "SESSION_SECRET"].map(String::from).into()),
-        domain: Some(domain("notebook.example.com")),
-        aliases: BTreeSet::from([domain("www.notebook.example.com")]),
+        domain: Some(domain("vps-a.example.com")),
+        aliases: BTreeSet::from([domain("www.vps-a.example.com")]),
         headers: BTreeMap::from([(
-            domain("notebook.example.com"),
+            domain("vps-a.example.com"),
             BTreeMap::from([
                 ("x-frame-options".to_string(), Some("DENY".to_string())),
                 ("cache-control".to_string(), None),
@@ -86,19 +86,19 @@ fn actions(spec: &Spec, state: Option<&AppState>) -> Vec<(String, ChangeAction)>
 #[test]
 fn full_file_parses_every_section() {
     let spec = Spec::parse(FULL).unwrap();
-    assert_eq!(spec.name.as_str(), "notebook");
+    assert_eq!(spec.name.as_str(), "vps-a");
     assert_eq!(spec.instances, Some(2));
     assert_eq!(spec.strategy, Some(DeployStrategy::BlueGreen));
     assert_eq!(spec.database, Some(true));
     assert_eq!(spec.env_expected.unwrap().len(), 2);
     let headers = spec.headers.unwrap();
-    let rules = &headers[&domain("notebook.example.com")];
+    let rules = &headers[&domain("vps-a.example.com")];
     assert_eq!(rules["cache-control"], None);
 }
 
 #[test]
 fn absent_fields_are_unmanaged() {
-    let spec = Spec::parse("version = 1\n[app]\nname = \"notebook\"\n").unwrap();
+    let spec = Spec::parse("version = 1\n[app]\nname = \"vps-a\"\n").unwrap();
     assert_eq!(spec.port, None);
     assert_eq!(spec.instances, None);
     assert_eq!(spec.domain, None);
@@ -109,7 +109,7 @@ fn absent_fields_are_unmanaged() {
 
 #[test]
 fn bad_port_reports_line_and_field() {
-    let text = "version = 1\n[app]\nname = \"notebook\"\nport = 70000\n";
+    let text = "version = 1\n[app]\nname = \"vps-a\"\nport = 70000\n";
     let error = Spec::parse(text).unwrap_err();
     assert_eq!(error.line, 4);
     assert_eq!(error.field.as_deref(), Some("app.port"));
@@ -117,7 +117,7 @@ fn bad_port_reports_line_and_field() {
 
 #[test]
 fn unknown_field_is_an_error_with_a_line() {
-    let text = "version = 1\n[app]\nname = \"notebook\"\nportt = 1\n";
+    let text = "version = 1\n[app]\nname = \"vps-a\"\nportt = 1\n";
     let error = Spec::parse(text).unwrap_err();
     assert_eq!(error.line, 4);
     assert!(error.message.contains("portt"));
@@ -125,14 +125,14 @@ fn unknown_field_is_an_error_with_a_line() {
 
 #[test]
 fn unsupported_version_is_refused() {
-    let error = Spec::parse("version = 2\n[app]\nname = \"notebook\"\n").unwrap_err();
+    let error = Spec::parse("version = 2\n[app]\nname = \"vps-a\"\n").unwrap_err();
     assert_eq!(error.field.as_deref(), Some("version"));
     assert_eq!(error.line, 1);
 }
 
 #[test]
 fn header_outside_the_allowed_list_is_refused() {
-    let text = "version = 1\n[app]\nname = \"notebook\"\n[domains]\nprimary = \"a.example.com\"\n\
+    let text = "version = 1\n[app]\nname = \"vps-a\"\n[domains]\nprimary = \"a.example.com\"\n\
                 [domains.headers.\"a.example.com\"]\nset-cookie = \"x=1\"\n";
     let error = Spec::parse(text).unwrap_err();
     assert_eq!(
@@ -143,14 +143,14 @@ fn header_outside_the_allowed_list_is_refused() {
 
 #[test]
 fn header_for_a_host_the_file_does_not_declare_is_refused() {
-    let text = "version = 1\n[app]\nname = \"notebook\"\n[domains]\nprimary = \"a.example.com\"\n\
+    let text = "version = 1\n[app]\nname = \"vps-a\"\n[domains]\nprimary = \"a.example.com\"\n\
                 [domains.headers.\"b.example.com\"]\ncache-control = \"no-store\"\n";
     assert!(Spec::parse(text).is_err());
 }
 
 #[test]
 fn env_expect_takes_names_only() {
-    let text = "version = 1\n[app]\nname = \"notebook\"\n[env]\nexpect = [\"A=1\"]\n";
+    let text = "version = 1\n[app]\nname = \"vps-a\"\n[env]\nexpect = [\"A=1\"]\n";
     let error = Spec::parse(text).unwrap_err();
     assert_eq!(error.field.as_deref(), Some("env.expect"));
 }
@@ -201,15 +201,10 @@ fn export_keeps_aliases_and_headers_of_an_app_without_primary_domain() {
     state.domain = None;
     // O daemon poda os cabeçalhos para os hosts declarados (`replace_hosts`):
     // sem o principal, só sobram regras no alias.
-    let rules = state
-        .headers
-        .remove(&domain("notebook.example.com"))
-        .unwrap();
-    state
-        .headers
-        .insert(domain("www.notebook.example.com"), rules);
+    let rules = state.headers.remove(&domain("vps-a.example.com")).unwrap();
+    state.headers.insert(domain("www.vps-a.example.com"), rules);
     let text = export(&state);
-    assert!(text.contains("www.notebook.example.com"), "{text}");
+    assert!(text.contains("www.vps-a.example.com"), "{text}");
     assert!(text.contains("[domains.headers."), "{text}");
     let spec = Spec::parse(&text).unwrap();
     let rows = diff(&spec, Some(&state)).unwrap();
@@ -240,7 +235,7 @@ fn missing_app_is_created_and_needs_the_creation_fields() {
     let spec = Spec::parse(FULL).unwrap();
     let rows = actions(&spec, None);
     assert_eq!(rows[0], ("app".to_string(), ChangeAction::Create));
-    let bare = Spec::parse("version = 1\n[app]\nname = \"notebook\"\n").unwrap();
+    let bare = Spec::parse("version = 1\n[app]\nname = \"vps-a\"\n").unwrap();
     let error = diff(&bare, None).unwrap_err();
     assert!(error.to_string().contains("app.port"));
 }
@@ -280,7 +275,7 @@ fn listed_host_headers_are_exhaustive() {
     let mut current = state();
     current
         .headers
-        .get_mut(&domain("notebook.example.com"))
+        .get_mut(&domain("vps-a.example.com"))
         .unwrap()
         .insert(
             "referrer-policy".to_string(),
@@ -294,7 +289,7 @@ fn listed_host_headers_are_exhaustive() {
         .unwrap();
     assert_eq!(
         removed.view.field,
-        "domains.headers.notebook.example.com.referrer-policy"
+        "domains.headers.vps-a.example.com.referrer-policy"
     );
     assert!(matches!(removed.target, Target::HeaderUnset { .. }));
 }
@@ -304,7 +299,7 @@ fn changed_header_value_shows_from_and_to() {
     let mut current = state();
     current
         .headers
-        .get_mut(&domain("notebook.example.com"))
+        .get_mut(&domain("vps-a.example.com"))
         .unwrap()
         .insert(
             "x-frame-options".to_string(),

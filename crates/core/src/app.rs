@@ -185,7 +185,7 @@ pub struct Release {
 }
 
 /// Slot do app de uma instância: cada slot é uma unit com a sua porta, e o deploy sem downtime
-/// sobe a release nova no slot parado e passa a rota para ele (`docs/decisoes.md` §25).
+/// sobe a release nova no slot parado e passa a rota para ele (`docs/decisions.md` §25).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Slot {
     /// A unit original `hephaestus-<app>.service`.

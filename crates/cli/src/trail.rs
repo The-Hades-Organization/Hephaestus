@@ -135,7 +135,7 @@ fn instant_of(entry: &AuditEntryView) -> Result<OffsetDateTime, CliError> {
 }
 
 /// O registro é do app se o parâmetro `app` da operação o nomeia, ou se o objeto da decisão
-/// do Themis (`app.env@app:<nome>`) termina nele.
+/// do Strig (`app.env@app:<nome>`) termina nele.
 fn concerns_app(entry: &AuditEntryView, app: &str) -> bool {
     let by_params = entry
         .params

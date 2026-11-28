@@ -43,13 +43,13 @@ enum Since {
 
 const SEEDS: [Seed; 6] = [
     Seed {
-        name: "notebook",
+        name: "vps-a",
         port: 8081,
         release: "r17",
         state: ObservedState::Running,
         mem_mb: 41,
         limit_mb: 256,
-        domain: Some("notebook.example.com"),
+        domain: Some("vps-a.example.com"),
         since: Since::DaysAgo(3),
         restarts: 0,
         exit: 0,
@@ -183,14 +183,14 @@ pub fn headers(name: &str) -> hephaestus_api::HeaderList {
         value: value.map(str::to_string),
     };
     let headers = match name {
-        "notebook" => vec![
+        "vps-a" => vec![
             rule(
-                "notebook.example.com",
+                "vps-a.example.com",
                 "access-control-allow-origin",
                 Some("*"),
             ),
-            rule("notebook.example.com", "x-frame-options", Some("DENY")),
-            rule("notebook.example.com", "cache-control", None),
+            rule("vps-a.example.com", "x-frame-options", Some("DENY")),
+            rule("vps-a.example.com", "cache-control", None),
         ],
         _ => Vec::new(),
     };
@@ -361,7 +361,7 @@ pub fn databases() -> Vec<(String, DatabaseView)> {
     };
     [
         (
-            "notebook",
+            "vps-a",
             148 * 1024 * 1024,
             Some(backup(7, 31 * 1024 * 1024)),
         ),
@@ -885,11 +885,11 @@ pub fn remote_releases() -> crate::ops::RemoteReleases {
         tag: tag.to_string(),
         published_at: published_at.to_string(),
         prerelease,
-        asset: Some(format!("notebook-{tag}-x86_64")),
+        asset: Some(format!("vps-a-{tag}-x86_64")),
         installed,
     };
     RemoteReleases {
-        repo: "exemplo/notebook".to_string(),
+        repo: "exemplo/vps-a".to_string(),
         rows: vec![
             row("v1.9.0", "2026-11-22T18:40:00Z", false, false),
             row("v1.9.0-rc1", "2026-11-20T11:05:00Z", true, false),

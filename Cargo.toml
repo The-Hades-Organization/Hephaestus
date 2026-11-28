@@ -8,6 +8,11 @@ edition = "2024"
 rust-version = "1.93"
 license = "MIT"
 publish = false
+repository = "https://github.com/The-Hades-Organization/Hephaestus"
+homepage = "https://github.com/The-Hades-Organization/Hephaestus"
+readme = "README.md"
+keywords = ["deploy", "vps", "systemd", "self-hosted", "paas"]
+categories = ["command-line-utilities", "development-tools"]
 
 [workspace.dependencies]
 hephaestus-api = { path = "crates/api" }
@@ -31,7 +36,7 @@ ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive"] }
 rustix = { version = "1", default-features = false, features = ["std", "fs"] }
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -41,7 +46,7 @@ toml = { version = "0.9", default-features = false, features = ["parse", "serde"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
-themis = { git = "https://github.com/The-Hades-Organization/Themis", rev = "ddc2364" }
+strig = "0.10"
 thiserror = "2"
 tower = { version = "0.5", default-features = false, features = ["util"] }
 

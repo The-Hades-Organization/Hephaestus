@@ -1,5 +1,5 @@
 //! Rotas de env e logs pela API inteira (`tower::oneshot`): redação, escrita atômica 0600,
-//! preservação de chaves, permissões do Themis, auditoria só com nomes, teto de linhas e o
+//! preservação de chaves, permissões do Strig, auditoria só com nomes, teto de linhas e o
 //! acompanhamento que encerra quando o cliente sai. Sem systemd nem journald: o supervisor e a
 //! fonte de logs são falsos.
 

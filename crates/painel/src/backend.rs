@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn segment_refuses_path_tricks() {
-        assert!(segment("notebook").is_ok());
+        assert!(segment("vps-a").is_ok());
         for bad in ["", "a/b", "..", "a?x=1", "a b", "a%2f"] {
             assert!(segment(bad).is_err(), "{bad}");
         }

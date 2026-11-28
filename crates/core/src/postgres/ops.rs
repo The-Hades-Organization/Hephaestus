@@ -1,4 +1,4 @@
-//! Operações do banco gerenciado no `Manager`: decidem pelo Themis, delegam ao [`PostgresService`]
+//! Operações do banco gerenciado no `Manager`: decidem pelo Strig, delegam ao [`PostgresService`]
 //! e gravam a auditoria. Incluído como filho de `manager` para usar seus itens privados.
 
 use std::sync::Arc;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use hephaestus_api::{
     BackupKind, BackupList, BackupView, DatabaseView, EnvOrigin, RestoreRequest, RestoreView,
 };
-use themis::{Decision, Effect, Explanation, Reason};
+use strig::{Decision, Effect, Explanation, Reason};
 
 use super::{
     AppName, Caller, CoreError, Manager, Operation, PERM_APP_MANAGE, PERM_APP_READ, app_resource,
@@ -195,7 +195,7 @@ impl Manager {
     }
 
     /// Passada do agendador: faz o backup dos apps cujo horário venceu. O ator é `system`; o
-    /// Themis não dá papel a ele, então a decisão é um override nomeado, registrado na trilha.
+    /// Strig não dá papel a ele, então a decisão é um override nomeado, registrado na trilha.
     pub fn run_scheduled_backups(&self) -> Result<(), CoreError> {
         let Some(postgres) = &self.postgres else {
             return Ok(());

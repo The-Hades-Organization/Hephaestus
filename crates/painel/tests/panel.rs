@@ -1096,7 +1096,7 @@ async fn demo_mode_serves_sample_data_read_only() {
         assert!(fleet.body.contains(part), "falta {part} na Frota");
     }
     let stopped = get(&h, Some(&cookie), "/?filtro=paradas").await;
-    assert!(stopped.body.contains("assessor") && !stopped.body.contains("notebook"));
+    assert!(stopped.body.contains("assessor") && !stopped.body.contains("vps-a"));
     let act = post(&h, &cookie, Some(&csrf), "/apps/api-rust/restart").await;
     assert!(
         act.body.contains("modo demonstração"),
@@ -1114,7 +1114,7 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
         (
             "/bancos",
             "href=\"/bancos\" aria-current=\"page\"",
-            "hph_notebook",
+            "hph_vps_a",
         ),
         (
             "/acessos",
@@ -1295,12 +1295,12 @@ async fn demo_mode_lists_the_header_rules_but_refuses_to_change_them() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "adm").await;
     let csrf = csrf_of(&h, &cookie).await;
-    let page = get(&h, Some(&cookie), "/apps/notebook").await;
+    let page = get(&h, Some(&cookie), "/apps/vps-a").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Cabeçalhos de resposta"));
     assert!(page.body.contains("access-control-allow-origin"));
-    let form = "host=notebook.example.com&name=Cache-Control&value=no-store";
-    let reply = post_form(&h, &cookie, &csrf, "/apps/notebook/headers", form).await;
+    let form = "host=vps-a.example.com&name=Cache-Control&value=no-store";
+    let reply = post_form(&h, &cookie, &csrf, "/apps/vps-a/headers", form).await;
     assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -1309,19 +1309,12 @@ async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "adm").await;
     let csrf = csrf_of(&h, &cookie).await;
-    let page = get(&h, Some(&cookie), "/apps/notebook/banco").await;
+    let page = get(&h, Some(&cookie), "/apps/vps-a/banco").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Restaurar"));
-    let backup = post_form(&h, &cookie, &csrf, "/apps/notebook/banco/backup", "").await;
+    let backup = post_form(&h, &cookie, &csrf, "/apps/vps-a/banco/backup", "").await;
     assert_eq!(backup.status, StatusCode::NOT_IMPLEMENTED);
-    let removed = post_form(
-        &h,
-        &cookie,
-        &csrf,
-        "/apps/notebook/remover",
-        "confirm=notebook",
-    )
-    .await;
+    let removed = post_form(&h, &cookie, &csrf, "/apps/vps-a/remover", "confirm=vps-a").await;
     assert_eq!(removed.status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -1929,7 +1922,7 @@ async fn demo_mode_shows_the_config_tab_but_refuses_plan_and_apply() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "adm").await;
     let csrf = csrf_of(&h, &cookie).await;
-    let page = get(&h, Some(&cookie), "/apps/notebook/config").await;
+    let page = get(&h, Some(&cookie), "/apps/vps-a/config").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("version = 1"));
     for uri in ["/declarativo/plan", "/declarativo/aplicar"] {

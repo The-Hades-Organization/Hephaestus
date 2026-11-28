@@ -27,7 +27,7 @@ resolve uma falha sem abrir um terminal.
 ## Positioning
 
 Um único binário Rust que substitui Docker, Portainer e scripts soltos numa VPS de 1 a 2 GB, com três interfaces sobre a
-mesma API (CLI, servidor MCP para agentes e painel web) e uma trilha de auditoria encadeada por hash (Themis, nível
+mesma API (CLI, servidor MCP para agentes e painel web) e uma trilha de auditoria encadeada por hash (Strig, nível
 forensic) que pode ser verificada. A autorização é a mesma em toda interface, decidida no servidor.
 
 ## Operating Context
@@ -42,14 +42,14 @@ forensic) que pode ser verificada. A autorização é a mesma em toda interface,
 
 - Ações por app: criar, deploy de release, start, stop, restart, editar env (0600), ver logs, ver CPU/memória/reinícios.
 - Auditoria: lista paginada, filtro, e verificação da cadeia com motivos de quebra (tampered, broken_link, unchained, gap, truncated).
-- Concessões (grants) e papéis só mudam pela governança do Themis; nunca deixar o sistema sem admin.
+- Concessões (grants) e papéis só mudam pela governança do Strig; nunca deixar o sistema sem admin.
 - Termos: app, release, deploy, unidade, grant, papel, trilha de auditoria, verificação.
 - Em aberto: domínios e TLS por app no painel; métricas históricas (hoje só o instante atual).
 
 ## Brand Commitments
 
 - Nome: Hephaestus (o deus da forja). Repositório na The-Hades-Organization, ao lado de projetos com nomes mitológicos
-  (a Themis tem marca própria: "A venda", tema Mármore).
+  (o Strig tem marca própria).
 - Em aberto, a pedido do dono: se a identidade segue a família visual da organização ou é independente. Os conceitos
   devem mostrar as duas possibilidades.
 

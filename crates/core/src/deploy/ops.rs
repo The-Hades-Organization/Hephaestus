@@ -9,7 +9,7 @@ use hephaestus_api::{
     AppView, DeployOutcome, DeployReport, DeployStrategy, DesiredState, DomainRequest, DrainReport,
     ErrorCode, ObservedState, ReleaseList, ReleaseView, RollbackRequest,
 };
-use themis::Explanation;
+use strig::Explanation;
 
 use super::blue_green::Plan;
 use super::elf::elf_arch;

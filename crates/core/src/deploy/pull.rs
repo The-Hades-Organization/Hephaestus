@@ -7,7 +7,7 @@ use std::time::Instant;
 use hephaestus_api::{
     DeployReport, ErrorCode, PullReleaseRequest, RemoteReleaseList, RemoteReleaseView,
 };
-use themis::Explanation;
+use strig::Explanation;
 
 use super::DeployRuntime;
 use super::github::{
@@ -113,7 +113,7 @@ impl Manager {
         self.pull_authorized(caller, &allowed.explanation, &name, &request.release)
     }
 
-    /// Com o acesso já decidido (Themis ou a assinatura do webhook): baixa, confere e ativa.
+    /// Com o acesso já decidido (Strig ou a assinatura do webhook): baixa, confere e ativa.
     pub(crate) fn pull_authorized(
         &self,
         caller: &Caller,

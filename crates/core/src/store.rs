@@ -1,7 +1,7 @@
 //! Estado em SQLite (modo WAL) com migrações versionadas embutidas no binário.
 //!
 //! Instantes são `INTEGER` em milissegundos UTC (`iso_utc` formata para a borda). Toda consulta usa
-//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Themis nunca
+//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Strig nunca
 //! segura esse lock, porque o sink de auditoria usa o mesmo `Db`.
 
 use std::path::Path;
@@ -20,6 +20,12 @@ use crate::error::CoreError;
 use crate::headers::{MAX_HEADERS_PER_APP, ResponseHeader};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+
+/// rusqlite 0.41 não liga `usize` a uma coluna: o índice de instância vira `i64` ou a operação falha.
+pub(crate) fn instance_column(index: usize) -> Result<i64, CoreError> {
+    i64::try_from(index)
+        .map_err(|_| CoreError::Invalid("índice de instância fora do limite".into()))
+}
 
 /// Uma migração. `down` é o texto de como voltar e se perde dado: migração aplicada não se edita e
 /// o código anterior continua rodando sobre o esquema novo (só se adiciona, remove-se depois).
@@ -583,7 +589,7 @@ impl Db {
                 }
                 tx.execute(
                     "INSERT INTO app_instances (app, idx, port) VALUES (?1, ?2, ?3)",
-                    params![name.as_str(), position + 1, port],
+                    params![name.as_str(), instance_column(position + 1)?, port],
                 )?;
             }
             tx.commit()?;
@@ -1139,13 +1145,13 @@ pub(crate) mod tests {
     #[test]
     fn workdir_data_is_stored_and_defaults_to_false() {
         let db = memory_db();
-        let mut data_app = new_app("notebook", 8081);
+        let mut data_app = new_app("vps-a", 8081);
         data_app.workdir_data = true;
         db.insert_app(&data_app, DesiredState::Stopped, 1).unwrap();
         db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
             .unwrap();
         let get = |n: &str| db.get_app(&AppName::parse(n).unwrap()).unwrap().unwrap();
-        assert!(get("notebook").workdir_data);
+        assert!(get("vps-a").workdir_data);
         assert!(!get("loja").workdir_data);
     }
 

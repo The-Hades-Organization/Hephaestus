@@ -1,11 +1,16 @@
 [package]
 name = "hephaestus-peer"
-description = "Cliente de pares do Hephaestus: config `[[peers]]`, token em arquivo 0600 e chamadas HTTPS à rota de par."
+description = "Hephaestus peer client: `[[peers]]` config, token file (0600) and HTTPS calls to the peer route."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
 
 [dependencies]
 hephaestus-api.workspace = true
