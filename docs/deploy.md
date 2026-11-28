@@ -163,7 +163,7 @@ window two `MemoryMax` values add up, and the daemon refuses the mode if that ex
 Going from 1 to N instances takes the app out of blue/green (sequential restart). Going back to 1, the active
 slot becomes the app's unit and the other stays stopped.
 
-### Steps on the VPS (trial on `notebook`)
+### Steps on the VPS (trial on `vps-a`)
 
 1. Declare the app's `health_url` (`[deploy.apps.<app>] health_url`) and restart the daemon. Confirm with
    `hephaestus deploy-strategy <app>` (`effective: blue_green`).
@@ -523,7 +523,7 @@ app's screen) changes how many instances the app runs, from 1 up to the `[instan
 - **Instance 0 does not change.** It is the usual `hephaestus-<app>.service` unit on port `apps.port`. The
   others are `hephaestus-<app>@<i>.service`, from the `hephaestus-<app>@.service` template (the same resource
   limits and hardening per instance), with `PORT` in `/srv/apps/<app>/instances/<i>.env`. An app with 1
-  instance keeps its unit: the migration is transparent, and the vps-b notebook stays as it is. The daemon
+  instance keeps its unit: the migration is transparent, and the `vps-a` host stays as it is. The daemon
   writes the template on the first scale (no manual step on the VPS beyond restarting the daemon on upgrade).
 - **Ports** come from the `[instances] port_start`..`port_end` range (default 20000-20999), recorded in the
   `app_instances` table and never colliding with the apps' ports.
@@ -597,7 +597,7 @@ On the **peer** (the VPS being queried):
 
    ```toml
    [[tokens]]
-   name = "vps-b-painel"
+   name = "vps-b-panel"
    kind = "peer"
    role = "leitor"        # or "operador"; a peer is never admin
    sha256 = "<hash>"

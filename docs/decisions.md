@@ -245,7 +245,7 @@ at 10 s, and `restart` and `deploy` still left the app port refusing connections
 
 ## 15b. Migrating a Docker Compose app
 
-Product gaps that blocked moving the app off the vps-b VPS. The walkthrough is in [Migration](migration.md).
+Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is in [Migration](migration.md).
 
 - **Dynamic glibc.** Deploy checks only the ELF header (class, endianness, type, machine), so a dynamic glibc
   binary passes. The unit restricts neither the loader nor `/usr`: `ProtectSystem=strict` leaves the system
