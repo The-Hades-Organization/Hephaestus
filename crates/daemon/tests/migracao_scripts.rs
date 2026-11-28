@@ -184,18 +184,18 @@ fn app_step_refuses_a_port_still_held_by_the_old_container() {
 #[test]
 fn port_held_by_the_apps_own_unit_is_not_foreign() {
     let sb = Sandbox::new();
-    sb.ss_listening_on(3099, &listening("notebook", 300));
+    sb.ss_listening_on(3099, &listening("vps-a", 300));
     let proc = sb.root.join("proc/300");
     fs::create_dir_all(&proc).unwrap();
     fs::write(
         proc.join("cgroup"),
-        "0::/system.slice/hephaestus-notebook.service\n",
+        "0::/system.slice/hephaestus-vps-a.service\n",
     )
     .unwrap();
     let lib = tools_dir().join("lib.sh");
     let out = sb.bash(
         &format!(
-            "source {}; port_pids_outside_unit 3099 hephaestus-notebook.service; echo rc=$?",
+            "source {}; port_pids_outside_unit 3099 hephaestus-vps-a.service; echo rc=$?",
             lib.display()
         ),
         &[("PROC_DIR", sb.root.join("proc").to_str().unwrap())],

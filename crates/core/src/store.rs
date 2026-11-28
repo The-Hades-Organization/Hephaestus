@@ -1139,13 +1139,13 @@ pub(crate) mod tests {
     #[test]
     fn workdir_data_is_stored_and_defaults_to_false() {
         let db = memory_db();
-        let mut data_app = new_app("notebook", 8081);
+        let mut data_app = new_app("vps-a", 8081);
         data_app.workdir_data = true;
         db.insert_app(&data_app, DesiredState::Stopped, 1).unwrap();
         db.insert_app(&new_app("loja", 8080), DesiredState::Stopped, 1)
             .unwrap();
         let get = |n: &str| db.get_app(&AppName::parse(n).unwrap()).unwrap().unwrap();
-        assert!(get("notebook").workdir_data);
+        assert!(get("vps-a").workdir_data);
         assert!(!get("loja").workdir_data);
     }
 

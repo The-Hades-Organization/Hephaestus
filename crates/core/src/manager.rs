@@ -1123,16 +1123,16 @@ mod tests {
     #[test]
     fn workdir_data_creates_files_and_logs_and_keeps_the_unit_there() {
         let fx = fixture();
-        let mut spec = request("notebook", 8081);
+        let mut spec = request("vps-a", 8081);
         spec.workdir_data = true;
         fx.manager.create_app(&root(), &spec).unwrap();
-        let data = fx.root.join("notebook/data");
+        let data = fx.root.join("vps-a/data");
         assert!(data.join("files").is_dir());
         assert!(data.join("logs").is_dir());
         let units = fx.services.unit_texts.lock().unwrap();
         let unit = units.last().unwrap();
         assert!(unit.contains("WorkingDirectory="), "{unit}");
-        assert!(unit.contains("/notebook/data\n"), "{unit}");
+        assert!(unit.contains("/vps-a/data\n"), "{unit}");
     }
 
     #[test]
