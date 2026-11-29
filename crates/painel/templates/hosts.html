@@ -9,7 +9,7 @@
 <h2 id="h-{{ loop.index }}">{{ host.label }} {% if host.reachable %}<span class="pill"><i></i>Alcançável</span>{% else %}<span class="pill pill-err"><i></i>Indisponível</span>{% endif %}</h2>
 <p class="sub">{% if host.reachable %}{{ host.latency }}{% endif %}{% if !host.version.is_empty() %}{% if host.reachable %} · {% endif %}{{ host.version }}{% endif %}{% if !host.error.is_empty() %}{{ host.error }}{% endif %}</p>
 {% if host.reachable %}
-<button type="button" class="btn" hx-post="/host" hx-vals='{"host": "{{ host.value }}"}' hx-swap="none">Usar {{ host.label }}</button>
+{% if chrome.selected == host.value %}<p class="em-uso">Em uso neste painel</p>{% else %}<button type="button" class="btn" hx-post="/host" hx-vals='{"host": "{{ host.value }}"}' hx-swap="none">Usar {{ host.label }}</button>{% endif %}
 {% if host.apps.is_empty() %}<p class="sub">Nenhum app visível para o seu usuário neste host.</p>{% else %}
 <ul class="lista">
 <li class="cab-col" aria-hidden="true"><span>App</span><span>Estado</span><span>Release</span><span>Domínio</span></li>
