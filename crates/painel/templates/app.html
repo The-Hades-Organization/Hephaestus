@@ -12,14 +12,14 @@
 <p class="notice" role="status">Parado. Iniciar sobe a release atual.</p>
 {% endif %}
 <div class="actions acoes-app">
-{% if can_start %}<button class="btn btn-pri" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
+{% if can_start %}<button class="btn{% if app.observed_state != ObservedState::Failed %} btn-pri{% endif %}" hx-post="/apps/{{ name }}/start">Iniciar</button>{% endif %}
 {% if can_stop %}<button class="btn" hx-post="/apps/{{ name }}/stop" hx-confirm="Parar {{ name }}?">Parar</button>{% endif %}
-<button class="btn" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
+<button class="btn{% if app.observed_state == ObservedState::Failed %} btn-pri{% endif %}" hx-post="/apps/{{ name }}/restart" hx-confirm="Reiniciar {{ name }}?">Reiniciar</button>
 </div>
 <dl class="facts">
 <dt>Reinícios</dt><dd>{{ restarts }}</dd>
 <dt>Código de saída</dt><dd>{{ exit_code }}</dd>
-<dt>Ativo desde</dt><dd>{{ active_since }}</dd>
+<dt>{% if pill_class == "pill-err" %}Caiu em{% else if pill_class == "pill-idle" %}Parado desde{% else %}Ativo desde{% endif %}</dt><dd>{{ active_since }}</dd>
 <dt>Porta</dt><dd>{{ app.port }}</dd>
 <dt>Usuário Linux</dt><dd>{{ app.linux_user }}</dd>
 <dt>Memória</dt><dd>{{ memory }} (limite {{ app.memory_max_mb }} MB)</dd>
@@ -32,15 +32,20 @@
 {% for row in instance_rows %}<tr><td>{{ row.index }}</td><td>{{ row.port }}</td><td><span class="pill {{ row.pill_class }}"><i></i>{{ row.state_label }}</span></td><td>{{ row.memory }}</td><td>{{ row.restarts }}</td></tr>
 {% endfor %}</tbody></table></section>
 {% endif %}
-<h2 class="sec">Escala</h2>
+<section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
+{% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
+<p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>
+<section class="config" aria-labelledby="cfg"><h2 id="cfg">Configuração</h2>
+<details class="dobra"><summary><h2>Escala</h2><span class="mut">{{ app.instances.len().max(1) }} instância(s)</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/scale">
 <label>Instâncias <input name="instances" type="number" inputmode="numeric" min="1" max="255" required value="{{ app.instances.len().max(1) }}"></label>
 <label>Para reduzir, digite <b>{{ name }}</b> <input name="confirm" maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
 <button class="btn" type="submit">Aplicar</button>
 </form>
 <p class="legend">Subir espera a saúde de cada instância antes de entrar no balanceador. Reduzir tira do balanceador primeiro.</p>
+</div></details>
 {% if let Some(strategy) = strategy %}
-<section aria-labelledby="dpl"><h2 id="dpl">Estratégia de deploy</h2>
+<details class="dobra"><summary><h2>Estratégia de deploy</h2><span class="mut">{{ strategy.current }}</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/deploy-strategy">
 <label>Como a release nova entra no ar <select name="strategy">
 <option value="blue_green"{% if strategy.chosen == "blue_green" %} selected{% endif %}>Azul/verde (sem janela de erro)</option>
@@ -49,10 +54,10 @@
 </select></label>
 <button class="btn" type="submit">Salvar</button>
 </form>
-<p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}).{% if let Some(fallback) = strategy.fallback %} <strong>{{ fallback }}</strong>{% endif %} Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa. App que não tolera duas instâncias no ar (job agendado, LISTEN duplicado, lock em arquivo) deve usar o reinício.</p></section>
+<p class="legend">Vale no próximo deploy: <span class="mono">{{ strategy.current }}</span> ({{ strategy.source }}).{% if let Some(fallback) = strategy.fallback %} <strong>{{ fallback }}</strong>{% endif %} Azul/verde sobe a release nova ao lado, troca a rota do Caddy só depois da saúde e precisa de domínio, de uma instância e de memória para duas versões; senão o deploy segue pelo reinício e avisa. App que não tolera duas instâncias no ar (job agendado, LISTEN duplicado, lock em arquivo) deve usar o reinício.</p></div></details>
 {% endif %}
 {% if let Some(options) = options %}
-<section aria-labelledby="opts"><h2 id="opts">Opções de deploy</h2>
+<details class="dobra"><summary><h2>Opções de deploy</h2><span class="mut">saúde, drenagem, GitHub</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/deploy-options">
 <label>URL de saúde <input name="health_url" value="{{ options.health_url }}" maxlength="253" placeholder="http://127.0.0.1:3000/health" inputmode="url" autocapitalize="none"></label>
 <p class="legend">{{ options.health_source }}. Com ela o deploy passa a ser azul/verde.</p>
@@ -63,19 +68,16 @@
 <label>Arquivo de checksums <input name="github_checksums_name" value="{{ options.github_checksums_name }}" maxlength="100" placeholder="checksums.txt" autocapitalize="none"></label>
 <p class="legend">{{ options.github_source }}. Campo vazio apaga a escolha e volta ao arquivo do daemon; token e chave minisign ficam só nele.</p>
 <button class="btn" type="submit">Salvar</button>
-</form></section>
-<section aria-labelledby="lim"><h2 id="lim">Limites</h2>
+</form></div></details>
+<details class="dobra"><summary><h2>Limites</h2><span class="mut">{{ app.memory_max_mb }} MB · {{ app.cpu_quota_percent }}% CPU</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/limites" hx-confirm="Mudar os limites reinicia {{ name }}. Continuar?">
 <label>Memória (MB) <input name="memory_max_mb" type="number" inputmode="numeric" min="1" required value="{{ app.memory_max_mb }}"></label>
 <label>CPU (% de um núcleo) <input name="cpu_quota_percent" type="number" inputmode="numeric" min="1" required value="{{ app.cpu_quota_percent }}"></label>
 <button class="btn" type="submit">Aplicar</button>
 </form>
-<p class="legend">Reescreve a unit e reinicia o app. Só administradores.</p></section>
+<p class="legend">Reescreve a unit e reinicia o app. Só administradores.</p></div></details>
 {% endif %}
-<section aria-labelledby="evs"><h2 id="evs">Eventos</h2>
-{% if events.is_empty() %}<p class="legend">Nenhum evento ainda.</p>{% else %}{% include "event_list.html" %}
-<p class="legend"><a href="/apps/{{ name }}/eventos">Ver todos os eventos</a></p>{% endif %}</section>
-<h2 class="sec">Domínio e aliases</h2>
+<details class="dobra"><summary><h2>Domínio e aliases</h2><span class="mut">{% if let Some(domain) = app.domain %}{{ domain }}{% else %}sem domínio{% endif %}</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/domain">
 <label>Domínio principal <input name="domain" value="{% if let Some(domain) = app.domain %}{{ domain }}{% endif %}" maxlength="253" placeholder="app.exemplo.com" inputmode="url" autocapitalize="none"></label>
 <button class="btn" type="submit">Salvar</button>
@@ -93,8 +95,9 @@
 <button class="btn" type="submit">Acrescentar</button>
 </form>
 {% else %}<p class="legend">Defina o domínio principal para acrescentar aliases.</p>{% endif %}
+</div></details>
 {% if !header_hosts.is_empty() %}
-<section aria-labelledby="hdrs"><h2 id="hdrs">Cabeçalhos de resposta</h2>
+<details class="dobra"><summary><h2>Cabeçalhos de resposta</h2><span class="mut">{{ header_hosts.len() }} domínio(s)</span></summary><div class="corpo">
 <p class="legend">Cada domínio define ou remove cabeçalhos na resposta da app, antes de ela chegar ao navegador. Só nomes da lista permitida; valor em uma linha, até 1024 caracteres.</p>
 {% for group in header_hosts %}
 <h3 class="mono grupo-host">{{ group.host }}</h3>
@@ -110,13 +113,15 @@
 <label class="check"><input type="checkbox" name="strip" value="on"> Remover da resposta (ignora o valor)</label>
 <button class="btn" type="submit">Definir<span class="sr-only"> em {{ group.host }}</span></button>
 </form>
-{% endfor %}</section>
+{% endfor %}</div></details>
 {% endif %}
-<h2 class="perigo-t">Zona de perigo</h2>
+<details class="dobra perigo-d"><summary><h2>Zona de perigo</h2><span class="mut">remover a app</span></summary><div class="corpo">
 <form class="perigo" hx-post="/apps/{{ name }}/remover">
 <p>Remover apaga as releases, o ambiente e a unidade de <b>{{ name }}</b>. O banco fica, a menos que você marque abaixo (um backup final é feito antes).</p>
 <label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
 <label class="check"><input type="checkbox" name="drop_database" value="on"> Remover também o banco e o papel</label>
 <button class="btn btn-danger" type="submit">Remover app</button>
 </form>
+</div></details>
+</section>
 {% endblock %}

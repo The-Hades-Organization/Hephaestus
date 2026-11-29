@@ -4,7 +4,7 @@
 {% block content %}
 <h1>Auditoria</h1>
 {% if chain.known %}{% if chain.ok %}<p role="status" class="chain-ok">Cadeia íntegra: {{ chain.checked }} registros verificados.</p>{% else %}<p role="alert" class="chain-broken">Cadeia quebrada{% if let Some(id) = chain.first_bad_id %} no registro <a href="/auditoria/{{ id }}">{{ id }}</a>{% endif %}: {{ chain.reason }}.</p>{% endif %}{% endif %}
-<form class="filtro" method="get" action="/auditoria"><label>Filtrar <input name="q" value="{{ query }}" maxlength="100"></label> <button type="submit">Filtrar</button></form>
+<form class="filtro" method="get" action="/auditoria"><label>Filtrar <input name="q" value="{{ query }}" maxlength="100"></label> <button class="btn" type="submit">Filtrar</button></form>
 <p class="links"><a href="/auditoria/exportar?format=csv">Exportar CSV</a> · <a href="/auditoria/exportar?format=json">Exportar JSON</a></p>
 <div class="rolagem">
 <table>
