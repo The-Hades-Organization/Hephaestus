@@ -27,7 +27,7 @@ Security fixes and dependency updates. The database schema and the config file f
 - A panel user whose last role was revoked no longer gets `admin` back when the daemon starts. Users who lost access before this release and got `admin` back on a restart keep it: check `hephaestus grants list`.
 - The webhook ignores a `workflow_run` that does not come from the configured repository or that a pull request triggered. Before, with `webhook_workflow_run` on, a pull request from a fork could choose which published release was installed.
 - Restoring a backup no longer runs `pg_restore` as the PostgreSQL superuser. Code in an app's own database could use the restore to become superuser.
-- The values of the app's `env` file are masked in the migration output. Trails written before this release may hold values that a migration printed: rotate those secrets.
+- The values of the app's `env` file with 6 characters or more are masked in the migration output. Trails written before this release may hold values that a migration printed: rotate those secrets.
 - Login and peer token attempts count before they are checked, so a parallel burst no longer gets past the limit, and filling the limiter's memory no longer turns it off.
 - The webhook limits how many bodies it reads at a time and for how long, keeps no state for unknown apps, and does not count invalid signatures, so they do not use up the quota of real deliveries.
 - A background process left by a migration no longer holds the app's deploy lock.

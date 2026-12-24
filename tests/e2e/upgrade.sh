@@ -17,11 +17,18 @@ PORTA=19010
 UNIT="hephaestus-${APP}.service"
 COPIA=/root/hephaestus-backup
 SEGREDO=valor-que-a-migracao-imprimiu
+BANCO="app_${APP}"
 
 no_ar() { espera_ate 30 hephaestus status || falha "o daemon não respondeu"; }
 versao_do() { "$1" version | awk '{print $NF}'; }
 pid_do_app() { systemctl show "${UNIT}" -p MainPID --value; }
 papeis_de() { hephaestus --json grants list | jq -r --arg s "$1" '.assignments[] | select(.subject == $s) | .role'; }
+sql() { psql -U hephaestus -d "${BANCO}" -v ON_ERROR_STOP=1 -qtAc "$1"; }
+url_do_app() { grep -m1 '^DATABASE_URL=' "/srv/apps/${APP}/env" | cut -d= -f2- | sed 's/^"//; s/"$//'; }
+login() {
+  curl -sS --max-time 10 -o /dev/null --write-out '%{http_code}' \
+    --data-urlencode user=revogado --data-urlencode "password=$1" http://127.0.0.1:8787/login
+}
 trilha_integra() { hephaestus --json audit verify | jq -e '.ok == true' >/dev/null || falha "a trilha não confere"; }
 
 confere_estado() {
@@ -59,6 +66,10 @@ TOML
 systemctl restart hephaestus.service
 no_ar
 hephaestus apps create "${APP}" --port "${PORTA}"
+hephaestus db provision "${APP}"
+sql 'CREATE TABLE e2e(x int); INSERT INTO e2e VALUES (1);'
+hephaestus db backup "${APP}"
+backup_antigo="$(hephaestus --json db backups "${APP}" | jq -r '(.backups // .)[0].id')"
 hephaestus env set "${APP}" MENSAGEM=primeira SEGREDO="${SEGREDO}"
 versao_env="$(hephaestus --json env history "${APP}" | jq -r '.versions[0].version')"
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v1
@@ -66,7 +77,7 @@ hephaestus deploy "${APP}" "${APPS_DIR}/ola-v2" --version v2
 hephaestus env set "${APP}" MENSAGEM=segunda --restart
 http_imediato "${PORTA}" "segunda v2"
 hephaestus grants add role cli:ana leitor
-hephaestus grants add grant bia-antiga cli:bia app.read --on "app:${APP}"
+hephaestus grants add grant bia-antiga user:cli:bia app.read --on "app:${APP}"
 [[ "$(papeis_de panel:revogado)" == "admin" ]] || falha "o usuário do painel deveria ter nascido admin"
 hephaestus grants remove role panel:revogado admin
 trilha_integra
@@ -80,7 +91,7 @@ printf 'ok: saída da migração localizada\n'
 passo "cópia com o daemon parado e troca do binário"
 systemctl stop hephaestus.service
 http_imediato "${PORTA}" "segunda v2"
-install -d -m 0700 "${COPIA}"
+mkdir -m 0700 "${COPIA}"
 cp -a /var/lib/hephaestus "${COPIA}/state"
 cp -a /etc/hephaestus "${COPIA}/config"
 cp -a /usr/local/bin/hephaestus "${COPIA}/hephaestus"
@@ -90,6 +101,11 @@ troca_binario "${HEPH_NOVO}"
 confere_estado
 [[ -z "$(papeis_de panel:revogado)" ]] || falha "o papel revogado na versão anterior voltou"
 printf 'ok: papel revogado não voltou\n'
+
+passo "o login do painel aceita o hash antigo"
+[[ "$(login password)" == 303 ]] || falha "a senha certa não entrou"
+[[ "$(login errada)" != 303 ]] || falha "a senha errada entrou"
+printf 'ok: login do painel\n'
 
 passo "o histórico de env da versão anterior abre na nova"
 hephaestus env rollback "${APP}" "${versao_env}" --confirm "${APP}" --restart
@@ -111,11 +127,23 @@ troca_binario "${HEPH_NOVO}"
 confere_estado
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v3
 http_imediato "${PORTA}" "segunda v1"
-[[ "$(hephaestus audit export --format jsonl | grep -c "${SEGREDO}")" == 2 ]] \
+[[ "$(hephaestus audit export --format jsonl | grep -c migration_output)" == 2 ]] \
   || falha "a versão nova gravou a saída da migração na trilha"
+# Backup feito pela versão anterior, restaurado pela nova.
+sql 'INSERT INTO e2e VALUES (2);'
+hephaestus db restore "${APP}" "${backup_antigo}" --confirm "${APP}"
+[[ "$(sql 'SELECT count(*) FROM e2e')" == 1 ]] || falha "o backup da versão anterior não voltou"
+# Troca da senha do banco, como o guia ensina.
+url_velha="$(url_do_app)"
+hephaestus env unset "${APP}" DATABASE_URL
+hephaestus db provision "${APP}"
+hephaestus restart "${APP}"
+[[ "$(psql "$(url_do_app)" -qtAc 'SELECT count(*) FROM e2e')" == 1 ]] || falha "a senha nova não conecta"
+afirma_nao "a senha antiga do banco não vale mais" psql "${url_velha}" -qtAc 'SELECT 1'
+unset url_velha
 hephaestus grants remove role cli:ana leitor
 hephaestus grants remove grant bia-antiga
-hephaestus apps remove "${APP}" --confirm "${APP}"
+hephaestus apps remove "${APP}" --confirm "${APP}" --drop-database
 trilha_integra
 install -m 0600 "${APPS_DIR}/config.original" /etc/hephaestus/config.toml
 rm -rf "${COPIA}" "${APPS_DIR}/config.original"

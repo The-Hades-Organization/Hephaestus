@@ -19,7 +19,8 @@ and walks through the life cycle of a real app. It runs on `pull_request`, on `p
 ### Upgrade
 
 `tests/e2e/upgrade.sh` follows [upgrade.md](upgrade.md) on state that the previous release wrote: an app with two
-releases, env history, a role, a grant, a revoked panel user and the audit trail. It checks that the app keeps
+releases, a database with a backup, env history, a role, a grant, a revoked panel user and the audit trail. It checks
+that the app keeps
 its process while the daemon is replaced, that the state and the trail survive, that the revoked role does not
 come back, and that restoring the copy brings the previous release back. `run.sh` then runs on the upgraded
 install.

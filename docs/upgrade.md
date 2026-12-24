@@ -12,7 +12,8 @@ end-to-end run ([e2e.md](e2e.md)).
 
 - Wait for running deploys, backups and restores to finish.
 - The copy below includes the database dumps in `/var/lib/hephaestus/backups`. Check that the disk has room.
-- If `state_db`, `key_file` or `backup_dir` point somewhere else in your config, copy those paths too.
+- If `state_db`, `key_file` or `backup_dir` point somewhere else in your config, copy those paths too, and restore them
+  too if you go back.
 
 ## Steps
 
@@ -24,11 +25,12 @@ end-to-end run ([e2e.md](e2e.md)).
    ```
 
 2. Stop the daemon and copy its state, config and binary. Stopping first matters: a copy of a SQLite file in use
-   can be incomplete. The copy holds secrets, so keep it readable by root only.
+   can be incomplete. The copy holds secrets, so keep it readable by root only. If `mkdir` says the directory
+   already exists, stop: a second copy over the first would mix the two versions.
 
    ```sh
    sudo systemctl stop hephaestus.service
-   sudo install -d -m 0700 /root/hephaestus-0.1.0
+   sudo mkdir -m 0700 /root/hephaestus-0.1.0
    sudo cp -a /var/lib/hephaestus /root/hephaestus-0.1.0/state
    sudo cp -a /etc/hephaestus /root/hephaestus-0.1.0/config
    sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.1.0/hephaestus
@@ -41,7 +43,7 @@ end-to-end run ([e2e.md](e2e.md)).
    sudo systemctl start hephaestus.service
    ```
 
-   The unit file does not need to change: only its comments did.
+   The unit file does not need to change: only its comments and description did.
 
 4. Check the result:
 
@@ -71,8 +73,12 @@ sudo hephaestus grants list
 sudo hephaestus grants remove role panel:<user> admin   # for each user who should not have it
 ```
 
-In 0.2.0 the revoked role stays revoked. To see what such a user did, run
-`sudo hephaestus audit list --actor panel:<user>`.
+In 0.2.0 the revoked role stays revoked. To see everything such a user did, export the whole trail for that actor
+(`audit list` shows only the latest 50 records by default):
+
+```sh
+sudo hephaestus audit export --format jsonl --actor panel:<user>
+```
 
 ### Secrets that a migration printed
 
@@ -83,8 +89,21 @@ trail is append-only, so the text stays there. Look for it:
 sudo hephaestus audit export --format jsonl | grep migration_output
 ```
 
-If a password, token or URL with credentials shows up, change it where it was issued and store the new value with
-`hephaestus env set`. Exported copies of the trail hold the same text.
+If a password, token or URL with credentials shows up, change it where it was issued, then store the new value and
+restart the app. Exported copies of the trail hold the same text.
+
+```sh
+printf 'NAME=new-value\n' | sudo hephaestus env set <app> --stdin --restart
+```
+
+If it is the `DATABASE_URL` of a database that Hephaestus manages, have the daemon issue a new password. The app
+cannot open new database connections from the second command until the restart.
+
+```sh
+sudo hephaestus env unset <app> DATABASE_URL
+sudo hephaestus db provision <app>    # the role exists and the URL does not, so it gets a new password
+sudo hephaestus restart <app>
+```
 
 ### Releases installed by the webhook
 
@@ -93,17 +112,21 @@ which published release was installed. Compare the current release with the one 
 
 ```sh
 sudo hephaestus releases <app>
-sudo hephaestus audit list --actor github:<owner>/<repo>
+sudo hephaestus audit export --format jsonl --actor github:<owner>/<repo>
 ```
 
 ### Databases restored with 0.1.0
 
 A restore ran code from the app's own database as the PostgreSQL superuser. If you restored a database whose app
-you do not fully trust, list the superusers and look for one you did not create:
+you do not fully trust, list the superusers:
 
 ```sh
 sudo psql -U hephaestus -d postgres -c 'SELECT rolname FROM pg_roles WHERE rolsuper'
 ```
+
+Expect only `postgres`, the daemon's `admin_user` (`hephaestus` by default) and roles you made superuser yourself. An
+app's role (`app_<name>`) in this list means the hole was used. A clean list does not prove the opposite: code that ran
+as superuser could have changed other databases or run commands as the `postgres` system user.
 
 ## What behaves differently
 
@@ -115,15 +138,18 @@ sudo psql -U hephaestus -d postgres -c 'SELECT rolname FROM pg_roles WHERE rolsu
   longer does. See [deploy.md](deploy.md).
 - **`apps create --linux-user`** refuses an account that already exists or that starts with `hph-`. Removing an app
   keeps the account chosen this way, so remove it by hand if you no longer need it.
-- **Migration output** comes back in the deploy result with the app's env values masked, and no longer enters the
-  audit trail.
+- **Migration output** comes back in the deploy result with the app's env values masked (values shorter than 6
+  characters are not), and no longer enters the audit trail. When a migration fails, its output is in the daemon's log:
+  `journalctl -u hephaestus.service`.
 - **Panel login** limits attempts by user name and by source address: see [panel.md](panel.md#login-limits-and-visibility).
 
 ## Going back to 0.1.0
 
 Going back brings the security problems above back too, and drops every change made in Hephaestus since the copy:
-roles, audit records, domains, releases and backups. The apps' files under `/srv/apps` and their databases are not
-in the copy and stay as they are, so avoid this after deploying, creating or removing an app with 0.2.0.
+roles, audit records, domains, releases and backups. The apps' files under `/srv/apps`, their databases, their systemd
+units and the routes in Caddy are not in the copy and stay as they are. The daemon would then disagree with the host, so
+go back only if, since the copy, you did not create, remove or deploy an app and did not change domains, headers,
+instances, limits, environment variables or the deploy strategy. Otherwise, undo those changes with 0.2.0 first.
 
 ```sh
 sudo systemctl stop hephaestus.service
