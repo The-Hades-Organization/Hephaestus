@@ -1,8 +1,8 @@
 # Upgrading from 0.1.0 to 0.2.0
 
-The upgrade replaces the binary and the daemon's unit file, and restarts the daemon. The apps keep running: each has its own systemd unit,
-and the daemon's restart does not touch it. While the daemon is stopped there is no CLI, panel, MCP, webhook or
-health check.
+The upgrade replaces the binary and the daemon's unit file, and restarts the daemon. The apps keep running: each has
+its own systemd unit, and the daemon's restart does not touch it. While the daemon is stopped there is no CLI, panel,
+MCP, webhook or health check.
 
 There is no data migration. The database schema and the config file format are the same as in 0.1.0, and roles,
 grants, password hashes, env history and the audit trail stay valid. The CI upgrades a 0.1.0 install in every
