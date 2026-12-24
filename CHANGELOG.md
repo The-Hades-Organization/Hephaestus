@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - Public repository front: `README.md` and `README.pt-BR.md`, `CONTRIBUTING.md`, `SECURITY.md`, this changelog, issue templates and a pull request template.
+- Link to the website in both READMEs.
 
 ### Changed
 

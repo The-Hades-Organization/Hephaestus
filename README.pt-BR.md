@@ -14,7 +14,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 
 É para quem opera sozinho os próprios apps Rust numa máquina, ou em poucas, e quer saber em segundos se tudo está de pé e resolver uma falha sem abrir um terminal. A CLI, um servidor MCP para agentes de IA e um painel web chamam a mesma API do daemon, então oferecem as mesmas operações e as mesmas permissões.
 
-[Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
+[Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
 > O Hephaestus está antes da 1.0. A primeira release é a [v0.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0), e nada garante estabilidade da API ainda.
