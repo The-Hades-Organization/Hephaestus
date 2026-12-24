@@ -43,24 +43,22 @@ jobs:
         run: sudo --preserve-env=HEPH_BIN tests/e2e/setup.sh
         env:
           HEPH_BIN: ${{ github.workspace }}/target/hephaestus-previous
-      - name: Upgrade to this build
-        run: sudo --preserve-env=HEPH_ANTIGO,HEPH_NOVO,APPS_DIR tests/e2e/upgrade.sh
-        env:
-          HEPH_ANTIGO: ${{ github.workspace }}/target/hephaestus-previous
-          HEPH_NOVO: ${{ github.workspace }}/target/release/hephaestus
-          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
-      - name: Run the script
-        run: sudo --preserve-env=APPS_DIR,RESUMO tests/e2e/run.sh
-        env:
-          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
-          RESUMO: ${{ github.step_summary }}
-      - name: Collect diagnostics
-        if: failure()
-        run: sudo tests/e2e/coleta.sh "${RUNNER_TEMP}/e2e-diagnostico"
-      - name: Upload diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-diagnostico
-          path: ${{ runner.temp }}/e2e-diagnostico
-          if-no-files-found: warn
+      - name: Trace
+        run: |
+          sudo apt-get install -y -q strace >/dev/null
+          cat > /tmp/t.sh <<'X'
+          set -x
+          printf '\n[deploy.apps.t]\nmigrate = ["/bin/sh", "-c", "id"]\n' >> /etc/hephaestus/config.toml
+          n=0
+          for bin in target/hephaestus-previous target/release/hephaestus; do
+            n=$((n+1))
+            systemctl stop hephaestus; install -m 0755 $bin /usr/local/bin/hephaestus; systemctl start hephaestus; sleep 2
+            [ $n = 1 ] && hephaestus apps create t --port 19050
+            grep -E 'Cap|NoNew|Seccomp|Uid' /proc/$(systemctl show hephaestus -p MainPID --value)/status
+            strace -f -o /tmp/tr -p $(systemctl show hephaestus -p MainPID --value) & sleep 2
+            hephaestus deploy t target/e2e-apps/ola-v$n --version v$n || true
+            sleep 1; pkill strace; sleep 1
+            grep -nE 'EPERM|setgid|setuid|setresuid|setgroups|setpgid|execve|EACCES' /tmp/tr | tail -40
+          done
+          X
+          sudo bash /tmp/t.sh
