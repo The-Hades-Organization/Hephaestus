@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHasher, Salt};
+use argon2::password_hash::{PasswordHasher, phc::PasswordHash};
 use hephaestus_api::GrantChange;
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::app::LinuxUser;
@@ -19,7 +19,7 @@ use hephaestus_painel::{ManagerOps, PanelConfig, PanelState, PanelUser};
 use hephaestus_peer::PeerConfig;
 
 const PASSWORD: &str = "demo-senha-1";
-const SALT: &str = "c2FsdHNhbHRzYWx0cw";
+const SALT: &[u8] = b"saltsaltsalts";
 const ADDRESS: &str = "127.0.0.1:8799";
 
 struct IdleServices;
@@ -81,11 +81,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             role: "admin".into(),
         },
     )?;
-    let salt = Salt::from_b64(SALT).map_err(|error| error.to_string())?;
-    let hash = Argon2::default()
-        .hash_password(PASSWORD.as_bytes(), salt)
-        .map_err(|error| error.to_string())?
-        .to_string();
+    let hash: PasswordHash = Argon2::default()
+        .hash_password_with_salt(PASSWORD.as_bytes(), SALT)
+        .map_err(|error| error.to_string())?;
+    let hash = hash.to_string();
     // `DEMO_PEERS=1` liga dois pares inalcançáveis, para ver o seletor de host e a tela Hosts.
     let peers = if std::env::var_os("DEMO_PEERS").is_some() {
         let token_file = dir.join("peer-token");

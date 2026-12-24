@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use hephaestus_api::VerifyReport;
 
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHash, PasswordVerifier};
+use argon2::password_hash::{PasswordVerifier, phc::PasswordHash};
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::{Actor, Caller};
 use hephaestus_core::manager::Manager;
@@ -255,12 +255,7 @@ impl PanelState {
             tracing::error!("fila de verificação de senha fechada");
             return false;
         };
-        let verdict = tokio::task::spawn_blocking(move || {
-            PasswordHash::new(&hash)
-                .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed))
-                .is_ok_and(|result| result.is_ok())
-        })
-        .await;
+        let verdict = tokio::task::spawn_blocking(move || password_matches(&password, &hash)).await;
         match verdict {
             Ok(matched) => matched && exists,
             Err(error) => {
@@ -289,13 +284,20 @@ impl PanelState {
     }
 }
 
+/// Senha contra o hash PHC. Hash ilegível não confere com senha nenhuma.
+fn password_matches(password: &str, hash: &str) -> bool {
+    PasswordHash::new(hash)
+        .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed))
+        .is_ok_and(|result| result.is_ok())
+}
+
 /// Memória que o argon2 aloca por verificação, em KiB (`m` do hash PHC), lida do próprio hash.
-fn hash_memory_kib(hash: &PasswordHash<'_>) -> Option<u32> {
+fn hash_memory_kib(hash: &PasswordHash) -> Option<u32> {
     argon2::Params::try_from(hash).ok().map(|p| p.m_cost())
 }
 
 /// Um hash caro come o teto de memória do daemon a cada login; o aviso aponta o usuário na subida.
-fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash<'_>) {
+fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash) {
     if let Some(kib) = hash_memory_kib(hash).filter(|kib| *kib > HEAVY_HASH_KIB) {
         tracing::warn!(
             user,
@@ -313,4 +315,30 @@ pub fn new_request_id() -> String {
         return "req-sem-entropia".to_string();
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Hash gerado pelo argon2 0.5: os que uma instalação já tem gravados na configuração precisam
+    /// continuar valendo quando a biblioteca muda.
+    const STORED_HASH: &str = "$argon2id$v=19$m=4096,t=3,p=1$c2FsdHNhbHRzYWx0cw$Z+4F2B+feZgXTFcRPZx4ZvbX2r1Jl+iqUxOQSpidMag";
+
+    #[test]
+    fn a_stored_argon2id_hash_accepts_only_its_own_password() {
+        assert!(password_matches("password", STORED_HASH));
+        assert!(!password_matches("Password", STORED_HASH));
+        assert!(!password_matches("", STORED_HASH));
+    }
+
+    #[test]
+    fn an_unreadable_hash_accepts_nothing() {
+        assert!(!password_matches("password", ""));
+        assert!(!password_matches("password", "password"));
+        assert!(!password_matches(
+            "password",
+            "$argon2id$v=19$m=65536,t=2,p=1$c29tc2FsdA"
+        ));
+    }
 }

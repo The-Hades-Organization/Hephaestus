@@ -13,7 +13,7 @@ use hephaestus_core::systemd::{
     CgroupReader, ResourceUsage, ServiceManager, UnitDetails, UnitStatus,
 };
 use tokio::runtime::Handle;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue};
+use zbus::{OwnedObjectPath, OwnedVariant};
 
 const DESTINATION: &str = "org.freedesktop.systemd1";
 const MANAGER_PATH: &str = "/org/freedesktop/systemd1";
@@ -148,7 +148,10 @@ fn is_template(unit: &str) -> bool {
     unit.contains("@.")
 }
 
-fn property_text(properties: &HashMap<String, OwnedValue>, key: &str) -> Result<String, CoreError> {
+fn property_text(
+    properties: &HashMap<String, OwnedVariant>,
+    key: &str,
+) -> Result<String, CoreError> {
     let value = properties
         .get(key)
         .ok_or_else(|| CoreError::Unavailable(format!("o systemd não informou {key}")))?
@@ -157,8 +160,8 @@ fn property_text(properties: &HashMap<String, OwnedValue>, key: &str) -> Result<
     String::try_from(value).map_err(|error| CoreError::Unavailable(error.to_string()))
 }
 
-fn property_number<T: TryFrom<OwnedValue>>(
-    properties: &HashMap<String, OwnedValue>,
+fn property_number<T: TryFrom<OwnedVariant>>(
+    properties: &HashMap<String, OwnedVariant>,
     key: &str,
 ) -> Option<T> {
     properties
@@ -174,7 +177,7 @@ impl DbusServiceManager {
         &self,
         unit: &str,
         interface: &'static str,
-    ) -> Result<HashMap<String, OwnedValue>, CoreError> {
+    ) -> Result<HashMap<String, OwnedVariant>, CoreError> {
         check_unit_name(unit)?;
         self.block_on(async {
             let connection = zbus::Connection::system().await?;

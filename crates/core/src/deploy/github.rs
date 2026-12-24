@@ -7,7 +7,7 @@ use std::fmt;
 use std::io::Write;
 
 use hephaestus_api::ErrorCode;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use minisign_verify::{PublicKey, Signature};
 use sha2::Sha256;
 use subtle::ConstantTimeEq;

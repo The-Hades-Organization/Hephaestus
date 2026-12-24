@@ -46,7 +46,7 @@ impl fmt::Debug for EnvHistoryKey {
 }
 
 fn derive(master: &[u8; MASTER_BYTES], label: &[u8]) -> Result<[u8; MASTER_BYTES], CoreError> {
-    let mut mac = <HmacSha256 as Mac>::new_from_slice(master)
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(master)
         .map_err(|_| CoreError::Internal("chave do histórico com tamanho inválido".to_string()))?;
     mac.update(label);
     Ok(mac.finalize().into_bytes().into())
@@ -160,10 +160,10 @@ impl EnvHistoryKey {
         plaintext: &[u8],
     ) -> Result<([u8; NONCE_BYTES], Vec<u8>), CoreError> {
         let nonce = random::<NONCE_BYTES>()?;
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.aead));
+        let cipher = XChaCha20Poly1305::new(&Key::from(self.aead));
         let sealed = cipher
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: plaintext,
                     aad: &aad(app, version),
@@ -180,15 +180,12 @@ impl EnvHistoryKey {
         nonce: &[u8],
         sealed: &[u8],
     ) -> Result<Vec<u8>, CoreError> {
-        if nonce.len() != NONCE_BYTES {
-            return Err(CoreError::Internal(
-                "nonce do histórico inválido".to_string(),
-            ));
-        }
-        let cipher = XChaCha20Poly1305::new(Key::from_slice(&self.aead));
+        let nonce = <[u8; NONCE_BYTES]>::try_from(nonce)
+            .map_err(|_| CoreError::Internal("nonce do histórico inválido".to_string()))?;
+        let cipher = XChaCha20Poly1305::new(&Key::from(self.aead));
         cipher
             .decrypt(
-                XNonce::from_slice(nonce),
+                &XNonce::from(nonce),
                 Payload {
                     msg: sealed,
                     aad: &aad(app, version),
@@ -205,7 +202,7 @@ impl EnvHistoryKey {
     /// Impressão do valor de uma variável: HMAC com a subchave, ligado ao app e ao nome. Serve só
     /// para dizer "mudou ou não"; sem a chave, não dá para testar palpites de valor contra ela.
     pub fn fingerprint(&self, app: &str, name: &str, value: &str) -> Result<String, CoreError> {
-        let mut mac = <HmacSha256 as Mac>::new_from_slice(&self.fingerprint)
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&self.fingerprint)
             .map_err(|_| CoreError::Internal("chave do histórico inválida".to_string()))?;
         for part in [app, name, value] {
             mac.update(&(part.len() as u64).to_be_bytes());

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use argon2::Argon2;
-use argon2::password_hash::{PasswordHasher, Salt};
+use argon2::password_hash::{PasswordHasher, phc::PasswordHash};
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE};
@@ -30,7 +30,7 @@ use hephaestus_painel::{ManagerOps, PanelConfig, PanelState, PanelUser};
 use tower::ServiceExt;
 
 const PASSWORD: &str = "senha-de-teste-1";
-const SALT: &str = "c2FsdHNhbHRzYWx0cw";
+const SALT: &[u8] = b"saltsaltsalts";
 
 #[derive(Default)]
 struct FakeServices {
@@ -126,11 +126,10 @@ impl Drop for Harness {
 }
 
 fn hash() -> String {
-    let salt = Salt::from_b64(SALT).unwrap();
-    Argon2::default()
-        .hash_password(PASSWORD.as_bytes(), salt)
-        .unwrap()
-        .to_string()
+    let hash: PasswordHash = Argon2::default()
+        .hash_password_with_salt(PASSWORD.as_bytes(), SALT)
+        .unwrap();
+    hash.to_string()
 }
 
 fn root() -> Caller {
@@ -531,6 +530,18 @@ async fn a_reader_can_look_but_not_act() {
     );
 }
 
+/// O cabeçalho mostra a RAM usada do host na hora, que muda entre duas requisições; o número sai da
+/// comparação e o resto da página fica.
+fn without_live_ram(body: &str) -> String {
+    let mut parts = body.split("RAM ");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out.push_str("RAM ");
+        out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+    }
+    out
+}
+
 #[tokio::test]
 async fn an_app_hidden_from_the_user_looks_like_one_that_does_not_exist() {
     let h = default_harness();
@@ -540,7 +551,10 @@ async fn an_app_hidden_from_the_user_looks_like_one_that_does_not_exist() {
     let missing = get(&h, Some(&cookie), "/apps/nao-existe").await;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
     assert_eq!(hidden.status, missing.status);
-    assert_eq!(hidden.body, missing.body);
+    assert_eq!(
+        without_live_ram(&hidden.body),
+        without_live_ram(&missing.body)
+    );
     let metrics = get(&h, Some(&cookie), "/apps/loja/metricas").await;
     assert_eq!(metrics.status, StatusCode::NOT_FOUND);
     let health = get(&h, Some(&cookie), "/apps/loja/saude").await;

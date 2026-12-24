@@ -6,13 +6,14 @@ use std::sync::Arc;
 use hephaestus_api::{
     BackupKind, BackupList, BackupView, DatabaseView, EnvOrigin, RestoreRequest, RestoreView,
 };
-use strig::{Decision, Effect, Explanation, Reason};
+use strig::{Effect, Explanation};
 
 use super::{
     AppName, Caller, CoreError, Manager, Operation, PERM_APP_MANAGE, PERM_APP_READ, app_resource,
     now_ms,
 };
 use crate::actor::Actor;
+use crate::authz::override_decision;
 use crate::iso_utc;
 use crate::postgres::backups::{BackupEntry, BackupId};
 use crate::postgres::offsite::OffsiteOutcome;
@@ -225,14 +226,8 @@ impl Manager {
         let mut explanation = self
             .access_for(&caller)?
             .explain(PERM_APP_MANAGE, &app_resource(name.as_str()));
-        explanation.decision = Decision {
-            effect: Effect::Allow,
-            reason: Reason::Override {
-                name: SCHEDULER_OVERRIDE.to_string(),
-            },
-            matched: Vec::new(),
-            warnings: Vec::new(),
-        };
+        explanation.decision =
+            override_decision(explanation.decision, Effect::Allow, SCHEDULER_OVERRIDE);
         self.audited_backup(&caller, &explanation, name, BackupKind::Scheduled)
             .map(|_| ())
     }

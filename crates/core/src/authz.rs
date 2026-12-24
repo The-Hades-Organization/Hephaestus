@@ -12,14 +12,15 @@ use hephaestus_api::{
 };
 use rusqlite::params;
 use strig::{
-    Attributes, AuditOutcome, Auditor, Catalog, CatalogConformance, Context, Effect, Engine,
-    Explanation, Governance, Grant, Invariant, Mutation, NoLockout, PermissionDef, Proposal,
-    Request, RequirePermission, Resource, RoleAssignment, RoleChange, RoleGraph, Subject,
-    SubjectMatcher, TargetSelector, Violation,
+    Attributes, AuditOutcome, Auditor, Catalog, CatalogConformance, Context, Decision, Effect,
+    Engine, Explanation, Governance, Grant, Invariant, MostSpecific, Mutation, NoLockout,
+    PermissionDef, Proposal, Reason, Request, RequirePermission, Resource, RoleAssignment,
+    RoleChange, RoleGraph, Subject, SubjectMatcher, TargetSelector, Violation,
 };
 
 use crate::Clock;
 use crate::actor::{Actor, Caller};
+use crate::audit::unscoped_role;
 use crate::error::CoreError;
 use crate::store::Db;
 
@@ -106,8 +107,22 @@ fn role_graph() -> Result<RoleGraph, CoreError> {
 pub fn build_engine() -> Result<Engine, CoreError> {
     Engine::builder(catalog()?)
         .roles(role_graph()?)
+        // O padrão do Strig 1.0 é `DenyOverrides`; aqui o grant mais perto do recurso decide.
+        .strategy(MostSpecific)
         .build()
         .map_err(|error| CoreError::Internal(format!("motor de autorização inválido: {error}")))
+}
+
+/// Troca o resultado de uma decisão do motor pelo de uma regra do próprio Hephaestus (`name`), para a
+/// trilha registrar quem decidiu. Só `effect` e `reason` valem: os grants do motor não pesaram.
+pub(crate) fn override_decision(mut base: Decision, effect: Effect, name: &str) -> Decision {
+    base.effect = effect;
+    base.reason = Reason::Override {
+        name: name.to_string(),
+    };
+    base.matched.clear();
+    base.warnings.clear();
+    base
 }
 
 /// Grants iniciais com a revisão em que cada grupo nasceu. Papéis herdam: o operador tem o do leitor.
@@ -238,11 +253,7 @@ impl Authz {
         self.apply_seeds(0)?;
         let system = Subject::user(Actor::System.to_string());
         let meta = Attributes::new();
-        let change = RoleChange {
-            subject: BOOTSTRAP_ADMIN.to_string(),
-            role: ROLE_ADMIN.to_string(),
-            scope: None,
-        };
+        let change = unscoped_role(BOOTSTRAP_ADMIN, ROLE_ADMIN)?;
         self.record_role(&system, true, &change, AuditOutcome::Applied, &meta)?;
         self.insert_assignment(BOOTSTRAP_ADMIN, ROLE_ADMIN)?;
         self.set_meta(META_SEED_REVISION, &SEED_REVISION.to_string())?;
@@ -1126,6 +1137,45 @@ mod tests {
             &authz,
             "cli:bob",
             PERM_APP_MANAGE,
+            &app_resource("outra")
+        ));
+    }
+
+    #[test]
+    fn a_grant_on_the_app_decides_over_a_wider_deny_and_only_there() {
+        let authz = setup();
+        let grant = |id: &str, target: GrantTarget, effect| GrantChange::AddGrant {
+            grant: GrantView {
+                id: id.to_string(),
+                subject: GrantSubject::User {
+                    id: "cli:bob".to_string(),
+                },
+                permission: PERM_APP_READ.to_string(),
+                target,
+                effect,
+            },
+        };
+        let everywhere = GrantTarget {
+            kind: "global".to_string(),
+            id: None,
+        };
+        let only_loja = GrantTarget {
+            kind: "app".to_string(),
+            id: Some("loja".to_string()),
+        };
+        for change in [
+            grant("bob-nega-tudo", everywhere, EffectView::Deny),
+            grant("bob-loja", only_loja, EffectView::Allow),
+        ] {
+            authz
+                .change(&caller(BOOTSTRAP_ADMIN), &change, &Attributes::new())
+                .unwrap();
+        }
+        assert!(can(&authz, "cli:bob", PERM_APP_READ, &app_resource("loja")));
+        assert!(!can(
+            &authz,
+            "cli:bob",
+            PERM_APP_READ,
             &app_resource("outra")
         ));
     }

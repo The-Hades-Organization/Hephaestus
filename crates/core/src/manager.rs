@@ -11,7 +11,7 @@ use hephaestus_api::{
     AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
     GrantList, ObservedState, VerifyReport, WhoAmI,
 };
-use strig::{Auditor, Decision, Effect, Explanation, Reason};
+use strig::{Auditor, Effect, Explanation};
 
 use crate::actor::{Actor, Caller};
 use crate::app::{App, AppName, NewApp, Slot};
@@ -19,7 +19,7 @@ use crate::audit::{self, Operation, OperationReport, access_meta};
 use crate::authz::{
     Access, Authz, PERM_APP_CREATE, PERM_APP_MANAGE, PERM_APP_READ, PERM_AUDIT_READ,
     PERM_AUDIT_VERIFY, PERM_GRANTS_MANAGE, PERM_GRANTS_READ, PERM_SYSTEM_READ, app_resource,
-    audit_resource, system_resource,
+    audit_resource, override_decision, system_resource,
 };
 use crate::daemon_metrics::DaemonInfo;
 use crate::deploy::DeployRuntime;
@@ -85,7 +85,7 @@ pub struct Manager {
     pub(crate) log_read_timeout: Duration,
     /// Teto da espera pela porta do app depois de `restart` ou deploy; zero desliga a espera.
     pub(crate) port_wait: Duration,
-    authz: Authz,
+    pub(crate) authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     pub(crate) deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
@@ -645,14 +645,8 @@ impl Manager {
         let mut explanation = self
             .access_for(&caller)?
             .explain(PERM_APP_MANAGE, &app_resource(app.name.as_str()));
-        explanation.decision = Decision {
-            effect: Effect::Allow,
-            reason: Reason::Override {
-                name: RECONCILE_OVERRIDE.to_string(),
-            },
-            matched: Vec::new(),
-            warnings: Vec::new(),
-        };
+        explanation.decision =
+            override_decision(explanation.decision, Effect::Allow, RECONCILE_OVERRIDE);
         let params = serde_json::json!({ "app": app.name.as_str(), "reason": "reconcile" });
         self.run_mutation(&caller, &explanation, Operation::AppStart, params, || {
             self.apply_control(&caller, app, ControlAction::Start, &mut Vec::new())
