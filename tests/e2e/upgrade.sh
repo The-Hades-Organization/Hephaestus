@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Atualização de uma instalação da versão publicada anterior para o binário novo, na ordem do docs/upgrade.md.
+# Roda como root, depois de setup.sh com o binário antigo; no fim o binário novo fica instalado e o app do
+# teste some, então o run.sh segue sobre um estado que veio da versão antiga.
+# Entradas: HEPH_ANTIGO, HEPH_NOVO (binários) e APPS_DIR (ola-v1, ola-v2).
+set -euo pipefail
+
+AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RAIZ="$(cd "${AQUI}/../.." && pwd)"
+# shellcheck source=lib.sh
+source "${AQUI}/lib.sh"
+HEPH_ANTIGO="${HEPH_ANTIGO:?defina HEPH_ANTIGO com o binário da versão anterior}"
+HEPH_NOVO="${HEPH_NOVO:?defina HEPH_NOVO com o binário novo}"
+APPS_DIR="${APPS_DIR:?defina APPS_DIR com os binários de teste}"
+APP=antiga
+PORTA=19010
+UNIT="hephaestus-${APP}.service"
+COPIA=/root/hephaestus-backup
+SEGREDO=valor-que-a-migracao-imprimiu
+
+no_ar() { espera_ate 30 hephaestus status || falha "o daemon não respondeu"; }
+versao_do() { "$1" version | awk '{print $NF}'; }
+pid_do_app() { systemctl show "${UNIT}" -p MainPID --value; }
+papeis_de() { hephaestus --json grants list | jq -r --arg s "$1" '.assignments[] | select(.subject == $s) | .role'; }
+trilha_integra() { hephaestus --json audit verify | jq -e '.ok == true' >/dev/null || falha "a trilha não confere"; }
+
+confere_estado() {
+  [[ "$(pid_do_app)" == "${PID}" ]] || falha "o app reiniciou com o daemon"
+  http_imediato "${PORTA}" "segunda v2"
+  [[ "$(hephaestus --json releases "${APP}" | jq -r '[(.releases // .)[].version] | sort | join(",")')" == "v1,v2" ]] \
+    || falha "faltam releases"
+  [[ "$(papeis_de cli:ana)" == "leitor" ]] || falha "o papel de cli:ana mudou"
+  hephaestus --json grants list | jq -e 'any(.grants[]; .id == "bia-antiga")' >/dev/null || falha "o grant sumiu"
+  trilha_integra
+}
+
+troca_binario() {
+  install -m 0755 "$1" /usr/local/bin/hephaestus
+  systemctl start hephaestus.service
+  no_ar
+  [[ "$(hephaestus --json status | jq -r '.daemon.version')" == "$(versao_do "$1")" ]] \
+    || falha "o daemon não está na versão instalada"
+}
+
+passo "estado criado pela versão anterior ($(versao_do "${HEPH_ANTIGO}"))"
+[[ "$(versao_do "${HEPH_ANTIGO}")" != "$(versao_do "${HEPH_NOVO}")" ]] || falha "as duas versões são iguais"
+[[ "$(versao_do hephaestus)" == "$(versao_do "${HEPH_ANTIGO}")" ]] || falha "o setup não instalou a versão anterior"
+cp -a /etc/hephaestus/config.toml "${APPS_DIR}/config.original"
+# O hash é o de crates/painel/src/state.rs (senha de teste).
+cat >>/etc/hephaestus/config.toml <<'TOML'
+
+[deploy.apps.antiga]
+migrate = ["/bin/sh", "-c", "echo $SEGREDO"]
+
+[[panel_users]]
+name = "revogado"
+password_hash = "$argon2id$v=19$m=4096,t=3,p=1$c2FsdHNhbHRzYWx0cw$Z+4F2B+feZgXTFcRPZx4ZvbX2r1Jl+iqUxOQSpidMag"
+TOML
+systemctl restart hephaestus.service
+no_ar
+hephaestus apps create "${APP}" --port "${PORTA}"
+hephaestus env set "${APP}" MENSAGEM=primeira SEGREDO="${SEGREDO}"
+versao_env="$(hephaestus --json env history "${APP}" | jq -r '.versions[0].version')"
+hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v1
+hephaestus deploy "${APP}" "${APPS_DIR}/ola-v2" --version v2
+hephaestus env set "${APP}" MENSAGEM=segunda --restart
+http_imediato "${PORTA}" "segunda v2"
+hephaestus grants add role cli:ana leitor
+hephaestus grants add grant bia-antiga cli:bia app.read --on "app:${APP}"
+[[ "$(papeis_de panel:revogado)" == "admin" ]] || falha "o usuário do painel deveria ter nascido admin"
+hephaestus grants remove role panel:revogado admin
+trilha_integra
+PID="$(pid_do_app)"
+
+passo "o guia acha na trilha a saída que a migração imprimiu"
+hephaestus audit export --format jsonl | grep migration_output | grep "${SEGREDO}" >/dev/null \
+  || falha "o comando do guia não achou a saída da migração"
+printf 'ok: saída da migração localizada\n'
+
+passo "cópia com o daemon parado e troca do binário"
+systemctl stop hephaestus.service
+http_imediato "${PORTA}" "segunda v2"
+install -d -m 0700 "${COPIA}"
+cp -a /var/lib/hephaestus "${COPIA}/state"
+cp -a /etc/hephaestus "${COPIA}/config"
+cp -a /usr/local/bin/hephaestus "${COPIA}/hephaestus"
+install -m 0644 "${RAIZ}/packaging/hephaestus.service" /etc/systemd/system/hephaestus.service
+systemctl daemon-reload
+troca_binario "${HEPH_NOVO}"
+confere_estado
+[[ -z "$(papeis_de panel:revogado)" ]] || falha "o papel revogado na versão anterior voltou"
+printf 'ok: papel revogado não voltou\n'
+
+passo "o histórico de env da versão anterior abre na nova"
+hephaestus env rollback "${APP}" "${versao_env}" --confirm "${APP}" --restart
+http_imediato "${PORTA}" "primeira v2"
+hephaestus env set "${APP}" MENSAGEM=segunda --restart
+PID="$(pid_do_app)"
+
+passo "volta para a versão anterior com a cópia"
+systemctl stop hephaestus.service
+rm -rf /var/lib/hephaestus /etc/hephaestus
+cp -a "${COPIA}/state" /var/lib/hephaestus
+cp -a "${COPIA}/config" /etc/hephaestus
+troca_binario "${COPIA}/hephaestus"
+confere_estado
+
+passo "atualiza de novo e limpa"
+systemctl stop hephaestus.service
+troca_binario "${HEPH_NOVO}"
+confere_estado
+hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v3
+http_imediato "${PORTA}" "segunda v1"
+[[ "$(hephaestus audit export --format jsonl | grep -c "${SEGREDO}")" == 2 ]] \
+  || falha "a versão nova gravou a saída da migração na trilha"
+hephaestus grants remove role cli:ana leitor
+hephaestus grants remove grant bia-antiga
+hephaestus apps remove "${APP}" --confirm "${APP}"
+trilha_integra
+install -m 0600 "${APPS_DIR}/config.original" /etc/hephaestus/config.toml
+rm -rf "${COPIA}" "${APPS_DIR}/config.original"
+systemctl restart hephaestus.service
+no_ar
+
+printf '\natualização completa: %s passos\n' "${TOTAL}"

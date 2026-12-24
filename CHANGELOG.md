@@ -4,10 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Security fixes and dependency updates. The database schema and the config file format did not change. Read [the upgrade guide](docs/upgrade.md) first: some of the fixes need you to check roles and rotate secrets.
+
 ### Added
 
 - Public repository front: `README.md` and `README.pt-BR.md`, `CONTRIBUTING.md`, `SECURITY.md`, this changelog, issue templates and a pull request template.
 - Link to the website in both READMEs.
+- Upgrade guide (`docs/upgrade.md`), and an end-to-end test that installs 0.1.0, upgrades it to the build under test and goes back.
 
 ### Changed
 
@@ -50,5 +55,6 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0
