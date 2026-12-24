@@ -119,7 +119,7 @@ jobs:
       - name: Publish the release
         shell: bash
         run: |
-          current="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+          current="$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)"
           if [[ "$current" != "$GITHUB_SHA" ]]; then
             echo "::error::$TAG now points to $current, but this run built $GITHUB_SHA"
             exit 1
