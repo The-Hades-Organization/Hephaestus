@@ -1,6 +1,6 @@
 # Upgrading from 0.1.0 to 0.2.0
 
-The upgrade replaces one binary and restarts the daemon. The apps keep running: each has its own systemd unit,
+The upgrade replaces the binary and the daemon's unit file, and restarts the daemon. The apps keep running: each has its own systemd unit,
 and the daemon's restart does not touch it. While the daemon is stopped there is no CLI, panel, MCP, webhook or
 health check.
 
@@ -24,6 +24,12 @@ end-to-end run ([e2e.md](e2e.md)).
    sha256sum --check --ignore-missing SHA256SUMS
    ```
 
+   Then get the unit file of the same version:
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.2.0/packaging/hephaestus.service
+   ```
+
 2. Stop the daemon and copy its state, config and binary. Stopping first matters: a copy of a SQLite file in use
    can be incomplete. The copy holds secrets, so keep it readable by root only. If `mkdir` says the directory
    already exists, stop: a second copy over the first would mix the two versions.
@@ -34,16 +40,21 @@ end-to-end run ([e2e.md](e2e.md)).
    sudo cp -a /var/lib/hephaestus /root/hephaestus-0.1.0/state
    sudo cp -a /etc/hephaestus /root/hephaestus-0.1.0/config
    sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.1.0/hephaestus
+   sudo cp -a /etc/systemd/system/hephaestus.service /root/hephaestus-0.1.0/hephaestus.service
    ```
 
-3. Install the new binary and start the daemon. On ARM, use the `aarch64` file.
+3. Install the new binary and unit, and start the daemon. On ARM, use the `aarch64` file.
 
    ```sh
    sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
+   sudo install -m 0644 hephaestus.service /etc/systemd/system/hephaestus.service
+   sudo systemctl daemon-reload
    sudo systemctl start hephaestus.service
    ```
 
-   The unit file does not need to change: only its comments and description did.
+   If you edited the old unit, move your changes to a drop-in (`sudo systemctl edit hephaestus.service`), and leave
+   `User=root` out. On systemd 255 and later (Ubuntu 24.04, for example) that line made every deploy of an app with
+   `migrate` fail.
 
 4. Check the result:
 
@@ -160,5 +171,7 @@ sudo cp -a /root/hephaestus-0.1.0/config /etc/hephaestus
 sudo install -m 0755 /root/hephaestus-0.1.0/hephaestus /usr/local/bin/hephaestus
 sudo systemctl start hephaestus.service
 ```
+
+The new unit file also works with 0.1.0, so it can stay.
 
 Once 0.2.0 has run well for a while, delete `/root/hephaestus-0.1.0`: it holds secrets.

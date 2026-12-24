@@ -23,7 +23,7 @@ releases, a database with a backup, env history, a role, a grant, a revoked pane
 that the app keeps
 its process while the daemon is replaced, that the state and the trail survive, that the revoked role does not
 come back, and that restoring the copy brings the previous release back. `run.sh` then runs on the upgraded
-install.
+install. The unit file is the new one from the start: under the 0.1.0 unit, `migrate` does not run on systemd 255.
 
 ### Script
 

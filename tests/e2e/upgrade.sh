@@ -49,6 +49,7 @@ troca_binario() {
     || falha "o daemon não está na versão instalada"
 }
 
+# A unit é a desta versão desde o setup: com a da 0.1.0 (`User=root`) nenhum `migrate` roda no systemd 255.
 passo "estado criado pela versão anterior ($(versao_do "${HEPH_ANTIGO}"))"
 [[ "$(versao_do "${HEPH_ANTIGO}")" != "$(versao_do "${HEPH_NOVO}")" ]] || falha "as duas versões são iguais"
 [[ "$(versao_do hephaestus)" == "$(versao_do "${HEPH_ANTIGO}")" ]] || falha "o setup não instalou a versão anterior"
