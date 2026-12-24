@@ -22,6 +22,10 @@ Security fixes and dependency updates. The database schema and the config file f
 - The migration output is no longer stored in the audit trail.
 - `apps create --linux-user` refuses an account that already exists or that starts with `hph-`, and removing the app keeps an account chosen this way.
 
+### Fixed
+
+- The packaged unit no longer sets `User=root`. With systemd 255 and later (Ubuntu 24.04, for example), that line left the daemon without `CAP_SETUID`, and every deploy of an app with `migrate` failed with "Operation not permitted". To get the fix, replace the unit file and run `systemctl daemon-reload` before restarting the daemon.
+
 ### Security
 
 - A panel user whose last role was revoked no longer gets `admin` back when the daemon starts. Users who lost access before this release and got `admin` back on a restart keep it: check `hephaestus grants list`.

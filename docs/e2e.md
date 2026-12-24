@@ -60,6 +60,8 @@ install. The unit file is the new one from the start: under the 0.1.0 unit, `mig
   - With `--drop-database` (on a second app, with a domain), the report carries the final backup and the
     database and role disappear from Postgres.
   - The trail has `app.remove` and `audit verify` stays green.
+- **App migration.** An app with `migrate` in the daemon's config is deployed, and the command runs as the app's
+  user under the packaged unit.
 - **On failure**, the artifact `e2e-diagnostico` carries the journal of the daemon, Caddy and the apps, and the
   audit trail (`tests/e2e/coleta.sh`).
 
