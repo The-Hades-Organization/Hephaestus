@@ -48,17 +48,17 @@ jobs:
           sudo apt-get install -y -q strace >/dev/null
           cat > /tmp/t.sh <<'X'
           set -x
-          printf '\n[deploy.apps.t]\nmigrate = ["/bin/sh", "-c", "id"]\n' >> /etc/hephaestus/config.toml
+          printf '\n[deploy.apps.traco]\nmigrate = ["/bin/sh", "-c", "id"]\n' >> /etc/hephaestus/config.toml
           n=0
           for bin in target/hephaestus-previous target/release/hephaestus; do
             n=$((n+1))
             systemctl stop hephaestus; install -m 0755 $bin /usr/local/bin/hephaestus; systemctl start hephaestus; sleep 2
-            [ $n = 1 ] && hephaestus apps create t --port 19050
+            [ $n = 1 ] && hephaestus apps create traco --port 19050
             grep -E 'Cap|NoNew|Seccomp|Uid' /proc/$(systemctl show hephaestus -p MainPID --value)/status
             strace -f -o /tmp/tr -p $(systemctl show hephaestus -p MainPID --value) & sleep 2
-            hephaestus deploy t target/e2e-apps/ola-v$n --version v$n || true
+            hephaestus deploy traco target/e2e-apps/ola-v$n --version v$n || true
             sleep 1; pkill strace; sleep 1
-            grep -nE 'EPERM|setgid|setuid|setresuid|setgroups|setpgid|execve|EACCES' /tmp/tr | tail -40
+            grep -nE 'EPERM|setgid|setuid|setresuid|setgroups|setpgid|execve|EACCES' /tmp/tr | tail -40; journalctl -u hephaestus --no-pager | tail -5
           done
           X
           sudo bash /tmp/t.sh
