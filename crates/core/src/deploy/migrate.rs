@@ -6,7 +6,7 @@ use std::io::{ErrorKind, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -86,34 +86,17 @@ impl MigrationRunner for CommandMigration {
         .map(Capture::new)
         .collect();
 
-        let deadline = Instant::now() + run.timeout;
-        let mut status = None;
-        // Um neto que saiu do grupo (`setsid`) pode segurar o pipe para sempre: depois que o
-        // processo termina, a leitura tem prazo curto, e fechar o pipe solta a trava da app.
-        let mut stop_reading_at: Option<Instant> = None;
-        loop {
-            pump(&mut streams)?;
-            let now = Instant::now();
-            match stop_reading_at {
-                Some(at) if now >= at || streams.iter().all(|s| !s.open) => break,
-                Some(_) => {}
-                None => {
-                    if let Some(exited) = child.try_wait()? {
-                        status = Some(exited);
-                        stop_reading_at = Some(now + DRAIN_GRACE);
-                    } else if now >= deadline {
-                        kill_group(child.id());
-                        if let Err(error) = child.kill() {
-                            tracing::warn!(error = %error, "não consegui matar a migração");
-                        }
-                        child.wait()?;
-                        stop_reading_at = Some(now + DRAIN_GRACE);
-                    }
-                }
-            }
+        let outcome = supervise(&mut child, &mut streams, run.timeout);
+        if outcome.is_err() {
+            // Sem isto a migração seguiria rodando com a trava da app já solta.
+            stop(&mut child);
         }
-        let captured: Vec<u8> = streams.into_iter().flat_map(|s| s.kept).collect();
-        let output = summarize(&redact(&String::from_utf8_lossy(&captured), &env));
+        let status = outcome?;
+        let captured: Vec<String> = streams
+            .into_iter()
+            .map(|s| redact(&String::from_utf8_lossy(&s.kept), &env, s.truncated))
+            .collect();
+        let output = summarize(&captured.concat());
         let (success, reason) = match status {
             Some(status) if status.success() => (true, None),
             Some(status) => (false, Some(format!("a migração saiu com {status}"))),
@@ -130,6 +113,45 @@ impl MigrationRunner for CommandMigration {
             output,
             reason,
         })
+    }
+}
+
+/// Lê a saída até o processo terminar ou o prazo vencer; `None` é prazo vencido.
+fn supervise(
+    child: &mut Child,
+    streams: &mut [Capture],
+    timeout: Duration,
+) -> Result<Option<ExitStatus>, CoreError> {
+    let deadline = Instant::now() + timeout;
+    let mut status = None;
+    // Um neto que saiu do grupo (`setsid`) pode segurar o pipe para sempre: depois que o
+    // processo termina, a leitura tem prazo curto, e fechar o pipe solta a trava da app.
+    let mut stop_reading_at: Option<Instant> = None;
+    loop {
+        pump(streams)?;
+        let now = Instant::now();
+        match stop_reading_at {
+            Some(at) if now >= at || streams.iter().all(|s| !s.open) => break,
+            Some(_) => {}
+            None => {
+                if let Some(exited) = child.try_wait()? {
+                    status = Some(exited);
+                    stop_reading_at = Some(now + DRAIN_GRACE);
+                } else if now >= deadline {
+                    stop(child);
+                    stop_reading_at = Some(now + DRAIN_GRACE);
+                }
+            }
+        }
+    }
+    Ok(status)
+}
+
+/// Mata a migração e o grupo dela e recolhe o processo.
+fn stop(child: &mut Child) {
+    kill_group(child.id());
+    if let Err(error) = child.kill().and_then(|()| child.wait()) {
+        tracing::warn!(error = %error, "não consegui encerrar a migração");
     }
 }
 
@@ -155,6 +177,8 @@ struct Capture {
     stream: File,
     kept: Vec<u8>,
     open: bool,
+    /// O começo da saída já foi descartado?
+    truncated: bool,
 }
 
 impl Capture {
@@ -163,6 +187,7 @@ impl Capture {
             stream: File::from(fd),
             kept: Vec::new(),
             open: true,
+            truncated: false,
         }
     }
 
@@ -175,6 +200,7 @@ impl Capture {
                 self.kept.extend_from_slice(&chunk[..n]);
                 // Guarda o fim da saída: é nele que o erro da migração costuma aparecer.
                 let excess = self.kept.len().saturating_sub(CAPTURE_CAP);
+                self.truncated |= excess > 0;
                 self.kept.drain(..excess);
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
@@ -221,27 +247,66 @@ fn summarize(text: &str) -> String {
 }
 
 /// Troca por `***` os valores do arquivo `env` da app que a migração imprimiu: o valor inteiro,
-/// cada linha dele e a senha de uma URL de conexão. Valores curtos demais ficam: são opções como
-/// `1` ou `on`, e trocá-los estragaria o texto.
-fn redact(text: &str, env: &[(String, String)]) -> String {
-    let mut secrets: Vec<&str> = Vec::new();
+/// cada linha dele e a senha de uma URL de conexão, como está e decodificada. Valores curtos demais
+/// ficam: são opções como `1` ou `on`, e trocá-los estragaria o texto.
+///
+/// Com o começo já descartado (`truncated`), o corte pode ter partido um segredo: o que sobra dele
+/// não casa com nada, então o trecho inicial do tamanho do maior segredo sai junto.
+fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
+    let mut secrets: Vec<String> = Vec::new();
     for (_, value) in env {
-        secrets.push(value);
-        secrets.extend(value.lines().map(str::trim));
-        if let Some((userinfo, _)) = value
-            .split_once("://")
-            .and_then(|(_, rest)| rest.rsplit_once('@'))
-            && let Some((_, password)) = userinfo.split_once(':')
-        {
-            secrets.push(password);
+        secrets.push(value.clone());
+        secrets.extend(value.lines().map(|line| line.trim().to_string()));
+        if let Some(password) = url_password(value) {
+            secrets.push(percent_decode(password));
+            secrets.push(password.to_string());
         }
     }
     secrets.retain(|secret| secret.len() >= MIN_SECRET_LEN);
     // O maior primeiro: trocar antes um pedaço deixaria o resto do valor à mostra.
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
-    secrets
-        .iter()
-        .fold(text.to_string(), |text, secret| text.replace(secret, "***"))
+    let unsafe_head = match secrets.first() {
+        Some(longest) if truncated => longest.len(),
+        _ => 0,
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(secret) = secrets.iter().find(|s| text[at..].starts_with(s.as_str())) {
+            out.push_str("***");
+            at += secret.len();
+            continue;
+        }
+        if at >= unsafe_head {
+            out.push(c);
+        }
+        at += c.len_utf8();
+    }
+    out
+}
+
+/// A senha de `esquema://usuário:senha@servidor/...`.
+fn url_password(value: &str) -> Option<&str> {
+    let (_, rest) = value.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (userinfo, _) = authority.rsplit_once('@')?;
+    userinfo.split_once(':').map(|(_, password)| password)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .filter(|_| bytes[at] == b'%')
+            .and_then(|pair| std::str::from_utf8(pair).ok())
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok());
+        out.push(hex.unwrap_or(bytes[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Lê `CHAVE=valor` por linha; ignora vazias e comentários. O arquivo é do próprio daemon (0600).
@@ -369,6 +434,26 @@ mod tests {
         let report = CommandMigration.run(&run).unwrap();
         std::fs::remove_file(&env_file).ok();
         assert_eq!(report.output, "url=*** t=*** so=*** modo=on");
+    }
+
+    #[test]
+    fn redaction_covers_decoded_passwords_and_an_at_sign_after_the_host() {
+        let env = |value: &str| vec![("URL".to_string(), value.to_string())];
+        let encoded = env("postgres://app:p%40ss-longa@db/app?email=a@b.com");
+        assert_eq!(redact("x p@ss-longa y", &encoded, false), "x *** y");
+        assert_eq!(redact("x p%40ss-longa y", &encoded, false), "x *** y");
+    }
+
+    #[test]
+    fn a_secret_cut_by_the_capture_limit_does_not_leak_its_tail() {
+        let token: String = (0..240)
+            .map(|n| char::from(b'a' + (n % 23) as u8))
+            .collect();
+        let env = [("TOKEN".to_string(), token.clone())];
+        let cut = format!("{} {token} fim", &token[100..]);
+        let out = redact(&cut, &env, true);
+        assert!(out.ends_with("*** fim"), "{out}");
+        assert!(!out.contains(&token[200..]), "{out}");
     }
 
     #[test]

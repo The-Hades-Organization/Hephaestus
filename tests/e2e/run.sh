@@ -121,6 +121,30 @@ hephaestus db restore "${APP}" "${backup_id}" --confirm "${APP}"
 linhas="$(psql -U hephaestus -d "${BANCO}" -qtAc 'SELECT count(*) FROM e2e')"
 [[ "${linhas}" == "1" ]] || falha "depois do restore esperava 1 linha, veio ${linhas}"
 printf 'ok: restore devolveu o estado do backup\n'
+# O app escreve no próprio banco uma função que o restore executa: ela não pode virar superusuário.
+url_banco="$(grep -m1 '^DATABASE_URL=' "/srv/apps/${APP}/env" | cut -d= -f2- | sed 's/^"//; s/"$//')"
+psql "${url_banco}" -v ON_ERROR_STOP=1 -q <<SQL
+CREATE FUNCTION escala(i int) RETURNS boolean LANGUAGE plpgsql AS \$\$ BEGIN
+  BEGIN
+    EXECUTE 'RESET ROLE';
+    EXECUTE 'ALTER ROLE ${BANCO} SUPERUSER';
+  EXCEPTION WHEN OTHERS THEN NULL;
+  END;
+  RETURN true;
+END \$\$;
+CREATE TABLE armadilha(i int CHECK (escala(i)));
+INSERT INTO armadilha VALUES (1);
+SQL
+hephaestus db backup "${APP}"
+backup_hostil="$(hephaestus --json db backups "${APP}" | jq -r '(.backups // .)[0].id')"
+hephaestus db restore "${APP}" "${backup_hostil}" --confirm "${APP}"
+[[ "$(psql -U hephaestus -d postgres -qtAc "SELECT rolsuper FROM pg_roles WHERE rolname = '${BANCO}'")" == "f" ]] \
+  || falha "o restore deu superusuário ao papel do app"
+[[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'restore_%'")" == "0" ]] \
+  || falha "o papel temporário do restore sobrou"
+psql "${url_banco}" -qc 'DROP TABLE armadilha; DROP FUNCTION escala(int);'
+unset url_banco
+printf 'ok: código do app dentro do dump não vira superusuário no restore\n'
 http_imediato "${PORTA}" "v1"
 
 passo "MCP pelo socket"

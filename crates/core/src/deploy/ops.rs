@@ -222,11 +222,6 @@ impl Manager {
         let outcome = self.activate_upload(&ticket, received, &mut extras);
         let mut params = ticket.params();
         params["size_bytes"] = received.size_bytes.into();
-        // A saída da migração não entra na trilha, que todo `leitor` lê e que não pode ser corrigida
-        // depois. No webhook ninguém recebe a resposta, então a falha vai para o log do daemon.
-        if let (Some(output), Err(_)) = (&extras.migration_output, &outcome) {
-            tracing::warn!(app = %ticket.app, %output, "saída da migração de um deploy que falhou");
-        }
         if !extras.stages.is_empty() {
             params["stages"] = extras.stages.clone().into();
         }
@@ -401,6 +396,9 @@ impl Manager {
             }
         };
         if !report.success {
+            // A saída não entra na trilha, que todo `leitor` lê e que não pode ser corrigida depois.
+            // Sem release não há relatório de deploy: ela só existe no log do daemon.
+            tracing::warn!(app = %app.name, output = %report.output, "a migração falhou");
             self.discard_release(layout, &app.name, &release.version);
             let reason = report.reason.as_deref().unwrap_or("falhou");
             return Err(CoreError::Conflict(format!("migração {reason}")));

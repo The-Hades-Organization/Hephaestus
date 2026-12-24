@@ -360,8 +360,8 @@ permission `app.limits`, `admin` only), which rewrites the unit and restarts thr
 The migration runs with the release directory as the working directory, a clean environment, the app's `env`
 file and `PORT`. The argv does not go through a shell. A relative path is resolved inside the release. The
 output (stdout and stderr, up to about the last 1 KiB) comes back in `migration_output`, with the values of the
-app's `env` file replaced by `***` (values shorter than 6 characters stay). It does not enter the audit trail;
-when the deploy fails, it also goes to the daemon's log.
+app's `env` file replaced by `***` (values shorter than 6 characters stay). It does not enter the audit trail.
+When the migration itself fails there is no deploy report, and the output goes to the daemon's log.
 
 Once the migration's process exits, the daemon waits at most 1 s for the rest of the output. A background
 process that the migration leaves behind does not hold the deploy, and loses its stdout and stderr.
@@ -437,8 +437,9 @@ in constant time). Without a valid signature the response is 401 and nothing run
   answers `duplicate`; one that failed can be redelivered.
 - **Response:** 202 immediately. The deploy runs in the background, with the actor `github:<repo>` in the
   trail.
-- **Limits:** body up to 1 MiB, 60 deliveries with a valid signature per minute per app, and 20 responses of
-  401 per minute per source IP. At most 16 requests run at a time, 4 per source IP. The excess gets 429.
+- **Limits:** body up to 1 MiB, and 60 deliveries with a valid signature per minute per app. The daemon reads at
+  most 16 bodies at a time, 4 per source address (an IPv6 counts as its /64), and each must arrive within 4 s.
+  A delivery waits up to 5 s for its turn and then gets 429.
 - **Unknown app:** an app that does not exist and one without a webhook both answer 404, identically.
 
 In the repository, go to Settings → Webhooks and set the URL `https://<host>/v1/hooks/github/<app>`, the

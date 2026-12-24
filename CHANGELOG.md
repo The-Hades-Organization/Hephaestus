@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Restoring a backup no longer runs `pg_restore` as the PostgreSQL superuser. Code in an app's own database could use the restore to become superuser.
 - The values of the app's `env` file are masked in the migration output. Trails written before this release may hold values that a migration printed: rotate those secrets.
 - Login and peer token attempts count before they are checked, so a parallel burst no longer gets past the limit, and filling the limiter's memory no longer turns it off.
-- The webhook caps requests in flight, no longer keeps state for unknown apps, and counts invalid signatures by source address, so they do not use up the quota of real deliveries.
+- The webhook limits how many bodies it reads at a time and for how long, keeps no state for unknown apps, and does not count invalid signatures, so they do not use up the quota of real deliveries.
 - A background process left by a migration no longer holds the app's deploy lock.
 - Planning or applying a config file no longer tells a caller without access whether an app name exists.
 

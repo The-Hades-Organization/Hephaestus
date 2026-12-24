@@ -789,6 +789,8 @@ fn a_successful_migration_runs_before_the_switch_and_reports_its_output() {
     }));
     let report = publish(&fx, "1");
     assert_eq!(report.migration_output.as_deref(), Some("3 tabelas"));
+    let audited = serde_json::to_string(&trail(&fx)).unwrap();
+    assert!(audited.contains("deploy.release") && !audited.contains("3 tabelas"));
     assert_eq!(*fx.migration.runs.lock().unwrap(), 1);
     assert_eq!(report.outcome, DeployOutcome::Activated);
 }

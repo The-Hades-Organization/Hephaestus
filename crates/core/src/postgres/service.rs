@@ -306,6 +306,7 @@ impl PostgresService {
         self.existing_status(&ident)?;
         let source = self.store.find(target.name, backup)?;
         let source_path = self.store.path_of(target.name, source.id)?;
+        self.admin.check_restorable(&ident)?;
         let was_running = observed_from(&services.status(target.unit)?) == ObservedState::Running;
 
         let safety_path = self

@@ -43,7 +43,7 @@ An invalid hash, or a name that cannot serve as an actor, stops the daemon from 
 
 - Login and logout are audited.
 - Attempts are limited per 60 s (429 with `Retry-After`): 5 from one address against the same name, 20 against the same name from any address, and 20 from one address against any name. An attempt counts before the password is checked, and a successful login gives it back.
-- The address is the socket's; when it comes from loopback (Caddy), the last `X-Forwarded-For` value counts. A request with no address beyond loopback, such as one through an SSH tunnel, is limited by name only.
+- The address is the socket's; when it comes from loopback (Caddy), the last `X-Forwarded-For` value counts. An IPv6 counts as its /64. A request with no address beyond loopback, such as one through an SSH tunnel, is limited by name only.
 - An app the user cannot read returns 404, the same as a nonexistent app, on every screen.
 
 ## Screens

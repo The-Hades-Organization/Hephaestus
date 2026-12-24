@@ -129,7 +129,7 @@ impl Manager {
             .map(|entry| entry.id))
     }
 
-    fn remove_app_dir(&self, name: &AppName) -> Result<(), CoreError> {
+    pub(crate) fn remove_app_dir(&self, name: &AppName) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(name)?;
         match std::fs::remove_dir_all(&layout.app_dir) {
             Ok(()) => Ok(()),

@@ -542,7 +542,7 @@ async fn hook_from(
 }
 
 #[tokio::test]
-async fn bad_signatures_block_their_own_address_and_not_the_real_deliveries() {
+async fn bad_signatures_never_block_a_real_delivery_even_from_the_same_address() {
     let h = with_app(true).await;
     let mut last = StatusCode::OK;
     for _ in 0..100 {
@@ -550,33 +550,46 @@ async fn bad_signatures_block_their_own_address_and_not_the_real_deliveries() {
             .await
             .status;
     }
-    assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
-    let real = hook_from(&h, "loja", "198.51.100.7", SECRET, Body::from("{}"), b"{}").await;
+    assert_eq!(last, StatusCode::UNAUTHORIZED);
+    let real = hook_from(&h, "loja", "203.0.113.9", SECRET, Body::from("{}"), b"{}").await;
     assert_eq!(real.status, StatusCode::OK);
 }
 
-#[tokio::test]
-async fn bodies_that_never_finish_are_capped_per_address_and_give_the_slot_back() {
+fn stall(h: &Arc<Harness>, ip: String) -> tokio::task::JoinHandle<Reply> {
+    let h = Arc::clone(h);
+    tokio::spawn(async move {
+        let body = Body::from_stream(tokio_stream::pending::<Result<Vec<u8>, CoreError>>());
+        hook_from(&h, "loja", &ip, SECRET, body, b"{}").await
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_bodies_delay_a_real_delivery_but_do_not_refuse_it() {
     let h = Arc::new(with_app(true).await);
-    let stuck: Vec<_> = (0..4)
-        .map(|_| {
-            let h = Arc::clone(&h);
-            tokio::spawn(async move {
-                let body = Body::from_stream(tokio_stream::pending::<Result<Vec<u8>, CoreError>>());
-                hook_from(&h, "loja", "203.0.113.9", SECRET, body, b"{}").await
-            })
-        })
+    let mut stalled: Vec<_> = (0..4)
+        .flat_map(|n| (0..4).map(move |_| format!("198.51.100.{n}")))
+        .map(|ip| stall(&h, ip))
         .collect();
+    // Uma máquina com um /64 inteiro conta como um endereço só.
+    stalled.extend((0..40).map(|n| stall(&h, format!("2001:db8::{n:x}"))));
     tokio::time::sleep(Duration::from_millis(200)).await;
-    let ping = |ip: &'static str| hook_from(&h, "loja", ip, SECRET, Body::from("{}"), b"{}");
-    assert_eq!(
-        ping("203.0.113.9").await.status,
-        StatusCode::TOO_MANY_REQUESTS
-    );
-    assert_eq!(ping("198.51.100.7").await.status, StatusCode::OK);
-    for task in stuck {
-        task.abort();
-        assert!(task.await.is_err());
+    let real = hook_from(&h, "loja", "203.0.113.9", SECRET, Body::from("{}"), b"{}").await;
+    assert_eq!(real.status, StatusCode::OK);
+    for task in stalled {
+        assert_ne!(task.await.unwrap().status, StatusCode::OK);
     }
-    assert_eq!(ping("203.0.113.9").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_request_without_a_signature_is_refused_before_its_body() {
+    let h = with_app(true).await;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/hooks/github/loja")
+        .body(Body::from_stream(tokio_stream::pending::<
+            Result<Vec<u8>, CoreError>,
+        >()))
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(1), call(&h.http, request)).await;
+    assert_eq!(reply.unwrap().status, StatusCode::UNAUTHORIZED);
 }

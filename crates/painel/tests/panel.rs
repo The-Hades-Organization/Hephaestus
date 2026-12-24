@@ -283,6 +283,22 @@ async fn login(h: &Harness, user: &str, password: &str) -> Reply {
     .await
 }
 
+/// Login pelo Caddy: o socket é loopback e a origem vem no `X-Forwarded-For`.
+async fn login_from(h: &Harness, ip: &str, user: &str, password: &str) -> StatusCode {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri("/login")
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("x-forwarded-for", ip)
+        .body(Body::from(format!("user={user}&password={password}")))
+        .unwrap();
+    let socket: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(socket));
+    send(h, request).await.status
+}
+
 /// Entra e devolve o valor do cookie (`nome=valor`).
 async fn session(h: &Harness, user: &str) -> String {
     let reply = login(h, user, PASSWORD).await;
@@ -414,6 +430,19 @@ async fn too_many_failures_block_login_even_with_the_right_password() {
     let blocked = login(&h, "ana", PASSWORD).await;
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(blocked.headers.get(RETRY_AFTER).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn failures_from_one_address_do_not_lock_the_user_out_from_another() {
+    let h = default_harness();
+    // Endereços do mesmo /64 são o mesmo endereço para o limite.
+    for n in 0..30 {
+        login_from(&h, &format!("2001:db8::{n:x}"), "ana", "errada").await;
+    }
+    let attacker = login_from(&h, "2001:db8::ffff", "ana", PASSWORD).await;
+    assert_eq!(attacker, StatusCode::TOO_MANY_REQUESTS);
+    let owner = login_from(&h, "203.0.113.9", "ana", PASSWORD).await;
+    assert_eq!(owner, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]

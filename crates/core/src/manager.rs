@@ -80,6 +80,8 @@ pub struct Manager {
     pub(crate) apps_root: AppsRoot,
     pub(crate) services: Arc<dyn ServiceManager>,
     users: Arc<dyn UserProvisioner>,
+    /// Uma criação de app por vez: conferir a conta Linux e criá-la não pode se intercalar.
+    creating: std::sync::Mutex<()>,
     reserved_ports: Vec<u16>,
     pub(crate) logs: Arc<dyn LogSource>,
     pub(crate) log_read_timeout: Duration,
@@ -131,6 +133,7 @@ impl Manager {
             apps_root: deps.apps_root,
             services: deps.services,
             users: deps.users,
+            creating: std::sync::Mutex::default(),
             reserved_ports: deps.reserved_ports,
             logs: Arc::new(JournalctlSource::default()),
             log_read_timeout: Duration::from_secs(logs::DEFAULT_READ_TIMEOUT_SECS),
@@ -506,7 +509,9 @@ impl Manager {
             ));
         }
         let new = NewApp::from_request(request, &self.reserved_ports)?;
+        let _creating = self.creating.lock().unwrap_or_else(|p| p.into_inner());
         self.check_linux_user(&new.name, &new.linux_user)?;
+        let had_dir = self.apps_root.layout(&new.name)?.app_dir.exists();
         let created_at_ms = now_ms(&self.clock)?;
         self.db
             .insert_app(&new, DesiredState::Stopped, created_at_ms)?;
@@ -526,6 +531,9 @@ impl Manager {
         if let Err(error) = self.install(&app, false) {
             if let Err(cleanup) = self.db.delete_app(&app.name) {
                 tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o cadastro do app");
+            }
+            if !had_dir && let Err(cleanup) = self.remove_app_dir(&app.name) {
+                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o diretório do app");
             }
             // A conta própria não existia antes desta criação: deixá-la recusaria a nova tentativa.
             if !app.linux_user.is_default_for(&app.name)

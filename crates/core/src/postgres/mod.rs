@@ -158,6 +158,11 @@ pub trait PgAdmin: Send + Sync {
     ) -> Result<(), CoreError>;
     fn dump(&self, ident: &DbIdent, dest: &Path) -> Result<(), CoreError>;
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError>;
+    /// O banco de hoje pode ser restaurado depois? Chamado antes de parar o app: se não pode, nem o
+    /// dump de segurança voltaria. Implementação padrão (dublês de teste): sim.
+    fn check_restorable(&self, _ident: &DbIdent) -> Result<(), CoreError> {
+        Ok(())
+    }
     /// Encerra as conexões e remove o banco e o papel. Idempotente: o que já não existe passa.
     fn drop_database(&self, ident: &DbIdent) -> Result<(), CoreError>;
 }
@@ -189,19 +194,30 @@ impl CliPgAdmin {
     }
 
     fn psql(&self, sql: String, password: Option<&Password>) -> Result<String, CoreError> {
+        self.psql_as(self.connection_args(ADMIN_DATABASE), None, sql, password)
+    }
+
+    /// `login` é a senha da conexão; `hide`, a que aparece no SQL e não pode sair na mensagem.
+    fn psql_as(
+        &self,
+        connection: Vec<String>,
+        login: Option<&Arc<Password>>,
+        sql: String,
+        hide: Option<&Password>,
+    ) -> Result<String, CoreError> {
         let mut args: Vec<String> = ["-X", "-q", "-t", "-A", "-v", "ON_ERROR_STOP=1"]
             .iter()
             .map(|s| (*s).to_string())
             .collect();
-        args.extend(self.connection_args(ADMIN_DATABASE));
+        args.extend(connection);
         let spec = CommandSpec {
             program: self.settings.binary("psql"),
             args,
             stdin: Some(sql),
-            pg_password: None,
+            pg_password: login.map(Arc::clone),
             timeout: self.settings.command_timeout,
         };
-        self.exec(&spec, password, "psql")
+        self.exec(&spec, hide, "psql")
     }
 
     fn exec(
@@ -320,25 +336,72 @@ impl PgAdmin for CliPgAdmin {
     /// cópia e pode desfazer o `SET ROLE` do `--role`. Por isso a conexão é de um papel temporário
     /// sem privilégio próprio, só membro do papel da app, e não do superusuário.
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError> {
-        let password = Arc::new(Password::generate(&OsRandom)?);
-        self.open_restore_role(ident, &password)?;
-        let restored = self.restore_as_member(ident, src, &password);
-        self.close_restore_role(ident);
-        restored
+        self.as_restore_role(ident, |password| {
+            self.restore_as_member(ident, src, password)
+        })
+    }
+
+    fn check_restorable(&self, ident: &DbIdent) -> Result<(), CoreError> {
+        let chained = self.as_restore_role(ident, |password| {
+            self.psql_as(
+                self.connection_args_as(&ident.restore_role(), ident.database()),
+                Some(password),
+                CHAINED_GRANTS_SQL.to_string(),
+                Some(password),
+            )
+        })?;
+        if chained.trim() == "0" {
+            return Ok(());
+        }
+        Err(CoreError::Conflict(
+            "o banco tem permissões concedidas por um papel que não é o dono do objeto, e a \
+             restauração não consegue recriá-las; veja docs/postgres.md"
+                .to_string(),
+        ))
     }
 }
 
+/// Permissões dadas por quem não é dono do objeto (`WITH GRANT OPTION`). O `pg_restore` as recria
+/// com `SET SESSION AUTHORIZATION`, que só um superusuário executa.
+const CHAINED_GRANTS_SQL: &str = "\
+SELECT count(*) FROM (\
+SELECT relowner, relacl FROM pg_catalog.pg_class \
+UNION ALL SELECT nspowner, nspacl FROM pg_catalog.pg_namespace \
+UNION ALL SELECT proowner, proacl FROM pg_catalog.pg_proc \
+UNION ALL SELECT typowner, typacl FROM pg_catalog.pg_type \
+UNION ALL SELECT lomowner, lomacl FROM pg_catalog.pg_largeobject_metadata \
+UNION ALL SELECT c.relowner, a.attacl FROM pg_catalog.pg_attribute a \
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid\
+) x(owner, acl), LATERAL pg_catalog.aclexplode(x.acl) g WHERE g.grantor <> x.owner;\n";
+
 impl CliPgAdmin {
+    /// Roda `work` com o papel temporário aberto e o desfaz no fim, com ou sem erro.
+    fn as_restore_role<T>(
+        &self,
+        ident: &DbIdent,
+        work: impl FnOnce(&Arc<Password>) -> Result<T, CoreError>,
+    ) -> Result<T, CoreError> {
+        let password = Arc::new(Password::generate(&OsRandom)?);
+        self.open_restore_role(ident, &password)?;
+        let result = work(&password);
+        self.close_restore_role(ident, &password);
+        result
+    }
+
+    /// Código do dump pode ter mudado a senha, as configurações e os objetos do papel, e ele pode
+    /// ter sobrado de uma restauração interrompida: tudo volta ao começo aqui.
     fn open_restore_role(&self, ident: &DbIdent, password: &Password) -> Result<(), CoreError> {
-        // O papel pode ter sobrado de uma restauração interrompida.
         let sql = format!(
             "DO $do$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {literal}) \
              THEN CREATE ROLE {temp}; END IF; END $do$;\n\
+             ALTER ROLE {temp} RESET ALL;\n\
+             ALTER ROLE {temp} IN DATABASE {db} RESET ALL;\n\
              ALTER ROLE {temp} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS \
              LOGIN PASSWORD {password};\n\
              GRANT {role} TO {temp};\n",
             literal = sql_literal(&ident.restore_role()),
             temp = sql_ident(&ident.restore_role()),
+            db = sql_ident(ident.database()),
             role = sql_ident(ident.role()),
             password = sql_literal(password.expose()),
         );
@@ -376,17 +439,31 @@ impl CliPgAdmin {
         self.exec(&spec, Some(password), "pg_restore").map(|_| ())
     }
 
-    /// Tranca o papel antes de apagar: se ele ficou dono de algo no banco, o `DROP` falha e o que
-    /// sobra não entra mais. A próxima restauração o reaproveita, e remover o banco o apaga.
-    fn close_restore_role(&self, ident: &DbIdent) {
+    /// Passa ao app o que o papel tiver criado, tranca o papel e o apaga. Se algo falhar, ele fica
+    /// sem login; a próxima restauração o reaproveita, e remover o banco o apaga.
+    fn close_restore_role(&self, ident: &DbIdent, password: &Arc<Password>) {
         let temp = sql_ident(&ident.restore_role());
+        let warn = |result: Result<(), CoreError>| {
+            if let Err(error) = result {
+                tracing::warn!(%error, "não consegui desfazer o papel temporário da restauração");
+            }
+        };
+        warn(self.open_restore_role(ident, password));
+        // No banco do app, então com o papel temporário, nunca com o superusuário.
+        let hand_over = format!(
+            "REASSIGN OWNED BY {temp} TO {role};\nDROP OWNED BY {temp};\n",
+            role = sql_ident(ident.role()),
+        );
+        let connection = self.connection_args_as(&ident.restore_role(), ident.database());
+        warn(
+            self.psql_as(connection, Some(password), hand_over, Some(password))
+                .map(|_| ()),
+        );
         for sql in [
             format!("ALTER ROLE {temp} NOLOGIN PASSWORD NULL;\n"),
             format!("DROP ROLE {temp};\n"),
         ] {
-            if let Err(error) = self.psql(sql, None) {
-                tracing::warn!(%error, "não consegui desfazer o papel temporário da restauração");
-            }
+            warn(self.psql(sql, None).map(|_| ()));
         }
     }
 }

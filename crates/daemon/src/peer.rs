@@ -114,18 +114,18 @@ impl RateLimiter {
 
 /// Tentativas sem token válido por minuto e por IP de origem, antes de responder 429.
 pub const AUTH_FAIL_LIMIT: u32 = 20;
-/// Quantos IPs o guarda lembra; cheio, os de janela vencida saem e, se ainda cheio, o IP novo
-/// divide um balde de transbordo (nunca cresce sem teto).
+/// Quantos IPs o guarda lembra; cheio, os de janela vencida saem e, se ainda cheio, o de janela
+/// mais antiga dá lugar ao novo (nunca cresce sem teto).
 const GUARD_CAPACITY: usize = 4096;
 
 type Window = (Instant, u32);
 
-/// Conta, por IP de origem, os 401 de uma rota sem outra autenticação antes dela (a de par e a do
-/// webhook) e barra quem passa do limite. Sem isso um laço de credenciais erradas tentaria sem
-/// freio, já que o balde de `RateLimiter` só vê quem autenticou.
+/// Conta os 401 da rota de par por IP de origem e barra quem passa do limite. Sem isso um laço de
+/// tokens errados tentaria sem freio, já que o balde de `RateLimiter` só vê quem autenticou.
 ///
-/// A vaga é reservada antes de atender e devolvida se a resposta não for 401: pedidos em paralelo
-/// não passam todos pela checagem antes de a primeira falha ser contada.
+/// A vaga é reservada antes de conferir o token e devolvida assim que ele é aceito: pedidos em
+/// paralelo não passam todos pela checagem antes de a primeira falha ser contada, e quem autentica
+/// não fica limitado pelo número de pedidos em andamento.
 pub struct AuthFailGuard {
     limit: u32,
     seen: Mutex<HashMap<Option<IpAddr>, Window>>,
@@ -183,13 +183,14 @@ impl AuthFailGuard {
         if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
             map.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
         }
-        // Ainda cheio depois de limpar: o IP novo divide o balde de transbordo (`None`), tanto para
-        // conferir quanto para contar.
-        let key = if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
-            None
-        } else {
-            key
-        };
+        // Ainda cheio depois de limpar: sai a janela mais antiga. Um balde dividido entre os IPs
+        // novos barraria junto um par com o token certo.
+        if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
+            let oldest = map.iter().min_by_key(|(_, e)| e.0).map(|(key, _)| *key);
+            if let Some(oldest) = oldest {
+                map.remove(&oldest);
+            }
+        }
         let entry = map.entry(key).or_insert((now, 0));
         if now.duration_since(entry.0) >= WINDOW {
             *entry = (now, 0);
@@ -220,19 +221,32 @@ pub(crate) fn request_ip(request: &Request) -> Option<IpAddr> {
     client_ip(socket, forwarded)
 }
 
+/// A vaga do pedido, entregue pelo [`auth_fail_guard`] a quem roda depois da autenticação.
+#[derive(Clone)]
+struct PendingAuth(Arc<Mutex<Option<Reservation>>>);
+
+impl PendingAuth {
+    fn take(&self) -> Option<Reservation> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).take()
+    }
+}
+
 /// Fica fora da autenticação: barra o IP que esgotou as tentativas falhas (429 + `Retry-After`) e
 /// conta cada 401 que a rota devolve.
 pub async fn auth_fail_guard(
     State(guard): State<Arc<AuthFailGuard>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
-    let reservation = match guard.begin(request_ip(&request), Instant::now()) {
-        Ok(reservation) => reservation,
+    let pending = match guard.begin(request_ip(&request), Instant::now()) {
+        Ok(reservation) => PendingAuth(Arc::new(Mutex::new(Some(reservation)))),
         Err(wait) => return too_many(wait),
     };
+    request.extensions_mut().insert(pending.clone());
     let response = next.run(request).await;
-    if response.status() == StatusCode::UNAUTHORIZED {
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Some(reservation) = pending.take()
+    {
         reservation.fail();
     }
     response
@@ -250,9 +264,13 @@ pub(crate) fn too_many(wait: Duration) -> Response {
 
 pub async fn rate_limit(
     State(limiter): State<Arc<RateLimiter>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    // Só roda depois da autenticação: o token valeu, então a vaga do guarda volta já.
+    if let Some(pending) = request.extensions_mut().remove::<PendingAuth>() {
+        drop(pending.take());
+    }
     match limiter.check(Instant::now()) {
         Ok(()) => next.run(request).await,
         Err(wait) => too_many(wait),
@@ -358,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_map_still_limits_new_ips_through_the_shared_bucket() {
+    fn a_full_map_limits_each_new_ip_on_its_own() {
         let now = Instant::now();
         let guard = Arc::new(AuthFailGuard::new(3));
         for n in 0..u32::try_from(GUARD_CAPACITY).unwrap() {
@@ -370,7 +388,8 @@ mod tests {
             guard.begin(fresh, now).unwrap().fail();
         }
         assert!(guard.begin(fresh, now).is_err());
-        assert!(guard.begin(fresh, now + WINDOW).is_ok());
+        assert!(guard.begin(ip("203.0.113.10"), now).is_ok());
+        assert!(guard.lock().len() <= GUARD_CAPACITY);
     }
 
     #[test]
