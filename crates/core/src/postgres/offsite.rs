@@ -105,6 +105,7 @@ impl OffsiteCommand {
             program,
             args,
             stdin: None,
+            pg_password: None,
             timeout,
         };
         match runner.run(&spec) {

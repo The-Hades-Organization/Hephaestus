@@ -174,7 +174,7 @@ impl Drop for Harness {
     }
 }
 
-fn harness(with_secret: bool) -> Harness {
+fn harness(with_secret: bool, workflow_run: bool) -> Harness {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
     let dir = std::env::temp_dir().join(format!(
         "hph-hooks-{}-{}",
@@ -189,6 +189,7 @@ fn harness(with_secret: bool) -> Harness {
     let mut github = GithubSource::new(REPO, "loja-{tag}-{arch}", None).unwrap();
     if with_secret {
         github.webhook_secret = Some(Secret::new(SECRET.to_string()));
+        github.webhook_workflow_run = workflow_run;
     }
     settings.apps.entry("loja".to_string()).or_default().github = Some(github);
     let runtime = DeployRuntime {
@@ -299,7 +300,10 @@ async fn signed_hook(h: &Harness, event: &str, delivery: Option<&str>, payload: 
 }
 
 async fn with_app(with_secret: bool) -> Harness {
-    let h = harness(with_secret);
+    create_app(harness(with_secret, false)).await
+}
+
+async fn create_app(h: Harness) -> Harness {
     let app = json!({ "name": "loja", "port": 8080, "memory_max_mb": 64, "cpu_quota_percent": 50 });
     let reply = root(&h, Method::POST, "/v1/apps", Some(app)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
@@ -471,4 +475,121 @@ async fn the_remote_listing_and_the_pull_route_work_for_an_authorized_caller() {
     .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND, "{:?}", missing.body);
     assert_eq!(missing.body["code"], "release_not_found");
+}
+
+fn finished_run(event: Option<&str>, head: Option<&str>) -> Value {
+    let mut run = json!({ "conclusion": "success", "head_branch": "v1.0.0" });
+    if let Some(event) = event {
+        run["event"] = event.into();
+    }
+    if let Some(head) = head {
+        run["head_repository"] = json!({ "full_name": head });
+    }
+    json!({
+        "action": "completed",
+        "repository": { "full_name": REPO },
+        "workflow_run": run
+    })
+}
+
+#[tokio::test]
+async fn a_run_from_a_fork_or_a_pull_request_never_deploys() {
+    let h = create_app(harness(true, true)).await;
+    let cases = [
+        (Some("pull_request"), Some("mallory/loja")),
+        (Some("push"), Some("mallory/loja")),
+        (Some("pull_request"), Some(REPO)),
+        (Some("pull_request_target"), Some(REPO)),
+        (Some("push"), None),
+        (None, Some(REPO)),
+    ];
+    for (n, (event, head)) in cases.into_iter().enumerate() {
+        let id = format!("fork-{n}");
+        let reply = signed_hook(&h, "workflow_run", Some(&id), &finished_run(event, head)).await;
+        assert_eq!(reply.body["status"], "ignored", "{event:?} {head:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_run_of_a_tag_pushed_to_the_repository_still_deploys() {
+    let h = create_app(harness(true, true)).await;
+    let run = finished_run(Some("push"), Some(REPO));
+    let reply = signed_hook(&h, "workflow_run", Some("tag-1"), &run).await;
+    assert_eq!(reply.body["status"], "accepted", "{:?}", reply.body);
+    assert_eq!(installed_versions(&h).await, ["v1.0.0"]);
+}
+
+/// Pedido pelo Caddy: o socket é loopback e a origem vem no `X-Forwarded-For`.
+async fn hook_from(
+    h: &Harness,
+    app: &str,
+    ip: &str,
+    secret: &str,
+    body: Body,
+    raw: &[u8],
+) -> Reply {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/v1/hooks/github/{app}"))
+        .header("x-github-event", "ping")
+        .header("x-forwarded-for", ip)
+        .header("x-hub-signature-256", sign(secret, raw))
+        .body(body)
+        .unwrap();
+    let socket: std::net::SocketAddr = "127.0.0.1:5000".parse().unwrap();
+    request.extensions_mut().insert(ConnectInfo(socket));
+    call(&h.http, request).await
+}
+
+#[tokio::test]
+async fn bad_signatures_never_block_a_real_delivery_even_from_the_same_address() {
+    let h = with_app(true).await;
+    let mut last = StatusCode::OK;
+    for _ in 0..100 {
+        last = hook_from(&h, "loja", "203.0.113.9", "errado", Body::from("{}"), b"{}")
+            .await
+            .status;
+    }
+    assert_eq!(last, StatusCode::UNAUTHORIZED);
+    let real = hook_from(&h, "loja", "203.0.113.9", SECRET, Body::from("{}"), b"{}").await;
+    assert_eq!(real.status, StatusCode::OK);
+}
+
+fn stall(h: &Arc<Harness>, ip: String) -> tokio::task::JoinHandle<Reply> {
+    let h = Arc::clone(h);
+    tokio::spawn(async move {
+        let body = Body::from_stream(tokio_stream::pending::<Result<Vec<u8>, CoreError>>());
+        hook_from(&h, "loja", &ip, SECRET, body, b"{}").await
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_bodies_delay_a_real_delivery_but_do_not_refuse_it() {
+    let h = Arc::new(with_app(true).await);
+    let mut stalled: Vec<_> = (0..4)
+        .flat_map(|n| (0..4).map(move |_| format!("198.51.100.{n}")))
+        .map(|ip| stall(&h, ip))
+        .collect();
+    // Uma máquina com um /64 inteiro conta como um endereço só.
+    stalled.extend((0..40).map(|n| stall(&h, format!("2001:db8::{n:x}"))));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let real = hook_from(&h, "loja", "203.0.113.9", SECRET, Body::from("{}"), b"{}").await;
+    assert_eq!(real.status, StatusCode::OK);
+    for task in stalled {
+        assert_ne!(task.await.unwrap().status, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_request_without_a_signature_is_refused_before_its_body() {
+    let h = with_app(true).await;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/hooks/github/loja")
+        .body(Body::from_stream(tokio_stream::pending::<
+            Result<Vec<u8>, CoreError>,
+        >()))
+        .unwrap();
+    let reply = tokio::time::timeout(Duration::from_secs(1), call(&h.http, request)).await;
+    assert_eq!(reply.unwrap().status, StatusCode::UNAUTHORIZED);
 }

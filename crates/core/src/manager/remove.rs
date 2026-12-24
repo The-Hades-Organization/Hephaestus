@@ -87,7 +87,12 @@ impl Manager {
             caddy.remove_route(name)?;
         }
         self.remove_app_dir(name)?;
-        self.users.remove_user(&app.linux_user)?;
+        // Só a conta padrão é certamente do app: uma escolhida no pedido pode ser de outro dono.
+        if app.linux_user.is_default_for(name) {
+            self.users.remove_user(&app.linux_user)?;
+        } else {
+            tracing::warn!(app = %name, user = %app.linux_user, "a conta Linux escolhida para o app ficou no sistema");
+        }
         let meta = access_meta(caller.actor.interface(), &caller.request_id);
         self.authz.remove_app_grants(name.as_str(), &meta)?;
         self.db.delete_app(name)?;
@@ -124,7 +129,7 @@ impl Manager {
             .map(|entry| entry.id))
     }
 
-    fn remove_app_dir(&self, name: &AppName) -> Result<(), CoreError> {
+    pub(crate) fn remove_app_dir(&self, name: &AppName) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(name)?;
         match std::fs::remove_dir_all(&layout.app_dir) {
             Ok(()) => Ok(()),

@@ -387,10 +387,11 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
   - `peer_rate_per_minute` (default 600, 1 to 100000) is the bucket for whoever authenticated.
   - `peer_max_body_bytes` (default 64 KiB, 1 KiB to 1 MiB) caps the body.
   - A missing or invalid token has a bucket of its own, per source IP: 20 responses of 401 per minute, then
-    the IP gets 429 (even with the right token) until the window turns over.
+    the IP gets 429 (even with the right token) until the window turns over. A request holds a slot
+    until its token is accepted, so a parallel burst does not get past the limit.
   - The IP is the socket's; when it comes from loopback (Caddy), the last `X-Forwarded-For` value counts.
   - Every excess returns 429 with `Retry-After`.
-  - The guard remembers up to 4096 IPs; when full, a new IP shares an overflow bucket.
+  - The guard remembers up to 4096 addresses; when full, the oldest window gives way. An IPv6 counts as its /64.
 - **Conservative client.** No redirects; `timeout_secs` from 1 to 60 (default 5); a response of at most 8 MiB;
   and a token file with mode 0600 owned by the process user or root (uid by syscall; fails closed). The pin is
   `ca_file`: the client trusts only that PEM. `http` is valid only on loopback.

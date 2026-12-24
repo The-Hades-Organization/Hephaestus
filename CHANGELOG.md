@@ -13,6 +13,20 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - The documentation under `docs/` is in English, with new file names. The CLI, the panel, the MCP tool descriptions and the code comments stay in Brazilian Portuguese.
 - Dependencies: `strig` 1.0, the RustCrypto line (`argon2` 0.6, `chacha20poly1305` 0.11, `hmac` 0.13, `sha2` 0.11), `zbus` 6, `rusqlite` 0.44, `askama` 0.16 and `toml` 1. Authorization keeps its rule (the grant closest to the resource decides), now named in the engine because the default of `strig` 1.0 changed. Stored password hashes, the env history and the audit trail stay valid.
+- The panel limits login attempts by name and by source address, so a single address no longer locks a user out for everyone.
+- The migration output is no longer stored in the audit trail.
+- `apps create --linux-user` refuses an account that already exists or that starts with `hph-`, and removing the app keeps an account chosen this way.
+
+### Security
+
+- A panel user whose last role was revoked no longer gets `admin` back when the daemon starts. Users who lost access before this release and got `admin` back on a restart keep it: check `hephaestus grants list`.
+- The webhook ignores a `workflow_run` that does not come from the configured repository or that a pull request triggered. Before, with `webhook_workflow_run` on, a pull request from a fork could choose which published release was installed.
+- Restoring a backup no longer runs `pg_restore` as the PostgreSQL superuser. Code in an app's own database could use the restore to become superuser.
+- The values of the app's `env` file are masked in the migration output. Trails written before this release may hold values that a migration printed: rotate those secrets.
+- Login and peer token attempts count before they are checked, so a parallel burst no longer gets past the limit, and filling the limiter's memory no longer turns it off.
+- The webhook limits how many bodies it reads at a time and for how long, keeps no state for unknown apps, and does not count invalid signatures, so they do not use up the quota of real deliveries.
+- A background process left by a migration no longer holds the app's deploy lock.
+- Planning or applying a config file no longer tells a caller without access whether an app name exists.
 
 ## [0.1.0] - 2026-11-28
 

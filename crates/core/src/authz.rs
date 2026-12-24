@@ -442,16 +442,29 @@ impl Authz {
         }
     }
 
-    /// Dá `role` a `subject` pela `Governance`, com o ator `system` (auditado), só se ele ainda não
-    /// tem papel nenhum. Devolve `true` quando atribuiu. Serve ao daemon para os usuários do painel
+    /// A trilha registra alguma mudança de papel aplicada a `subject`? Ela é append-only, então
+    /// distingue quem nunca teve papel de quem teve e perdeu.
+    fn ever_had_a_role(&self, subject: &str) -> Result<bool, CoreError> {
+        self.db.with(|conn| {
+            Ok(conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM audit_log \
+                 WHERE json_extract(record, '$.role.subject') = ?1 \
+                   AND json_extract(record, '$.outcome') = 'applied')",
+                params![subject],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    /// Dá `role` a `subject` pela `Governance`, com o ator `system` (auditado), só se ele não tem
+    /// nem nunca teve papel: quem teve o último papel revogado continua sem acesso. Devolve `true`
+    /// quando atribuiu. Serve ao daemon para os usuários do painel
     /// criados no arquivo de configuração, que nascem sem papel.
     pub fn ensure_first_role(&self, subject: &str, role: &str) -> Result<bool, CoreError> {
         let _guard = self.lock_changes();
         let mutation = self.role_mutation(subject, role, true)?;
-        if !self
-            .roles_of(&Actor::parse(subject)?.to_string())?
-            .is_empty()
-        {
+        let id = Actor::parse(subject)?.to_string();
+        if !self.roles_of(&id)?.is_empty() || self.ever_had_a_role(&id)? {
             return Ok(false);
         }
         let system = Subject::user(Actor::System.to_string());
@@ -1271,5 +1284,22 @@ mod tests {
         assign(&authz, "panel:leo", ROLE_READER);
         assert!(!authz.ensure_first_role("panel:leo", ROLE_ADMIN).unwrap());
         assert_eq!(authz.roles_of("panel:leo").unwrap(), vec![ROLE_READER]);
+    }
+
+    #[test]
+    fn first_role_never_comes_back_to_a_user_whose_last_role_was_revoked() {
+        for role in [ROLE_READER, ROLE_ADMIN] {
+            let authz = setup();
+            assign(&authz, "panel:vitima", role);
+            let revoke = GrantChange::RevokeRole {
+                subject: "panel:vitima".into(),
+                role: role.into(),
+            };
+            authz
+                .change(&caller("cli:root"), &revoke, &Attributes::new())
+                .unwrap();
+            assert!(!authz.ensure_first_role("panel:vitima", ROLE_ADMIN).unwrap());
+            assert!(authz.roles_of("panel:vitima").unwrap().is_empty());
+        }
     }
 }

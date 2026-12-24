@@ -5,6 +5,10 @@ use crate::error::CoreError;
 pub trait UserProvisioner: Send + Sync {
     /// Idempotente: não falha se o usuário já existe.
     fn ensure_user(&self, user: &LinuxUser) -> Result<(), CoreError>;
+    /// A conta já existe no sistema? Implementação padrão (dublês de teste): não.
+    fn exists(&self, _user: &LinuxUser) -> Result<bool, CoreError> {
+        Ok(false)
+    }
     /// Idempotente: não falha se o usuário já não existe. Implementação padrão: nada a remover.
     fn remove_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
         Ok(())

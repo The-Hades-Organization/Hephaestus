@@ -222,9 +222,6 @@ impl Manager {
         let outcome = self.activate_upload(&ticket, received, &mut extras);
         let mut params = ticket.params();
         params["size_bytes"] = received.size_bytes.into();
-        if let Some(output) = &extras.migration_output {
-            params["migration_output"] = output.clone().into();
-        }
         if !extras.stages.is_empty() {
             params["stages"] = extras.stages.clone().into();
         }
@@ -399,6 +396,9 @@ impl Manager {
             }
         };
         if !report.success {
+            // A saída não entra na trilha, que todo `leitor` lê e que não pode ser corrigida depois.
+            // Sem release não há relatório de deploy: ela só existe no log do daemon.
+            tracing::warn!(app = %app.name, output = %report.output, "a migração falhou");
             self.discard_release(layout, &app.name, &release.version);
             let reason = report.reason.as_deref().unwrap_or("falhou");
             return Err(CoreError::Conflict(format!("migração {reason}")));

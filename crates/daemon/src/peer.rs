@@ -17,6 +17,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hephaestus_api::ErrorCode;
 use hephaestus_core::actor::{Actor, PeerRole};
+use hephaestus_core::net::client_ip;
 
 use crate::auth::{TokenKind, parse_digest, sha256_hex};
 use crate::config::TokenConfig;
@@ -113,16 +114,51 @@ impl RateLimiter {
 
 /// Tentativas sem token válido por minuto e por IP de origem, antes de responder 429.
 pub const AUTH_FAIL_LIMIT: u32 = 20;
-/// Quantos IPs o guarda lembra; cheio, os de janela vencida saem e, se ainda cheio, o IP novo
-/// divide um balde de transbordo (nunca cresce sem teto).
+/// Quantos IPs o guarda lembra; cheio, os de janela vencida saem e, se ainda cheio, o de janela
+/// mais antiga dá lugar ao novo (nunca cresce sem teto).
 const GUARD_CAPACITY: usize = 4096;
 
+type Window = (Instant, u32);
+
 /// Conta os 401 da rota de par por IP de origem e barra quem passa do limite. Sem isso um laço de
-/// tokens errados tentaria adivinhar token sem freio, já que o balde de `RateLimiter` só vê quem
-/// autenticou.
+/// tokens errados tentaria sem freio, já que o balde de `RateLimiter` só vê quem autenticou.
+///
+/// A vaga é reservada antes de conferir o token e devolvida assim que ele é aceito: pedidos em
+/// paralelo não passam todos pela checagem antes de a primeira falha ser contada, e quem autentica
+/// não fica limitado pelo número de pedidos em andamento.
 pub struct AuthFailGuard {
     limit: u32,
-    seen: Mutex<HashMap<Option<IpAddr>, (Instant, u32)>>,
+    seen: Mutex<HashMap<Option<IpAddr>, Window>>,
+}
+
+/// Vaga de um pedido em andamento. Largada sem [`Reservation::fail`], volta para o balde.
+pub struct Reservation {
+    guard: Arc<AuthFailGuard>,
+    key: Option<IpAddr>,
+    start: Instant,
+    failed: bool,
+}
+
+impl Reservation {
+    /// A credencial era inválida: a vaga fica gasta até a janela virar.
+    pub fn fail(mut self) {
+        self.failed = true;
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if self.failed {
+            return;
+        }
+        let mut map = self.guard.lock();
+        if let Some(entry) = map.get_mut(&self.key).filter(|e| e.0 == self.start) {
+            entry.1 = entry.1.saturating_sub(1);
+            if entry.1 == 0 {
+                map.remove(&self.key);
+            }
+        }
+    }
 }
 
 impl AuthFailGuard {
@@ -133,58 +169,47 @@ impl AuthFailGuard {
         }
     }
 
-    fn slot(map: &mut HashMap<Option<IpAddr>, (Instant, u32)>, key: Option<IpAddr>, now: Instant) {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Option<IpAddr>, Window>> {
+        self.seen.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Reserva uma vaga, ou `Err(espera)` se o IP já gastou as desta janela.
+    pub fn begin(
+        self: &Arc<Self>,
+        key: Option<IpAddr>,
+        now: Instant,
+    ) -> Result<Reservation, Duration> {
+        let mut map = self.lock();
         if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
             map.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
         }
-    }
-
-    /// `Err(espera)` se o IP já esgotou as tentativas falhas desta janela.
-    pub fn check(&self, key: Option<IpAddr>, now: Instant) -> Result<(), Duration> {
-        let map = self.seen.lock().unwrap_or_else(|p| p.into_inner());
-        match map.get(&key) {
-            Some((start, count)) if now.duration_since(*start) < WINDOW && *count >= self.limit => {
-                Err(WINDOW.saturating_sub(now.duration_since(*start)))
+        // Ainda cheio depois de limpar: sai a janela mais antiga. Um balde dividido entre os IPs
+        // novos barraria junto um par com o token certo.
+        if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
+            let oldest = map.iter().min_by_key(|(_, e)| e.0).map(|(key, _)| *key);
+            if let Some(oldest) = oldest {
+                map.remove(&oldest);
             }
-            _ => Ok(()),
         }
-    }
-
-    pub fn record_failure(&self, key: Option<IpAddr>, now: Instant) {
-        let mut map = self.seen.lock().unwrap_or_else(|p| p.into_inner());
-        Self::slot(&mut map, key, now);
-        // Ainda cheio depois de limpar: soma no balde de transbordo (`None`).
-        let key = if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
-            None
-        } else {
-            key
-        };
         let entry = map.entry(key).or_insert((now, 0));
         if now.duration_since(entry.0) >= WINDOW {
             *entry = (now, 0);
         }
-        entry.1 = entry.1.saturating_add(1);
+        if entry.1 >= self.limit {
+            return Err(WINDOW.saturating_sub(now.duration_since(entry.0)));
+        }
+        entry.1 += 1;
+        Ok(Reservation {
+            guard: Arc::clone(self),
+            key,
+            start: entry.0,
+            failed: false,
+        })
     }
 }
 
-/// IP do cliente: o do socket; se o socket é loopback (o Caddy), o último valor de
-/// `X-Forwarded-For`, que é o que o Caddy acrescenta. De fora do loopback o cabeçalho é ignorado.
-pub fn client_key(socket: Option<SocketAddr>, forwarded: Option<&str>) -> Option<IpAddr> {
-    let ip = socket?.ip();
-    let forwarded = forwarded
-        .filter(|_| ip.is_loopback())
-        .and_then(|value| value.rsplit(',').next())
-        .and_then(|last| last.trim().parse::<IpAddr>().ok());
-    Some(forwarded.unwrap_or(ip))
-}
-
-/// Fica fora da autenticação: barra o IP que esgotou as tentativas falhas (429 + `Retry-After`) e
-/// conta cada 401 que a rota devolve.
-pub async fn auth_fail_guard(
-    State(guard): State<Arc<AuthFailGuard>>,
-    request: Request,
-    next: Next,
-) -> Response {
+/// IP de origem do pedido, pela regra de [`client_ip`].
+pub(crate) fn request_ip(request: &Request) -> Option<IpAddr> {
     let socket = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
@@ -193,18 +218,41 @@ pub async fn auth_fail_guard(
         .headers()
         .get("x-forwarded-for")
         .and_then(|value| value.to_str().ok());
-    let key = client_key(socket, forwarded);
-    if let Err(wait) = guard.check(key, Instant::now()) {
-        return too_many(wait);
+    client_ip(socket, forwarded)
+}
+
+/// A vaga do pedido, entregue pelo [`auth_fail_guard`] a quem roda depois da autenticação.
+#[derive(Clone)]
+struct PendingAuth(Arc<Mutex<Option<Reservation>>>);
+
+impl PendingAuth {
+    fn take(&self) -> Option<Reservation> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
+}
+
+/// Fica fora da autenticação: barra o IP que esgotou as tentativas falhas (429 + `Retry-After`) e
+/// conta cada 401 que a rota devolve.
+pub async fn auth_fail_guard(
+    State(guard): State<Arc<AuthFailGuard>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let pending = match guard.begin(request_ip(&request), Instant::now()) {
+        Ok(reservation) => PendingAuth(Arc::new(Mutex::new(Some(reservation)))),
+        Err(wait) => return too_many(wait),
+    };
+    request.extensions_mut().insert(pending.clone());
     let response = next.run(request).await;
-    if response.status() == StatusCode::UNAUTHORIZED {
-        guard.record_failure(key, Instant::now());
+    if response.status() == StatusCode::UNAUTHORIZED
+        && let Some(reservation) = pending.take()
+    {
+        reservation.fail();
     }
     response
 }
 
-fn too_many(wait: Duration) -> Response {
+pub(crate) fn too_many(wait: Duration) -> Response {
     let mut response =
         ApiError::new(ErrorCode::RateLimited, "pedidos demais; tente de novo").into_response();
     let seconds = wait.as_secs().max(1).to_string();
@@ -216,9 +264,13 @@ fn too_many(wait: Duration) -> Response {
 
 pub async fn rate_limit(
     State(limiter): State<Arc<RateLimiter>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
+    // Só roda depois da autenticação: o token valeu, então a vaga do guarda volta já.
+    if let Some(pending) = request.extensions_mut().remove::<PendingAuth>() {
+        drop(pending.take());
+    }
     match limiter.check(Instant::now()) {
         Ok(()) => next.run(request).await,
         Err(wait) => too_many(wait),
@@ -293,39 +345,51 @@ mod tests {
         assert!(PeerTable::from_config(&[token]).is_empty());
     }
 
-    #[test]
-    fn guard_blocks_one_ip_after_the_limit_and_reopens() {
-        let start = Instant::now();
-        let guard = AuthFailGuard::new(3);
-        let a = Some("203.0.113.9".parse().unwrap());
-        let b = Some("203.0.113.10".parse().unwrap());
-        for _ in 0..3 {
-            assert!(guard.check(a, start).is_ok());
-            guard.record_failure(a, start);
-        }
-        assert!(guard.check(a, start + Duration::from_secs(5)).is_err());
-        assert!(guard.check(b, start).is_ok());
-        assert!(guard.check(a, start + WINDOW).is_ok());
+    fn ip(text: &str) -> Option<IpAddr> {
+        Some(text.parse().unwrap())
     }
 
     #[test]
-    fn client_key_trusts_forwarded_for_only_from_loopback() {
-        let loopback: SocketAddr = "127.0.0.1:5000".parse().unwrap();
-        let outside: SocketAddr = "198.51.100.7:5000".parse().unwrap();
-        let expect = |ip: &str| Some(ip.parse::<IpAddr>().unwrap());
-        assert_eq!(
-            client_key(Some(loopback), Some("9.9.9.9, 203.0.113.9")),
-            expect("203.0.113.9")
-        );
-        assert_eq!(
-            client_key(Some(outside), Some("203.0.113.9")),
-            expect("198.51.100.7")
-        );
-        assert_eq!(
-            client_key(Some(loopback), Some("lixo")),
-            expect("127.0.0.1")
-        );
-        assert_eq!(client_key(None, Some("203.0.113.9")), None);
+    fn guard_blocks_one_ip_after_the_limit_and_reopens() {
+        let start = Instant::now();
+        let guard = Arc::new(AuthFailGuard::new(3));
+        let (a, b) = (ip("203.0.113.9"), ip("203.0.113.10"));
+        for _ in 0..3 {
+            guard.begin(a, start).unwrap().fail();
+        }
+        assert!(guard.begin(a, start + Duration::from_secs(5)).is_err());
+        assert!(guard.begin(b, start).is_ok());
+        assert!(guard.begin(a, start + WINDOW).is_ok());
+    }
+
+    #[test]
+    fn requests_in_flight_count_against_the_limit_until_they_succeed() {
+        let now = Instant::now();
+        let guard = Arc::new(AuthFailGuard::new(3));
+        let a = ip("203.0.113.9");
+        let burst: Vec<_> = (0..3).map(|_| guard.begin(a, now).unwrap()).collect();
+        assert!(guard.begin(a, now).is_err());
+        drop(burst);
+        for _ in 0..50 {
+            assert!(guard.begin(a, now).is_ok(), "sucesso não gasta vaga");
+        }
+    }
+
+    #[test]
+    fn a_full_map_limits_each_new_ip_on_its_own() {
+        let now = Instant::now();
+        let guard = Arc::new(AuthFailGuard::new(3));
+        for n in 0..u32::try_from(GUARD_CAPACITY).unwrap() {
+            let key = Some(IpAddr::from(std::net::Ipv4Addr::from(n)));
+            guard.begin(key, now).unwrap().fail();
+        }
+        let fresh = ip("203.0.113.9");
+        for _ in 0..3 {
+            guard.begin(fresh, now).unwrap().fail();
+        }
+        assert!(guard.begin(fresh, now).is_err());
+        assert!(guard.begin(ip("203.0.113.10"), now).is_ok());
+        assert!(guard.lock().len() <= GUARD_CAPACITY);
     }
 
     #[test]

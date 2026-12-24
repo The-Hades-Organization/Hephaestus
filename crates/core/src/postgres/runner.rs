@@ -3,7 +3,10 @@
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+use super::secret::Password;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 /// Saída guardada por stream; o resto é lido e descartado para o processo não travar no pipe.
@@ -15,6 +18,8 @@ pub struct CommandSpec {
     pub args: Vec<String>,
     /// Texto enviado à entrada padrão (SQL com a senha, por exemplo: nunca vai em argumento).
     pub stdin: Option<String>,
+    /// Senha do PostgreSQL, entregue ao processo em `PGPASSWORD` (nunca em argumento).
+    pub pg_password: Option<Arc<Password>>,
     pub timeout: Duration,
 }
 
@@ -62,7 +67,11 @@ fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle
 
 impl CommandRunner for ProcessRunner {
     fn run(&self, spec: &CommandSpec) -> Result<CommandOutput, RunError> {
-        let mut child = Command::new(&spec.program)
+        let mut command = Command::new(&spec.program);
+        if let Some(password) = &spec.pg_password {
+            command.env("PGPASSWORD", password.expose());
+        }
+        let mut child = command
             .args(&spec.args)
             .stdin(if spec.stdin.is_some() {
                 Stdio::piped()
@@ -116,6 +125,7 @@ mod tests {
             program: program.to_string(),
             args: args.iter().map(ToString::to_string).collect(),
             stdin: None,
+            pg_password: None,
             timeout: Duration::from_millis(timeout_ms),
         }
     }

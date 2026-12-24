@@ -21,13 +21,6 @@ impl UseraddProvisioner {
         Self { passwd_file }
     }
 
-    fn exists(&self, user: &LinuxUser) -> Result<bool, CoreError> {
-        let passwd = std::fs::read_to_string(&self.passwd_file)?;
-        Ok(passwd
-            .lines()
-            .any(|line| line.split(':').next() == Some(user.as_str())))
-    }
-
     fn ids_of(&self, user: &LinuxUser) -> Result<(u32, u32), CoreError> {
         let passwd = std::fs::read_to_string(&self.passwd_file)?;
         passwd_ids(&passwd, user.as_str())
@@ -36,6 +29,13 @@ impl UseraddProvisioner {
 }
 
 impl UserProvisioner for UseraddProvisioner {
+    fn exists(&self, user: &LinuxUser) -> Result<bool, CoreError> {
+        let passwd = std::fs::read_to_string(&self.passwd_file)?;
+        Ok(passwd
+            .lines()
+            .any(|line| line.split(':').next() == Some(user.as_str())))
+    }
+
     fn ensure_user(&self, user: &LinuxUser) -> Result<(), CoreError> {
         if self.exists(user)? {
             return Ok(());

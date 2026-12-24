@@ -4,7 +4,8 @@
 //! reinício do daemon (decisão documentada). Todo método recebe o `Instant` atual, o que deixa o
 //! tempo sob controle dos testes.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -148,62 +149,163 @@ fn random_hex() -> Option<String> {
     Some(out)
 }
 
-/// Janela deslizante de falhas de login: `max_failures` por `window`, por chave (o usuário
-/// digitado, em minúsculas, e o endereço quando houver). Passou do teto, bloqueia até a falha mais
-/// antiga sair da janela.
+/// O que é contado a cada tentativa de login.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ThrottleKey {
+    /// Usuário digitado e endereço de origem (`None` quando a origem é o próprio host).
+    Pair(String, Option<IpAddr>),
+    User(String),
+    Address(IpAddr),
+}
+
+/// Tetos por janela.
+#[derive(Debug, Clone, Copy)]
+pub struct ThrottleLimits {
+    /// Do mesmo endereço contra o mesmo usuário.
+    pub pair: usize,
+    /// Contra o mesmo usuário, de qualquer endereço. Maior que `pair`, para que um endereço sozinho
+    /// não tranque a conta dos outros.
+    pub user: usize,
+    /// Do mesmo endereço, contra qualquer usuário.
+    pub address: usize,
+    pub window: Duration,
+}
+
+/// Janela deslizante de tentativas de login. A tentativa é contada antes de a senha ser conferida e
+/// só o sucesso a devolve: uma rajada em paralelo não passa toda pela checagem antes da primeira
+/// falha. Passou de um teto, bloqueia até a tentativa mais antiga dele sair da janela.
 pub struct LoginThrottle {
-    failures: Mutex<HashMap<String, VecDeque<Instant>>>,
-    max_failures: usize,
-    window: Duration,
+    attempts: Mutex<HashMap<ThrottleKey, VecDeque<Instant>>>,
+    limits: ThrottleLimits,
+    /// Usuários configurados: a contagem deles nunca é descartada para dar lugar a outra.
+    known: HashSet<String>,
     max_keys: usize,
 }
 
+/// Tentativa já contada, à espera do resultado.
+#[must_use]
+pub struct LoginAttempt {
+    user: String,
+    address: Option<IpAddr>,
+    at: Instant,
+}
+
+impl LoginAttempt {
+    fn keys(&self) -> Vec<ThrottleKey> {
+        let mut keys = vec![
+            ThrottleKey::Pair(self.user.clone(), self.address),
+            ThrottleKey::User(self.user.clone()),
+        ];
+        keys.extend(self.address.map(ThrottleKey::Address));
+        keys
+    }
+}
+
 impl LoginThrottle {
-    pub fn new(max_failures: usize, window: Duration) -> Self {
+    pub fn new(limits: ThrottleLimits, known: HashSet<String>) -> Self {
         Self {
-            failures: Mutex::new(HashMap::new()),
-            max_failures: max_failures.max(1),
-            window,
+            attempts: Mutex::new(HashMap::new()),
+            limits,
+            known,
             max_keys: 4096,
         }
     }
 
-    /// `Some(espera)` se a chave está bloqueada agora.
-    pub fn blocked(&self, key: &str, now: Instant) -> Option<Duration> {
+    fn limit_of(&self, key: &ThrottleKey) -> usize {
+        match key {
+            ThrottleKey::Pair(..) => self.limits.pair,
+            ThrottleKey::User(_) => self.limits.user,
+            ThrottleKey::Address(_) => self.limits.address,
+        }
+        .max(1)
+    }
+
+    /// Conta a tentativa, ou `Err(espera)` se algum teto já foi atingido (e então não conta nada).
+    /// Loopback não identifica quem pediu, então não vale como endereço.
+    pub fn begin(
+        &self,
+        user: &str,
+        address: Option<IpAddr>,
+        now: Instant,
+    ) -> Result<LoginAttempt, Duration> {
+        let attempt = LoginAttempt {
+            user: user.to_string(),
+            address: address.filter(|ip| !ip.is_loopback()),
+            at: now,
+        };
+        let keys = attempt.keys();
         let mut map = self.lock();
-        let queue = map.get_mut(key)?;
-        prune(queue, now, self.window);
-        if queue.len() < self.max_failures {
+        let mut wait: Option<Duration> = None;
+        for key in &keys {
+            let Some(queue) = map.get_mut(key) else {
+                continue;
+            };
+            prune(queue, now, self.limits.window);
+            if queue.len() >= self.limit_of(key)
+                && let Some(oldest) = queue.front()
+            {
+                let left = (*oldest + self.limits.window).saturating_duration_since(now);
+                wait = wait.max(Some(left));
+            }
+        }
+        if let Some(wait) = wait {
+            return Err(wait);
+        }
+        for key in keys {
+            if !map.contains_key(&key) {
+                self.make_room(&mut map, now);
+            }
+            map.entry(key).or_default().push_back(now);
+        }
+        Ok(attempt)
+    }
+
+    /// Login aceito: esquece as falhas deste usuário neste endereço e devolve a tentativa aos
+    /// outros tetos.
+    pub fn succeed(&self, attempt: &LoginAttempt) {
+        let mut map = self.lock();
+        for key in attempt.keys() {
+            if matches!(key, ThrottleKey::Pair(..)) {
+                map.remove(&key);
+                continue;
+            }
+            let Some(queue) = map.get_mut(&key) else {
+                continue;
+            };
+            if let Some(index) = queue.iter().position(|at| *at == attempt.at) {
+                queue.remove(index);
+            }
             if queue.is_empty() {
-                map.remove(key);
-            }
-            return None;
-        }
-        let oldest = *queue.front()?;
-        Some((oldest + self.window).saturating_duration_since(now))
-    }
-
-    pub fn record_failure(&self, key: &str, now: Instant) {
-        let mut map = self.lock();
-        if map.len() >= self.max_keys && !map.contains_key(key) {
-            let window = self.window;
-            map.retain(|_, queue| {
-                prune(queue, now, window);
-                !queue.is_empty()
-            });
-            if map.len() >= self.max_keys {
-                return;
+                map.remove(&key);
             }
         }
-        map.entry(key.to_string()).or_default().push_back(now);
     }
 
-    pub fn record_success(&self, key: &str) {
-        self.lock().remove(key);
+    /// Com o mapa cheio, tira o que venceu e, se não bastar, a chave parada há mais tempo que não
+    /// seja de um usuário configurado.
+    fn make_room(&self, map: &mut HashMap<ThrottleKey, VecDeque<Instant>>, now: Instant) {
+        if map.len() < self.max_keys {
+            return;
+        }
+        map.retain(|_, queue| {
+            prune(queue, now, self.limits.window);
+            !queue.is_empty()
+        });
+        if map.len() < self.max_keys {
+            return;
+        }
+        let idle = map
+            .iter()
+            .filter(|(key, _)| !matches!(key, ThrottleKey::User(user) if self.known.contains(user)))
+            .min_by_key(|(_, queue)| queue.back().copied())
+            .map(|(key, _)| key.clone());
+        if let Some(key) = idle {
+            map.remove(&key);
+        }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, VecDeque<Instant>>> {
-        self.failures
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ThrottleKey, VecDeque<Instant>>> {
+        self.attempts
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -292,42 +394,99 @@ mod tests {
         assert!(!csrf_matches("abc", ""));
     }
 
+    fn throttle() -> LoginThrottle {
+        let limits = ThrottleLimits {
+            pair: 3,
+            user: 6,
+            address: 5,
+            window: Duration::from_secs(60),
+        };
+        LoginThrottle::new(limits, HashSet::from(["ana".to_string()]))
+    }
+
+    fn from(n: u32) -> Option<IpAddr> {
+        Some(IpAddr::from(std::net::Ipv4Addr::from(0xCB00_7100 + n)))
+    }
+
     #[test]
     fn throttle_blocks_after_limit_and_releases() {
-        let throttle = LoginThrottle::new(3, Duration::from_secs(60));
+        let throttle = throttle();
         let t0 = Instant::now();
         for i in 0..3 {
-            assert!(
-                throttle
-                    .blocked("ana", t0 + Duration::from_secs(i))
-                    .is_none()
-            );
-            throttle.record_failure("ana", t0 + Duration::from_secs(i));
+            let at = t0 + Duration::from_secs(i);
+            assert!(throttle.begin("ana", None, at).is_ok());
         }
-        let wait = throttle
-            .blocked("ana", t0 + Duration::from_secs(10))
-            .unwrap();
+        let at = t0 + Duration::from_secs(10);
+        let wait = throttle.begin("ana", None, at).err().unwrap();
         assert_eq!(wait, Duration::from_secs(50));
-        assert!(
-            throttle
-                .blocked("bia", t0 + Duration::from_secs(10))
-                .is_none()
-        );
-        assert!(
-            throttle
-                .blocked("ana", t0 + Duration::from_secs(61))
-                .is_none()
-        );
+        assert!(throttle.begin("bia", None, at).is_ok());
+        let later = t0 + Duration::from_secs(61);
+        assert!(throttle.begin("ana", None, later).is_ok());
+    }
+
+    #[test]
+    fn attempts_in_flight_count_before_any_of_them_fails() {
+        let throttle = throttle();
+        let now = Instant::now();
+        let accepted = (0..50)
+            .filter(|_| throttle.begin("ana", from(1), now).is_ok())
+            .count();
+        assert_eq!(accepted, 3);
     }
 
     #[test]
     fn throttle_resets_on_success() {
-        let throttle = LoginThrottle::new(2, Duration::from_secs(60));
-        let t0 = Instant::now();
-        throttle.record_failure("ana", t0);
-        throttle.record_failure("ana", t0);
-        assert!(throttle.blocked("ana", t0).is_some());
-        throttle.record_success("ana");
-        assert!(throttle.blocked("ana", t0).is_none());
+        let throttle = throttle();
+        let now = Instant::now();
+        for _ in 0..20 {
+            let first = throttle.begin("ana", from(1), now);
+            assert!(first.is_ok());
+            let second = throttle.begin("ana", from(1), now).unwrap();
+            throttle.succeed(&second);
+            throttle.succeed(&first.unwrap());
+        }
+    }
+
+    #[test]
+    fn one_address_cannot_lock_a_user_out_everywhere_but_many_are_still_capped() {
+        let throttle = throttle();
+        let now = Instant::now();
+        while throttle.begin("ana", from(1), now).is_ok() {}
+        assert!(throttle.begin("ana", from(2), now).is_ok());
+        let accepted = (3..100)
+            .filter(|n| throttle.begin("ana", from(*n), now).is_ok())
+            .count();
+        assert_eq!(
+            accepted, 2,
+            "3 do primeiro endereço, 1 do segundo, teto de 6"
+        );
+    }
+
+    #[test]
+    fn one_address_is_capped_across_users_and_loopback_is_not_an_address() {
+        let throttle = throttle();
+        let now = Instant::now();
+        let tries = |address| {
+            (0..30)
+                .filter(|n| throttle.begin(&format!("u{n}"), address, now).is_ok())
+                .count()
+        };
+        assert_eq!(tries(from(1)), 5);
+        assert_eq!(tries(Some(IpAddr::from([127, 0, 0, 1]))), 30);
+    }
+
+    #[test]
+    fn a_flood_of_names_does_not_erase_the_count_of_a_configured_user() {
+        let mut throttle = throttle();
+        throttle.max_keys = 8;
+        let now = Instant::now();
+        for n in 1..=6 {
+            assert!(throttle.begin("ana", from(n), now).is_ok());
+        }
+        for n in 0..200 {
+            assert!(throttle.begin(&format!("x{n}"), None, now).is_ok());
+        }
+        assert!(throttle.begin("ana", from(99), now).is_err());
+        assert!(throttle.lock().len() <= 8);
     }
 }

@@ -219,6 +219,20 @@ fn given_a_reader_without_app_env_when_planning_env_names_then_it_is_warned_not_
 }
 
 #[test]
+fn given_no_access_when_planning_then_a_hidden_app_looks_the_same_as_a_missing_one() {
+    let fx = fixture();
+    let plan = |name: &str| {
+        let text = format!("version = 1\n[app]\nname = \"{name}\"\nport = 8099\n");
+        fx.manager
+            .plan_config(&caller("panel:estranho"), &text)
+            .unwrap_err()
+    };
+    let (hidden, missing) = (plan("loja"), plan("nao-existe"));
+    assert!(matches!(hidden, CoreError::NotFound), "{hidden:?}");
+    assert!(matches!(missing, CoreError::NotFound), "{missing:?}");
+}
+
+#[test]
 fn given_a_reader_when_applying_then_the_first_operation_is_denied() {
     let fx = fixture();
     give_reader(&fx, "panel:leitora");
