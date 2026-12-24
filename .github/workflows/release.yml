@@ -28,10 +28,9 @@ jobs:
       - name: Check the tag against the workspace version
         if: startsWith(github.ref, 'refs/tags/')
         run: |
-          tag="${TAG#v}"
           crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
-          echo "tag=$tag workspace=$crate"
-          test "$tag" = "$crate"
+          echo "tag=$TAG workspace=$crate"
+          test "$TAG" = "v$crate"
       - name: Take the notes from the changelog
         if: startsWith(github.ref, 'refs/tags/')
         run: |
@@ -45,6 +44,10 @@ jobs:
             echo "::error::CHANGELOG.md has no section for ${TAG#v}"
             exit 1
           }
+          if grep -oE '\]\([^)]*' notes.md | grep -vE '^\]\((https?://|#)'; then
+            echo "::error::the relative links above would not work on the release page"
+            exit 1
+          fi
           cat notes.md
       - uses: actions/upload-artifact@v7
         if: startsWith(github.ref, 'refs/tags/')
@@ -116,6 +119,11 @@ jobs:
       - name: Publish the release
         shell: bash
         run: |
+          current="$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)"
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::$TAG now points to $current, but this run built $GITHUB_SHA"
+            exit 1
+          fi
           # `gh release create` uploads to a draft and then publishes it, so a run that stopped midway
           # leaves a draft. The list shows drafts too.
           releases="$(gh api --paginate "repos/$GH_REPO/releases" \
@@ -130,5 +138,10 @@ jobs:
           flags=()
           [[ "$TAG" != *-* ]] || flags+=(--prerelease)
           gh release create "$TAG" dist/* --title "$TAG" --notes-file notes.md --verify-tag "${flags[@]}"
-          gh release view "$TAG" --json isDraft,assets \
-            --jq 'if .isDraft or (.assets | length) != 3 then error("the release is not complete") else "published" end'
+          for _ in 1 2 3 4 5; do
+            state="$(gh release view "$TAG" --json isDraft,assets --jq '"\(.isDraft) \(.assets | length)"')" || state=
+            [[ "$state" != "false 3" ]] || exit 0
+            sleep 5
+          done
+          echo "::error::the release is not complete (draft, files: ${state:-unknown})"
+          exit 1
