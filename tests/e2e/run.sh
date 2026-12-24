@@ -150,8 +150,10 @@ CREATE TABLE repassada(x int);
 GRANT SELECT ON repassada TO repassa WITH GRANT OPTION;
 SET ROLE repassa; GRANT SELECT ON repassada TO recebe;
 SQL
+# A retenção já pode ter apagado os backups anteriores do mesmo dia.
+backup_atual="$(hephaestus --json db backups "${APP}" | jq -r '(.backups // .)[0].id')"
 set +e
-saida="$(hephaestus db restore "${APP}" "${backup_id}" --confirm "${APP}" 2>&1)"
+saida="$(hephaestus db restore "${APP}" "${backup_atual}" --confirm "${APP}" 2>&1)"
 codigo=$?
 set -e
 [[ "${codigo}" != 0 && "${saida}" == *"não é o dono do objeto"* ]] \
