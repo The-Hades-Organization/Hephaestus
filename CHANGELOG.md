@@ -19,7 +19,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- The packaged unit no longer sets `User=root`. With systemd 255 (Ubuntu 24.04), that line left the daemon without `CAP_SETUID`, and every deploy of an app with `migrate` failed with "Operation not permitted". Replace the unit file to get the fix.
+- The packaged unit no longer sets `User=root`. With systemd 255 and later (Ubuntu 24.04, for example), that line left the daemon without `CAP_SETUID`, and every deploy of an app with `migrate` failed with "Operation not permitted". To get the fix, replace the unit file and run `systemctl daemon-reload` before restarting the daemon.
 
 ### Security
 

@@ -72,6 +72,8 @@ It runs as root, because it creates users and installs units. Hardening is whate
   lock files and replaces `passwd` and `shadow` by renaming), `/srv/apps`, state and runtime.
 - `NoNewPrivileges`, `PrivateTmp`, `MemoryMax=64M` and a restricted set of address families.
 - `ProtectControlGroups` stays off, because the daemon reads the units' cgroups.
+- There is no `User=root` line. With it, systemd 255 and later start this unit without `CAP_SETUID`, and migrations
+  cannot switch to the app's user.
 
 ## 9. CI
 
