@@ -317,6 +317,14 @@ afirma_nao "rota fora do Caddy" curl -fsS "http://127.0.0.1:2019/id/hephaestus-$
   || falha "papel ${BANCO2} deveria ter sido removido"
 printf 'ok: banco e papel removidos\n'
 
+passo "a migração declarada roda com a conta do app"
+MIGRA=migra
+hephaestus apps create "${MIGRA}" --port 19004
+saida="$(hephaestus --json deploy "${MIGRA}" "${APPS_DIR}/ola-v1" --version v1)"
+[[ "$(jq -r '.migration_output' <<<"${saida}")" == *"hph-${MIGRA}"* ]] || falha "a migração não rodou como hph-${MIGRA}: ${saida}"
+printf 'ok: migração rodou como hph-%s\n' "${MIGRA}"
+hephaestus apps remove "${MIGRA}" --confirm "${MIGRA}"
+
 passo "env do app da migração contra o hephaestus real"
 bash "${AQUI}/migracao-env.sh"
 
