@@ -20,10 +20,16 @@ and walks through the life cycle of a real app. It runs on `pull_request`, on `p
 
 `tests/e2e/upgrade.sh` follows [upgrade.md](upgrade.md) on state that the previous release wrote: an app with two
 releases, a database with a backup, env history, a role, a grant, a revoked panel user and the audit trail. It checks
-that the app keeps
-its process while the daemon is replaced, that the state and the trail survive, that the revoked role does not
-come back, and that restoring the copy brings the previous release back. `run.sh` then runs on the upgraded
-install. The unit file is the new one from the start: under the 0.1.0 unit, `migrate` does not run on systemd 255.
+that:
+
+- the app keeps its process while the daemon is replaced, and the state and the trail survive;
+- the revoked role does not come back, and the panel still accepts the old password hash;
+- env versions and database backups of the previous release can be restored, and the database password can be changed
+  the way the guide says;
+- restoring the copy brings the previous release back.
+
+`run.sh` then runs on the upgraded install. The unit file is the new one from the start: under the 0.1.0 unit,
+`migrate` does not run on systemd 255.
 
 ### Script
 

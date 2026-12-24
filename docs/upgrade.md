@@ -32,18 +32,29 @@ end-to-end run ([e2e.md](e2e.md)).
 
 2. Stop the daemon and copy its state, config and binary. Stopping first matters: a copy of a SQLite file in use
    can be incomplete. The copy holds secrets, so keep it readable by root only. If `mkdir` says the directory
-   already exists, stop: a second copy over the first would mix the two versions.
+   already exists, nothing is copied: rename or delete the earlier copy first, so that two versions do not mix.
 
    ```sh
    sudo systemctl stop hephaestus.service
-   sudo mkdir -m 0700 /root/hephaestus-0.1.0
-   sudo cp -a /var/lib/hephaestus /root/hephaestus-0.1.0/state
-   sudo cp -a /etc/hephaestus /root/hephaestus-0.1.0/config
-   sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.1.0/hephaestus
+   sudo mkdir -m 0700 /root/hephaestus-0.1.0 &&
+   sudo cp -a /var/lib/hephaestus /root/hephaestus-0.1.0/state &&
+   sudo cp -a /etc/hephaestus /root/hephaestus-0.1.0/config &&
+   sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.1.0/hephaestus &&
    sudo cp -a /etc/systemd/system/hephaestus.service /root/hephaestus-0.1.0/hephaestus.service
    ```
 
-3. Install the new binary and unit, and start the daemon. On ARM, use the `aarch64` file.
+   Do not go on if any of the copies failed.
+
+3. If you edited the unit file, move your changes to a drop-in with `sudo systemctl edit hephaestus.service` before
+   replacing it. The usual case is an extra path in `ReadWritePaths`: without it, a daemon whose `state_db` is
+   somewhere else does not start. Leave `User=root` out: on systemd 255 and later (Ubuntu 24.04, for example) that line
+   made every deploy of an app with `migrate` fail. To see the differences:
+
+   ```sh
+   diff /etc/systemd/system/hephaestus.service hephaestus.service
+   ```
+
+   Then install the new binary and unit, and start the daemon. On ARM, use the `aarch64` file.
 
    ```sh
    sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
@@ -51,10 +62,6 @@ end-to-end run ([e2e.md](e2e.md)).
    sudo systemctl daemon-reload
    sudo systemctl start hephaestus.service
    ```
-
-   If you edited the old unit, move your changes to a drop-in (`sudo systemctl edit hephaestus.service`), and leave
-   `User=root` out. On systemd 255 and later (Ubuntu 24.04, for example) that line made every deploy of an app with
-   `migrate` fail.
 
 4. Check the result:
 
@@ -93,7 +100,7 @@ sudo hephaestus audit export --format jsonl --actor panel:<user>
 
 ### Secrets that a migration printed
 
-0.1.0 stored the last 1 KiB or so of each migration's output in the audit trail, which every role can read. The
+0.1.0 stored the last 1 KiB or so of the output of each successful migration in the audit trail, which every role can read. The
 trail is append-only, so the text stays there. Look for it:
 
 ```sh
@@ -101,10 +108,11 @@ sudo hephaestus audit export --format jsonl | grep migration_output
 ```
 
 If a password, token or URL with credentials shows up, change it where it was issued, then store the new value and
-restart the app. Exported copies of the trail hold the same text.
+restart the app. Exported copies of the trail hold the same text. The command below reads `NAME=new-value` from the
+keyboard, so that the value does not stay in the shell history; end with Ctrl-D.
 
 ```sh
-printf 'NAME=new-value\n' | sudo hephaestus env set <app> --stdin --restart
+sudo hephaestus env set <app> --stdin --restart
 ```
 
 If it is the `DATABASE_URL` of a database that Hephaestus manages, have the daemon issue a new password. The app
@@ -159,8 +167,13 @@ as superuser could have changed other databases or run commands as the `postgres
 Going back brings the security problems above back too, and drops every change made in Hephaestus since the copy:
 roles, audit records, domains, releases and backups. The apps' files under `/srv/apps`, their databases, their systemd
 units and the routes in Caddy are not in the copy and stay as they are. The daemon would then disagree with the host, so
-go back only if, since the copy, you did not create, remove or deploy an app and did not change domains, headers,
-instances, limits, environment variables or the deploy strategy. Otherwise, undo those changes with 0.2.0 first.
+go back only if, since the copy, you did not create, remove, deploy, roll back, start or stop an app and did not change
+domains, headers, instances, limits or the deploy strategy. Undo what you can with 0.2.0 first; a removal or a deploy
+cannot be fully undone.
+
+Environment variables keep their current values, because they live in `/srv/apps`. Only the history loses the versions
+made since the copy. If you changed a leaked secret, do not roll the environment back to a version from before the
+change.
 
 ```sh
 sudo systemctl stop hephaestus.service
@@ -172,6 +185,7 @@ sudo install -m 0755 /root/hephaestus-0.1.0/hephaestus /usr/local/bin/hephaestus
 sudo systemctl start hephaestus.service
 ```
 
-The new unit file also works with 0.1.0, so it can stay.
+The new unit file also works with 0.1.0, so it can stay. Before you upgrade again, rename or delete the copies under
+`/root`.
 
 Once 0.2.0 has run well for a while, delete `/root/hephaestus-0.1.0`: it holds secrets.
