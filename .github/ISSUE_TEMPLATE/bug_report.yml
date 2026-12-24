@@ -45,7 +45,7 @@ body:
     attributes:
       label: Version or commit
       description: The output of `hephaestus version`.
-      placeholder: 0.1.0 or a commit hash
+      placeholder: 0.2.0 or a commit hash
   - type: input
     id: environment
     attributes:
