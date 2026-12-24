@@ -143,6 +143,20 @@ hephaestus db restore "${APP}" "${backup_hostil}" --confirm "${APP}"
 [[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'restore_%'")" == "0" ]] \
   || falha "o papel temporário do restore sobrou"
 psql "${url_banco}" -qc 'DROP TABLE armadilha; DROP FUNCTION escala(int);'
+# Permissão repassada por um terceiro papel: recusada antes de parar o app.
+psql -U hephaestus -d "${BANCO}" -v ON_ERROR_STOP=1 -q <<SQL
+CREATE ROLE repassa; CREATE ROLE recebe;
+CREATE TABLE repassada(x int);
+GRANT SELECT ON repassada TO repassa WITH GRANT OPTION;
+SET ROLE repassa; GRANT SELECT ON repassada TO recebe;
+SQL
+set +e
+saida="$(hephaestus db restore "${APP}" "${backup_id}" --confirm "${APP}" 2>&1)"
+codigo=$?
+set -e
+[[ "${codigo}" != 0 && "${saida}" == *"não é o dono do objeto"* ]] \
+  || falha "restore com permissão repassada deveria ser recusado, saiu ${codigo}: ${saida}"
+psql -U hephaestus -d "${BANCO}" -qc 'DROP TABLE repassada; DROP ROLE recebe; DROP ROLE repassa;'
 unset url_banco
 printf 'ok: código do app dentro do dump não vira superusuário no restore\n'
 http_imediato "${PORTA}" "v1"

@@ -456,6 +456,7 @@ mod tests {
         restores: Mutex<Vec<String>>,
         fail_restore_of: Mutex<Option<String>>,
         fail_dump: Mutex<bool>,
+        unrestorable: Mutex<bool>,
     }
 
     impl FakeAdmin {
@@ -491,6 +492,12 @@ mod tests {
         }
         fn drop_database(&self, _: &DbIdent) -> Result<(), CoreError> {
             *lock(&self.state) = DbStatus::default();
+            Ok(())
+        }
+        fn check_restorable(&self, _: &DbIdent) -> Result<(), CoreError> {
+            if *lock(&self.unrestorable) {
+                return Err(CoreError::Conflict("concessões encadeadas".into()));
+            }
             Ok(())
         }
         fn restore(&self, _: &DbIdent, src: &Path) -> Result<(), CoreError> {
@@ -686,6 +693,25 @@ mod tests {
         let rig = rig("view", None, true, true);
         *lock(&rig.admin.state) = DbStatus::default();
         assert!(matches!(rig.service.view(&app()), Err(CoreError::NotFound)));
+    }
+
+    #[test]
+    fn an_unrestorable_database_is_refused_before_the_app_stops() {
+        let rig = rig("unrestorable", None, true, true);
+        rig.service.backup(&app(), BackupKind::Manual, T0).unwrap();
+        let backup = rig.service.backups(&app()).unwrap().remove(0).id;
+        *lock(&rig.admin.unrestorable) = true;
+        let services = FakeServices::new(true);
+        let name = app();
+        let target = RestoreTarget {
+            name: &name,
+            unit: "hephaestus-loja",
+            port: 8080,
+        };
+        let refused = rig.service.restore(target, &services, backup, T0 + DAY);
+        assert!(matches!(refused, Err(CoreError::Conflict(_))));
+        assert!(lock(&services.calls).is_empty());
+        assert!(lock(&rig.admin.restores).is_empty());
     }
 
     #[test]

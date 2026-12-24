@@ -257,7 +257,7 @@ fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
     for (_, value) in env {
         secrets.push(value.clone());
         secrets.extend(value.lines().map(|line| line.trim().to_string()));
-        if let Some(password) = url_password(value) {
+        for password in url_passwords(value) {
             secrets.push(percent_decode(password));
             secrets.push(password.to_string());
         }
@@ -285,12 +285,15 @@ fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
     out
 }
 
-/// A senha de `esquema://usuário:senha@servidor/...`.
-fn url_password(value: &str) -> Option<&str> {
-    let (_, rest) = value.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let (userinfo, _) = authority.rsplit_once('@')?;
-    userinfo.split_once(':').map(|(_, password)| password)
+/// A senha de `esquema://usuário:senha@servidor/...`, nas duas leituras possíveis: um `@` pode
+/// estar na query, e uma senha escrita sem codificar pode ter `/`, `?` ou `#`.
+fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
+    let rest = value.split_once("://").map_or("", |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    [authority, rest].into_iter().filter_map(|part| {
+        let (userinfo, _) = part.rsplit_once('@')?;
+        userinfo.split_once(':').map(|(_, password)| password)
+    })
 }
 
 fn percent_decode(text: &str) -> String {
@@ -442,6 +445,8 @@ mod tests {
         let encoded = env("postgres://app:p%40ss-longa@db/app?email=a@b.com");
         assert_eq!(redact("x p@ss-longa y", &encoded, false), "x *** y");
         assert_eq!(redact("x p%40ss-longa y", &encoded, false), "x *** y");
+        let raw = env("postgres://app:Ab#cd-longa9@db/app");
+        assert_eq!(redact("x Ab#cd-longa9 y", &raw, false), "x *** y");
     }
 
     #[test]

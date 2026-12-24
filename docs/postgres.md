@@ -136,11 +136,13 @@ Only one database operation per app runs at a time. A concurrent one gets `409`.
   running on the server, finishes, and is audited as usual, even if the client already got a timeout. The
   real limit is `command_timeout_secs`.
 - A restore overwrites the current database. The safety dump is the only safety net.
-- The API tests use a fake `PgAdmin`. No test talks to a real PostgreSQL.
+- The API tests use a fake `PgAdmin`. Only the e2e run talks to a real PostgreSQL.
 - A restore answers `409`, before stopping the app, when the database has privileges granted by a role that does
   not own the object (`GRANT ... WITH GRANT OPTION` passed on by a third role). Only a superuser could recreate
-  them. Revoke those grants, restore, and grant them again.
-- `pg_restore --cl --if-exists` removes only objects that are in the dump. Tables created after the
+  them. Revoke those grants before the backup. The check looks at the current database, not at the chosen
+  backup: a backup made while the grants existed fails even after the revoke, and the app goes back to the
+  safety dump. Restore such a backup by hand, as a superuser, and only if you trust its content.
+- `pg_restore --clean --if-exists` removes only objects that are in the dump. Tables created after the
   backup stay in the database. The restore runs in a single transaction, so a failure does not leave the
   database half-restored.
 - Stopping the daemon during a long dump or restore does not wait for the operation to finish.
