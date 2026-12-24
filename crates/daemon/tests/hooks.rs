@@ -32,7 +32,7 @@ use hephaestus_daemon::auth::{
 use hephaestus_daemon::config::TokenConfig;
 use hephaestus_daemon::router::{self, Limits};
 use hephaestus_daemon::state::AppState;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tower::ServiceExt;

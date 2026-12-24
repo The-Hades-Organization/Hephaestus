@@ -11,6 +11,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The documentation under `docs/` is in English, with new file names. The CLI, the panel, the MCP tool descriptions and the code comments stay in Brazilian Portuguese.
+- Dependencies: `strig` 1.0, the RustCrypto line (`argon2` 0.6, `chacha20poly1305` 0.11, `hmac` 0.13, `sha2` 0.11), `zbus` 6, `rusqlite` 0.44, `askama` 0.16 and `toml` 1. Authorization keeps its rule (the grant closest to the resource decides), now named in the engine because the default of `strig` 1.0 changed. Stored password hashes, the env history and the audit trail stay valid.
 
 ## [0.1.0] - 2026-11-28
 

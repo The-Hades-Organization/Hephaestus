@@ -4,12 +4,12 @@
 
 use hephaestus_api::DeployReport;
 use rusqlite::params;
-use strig::{Decision, Effect, Reason};
+use strig::Effect;
 
 use super::github::Secret;
 use crate::actor::{Actor, Caller};
 use crate::app::AppName;
-use crate::authz::{PERM_APP_DEPLOY, app_resource};
+use crate::authz::{PERM_APP_DEPLOY, app_resource, override_decision};
 use crate::error::CoreError;
 use crate::manager::{Manager, now_ms};
 
@@ -126,14 +126,8 @@ impl Manager {
         let mut explanation = self
             .access_for(&caller)?
             .explain(PERM_APP_DEPLOY, &app_resource(name.as_str()));
-        explanation.decision = Decision {
-            effect: Effect::Allow,
-            reason: Reason::Override {
-                name: HOOK_OVERRIDE.to_string(),
-            },
-            matched: Vec::new(),
-            warnings: Vec::new(),
-        };
+        explanation.decision =
+            override_decision(explanation.decision, Effect::Allow, HOOK_OVERRIDE);
         self.pull_authorized(&caller, &explanation, &name, tag)
     }
 }

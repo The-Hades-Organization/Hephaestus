@@ -26,7 +26,7 @@ jobs:
             os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - name: Install musl-gcc (each target runs on a native runner, no cross-compiling)
@@ -41,7 +41,7 @@ jobs:
           cp "target/${{ matrix.target }}/release/hephaestus" "dist/hephaestus-${{ matrix.target }}"
           (cd dist && sha256sum "hephaestus-${{ matrix.target }}" > SHA256SUMS)
           cat dist/SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: hephaestus-${{ matrix.target }}
           path: dist/
@@ -58,14 +58,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Check the tag against the workspace version
         run: |
           tag="${TAG#v}"
           crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
           echo "tag=$tag workspace=$crate"
           test "$tag" = "$crate"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: hephaestus-*
           path: artifacts

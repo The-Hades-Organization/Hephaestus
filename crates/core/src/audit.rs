@@ -1,7 +1,7 @@
 //! Trilha única de auditoria: o `AuditSink` do Strig sobre a tabela `audit_log` do SQLite.
 //!
 //! O encadeamento por hash é o do Strig (nível `forensic`, `Auditor::resume_chain`,
-//! `strig::audit::verify_chain`); aqui só há armazenamento, leitura paginada e a verificação em
+//! `strig::audit::verify_chain_anchored`); aqui só há armazenamento, leitura paginada e a verificação em
 //! lotes. Mutações do Hephaestus entram como registros `decision` com os dados da operação no `meta`
 //! (`docs/decisions.md`). A tabela rejeita `UPDATE` e `DELETE` por trigger.
 
@@ -9,10 +9,10 @@ use std::sync::Arc;
 
 use hephaestus_api::{AuditEntryView, AuditPage, ControlAction, ErrorCode, VerifyReport};
 use rusqlite::{OptionalExtension, params};
-use strig::audit::{ChainError, record_hash, verify_chain};
+use strig::audit::{ChainError, record_hash, verify_chain_anchored};
 use strig::{
     Attributes, AuditAction, AuditError, AuditLevel, AuditOutcome, AuditRecord, AuditSink, Auditor,
-    Value,
+    RoleChange, Value,
 };
 
 use crate::actor::Interface;
@@ -292,7 +292,16 @@ const fn outcome_text(outcome: AuditOutcome) -> &'static str {
         AuditOutcome::Allowed => "allowed",
         AuditOutcome::Denied => "denied",
         AuditOutcome::Pending => "pending",
+        // Também `non_exhaustive`: resultado futuro aparece como desconhecido, nunca como sucesso.
+        _ => "unknown",
     }
+}
+
+/// Papel sem escopo dado ou tirado, na forma que a trilha grava. O `RoleChange` do Strig 1.0 não tem
+/// construtor público; a forma JSON dele é estável e é a mesma que fica no registro.
+pub(crate) fn unscoped_role(subject: &str, role: &str) -> Result<RoleChange, CoreError> {
+    let json = serde_json::json!({ "subject": subject, "role": role });
+    Ok(serde_json::from_value(json)?)
 }
 
 fn meta_str<'a>(record: &'a AuditRecord, key: &str) -> Option<&'a str> {
@@ -529,7 +538,7 @@ fn parse_batch(rows: &[Row], after_id: i64, first_batch: bool) -> (Vec<AuditReco
     (records, problem)
 }
 
-/// `verify_chain` do Strig numa janela com o último registro do lote anterior como sobreposição.
+/// `verify_chain_anchored` do Strig numa janela com o último registro do lote anterior como sobreposição.
 fn chain_problem(
     rows: &[Row],
     records: &[AuditRecord],
@@ -544,14 +553,17 @@ fn chain_problem(
         .cloned()
         .chain(records.iter().cloned())
         .collect();
-    let error = verify_chain(&window).err()?;
+    // A janela com sobreposição não começa na abertura da cadeia: ela parte do elo que o próprio
+    // registro repetido declara, já conferido no lote anterior. Sem sobreposição, parte da abertura.
+    let start = carry.and_then(|record| record.prev_hash.as_deref());
+    let error = verify_chain_anchored(&window, start, None).err()?;
     let (index, reason) = match error {
         ChainError::Tampered { index } => (index, BadReason::Tampered),
         ChainError::Broken { index } => (index, BadReason::BrokenLink),
         ChainError::Unchained { index } => (index, BadReason::Unchained),
-        // As âncoras só existem na verificação com âncora, que esta janela não usa; se vierem,
-        // o elo da janela não fecha.
-        ChainError::AnchorMismatch | ChainError::HeadMismatch => (0, BadReason::BrokenLink),
+        ChainError::NonCanonical { index } => (index, BadReason::Tampered),
+        // Âncora que não fecha é elo quebrado no começo da janela; erro futuro também reprova.
+        _ => (0, BadReason::BrokenLink),
     };
     let row = rows.get(index.saturating_sub(overlap)).or(rows.first())?;
     Some((row.id, reason))
@@ -566,15 +578,11 @@ pub fn hash_matches(record: &AuditRecord) -> bool {
 mod tests {
     use super::*;
     use crate::store::tests::{fixed_clock, memory_db};
-    use strig::{RoleChange, Subject};
+    use strig::Subject;
 
     fn emit(auditor: &Auditor, count: usize) {
         for n in 0..count {
-            let change = RoleChange {
-                subject: format!("cli:u{n}"),
-                role: "leitor".into(),
-                scope: None,
-            };
+            let change = unscoped_role(&format!("cli:u{n}"), "leitor").unwrap();
             auditor
                 .role_change(
                     &Subject::of_kind("system", "system"),
@@ -609,11 +617,7 @@ mod tests {
     }
 
     fn emit_with(auditor: &Auditor, outcome: AuditOutcome, op: &str) {
-        let change = RoleChange {
-            subject: "cli:u".into(),
-            role: "leitor".into(),
-            scope: None,
-        };
+        let change = unscoped_role("cli:u", "leitor").unwrap();
         let mut meta = Attributes::new();
         meta.insert(META_OPERATION.into(), op.into());
         auditor
@@ -792,11 +796,7 @@ mod tests {
             duration_ms: 12,
         }
         .into_meta();
-        let change = RoleChange {
-            subject: "cli:a".into(),
-            role: "admin".into(),
-            scope: None,
-        };
+        let change = unscoped_role("cli:a", "admin").unwrap();
         auditor
             .role_change(
                 &Subject::of_kind("system", "system"),
@@ -837,11 +837,7 @@ mod tests {
         let db = memory_db();
         let sink = SqliteAuditSink::new(db);
         let plain = Auditor::new(AuditLevel::Minimal, Arc::new(sink));
-        let change = RoleChange {
-            subject: "cli:a".into(),
-            role: "admin".into(),
-            scope: None,
-        };
+        let change = unscoped_role("cli:a", "admin").unwrap();
         let result = plain.role_change(
             &Subject::anonymous(),
             true,

@@ -7,11 +7,11 @@
 use std::time::Instant;
 
 use hephaestus_api::ErrorCode;
-use strig::{Decision, Effect, Reason, Request, Subject};
+use strig::{Context, Effect, Grant, Request, Subject};
 
 use crate::actor::Actor;
 use crate::audit::{Operation, OperationReport};
-use crate::authz::system_resource;
+use crate::authz::{override_decision, system_resource};
 use crate::error::CoreError;
 use crate::manager::Manager;
 
@@ -59,14 +59,14 @@ impl Manager {
         let actor = Actor::panel(user).or_else(|_| Actor::panel(UNKNOWN_USER))?;
         let subject = Subject::user(actor.to_string());
         let resource = system_resource();
-        let decision = Decision {
-            effect: event.effect(),
-            reason: Reason::Override {
-                name: OVERRIDE_NAME.to_string(),
-            },
-            matched: Vec::new(),
-            warnings: Vec::new(),
-        };
+        let request = Request::new(&subject, PERM_PANEL_SESSION, &resource);
+        let decision = override_decision(
+            self.authz
+                .engine()
+                .decide(&Context::new(&Vec::<Grant>::new()), &request),
+            event.effect(),
+            OVERRIDE_NAME,
+        );
         let report = OperationReport {
             interface: actor.interface(),
             operation: event.operation(),
@@ -78,7 +78,6 @@ impl Manager {
             },
             duration_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         };
-        let request = Request::new(&subject, PERM_PANEL_SESSION, &resource);
         self.auditor
             .decision(&request, &decision, &report.into_meta())
             .map(|_| ())
