@@ -17,6 +17,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - The migration output is no longer stored in the audit trail.
 - `apps create --linux-user` refuses an account that already exists or that starts with `hph-`, and removing the app keeps an account chosen this way.
 
+### Fixed
+
+- The packaged unit no longer sets `User=root`. With systemd 255 (Ubuntu 24.04), that line left the daemon without `CAP_SETUID`, and every deploy of an app with `migrate` failed with "Operation not permitted". Replace the unit file to get the fix.
+
 ### Security
 
 - A panel user whose last role was revoked no longer gets `admin` back when the daemon starts. Users who lost access before this release and got `admin` back on a restart keep it: check `hephaestus grants list`.

@@ -19,8 +19,9 @@ RestartSec=2
 # event loop: if it hangs, systemd restarts it.
 WatchdogSec=30
 TimeoutStartSec=60
-# Runs as root: it creates Linux users and installs per-app units.
-User=root
+# Runs as root, the default: it creates Linux users and installs per-app units. Do not write User=root here:
+# with NoNewPrivileges, systemd 255 then starts the daemon without CAP_SETUID, and an app's migration, which
+# runs as the app's user, fails with "Operation not permitted".
 RuntimeDirectory=hephaestus
 RuntimeDirectoryMode=0755
 MemoryMax=64M
