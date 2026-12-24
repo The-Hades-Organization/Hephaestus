@@ -36,7 +36,7 @@ A release is its own pull request, made by a maintainer:
 
 1. Move `Unreleased` in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD` and leave an empty `Unreleased`.
 2. Set the version under `[workspace.package]` in `Cargo.toml` and in `Cargo.lock`.
-3. After the pull request is merged, tag `vx.y.z` on `main`. The release workflow checks that the tag equals the workspace version, builds both binaries with `SHA256SUMS` and creates the GitHub release.
+3. After the pull request is merged, tag `vx.y.z` on `main`. The release workflow checks that the tag equals the workspace version, builds both binaries with `SHA256SUMS` and creates the GitHub release, with the changelog section as its notes. A version with a `-` (`1.0.0-rc.1`) becomes a pre-release. The workflow never changes the files of a published version: release a new one instead.
 
 ## Pull requests
 
@@ -59,7 +59,7 @@ Issues e pull requests são bem-vindos em português ou inglês.
 - **Segurança:** pelo [SECURITY.md](SECURITY.md), nunca por issue pública.
 - **Desenvolvimento:** Rust 1.93 ou mais novo. Os comandos que o CI roda estão na seção em inglês acima. O [docs/architecture.md](docs/architecture.md) explica os crates e como acrescentar uma rota.
 - **Teste ponta a ponta:** o workflow `e2e` instala o binário num runner com systemd, PostgreSQL e Caddy. Ele exige root e muda a máquina: rode num host descartável ou deixe o CI fazer. Veja [docs/e2e.md](docs/e2e.md).
-- **Release:** uma PR só dela, feita por quem mantém: `Unreleased` do `CHANGELOG.md` vira `## [x.y.z] - AAAA-MM-DD`, a versão sobe no `Cargo.toml` do workspace e no `Cargo.lock`, e depois do merge se cria a tag `vx.y.z` na `main`, que dispara o workflow de release.
+- **Release:** uma PR só dela, feita por quem mantém: `Unreleased` do `CHANGELOG.md` vira `## [x.y.z] - AAAA-MM-DD`, a versão sobe no `Cargo.toml` do workspace e no `Cargo.lock`, e depois do merge se cria a tag `vx.y.z` na `main`, que dispara o workflow de release. As notas vêm da seção do changelog, uma versão com `-` (`1.0.0-rc.1`) sai como pré-release e o workflow nunca troca os arquivos de uma versão publicada: lance outra versão.
 - **Pull request:** uma mudança por PR, com testes. Mudança que pode abrir acesso antes fechado (permissão, papel, checagem de token, login do painel) precisa de teste mostrando que a negação continua negando. A documentação em `docs/` é em inglês; atualize-a e os dois READMEs quando mexer no que eles descrevem, e acrescente uma linha ao `CHANGELOG.md` em `Unreleased`. A CLI, o painel, as ferramentas MCP e os comentários do código ficam em português.
 - **Commits:** `<tipo>(<escopo>): <descrição>`, com tipo `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `ci` ou `perf`.
 
