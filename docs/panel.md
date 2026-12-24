@@ -31,8 +31,8 @@ An invalid hash, or a name that cannot serve as an actor, stops the daemon from 
 ### Identity and roles
 
 - The actor in the audit trail is `panel:<user>`. Roles and permissions are the actor's in Strig, as for the CLI and MCP. The panel has no permissions of its own.
-- At startup, every panel user with no role gets `admin` through Strig's Governance (`AssignRole`, actor `system`, audited). Users who already have a role keep it, and the assignment runs once per user.
-- To take power away from someone, change their role through the CLI. The daemon does not give `admin` back to a user who has another role.
+- At startup, every panel user who has never had a role gets `admin` through Strig's Governance (`AssignRole`, actor `system`, audited). Users who already have a role keep it, and the assignment runs once per user.
+- To take power away from someone, change or revoke their role through the CLI. The daemon does not give `admin` back to a user who has another role, nor to one whose last role was revoked: the audit trail tells the two apart from a new user. To restore access, assign a role through the CLI.
 
 ### Session and CSRF
 
@@ -42,7 +42,8 @@ An invalid hash, or a name that cannot serve as an actor, stops the daemon from 
 ### Login limits and visibility
 
 - Login and logout are audited.
-- Five failures in 60 s for the same name block further attempts (429 with `Retry-After`). The key is the typed name, not the IP, because the panel serves only loopback behind a proxy.
+- Attempts are limited per 60 s (429 with `Retry-After`): 5 from one address against the same name, 20 against the same name from any address, and 20 from one address against any name. An attempt counts before the password is checked, and a successful login gives it back.
+- The address is the socket's; when it comes from loopback (Caddy), the last `X-Forwarded-For` value counts. A request with no address beyond loopback, such as one through an SSH tunnel, is limited by name only.
 - An app the user cannot read returns 404, the same as a nonexistent app, on every screen.
 
 ## Screens

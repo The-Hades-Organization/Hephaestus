@@ -27,6 +27,7 @@ pub mod layout;
 pub mod logs;
 pub mod manager;
 pub mod metrics;
+pub mod net;
 pub mod panel;
 pub mod postgres;
 pub mod store;

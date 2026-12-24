@@ -23,7 +23,7 @@ use crate::error::CoreError;
 
 use self::backups::RetentionPolicy;
 use self::runner::{CommandRunner, CommandSpec, RunError};
-use self::secret::{Password, scrub};
+use self::secret::{OsRandom, Password, scrub};
 
 const HOURS_PER_DAY: u8 = 24;
 const HEALTH_RETRY_INTERVAL: Duration = Duration::from_secs(1);
@@ -125,6 +125,11 @@ impl DbIdent {
     pub fn database(&self) -> &str {
         &self.name
     }
+
+    /// Papel temporário da restauração. O prefixo não colide: todo papel de app começa por `app_`.
+    pub fn restore_role(&self) -> String {
+        format!("restore_{}", self.name)
+    }
 }
 
 /// O que existe hoje no servidor para o app.
@@ -169,11 +174,15 @@ impl CliPgAdmin {
     }
 
     fn connection_args(&self, database: &str) -> Vec<String> {
+        self.connection_args_as(&self.settings.admin_user, database)
+    }
+
+    fn connection_args_as(&self, user: &str, database: &str) -> Vec<String> {
         vec![
             "-h".into(),
             self.settings.socket_dir.to_string_lossy().into_owned(),
             "-U".into(),
-            self.settings.admin_user.clone(),
+            user.into(),
             "-d".into(),
             database.into(),
         ]
@@ -189,6 +198,7 @@ impl CliPgAdmin {
             program: self.settings.binary("psql"),
             args,
             stdin: Some(sql),
+            pg_password: None,
             timeout: self.settings.command_timeout,
         };
         self.exec(&spec, password, "psql")
@@ -285,6 +295,7 @@ impl PgAdmin for CliPgAdmin {
             program: self.settings.binary("pg_dump"),
             args,
             stdin: None,
+            pg_password: None,
             timeout: self.settings.command_timeout,
         };
         self.exec(&spec, None, "pg_dump").map(|_| ())
@@ -295,7 +306,9 @@ impl PgAdmin for CliPgAdmin {
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
              WHERE datname = {literal} AND pid <> pg_backend_pid();\n\
              DROP DATABASE IF EXISTS {db};\n\
+             DROP ROLE IF EXISTS {temp};\n\
              DROP ROLE IF EXISTS {role};\n",
+            temp = sql_ident(&ident.restore_role()),
             literal = sql_literal(ident.database()),
             db = sql_ident(ident.database()),
             role = sql_ident(ident.role()),
@@ -303,28 +316,78 @@ impl PgAdmin for CliPgAdmin {
         self.psql(sql, None).map(|_| ())
     }
 
+    /// O dump vem do banco da app, então roda código dela: uma função num `CHECK` executa durante a
+    /// cópia e pode desfazer o `SET ROLE` do `--role`. Por isso a conexão é de um papel temporário
+    /// sem privilégio próprio, só membro do papel da app, e não do superusuário.
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError> {
+        let password = Arc::new(Password::generate(&OsRandom)?);
+        self.open_restore_role(ident, &password)?;
+        let restored = self.restore_as_member(ident, src, &password);
+        self.close_restore_role(ident);
+        restored
+    }
+}
+
+impl CliPgAdmin {
+    fn open_restore_role(&self, ident: &DbIdent, password: &Password) -> Result<(), CoreError> {
+        // O papel pode ter sobrado de uma restauração interrompida.
+        let sql = format!(
+            "DO $do$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {literal}) \
+             THEN CREATE ROLE {temp}; END IF; END $do$;\n\
+             ALTER ROLE {temp} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS \
+             LOGIN PASSWORD {password};\n\
+             GRANT {role} TO {temp};\n",
+            literal = sql_literal(&ident.restore_role()),
+            temp = sql_ident(&ident.restore_role()),
+            role = sql_ident(ident.role()),
+            password = sql_literal(password.expose()),
+        );
+        self.psql(sql, Some(password)).map(|_| ())
+    }
+
+    fn restore_as_member(
+        &self,
+        ident: &DbIdent,
+        src: &Path,
+        password: &Arc<Password>,
+    ) -> Result<(), CoreError> {
         let mut args: Vec<String> = [
             "--clean",
             "--if-exists",
             "--exit-on-error",
             "--single-transaction",
             "--no-owner",
+            "--no-password",
             "--role",
         ]
         .iter()
         .map(|s| (*s).to_string())
         .collect();
         args.push(ident.role().into());
-        args.extend(self.connection_args(ident.database()));
+        args.extend(self.connection_args_as(&ident.restore_role(), ident.database()));
         args.push(src.to_string_lossy().into_owned());
         let spec = CommandSpec {
             program: self.settings.binary("pg_restore"),
             args,
             stdin: None,
+            pg_password: Some(Arc::clone(password)),
             timeout: self.settings.command_timeout,
         };
-        self.exec(&spec, None, "pg_restore").map(|_| ())
+        self.exec(&spec, Some(password), "pg_restore").map(|_| ())
+    }
+
+    /// Tranca o papel antes de apagar: se ele ficou dono de algo no banco, o `DROP` falha e o que
+    /// sobra não entra mais. A próxima restauração o reaproveita, e remover o banco o apaga.
+    fn close_restore_role(&self, ident: &DbIdent) {
+        let temp = sql_ident(&ident.restore_role());
+        for sql in [
+            format!("ALTER ROLE {temp} NOLOGIN PASSWORD NULL;\n"),
+            format!("DROP ROLE {temp};\n"),
+        ] {
+            if let Err(error) = self.psql(sql, None) {
+                tracing::warn!(%error, "não consegui desfazer o papel temporário da restauração");
+            }
+        }
     }
 }
 
@@ -413,5 +476,70 @@ mod tests {
     fn sql_quoting_escapes_quotes() {
         assert_eq!(sql_literal("a'b"), "'a''b'");
         assert_eq!(sql_ident("a\"b"), "\"a\"\"b\"");
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        specs: std::sync::Mutex<Vec<CommandSpec>>,
+        fail: Option<&'static str>,
+    }
+
+    impl CommandRunner for Recorder {
+        fn run(&self, spec: &CommandSpec) -> Result<runner::CommandOutput, RunError> {
+            self.specs.lock().unwrap().push(spec.clone());
+            let secret = spec.pg_password.as_ref().map(|p| p.expose().to_string());
+            Ok(runner::CommandOutput {
+                success: self.fail != Some(spec.program.as_str()),
+                code: Some(1),
+                stdout: String::new(),
+                stderr: secret.unwrap_or_default(),
+            })
+        }
+    }
+
+    fn restore_with(fail: Option<&'static str>) -> (Result<(), CoreError>, Vec<CommandSpec>) {
+        let recorder = Arc::new(Recorder {
+            fail,
+            ..Recorder::default()
+        });
+        let admin = CliPgAdmin::new(settings(), recorder.clone());
+        let ident = DbIdent::for_app(&AppName::parse("minha-loja").unwrap());
+        let result = admin.restore(&ident, Path::new("/b/x.dump"));
+        let specs = recorder.specs.lock().unwrap().clone();
+        (result, specs)
+    }
+
+    #[test]
+    fn restore_connects_as_a_temporary_member_and_never_as_the_superuser() {
+        let (result, specs) = restore_with(None);
+        result.unwrap();
+        let restore = specs.iter().find(|s| s.program == "pg_restore").unwrap();
+        let after = |flag: &str| {
+            let at = restore.args.iter().position(|a| a == flag).unwrap();
+            restore.args[at + 1].as_str()
+        };
+        assert_eq!(after("-U"), "restore_app_minha_loja");
+        assert_eq!(after("--role"), "app_minha_loja");
+        let password = restore.pg_password.as_ref().unwrap().expose();
+        assert!(
+            specs
+                .iter()
+                .all(|s| s.args.iter().all(|a| !a.contains(password)))
+        );
+        let last = specs.last().unwrap().stdin.as_deref().unwrap();
+        assert_eq!(last, "DROP ROLE \"restore_app_minha_loja\";\n");
+    }
+
+    #[test]
+    fn a_failed_restore_still_locks_the_temporary_role_and_hides_its_password() {
+        let (result, specs) = restore_with(Some("pg_restore"));
+        let error = result.unwrap_err().to_string();
+        let restore = specs.iter().find(|s| s.program == "pg_restore").unwrap();
+        assert!(!error.contains(restore.pg_password.as_ref().unwrap().expose()));
+        assert!(specs.iter().any(|s| {
+            s.stdin
+                .as_deref()
+                .is_some_and(|sql| sql.contains("NOLOGIN PASSWORD NULL"))
+        }));
     }
 }

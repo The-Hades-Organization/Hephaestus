@@ -1,19 +1,29 @@
 //! Hook de migração: comando declarado na config da app, executado antes da troca do `current`.
 //! Sem shell (argv direto), com timeout e saída capturada com teto.
 
-use std::io::Read;
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::io::Errno;
+
 use crate::error::CoreError;
 
-/// Teto do que é lido de cada fluxo e do resumo que vai para a auditoria.
+/// Teto do que é lido de cada fluxo e do resumo que volta para quem pediu o deploy.
 const CAPTURE_CAP: usize = 16 * 1024;
 const SUMMARY_CAP: usize = 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const POLL_INTERVAL_NS: i64 = 25_000_000;
+/// Quanto esperar pelo fim da saída depois que o processo da migração terminou.
+const DRAIN_GRACE: Duration = Duration::from_secs(1);
+/// Valor do `env` com menos que isto não é tratado como segredo na saída.
+const MIN_SECRET_LEN: usize = 6;
 
 pub struct MigrationRun {
     /// `argv[0]` relativo é resolvido dentro da release; absoluto vale como está.
@@ -29,7 +39,7 @@ pub struct MigrationRun {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationReport {
     pub success: bool,
-    /// Fim da saída (stdout e stderr), no máximo ~1 KiB.
+    /// Fim da saída (stdout e stderr), no máximo ~1 KiB, sem os valores do `env` da app.
     pub output: String,
     pub reason: Option<String>,
 }
@@ -48,12 +58,13 @@ impl MigrationRunner for CommandMigration {
             .split_first()
             .ok_or_else(|| CoreError::invalid("comando de migração vazio"))?;
         let program = resolve_program(&run.release_dir, program);
+        let env = read_env_file(&run.env_file);
         let mut command = Command::new(&program);
         command
             .args(args)
             .current_dir(&run.release_dir)
             .env_clear()
-            .envs(read_env_file(&run.env_file))
+            .envs(env.iter().map(|(key, value)| (key, value)))
             .env("PORT", run.port.to_string())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -66,34 +77,43 @@ impl MigrationRunner for CommandMigration {
         let mut child = command.spawn().map_err(|error| {
             CoreError::Conflict(format!("não consegui iniciar a migração: {error}"))
         })?;
-        let readers: Vec<_> = [
-            child.stdout.take().map(spawn_reader),
-            child.stderr.take().map(spawn_reader),
+        let mut streams: Vec<Capture> = [
+            child.stdout.take().map(OwnedFd::from),
+            child.stderr.take().map(OwnedFd::from),
         ]
         .into_iter()
         .flatten()
+        .map(Capture::new)
         .collect();
 
         let deadline = Instant::now() + run.timeout;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break Some(status);
-            }
-            if Instant::now() >= deadline {
-                kill_group(child.id());
-                if let Err(error) = child.kill() {
-                    tracing::warn!(error = %error, "não consegui matar a migração");
+        let mut status = None;
+        // Um neto que saiu do grupo (`setsid`) pode segurar o pipe para sempre: depois que o
+        // processo termina, a leitura tem prazo curto, e fechar o pipe solta a trava da app.
+        let mut stop_reading_at: Option<Instant> = None;
+        loop {
+            pump(&mut streams)?;
+            let now = Instant::now();
+            match stop_reading_at {
+                Some(at) if now >= at || streams.iter().all(|s| !s.open) => break,
+                Some(_) => {}
+                None => {
+                    if let Some(exited) = child.try_wait()? {
+                        status = Some(exited);
+                        stop_reading_at = Some(now + DRAIN_GRACE);
+                    } else if now >= deadline {
+                        kill_group(child.id());
+                        if let Err(error) = child.kill() {
+                            tracing::warn!(error = %error, "não consegui matar a migração");
+                        }
+                        child.wait()?;
+                        stop_reading_at = Some(now + DRAIN_GRACE);
+                    }
                 }
-                child.wait()?;
-                break None;
             }
-            thread::sleep(POLL_INTERVAL);
-        };
-        let mut captured = Vec::new();
-        for reader in readers {
-            captured.extend(reader.join().unwrap_or_default());
         }
-        let output = summarize(&captured);
+        let captured: Vec<u8> = streams.into_iter().flat_map(|s| s.kept).collect();
+        let output = summarize(&redact(&String::from_utf8_lossy(&captured), &env));
         let (success, reason) = match status {
             Some(status) if status.success() => (true, None),
             Some(status) => (false, Some(format!("a migração saiu com {status}"))),
@@ -130,29 +150,98 @@ fn resolve_program(release_dir: &Path, program: &str) -> PathBuf {
     }
 }
 
-fn spawn_reader<R: Read + Send + 'static>(mut stream: R) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut kept = Vec::new();
-        let mut chunk = [0_u8; 4096];
-        loop {
-            match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    kept.extend_from_slice(&chunk[..n]);
-                    // Guarda o fim da saída: é nele que o erro da migração costuma aparecer.
-                    let excess = kept.len().saturating_sub(CAPTURE_CAP);
-                    kept.drain(..excess);
-                }
-            }
+/// Um fluxo da migração e o fim do que já saiu dele.
+struct Capture {
+    stream: File,
+    kept: Vec<u8>,
+    open: bool,
+}
+
+impl Capture {
+    fn new(fd: OwnedFd) -> Self {
+        Self {
+            stream: File::from(fd),
+            kept: Vec::new(),
+            open: true,
         }
-        kept
-    })
+    }
+
+    /// Uma leitura; só chamada com o fluxo pronto, então não bloqueia.
+    fn read_ready(&mut self) {
+        let mut chunk = [0_u8; 8192];
+        match self.stream.read(&mut chunk) {
+            Ok(0) => self.open = false,
+            Ok(n) => {
+                self.kept.extend_from_slice(&chunk[..n]);
+                // Guarda o fim da saída: é nele que o erro da migração costuma aparecer.
+                let excess = self.kept.len().saturating_sub(CAPTURE_CAP);
+                self.kept.drain(..excess);
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => self.open = false,
+        }
+    }
+}
+
+/// Espera até `POLL_INTERVAL` por saída nos fluxos abertos e lê o que chegou.
+fn pump(streams: &mut [Capture]) -> Result<(), CoreError> {
+    let mut open: Vec<&mut Capture> = streams.iter_mut().filter(|s| s.open).collect();
+    if open.is_empty() {
+        thread::sleep(POLL_INTERVAL);
+        return Ok(());
+    }
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: POLL_INTERVAL_NS,
+    };
+    let ready: Vec<bool> = {
+        let mut fds: Vec<PollFd<'_>> = open
+            .iter()
+            .map(|s| PollFd::new(&s.stream, PollFlags::IN))
+            .collect();
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(_) | Err(Errno::INTR) => {}
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        }
+        fds.iter().map(|fd| !fd.revents().is_empty()).collect()
+    };
+    for (stream, _) in open.iter_mut().zip(ready).filter(|(_, ready)| *ready) {
+        stream.read_ready();
+    }
+    Ok(())
 }
 
 /// Últimos `SUMMARY_CAP` bytes, em UTF-8 válido, sem quebras de linha nas pontas.
-fn summarize(bytes: &[u8]) -> String {
-    let tail = &bytes[bytes.len().saturating_sub(SUMMARY_CAP)..];
-    String::from_utf8_lossy(tail).trim().to_string()
+fn summarize(text: &str) -> String {
+    let mut start = text.len().saturating_sub(SUMMARY_CAP);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    text[start..].trim().to_string()
+}
+
+/// Troca por `***` os valores do arquivo `env` da app que a migração imprimiu: o valor inteiro,
+/// cada linha dele e a senha de uma URL de conexão. Valores curtos demais ficam: são opções como
+/// `1` ou `on`, e trocá-los estragaria o texto.
+fn redact(text: &str, env: &[(String, String)]) -> String {
+    let mut secrets: Vec<&str> = Vec::new();
+    for (_, value) in env {
+        secrets.push(value);
+        secrets.extend(value.lines().map(str::trim));
+        if let Some((userinfo, _)) = value
+            .split_once("://")
+            .and_then(|(_, rest)| rest.rsplit_once('@'))
+            && let Some((_, password)) = userinfo.split_once(':')
+        {
+            secrets.push(password);
+        }
+    }
+    secrets.retain(|secret| secret.len() >= MIN_SECRET_LEN);
+    // O maior primeiro: trocar antes um pedaço deixaria o resto do valor à mostra.
+    secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
+    secrets
+        .iter()
+        .fold(text.to_string(), |text, secret| text.replace(secret, "***"))
 }
 
 /// Lê `CHAVE=valor` por linha; ignora vazias e comentários. O arquivo é do próprio daemon (0600).
@@ -241,6 +330,45 @@ mod tests {
         let report = run_with(&["/bin/sh", "-c", "sleep 30"], Duration::from_millis(100));
         assert!(!report.success);
         assert!(report.reason.unwrap().contains("encerrada"));
+    }
+
+    #[test]
+    fn a_detached_grandchild_holding_the_pipe_does_not_hold_the_deploy() {
+        let started = Instant::now();
+        let report = run_with(
+            &["/bin/sh", "-c", "setsid sleep 8 & echo pronto"],
+            Duration::from_secs(20),
+        );
+        assert!(report.success);
+        assert_eq!(report.output, "pronto");
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn output_never_carries_the_values_of_the_env_file() {
+        let env_file = std::env::temp_dir().join(format!("hph-redact-{}", std::process::id()));
+        std::fs::write(
+            &env_file,
+            "DATABASE_URL=postgres://app:s3nh4-longa@/app\nTOKEN=abcdef123456\nMODO=on\n",
+        )
+        .unwrap();
+        let run = MigrationRun {
+            argv: [
+                "/bin/sh",
+                "-c",
+                "echo url=$DATABASE_URL t=$TOKEN so=s3nh4-longa modo=$MODO",
+            ]
+            .map(ToString::to_string)
+            .to_vec(),
+            release_dir: std::env::temp_dir(),
+            env_file: env_file.clone(),
+            port: 4100,
+            timeout: Duration::from_secs(5),
+            run_as: None,
+        };
+        let report = CommandMigration.run(&run).unwrap();
+        std::fs::remove_file(&env_file).ok();
+        assert_eq!(report.output, "url=*** t=*** so=*** modo=on");
     }
 
     #[test]

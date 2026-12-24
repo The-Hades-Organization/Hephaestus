@@ -121,6 +121,12 @@ Set up the `offsite` remote with `rclone config`, as the daemon's user.
 5. On success the response has the restored backup, the safety dump, and `healthy`. An app that was
    stopped stays stopped.
 
+`pg_restore` does not connect as the administrative superuser, because a dump can carry code the app wrote. Each
+restore creates the role `restore_<app role>` with a random password and no privilege beyond membership in the
+app's role, connects over the socket with it, and removes it at the end. This needs the `scram-sha-256` line of
+`pg_hba.conf` from the host setup. If the role is left owning something in the database, it stays without login
+and goes away with the database.
+
 Only one database operation per app runs at a time. A concurrent one gets `409`.
 
 ## Limitations

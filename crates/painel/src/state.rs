@@ -19,7 +19,7 @@ use crate::backend::{Backend, PeerBackend};
 use crate::error::PanelError;
 use crate::host::HostInfo;
 use crate::ops::{AppOps, Unavailable};
-use crate::session::{LoginThrottle, SessionInfo, SessionStore};
+use crate::session::{LoginThrottle, SessionInfo, SessionStore, ThrottleLimits};
 
 /// Um usuário do painel: o nome vira o ator `panel:<nome>`; a senha fica como hash PHC argon2.
 #[derive(Debug, Clone)]
@@ -84,8 +84,12 @@ impl Default for PanelConfig {
     }
 }
 
-const LOGIN_MAX_FAILURES: usize = 5;
-const LOGIN_WINDOW: Duration = Duration::from_secs(60);
+const LOGIN_LIMITS: ThrottleLimits = ThrottleLimits {
+    pair: 5,
+    user: 20,
+    address: 20,
+    window: Duration::from_secs(60),
+};
 /// Verificações de senha ao mesmo tempo. O argon2 aloca a memória inteira do hash (de 4 MiB a mais
 /// de 64 MiB, conforme o hash configurado) e o daemon roda sob `MemoryMax=64M`: duas ao mesmo
 /// tempo já podem estourar o teto, e o laço de login recebe tentativas de qualquer um.
@@ -166,9 +170,9 @@ impl PanelState {
             inner: Arc::new(Inner {
                 manager,
                 ops,
+                throttle: LoginThrottle::new(LOGIN_LIMITS, users.keys().cloned().collect()),
                 users,
                 sessions: SessionStore::new(config.session_ttl, config.max_sessions),
-                throttle: LoginThrottle::new(LOGIN_MAX_FAILURES, LOGIN_WINDOW),
                 secure_cookie: config.secure_cookie,
                 demo: config.demo,
                 peers: config

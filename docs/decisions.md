@@ -387,7 +387,8 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
   - `peer_rate_per_minute` (default 600, 1 to 100000) is the bucket for whoever authenticated.
   - `peer_max_body_bytes` (default 64 KiB, 1 KiB to 1 MiB) caps the body.
   - A missing or invalid token has a bucket of its own, per source IP: 20 responses of 401 per minute, then
-    the IP gets 429 (even with the right token) until the window turns over.
+    the IP gets 429 (even with the right token) until the window turns over. A request in flight holds a slot
+    until it is answered, so a parallel burst does not get past the limit.
   - The IP is the socket's; when it comes from loopback (Caddy), the last `X-Forwarded-For` value counts.
   - Every excess returns 429 with `Retry-After`.
   - The guard remembers up to 4096 IPs; when full, a new IP shares an overflow bucket.

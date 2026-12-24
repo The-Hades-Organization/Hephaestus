@@ -3,16 +3,19 @@
 //! O cookie `hph_session` é HttpOnly e SameSite=Strict (Secure por configuração). Toda requisição
 //! que muda estado (POST, PUT, PATCH, DELETE) exige o cabeçalho `x-csrf-token` igual ao da sessão.
 
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use askama::Template;
-use axum::extract::{Form, FromRequestParts, Request, State};
+use axum::Extension;
+use axum::extract::{ConnectInfo, Form, FromRequestParts, Request, State};
 use axum::http::header::{COOKIE, RETRY_AFTER, SET_COOKIE};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use hephaestus_core::actor::Caller;
+use hephaestus_core::net::client_ip;
 use hephaestus_core::panel::SessionEvent;
 use serde::Deserialize;
 
@@ -51,36 +54,50 @@ pub struct LoginForm {
     password: String,
 }
 
-pub async fn login(State(state): State<PanelState>, Form(form): Form<LoginForm>) -> Response {
-    match try_login(&state, form).await {
+pub async fn login(
+    State(state): State<PanelState>,
+    socket: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let forwarded = headers
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok());
+    let address = client_ip(socket.map(|Extension(info)| info.0), forwarded);
+    match try_login(&state, form, address).await {
         Ok(response) => response,
         Err(response) => response,
     }
 }
 
-async fn try_login(state: &PanelState, form: LoginForm) -> Result<Response, Response> {
+async fn try_login(
+    state: &PanelState,
+    form: LoginForm,
+    address: Option<IpAddr>,
+) -> Result<Response, Response> {
     let request_id = new_request_id();
-    let key = form.user.chars().take(MAX_FIELD_LEN).collect::<String>();
     if form.user.len() > MAX_FIELD_LEN || form.password.len() > MAX_FIELD_LEN {
         return Err(failed_page(
             StatusCode::BAD_REQUEST,
             "Usuário ou senha inválidos.",
         ));
     }
-    if let Some(wait) = state.throttle.blocked(&key, Instant::now()) {
-        let mut response = failed_page(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Muitas tentativas. Espere um pouco e tente de novo.",
-        );
-        let secs = wait.as_secs().max(1).to_string();
-        if let Ok(value) = HeaderValue::from_str(&secs) {
-            response.headers_mut().insert(RETRY_AFTER, value);
+    let attempt = match state.throttle.begin(&form.user, address, Instant::now()) {
+        Ok(attempt) => attempt,
+        Err(wait) => {
+            let mut response = failed_page(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Muitas tentativas. Espere um pouco e tente de novo.",
+            );
+            let secs = wait.as_secs().max(1).to_string();
+            if let Ok(value) = HeaderValue::from_str(&secs) {
+                response.headers_mut().insert(RETRY_AFTER, value);
+            }
+            return Err(response);
         }
-        return Err(response);
-    }
+    };
     let user = form.user.clone();
     if !state.verify_password(&form.user, form.password).await {
-        state.throttle.record_failure(&key, Instant::now());
         record(state, &user, SessionEvent::LoginFailed, &request_id).await;
         tokio::time::sleep(FAILURE_DELAY).await;
         return Err(failed_page(
@@ -88,7 +105,7 @@ async fn try_login(state: &PanelState, form: LoginForm) -> Result<Response, Resp
             "Usuário ou senha inválidos.",
         ));
     }
-    state.throttle.record_success(&key);
+    state.throttle.succeed(&attempt);
     // Sem registro na trilha o login não vale.
     if let Err(error) = record_event(state, &user, SessionEvent::Login, &request_id).await {
         return Err(error.into_response());

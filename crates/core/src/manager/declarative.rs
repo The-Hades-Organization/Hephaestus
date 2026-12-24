@@ -15,7 +15,7 @@ use super::{Manager, OnDeny};
 use crate::actor::Caller;
 use crate::app::AppName;
 use crate::audit::Operation;
-use crate::authz::{PERM_APP_CREATE, PERM_APP_ENV, PERM_APP_READ, system_resource};
+use crate::authz::{PERM_APP_CREATE, PERM_APP_ENV, PERM_APP_READ, app_resource, system_resource};
 use crate::declarative::{self, AppState, Change, GithubSpec, Spec, Target, diff, plan_report};
 use crate::deploy::blue_green::effective_strategy;
 use crate::error::CoreError;
@@ -314,12 +314,17 @@ impl Manager {
             let (name, allowed) = self.guard_app(caller, spec.name.as_str(), PERM_APP_READ)?;
             (self.app_state(caller, &name)?, allowed.explanation)
         } else {
-            let allowed = self.guard(
-                caller,
-                PERM_APP_CREATE,
-                &system_resource(),
-                OnDeny::Forbidden,
-            )?;
+            // Para quem não enxerga este nome, a resposta é a de um app que existe e está oculto: um
+            // 403 diria que o nome está livre.
+            let visible = self
+                .access_for(caller)?
+                .allows(PERM_APP_READ, &app_resource(spec.name.as_str()));
+            let on_deny = if visible {
+                OnDeny::Forbidden
+            } else {
+                OnDeny::Hidden
+            };
+            let allowed = self.guard(caller, PERM_APP_CREATE, &system_resource(), on_deny)?;
             (None, allowed.explanation)
         };
         let changes = diff(&spec, state.as_ref())?;

@@ -222,8 +222,10 @@ impl Manager {
         let outcome = self.activate_upload(&ticket, received, &mut extras);
         let mut params = ticket.params();
         params["size_bytes"] = received.size_bytes.into();
-        if let Some(output) = &extras.migration_output {
-            params["migration_output"] = output.clone().into();
+        // A saída da migração não entra na trilha, que todo `leitor` lê e que não pode ser corrigida
+        // depois. No webhook ninguém recebe a resposta, então a falha vai para o log do daemon.
+        if let (Some(output), Err(_)) = (&extras.migration_output, &outcome) {
+            tracing::warn!(app = %ticket.app, %output, "saída da migração de um deploy que falhou");
         }
         if !extras.stages.is_empty() {
             params["stages"] = extras.stages.clone().into();

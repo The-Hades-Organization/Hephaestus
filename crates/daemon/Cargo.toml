@@ -34,4 +34,5 @@ tower.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]
+tokio-stream.workspace = true
 hmac.workspace = true

@@ -14,7 +14,7 @@ use hephaestus_api::{
 use strig::{Auditor, Effect, Explanation};
 
 use crate::actor::{Actor, Caller};
-use crate::app::{App, AppName, NewApp, Slot};
+use crate::app::{App, AppName, LinuxUser, NewApp, Slot};
 use crate::audit::{self, Operation, OperationReport, access_meta};
 use crate::authz::{
     Access, Authz, PERM_APP_CREATE, PERM_APP_MANAGE, PERM_APP_READ, PERM_AUDIT_READ,
@@ -506,6 +506,7 @@ impl Manager {
             ));
         }
         let new = NewApp::from_request(request, &self.reserved_ports)?;
+        self.check_linux_user(&new.name, &new.linux_user)?;
         let created_at_ms = now_ms(&self.clock)?;
         self.db
             .insert_app(&new, DesiredState::Stopped, created_at_ms)?;
@@ -526,9 +527,34 @@ impl Manager {
             if let Err(cleanup) = self.db.delete_app(&app.name) {
                 tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o cadastro do app");
             }
+            // A conta própria não existia antes desta criação: deixá-la recusaria a nova tentativa.
+            if !app.linux_user.is_default_for(&app.name)
+                && let Err(cleanup) = self.users.remove_user(&app.linux_user)
+            {
+                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer a conta do app");
+            }
             return Err(error);
         }
         Ok(app)
+    }
+
+    /// Uma conta escolhida no pedido precisa ser nova: a de outro app ou a de um serviço (o
+    /// `postgres`, por exemplo) daria ao processo os arquivos e os acessos dela.
+    fn check_linux_user(&self, name: &AppName, user: &LinuxUser) -> Result<(), CoreError> {
+        if user.is_default_for(name) {
+            return Ok(());
+        }
+        if user.is_reserved() {
+            return Err(CoreError::invalid(
+                "usuário Linux reservado: hph-<nome> é a conta padrão do app de mesmo nome",
+            ));
+        }
+        if self.users.exists(user)? {
+            return Err(CoreError::Conflict(
+                "o usuário Linux já existe; escolha um nome novo ou use o padrão".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// `(uid, gid)` da conta da app, para processos que rodam como ela.
@@ -837,7 +863,7 @@ impl Manager {
         self.authz.change(caller, change, &meta)
     }
 
-    /// Na subida: cada nome sem papel nenhum vira `admin`, pela `Governance`, com o ator `system`
+    /// Na subida: cada nome que nunca teve papel vira `admin`, pela `Governance`, com o ator `system`
     /// (auditado). Devolve os nomes que receberam o papel agora.
     pub fn ensure_panel_roles(&self, names: &[String]) -> Result<Vec<String>, CoreError> {
         let mut assigned = Vec::new();
@@ -972,9 +998,15 @@ mod tests {
         removed: Mutex<Vec<String>>,
     }
 
+    /// Conta de serviço que já existe na máquina de teste.
+    const SERVICE_ACCOUNT: &str = "postgres";
+
     impl UserProvisioner for FakeUsers {
         fn ensure_user(&self, _user: &LinuxUser) -> Result<(), CoreError> {
             Ok(())
+        }
+        fn exists(&self, user: &LinuxUser) -> Result<bool, CoreError> {
+            Ok(user.as_str() == SERVICE_ACCOUNT)
         }
         fn remove_user(&self, user: &LinuxUser) -> Result<(), CoreError> {
             self.removed.lock().unwrap().push(user.to_string());
@@ -1094,6 +1126,34 @@ mod tests {
             ["hephaestus-loja.service"]
         );
         assert!(fx.root.join("loja").join("env").exists());
+    }
+
+    #[test]
+    fn an_app_cannot_take_an_account_that_is_not_its_own() {
+        let fx = fixture();
+        for user in [SERVICE_ACCOUNT, "hph-outra"] {
+            let mut req = request("loja", 8080);
+            req.linux_user = Some(user.into());
+            assert!(fx.manager.create_app(&root(), &req).is_err(), "{user}");
+        }
+        assert!(fx.users.removed.lock().unwrap().is_empty());
+        let mut own = request("loja", 8080);
+        own.linux_user = Some("hph-loja".into());
+        fx.manager.create_app(&root(), &own).unwrap();
+    }
+
+    #[test]
+    fn removing_an_app_keeps_an_account_chosen_in_the_request() {
+        let fx = fixture();
+        let mut req = request("loja", 8080);
+        req.linux_user = Some("lojista".into());
+        fx.manager.create_app(&root(), &req).unwrap();
+        let confirm = hephaestus_api::RemoveAppRequest {
+            confirm: "loja".into(),
+            drop_database: false,
+        };
+        fx.manager.remove_app(&root(), "loja", &confirm).unwrap();
+        assert!(fx.users.removed.lock().unwrap().is_empty());
     }
 
     #[test]

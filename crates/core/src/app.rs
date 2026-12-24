@@ -83,6 +83,16 @@ impl LinuxUser {
     pub fn default_for(app: &AppName) -> Result<Self, CoreError> {
         Self::parse(&format!("{LINUX_USER_PREFIX}{app}"))
     }
+
+    /// É a conta padrão de `app`, que só o Hephaestus cria?
+    pub fn is_default_for(&self, app: &AppName) -> bool {
+        self.0.strip_prefix(LINUX_USER_PREFIX) == Some(app.as_str())
+    }
+
+    /// Está no espaço de nomes das contas padrão dos apps?
+    pub fn is_reserved(&self) -> bool {
+        self.0.starts_with(LINUX_USER_PREFIX)
+    }
 }
 
 /// Nome de host em minúsculas, com ao menos dois rótulos.
