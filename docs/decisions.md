@@ -48,7 +48,9 @@ memory and CPU from the unit's cgroup. One connection per operation avoids stale
 
 ## 6. API on a unix socket and on loopback HTTP
 
-The socket is 0600; the uid comes from `SO_PEERCRED`, and only uids in `socket_allowed_uids` get in. HTTP
+The socket is 0600, and each other uid in `socket_allowed_uids` gets its own entry in a POSIX access list: a group or a
+wider mode would let in people that nobody listed. The uid of each connection comes from `SO_PEERCRED`, and only uids
+in `socket_allowed_uids` get in. HTTP
 listens only on `127.0.0.1`, with a Bearer token whose SHA-256 is in the config; a token never becomes a `cli:`
 actor. With no tokens configured, only `/v1/health` answers. Errors use a stable code from an enum in `api`. A
 body cap and a timeout apply to every route.
@@ -304,7 +306,8 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
 - **Read-only, no new permission.** The routes reuse `app.read`; they change no state, so they produce no
   audit records.
 - **Probe.** HTTP GET on the deploy's `health_url` (2xx = ok); without a `health_url`, a TCP connection to the
-  app's port.
+  app's port. A URL on the port of either slot follows the app to the slot in use. One on any other port is not
+  probed: the answer of another process would count as the app's.
 
 ## 18. Daemon observability
 
@@ -430,7 +433,8 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
   same applies to `domain set`: the new route exists before the old one leaves, and the database returns to the
   previous value if Caddy refuses.
 - **Memory checked first.** The window adds up two `MemoryMax` values. If `memory_ceiling_mb` cannot hold
-  them, the deploy falls back to a restart and the result says why (`notice`).
+  them, the deploy falls back to a restart and the result says why (`notice`), with the key. The default stays at
+  640 MiB: the same ceiling limits `scale`, and a higher one would let a 1 GB server reserve more than it has.
 - **Strategy per app, no new permission.** `deploy.strategy` gains a choice through the API, CLI, MCP and
   panel (table `app_deploy_options`, migration 15), with `app.read` to read and `app.deploy` to change. The
   default is `blue_green` with a `health_url`, otherwise `restart`.

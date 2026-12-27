@@ -18,7 +18,7 @@ use crate::app::AppName;
 use crate::audit::Operation;
 use crate::authz::{PERM_APP_CREATE, PERM_APP_ENV, PERM_APP_READ, app_resource, system_resource};
 use crate::declarative::{self, AppState, Change, GithubSpec, Spec, Target, diff, plan_report};
-use crate::deploy::blue_green::effective_strategy;
+use crate::deploy::blue_green::{PlanInput, effective_strategy, memory_warning};
 use crate::error::CoreError;
 
 fn sha256_hex(text: &str) -> String {
@@ -68,12 +68,49 @@ impl Manager {
     /// Shows what the file would change. Read only: it writes nothing and does not go to the mutation trail.
     pub fn plan_config(&self, caller: &Caller, text: &str) -> Result<PlanReport, CoreError> {
         let resolved = self.resolve_config(caller, text)?;
-        Ok(plan_report(
+        self.report_of(&resolved)
+    }
+
+    fn report_of(&self, resolved: &Resolved) -> Result<PlanReport, CoreError> {
+        let mut report = plan_report(
             &resolved.spec,
             resolved.state.as_ref(),
             &resolved.changes,
-            resolved.sha256,
-        ))
+            resolved.sha256.clone(),
+        );
+        report
+            .warnings
+            .extend(self.memory_warning(&resolved.spec, resolved.state.as_ref())?);
+        Ok(report)
+    }
+
+    /// Whether the app that the file describes would lose blue/green to the memory ceiling.
+    fn memory_warning(
+        &self,
+        spec: &Spec,
+        state: Option<&AppState>,
+    ) -> Result<Option<String>, CoreError> {
+        let Ok(runtime) = self.deploy_runtime() else {
+            return Ok(None);
+        };
+        let Some(app_memory_mb) = spec.memory_max_mb.or(state.map(|s| s.memory_max_mb)) else {
+            return Ok(None);
+        };
+        let config = self.deploy_config(&spec.name)?;
+        let has_domain = spec.domain.is_some() || state.is_some_and(|s| s.domain.is_some());
+        let instances = spec.instances.or(state.map(|s| s.instances)).unwrap_or(1);
+        Ok(memory_warning(&PlanInput {
+            chosen: spec.strategy.or(self.db.get_deploy_strategy(&spec.name)?),
+            configured: config.strategy,
+            has_health_url: spec.health_url.is_some() || config.health_url.is_some(),
+            has_route: has_domain && runtime.caddy.is_some(),
+            instances: usize::from(instances),
+            // The warning is about the deploys to come: there will be a release to keep up.
+            has_live_release: true,
+            limits: &self.instance_limits,
+            other_apps_mb: self.other_apps_memory_mb(&spec.name)?,
+            app_memory_mb,
+        }))
     }
 
     /// The file of an app's current state (the way back from `plan`).
@@ -96,12 +133,7 @@ impl Manager {
     ) -> Result<ApplyReport, CoreError> {
         let started = Instant::now();
         let resolved = self.resolve_config(caller, text)?;
-        let plan = plan_report(
-            &resolved.spec,
-            resolved.state.as_ref(),
-            &resolved.changes,
-            resolved.sha256.clone(),
-        );
+        let plan = self.report_of(&resolved)?;
         if plan.removals > 0 && !confirm {
             return Err(CoreError::invalid(tr!(
                 "the plan takes {} item(s) offline; confirm to apply",

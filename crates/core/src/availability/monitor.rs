@@ -23,14 +23,16 @@ pub struct ProbeTarget {
 }
 
 impl ProbeTarget {
-    /// `url` only counts if it points to the app's port: the check never leaves the app it watches. The
-    /// second value says that the URL was discarded for having another port (the caller warns once).
-    pub fn new(port: u16, url: Option<LoopbackUrl>) -> (Self, bool) {
+    /// `port` is where the app listens now and `slot_ports` are the ones of its two slots. The URL names one of
+    /// them, and a slot switch moves the app to the other: the check goes to `port` with the host and the path of the
+    /// URL. With a port that is not of the app the URL is discarded, because the check never leaves the app it
+    /// watches; the second value says so (the caller warns once).
+    pub fn new(port: u16, slot_ports: &[u16], url: Option<LoopbackUrl>) -> (Self, bool) {
         match url {
-            Some(url) if url.addr().port() == port => (
+            Some(url) if url.addr().port() == port || slot_ports.contains(&url.addr().port()) => (
                 Self {
                     port,
-                    url: Some(url),
+                    url: Some(url.with_port(port)),
                 },
                 false,
             ),

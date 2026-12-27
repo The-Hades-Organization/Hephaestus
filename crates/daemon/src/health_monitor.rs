@@ -136,12 +136,25 @@ fn health_url_for(monitor: &Monitor, app: &hephaestus_core::app::App) -> Option<
     }
 }
 
+/// The ports of the app's slots; if the read fails, only the one it listens on, with the reason in the log.
+fn slot_ports_of(monitor: &Monitor, app: &hephaestus_core::app::App) -> Vec<u16> {
+    monitor.db.slot_ports(&app.name).unwrap_or_else(|error| {
+        tracing::warn!(app = %app.name, error = %error, "health: could not read the ports of the slots");
+        vec![app.port]
+    })
+}
+
 fn check_one(
     monitor: &Monitor,
     warned: &Mutex<HashSet<String>>,
     app: &hephaestus_core::app::App,
 ) -> bool {
-    let (target, dropped) = ProbeTarget::new(app.port, health_url_for(monitor, app));
+    let url = health_url_for(monitor, app);
+    let slot_ports = match url {
+        Some(_) => slot_ports_of(monitor, app),
+        None => Vec::new(),
+    };
+    let (target, dropped) = ProbeTarget::new(app.port, &slot_ports, url);
     if dropped
         && warned
             .lock()

@@ -55,6 +55,14 @@ fn msg_start_limit() -> &'static str {
     )
 }
 
+fn msg_slots_unreadable() -> String {
+    tr(
+        "could not read the app's slots",
+        "não consegui ler os slots do app",
+    )
+    .to_string()
+}
+
 /// Upload headers, still as text.
 pub struct ReleaseHeaders<'a> {
     pub version: &'a str,
@@ -564,11 +572,7 @@ impl Manager {
     fn repin_active_unit(&self, runtime: &DeployRuntime, app: &App) -> Result<(), String> {
         let slots_used = self.db.standby_port(&app.name).map_err(|error| {
             tracing::warn!(app = %app.name, error = %error, "could not read the app's slots");
-            tr(
-                "could not read the app's slots",
-                "não consegui ler os slots do app",
-            )
-            .to_string()
+            msg_slots_unreadable()
         })?;
         if slots_used.is_none() {
             return Ok(());
@@ -616,8 +620,30 @@ impl Manager {
         if config.health_url.is_none() {
             self.await_port(port)?;
         }
-        let health_port = (port != app.port).then_some(port);
+        let health_port = self.health_port(config, app, port)?;
         self.await_healthy(runtime, config, unit, health_port)
+    }
+
+    /// Port that takes the place of the one in `health_url` to check the instance on `port`. The URL names the port of
+    /// one slot, and after a slot switch the app listens on the other. `None`: the URL applies as it is, because its
+    /// port is of neither slot.
+    fn health_port(
+        &self,
+        config: &AppDeployConfig,
+        app: &App,
+        port: u16,
+    ) -> Result<Option<u16>, String> {
+        let Some(url) = &config.health_url else {
+            return Ok(None);
+        };
+        if port != app.port {
+            return Ok(Some(port));
+        }
+        let slot_ports = self.db.slot_ports(&app.name).map_err(|error| {
+            tracing::warn!(app = %app.name, error = %error, "could not read the app's slots");
+            msg_slots_unreadable()
+        })?;
+        Ok(slot_ports.contains(&url.addr().port()).then_some(port))
     }
 
     /// `RestartUnit` returns as soon as the job is queued: until the old process ends, the unit is
@@ -792,7 +818,8 @@ impl Manager {
         params["from"] = undo.old_current.as_ref().map(ToString::to_string).into();
         params["to"] = target.as_str().into();
         let config = self.deploy_config(name)?;
-        if self.plan_deploy(&runtime, &config, &app, &layout)? == Plan::BlueGreen {
+        let plan = self.plan_deploy(&runtime, &config, &app, &layout)?;
+        if plan == Plan::BlueGreen {
             let stage = Stage {
                 version: target.clone(),
                 actor: Some(caller.actor.to_string()),
@@ -825,7 +852,7 @@ impl Manager {
             migration_output: None,
             migration_check: Vec::new(),
             strategy: Some(DeployStrategy::Restart),
-            notice: None,
+            notice: plan.into_notice(),
             drain: None,
             migration_warning: None,
         })

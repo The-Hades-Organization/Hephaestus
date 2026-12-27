@@ -66,6 +66,14 @@ impl Plan {
             Self::Restart { .. } => DeployStrategy::Restart,
         }
     }
+
+    /// Why it was not blue/green, when that matters to whoever asked.
+    pub fn into_notice(self) -> Option<String> {
+        match self {
+            Self::BlueGreen => None,
+            Self::Restart { notice } => notice,
+        }
+    }
 }
 
 pub fn plan(input: &PlanInput<'_>) -> Plan {
@@ -89,24 +97,55 @@ fn plan_blue_green(input: &PlanInput<'_>, source: StrategySource) -> Plan {
         });
         return Plan::Restart { notice };
     }
-    match input
-        .limits
-        .check_memory(input.other_apps_mb, input.app_memory_mb, VERSIONS_IN_WINDOW)
-    {
-        Ok(()) => Plan::BlueGreen,
-        Err(CoreError::Conflict(reason)) => Plan::Restart {
+    match memory_shortfall(input) {
+        None => Plan::BlueGreen,
+        Some(reason) => Plan::Restart {
             notice: Some(tr!(
-                "blue/green deploy refused: two versions running, {reason}; went on with a restart",
-                "deploy azul/verde recusado: duas versões no ar, {reason}; seguiu pelo reinício"
-            )),
-        },
-        Err(other) => Plan::Restart {
-            notice: Some(tr!(
-                "blue/green deploy refused: {other}; went on with a restart",
-                "deploy azul/verde recusado: {other}; seguiu pelo reinício"
+                "blue/green deploy refused: {reason}; went on with a restart. {}",
+                "deploy azul/verde recusado: {reason}; seguiu pelo reinício. {}",
+                ceiling_advice()
             )),
         },
     }
+}
+
+/// Why there is no memory for two versions, with the numbers.
+fn memory_shortfall(input: &PlanInput<'_>) -> Option<String> {
+    input
+        .limits
+        .check_memory(input.other_apps_mb, input.app_memory_mb, VERSIONS_IN_WINDOW)
+        .err()
+        .map(|error| match error {
+            CoreError::Conflict(reason) => {
+                tr!(
+                    "with two versions running, {reason}",
+                    "com duas versões no ar, {reason}"
+                )
+            }
+            other => other.to_string(),
+        })
+}
+
+fn ceiling_advice() -> &'static str {
+    tr(
+        "To deploy without downtime, raise that key in the daemon's config, if the machine has the memory, or lower the limits of the apps",
+        "Para o deploy sem queda, aumente essa chave na config do daemon, se a máquina tiver a memória, ou baixe os limites dos apps",
+    )
+}
+
+/// Warning for a declarative plan: blue/green is the strategy and nothing but the memory ceiling is in its way.
+pub fn memory_warning(input: &PlanInput<'_>) -> Option<String> {
+    let (strategy, _) = effective_strategy(input.chosen, input.configured, input.has_health_url);
+    if strategy != DeployStrategy::BlueGreen || missing_precondition(input).is_some() {
+        return None;
+    }
+    memory_shortfall(input).map(|reason| {
+        tr!(
+            "a deploy of this app will be a restart, not blue/green: {reason}. {}",
+            "o deploy deste app será um reinício, não azul/verde: {reason}. {}",
+            ceiling_advice()
+        )
+    })
 }
 
 /// Why blue/green does not apply to the app today, when the effective strategy is blue/green.
@@ -119,17 +158,7 @@ pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
     if let Some(missing) = missing_precondition(input) {
         return Some(missing.to_string());
     }
-    input
-        .limits
-        .check_memory(input.other_apps_mb, input.app_memory_mb, VERSIONS_IN_WINDOW)
-        .err()
-        .map(|error| match error {
-            CoreError::Conflict(reason) => tr!(
-                "two versions running, {reason}",
-                "duas versões no ar, {reason}"
-            ),
-            other => other.to_string(),
-        })
+    memory_shortfall(input)
 }
 
 /// Blue/green applies to a single-instance app that is already served by a Caddy route.
@@ -247,6 +276,36 @@ mod tests {
         let notice = notice.expect("a memória é sempre avisada");
         assert!(
             notice.contains("192 MiB") && notice.contains("150 MiB"),
+            "{notice}"
+        );
+    }
+
+    #[test]
+    fn the_warning_of_a_plan_is_only_about_the_memory_of_a_blue_green_app() {
+        let small = limits(150);
+        let mut wanted = input(&small);
+        let warning = memory_warning(&wanted).expect("no room for two versions");
+        assert!(warning.contains("memory_ceiling_mb"), "{warning}");
+        wanted.has_route = false;
+        assert_eq!(memory_warning(&wanted), None);
+        wanted.has_route = true;
+        wanted.chosen = Some(DeployStrategy::Restart);
+        assert_eq!(memory_warning(&wanted), None);
+        let enough = limits(192);
+        assert_eq!(memory_warning(&input(&enough)), None);
+    }
+
+    #[test]
+    fn five_default_apps_do_not_leave_room_for_blue_green_under_the_default_ceiling() {
+        let limits = InstanceLimits::default();
+        let mut fifth = input(&limits);
+        fifth.app_memory_mb = 128;
+        fifth.other_apps_mb = 3 * 128;
+        assert_eq!(plan(&fifth), Plan::BlueGreen);
+        fifth.other_apps_mb = 4 * 128;
+        let notice = plan(&fifth).into_notice().expect("the notice");
+        assert!(
+            notice.contains("768 MiB") && notice.contains("640 MiB"),
             "{notice}"
         );
     }

@@ -15,7 +15,7 @@ in [health.md](health.md) and `[events]` in [events.md](events.md).
 | `apps_root` | `/srv/apps` | Directory of the apps. |
 | `state_db` | `/var/lib/hephaestus/state.db` | State database. |
 | `socket_path` | `/run/hephaestus/api.sock` | Unix socket of the API. The CLI needs `--socket` if you change it. |
-| `socket_allowed_uids` | `[0]` | Users that the socket accepts, by uid. |
+| `socket_allowed_uids` | `[0]` | Users that can open the socket, by uid: see [below](#who-can-open-the-socket). |
 | `http_port` | `8787` | HTTP port, on `127.0.0.1` only. |
 | `systemd_unit_dir` | `/etc/systemd/system` | Where the units of the apps go. |
 | `request_timeout_secs` | `15` | Limit of an ordinary request. |
@@ -24,6 +24,31 @@ in [health.md](health.md) and `[events]` in [events.md](events.md).
 | `[logs] read_timeout_secs` | `30` | Limit of a log reading without `--follow`. |
 
 A path outside the defaults also has to be in `ReadWritePaths` of the unit file.
+
+## Who can open the socket
+
+By default, only root: the socket has mode 0600. For each other uid in `socket_allowed_uids`, the daemon adds that
+user, and nobody else, to the access list (POSIX ACL) of the socket when it starts. `ls -l` then shows a `+` and
+`rw` in the place of the group, but the group has no access; `getfacl` shows the list. The daemon also checks the
+uid of every connection against `socket_allowed_uids`, whatever the file says.
+
+```toml
+socket_allowed_uids = [0, 1000]   # root and the user with uid 1000 (`id -u ana`)
+```
+
+Restart the daemon after the change. The user acts as `cli:<name>` and starts without a role, so give it one:
+
+```sh
+sudo hephaestus grants add role cli:ana operator
+```
+
+Only add people you trust with that role, and never the account of an app (`hph-<app>`).
+
+On a file system without access lists the socket stays with root, and the journal has a warning that starts with
+`socket_allowed_uids`. Do not change the mode by hand: the daemon creates the socket again at every start. If you
+moved `socket_path`, the user also has to be able to enter its directory.
+
+Up to 1.0.0 the other uids had no effect, because the socket stayed 0600 without an access list.
 
 ## Samples
 

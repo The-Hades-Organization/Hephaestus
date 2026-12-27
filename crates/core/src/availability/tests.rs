@@ -470,7 +470,7 @@ fn loaded(db: &Db, app: &str) -> App {
 fn check_app_probes_only_when_the_unit_runs() {
     let db = db_with(&["web"]);
     let app = loaded(&db, "web");
-    let (target, _) = ProbeTarget::new(app.port, None);
+    let (target, _) = ProbeTarget::new(app.port, &[], None);
     let probe = FakeProbe::new(ok(4));
     let running = FakeServices {
         active: "active",
@@ -495,7 +495,7 @@ fn check_app_probes_only_when_the_unit_runs() {
 fn check_app_treats_a_systemd_error_as_an_inactive_unit() {
     let db = db_with(&["web"]);
     let app = loaded(&db, "web");
-    let (target, _) = ProbeTarget::new(app.port, None);
+    let (target, _) = ProbeTarget::new(app.port, &[], None);
     let probe = FakeProbe::new(ok(4));
     let broken = FakeServices {
         active: "active",
@@ -512,7 +512,7 @@ fn check_app_does_not_probe_a_stopped_app() {
     let db = db_with(&["web"]);
     let mut app = loaded(&db, "web");
     app.desired = DesiredState::Stopped;
-    let (target, _) = ProbeTarget::new(app.port, None);
+    let (target, _) = ProbeTarget::new(app.port, &[], None);
     let probe = FakeProbe::new(ok(4));
     let running = FakeServices {
         active: "active",
@@ -528,11 +528,11 @@ fn check_app_does_not_probe_a_stopped_app() {
 fn probe_target_drops_a_url_for_another_port() {
     let same = LoopbackUrl::parse("http://127.0.0.1:9000/saude").unwrap();
     let other = LoopbackUrl::parse("http://127.0.0.1:9999/saude").unwrap();
-    let (kept, dropped) = ProbeTarget::new(9000, Some(same));
+    let (kept, dropped) = ProbeTarget::new(9000, &[], Some(same));
     assert!(kept.url.is_some() && !dropped);
-    let (target, dropped) = ProbeTarget::new(9000, Some(other));
+    let (target, dropped) = ProbeTarget::new(9000, &[9000, 20_000], Some(other));
     assert!(target.url.is_none() && dropped);
-    let (target, dropped) = ProbeTarget::new(9000, None);
+    let (target, dropped) = ProbeTarget::new(9000, &[], None);
     assert!(target.url.is_none() && !dropped);
 }
 
@@ -556,7 +556,7 @@ fn network_probe_reads_the_http_status_and_tcp_reachability() {
         }
     });
     let url = LoopbackUrl::parse(&format!("http://127.0.0.1:{port}/saude")).unwrap();
-    let (target, _) = ProbeTarget::new(port, Some(url));
+    let (target, _) = ProbeTarget::new(port, &[], Some(url));
     let timeout = Duration::from_secs(2);
     let good = NetworkProbe.check(&target, timeout);
     assert_eq!(good.result, CheckResult::Ok);
