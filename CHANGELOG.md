@@ -12,6 +12,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Fixed
 
 - MCP over stdio: `stop_app` and `restart_app` without `confirm` ask for it. Before, they answered that the endpoint requires a token of kind `mcp`. The action was refused in both cases.
+- Panel: the live log left out some of the lines written in the same second as the last one shown.
 
 ## [0.3.1] - 2026-12-27
 
