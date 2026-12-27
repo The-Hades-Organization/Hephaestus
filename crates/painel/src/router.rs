@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{DefaultBodyLimit, OriginalUri, Request};
-use axum::http::StatusCode;
+use axum::extract::{DefaultBodyLimit, Request};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
@@ -121,6 +121,7 @@ pub fn router(state: PanelState) -> Router {
     Router::new()
         .route("/login", get(login_form).post(login))
         .route("/assets/htmx.min.js", get(htmx))
+        .route("/assets/htmx-ext-sse.js", get(htmx_sse))
         .route("/assets/painel.css", get(css))
         .route("/assets/favicon.svg", get(favicon))
         .route("/assets/fonts/{file}", get(font))
@@ -155,7 +156,7 @@ fn former_addresses() -> Router<PanelState> {
     .fold(Router::new(), |router, path| router.route(path, get(moved)))
 }
 
-async fn moved(OriginalUri(uri): OriginalUri) -> Response {
+async fn moved(uri: Uri) -> Response {
     let Some(mut address) = current_address(uri.path()) else {
         return PanelError::NotFound.into_response();
     };
@@ -163,7 +164,8 @@ async fn moved(OriginalUri(uri): OriginalUri) -> Response {
         address.push('?');
         address.push_str(query);
     }
-    Redirect::permanent(&address).into_response()
+    // Not stored by the browser: after going back to 0.2 the former address is the one that exists.
+    ([(CACHE_CONTROL, "no-store")], Redirect::permanent(&address)).into_response()
 }
 
 /// Every segment comes from the request path as it was sent, still percent-encoded, and the result
@@ -288,6 +290,13 @@ async fn htmx() -> Response {
     asset(
         "text/javascript; charset=utf-8",
         include_bytes!("../assets/htmx.min.js"),
+    )
+}
+
+async fn htmx_sse() -> Response {
+    asset(
+        "text/javascript; charset=utf-8",
+        include_bytes!("../assets/htmx-ext-sse.js"),
     )
 }
 

@@ -662,6 +662,10 @@ async fn assets_are_public_and_the_font_route_only_serves_embedded_files() {
         get(&h, None, "/assets/htmx.min.js").await.status,
         StatusCode::OK
     );
+    // The live logs page needs this extension.
+    let sse = get(&h, None, "/assets/htmx-ext-sse.js").await;
+    assert_eq!(sse.status, StatusCode::OK);
+    assert!(sse.body.contains("defineExtension('sse'"));
     assert_eq!(
         get(&h, None, "/assets/fonts/Marcellus-400.woff2")
             .await
@@ -2016,6 +2020,7 @@ async fn a_former_address_redirects_and_keeps_the_query() {
         let reply = get(&h, None, former).await;
         assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{former}");
         assert_eq!(reply.headers[LOCATION], current);
+        assert_eq!(reply.headers["cache-control"], "no-store");
         // The new address still asks for a session.
         assert_ne!(get(&h, None, current).await.status, StatusCode::OK);
     }
