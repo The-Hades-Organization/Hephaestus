@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `offsite_command` takes `{file}` and `{name}`. The former `{arquivo}` and `{nome}` are still accepted.
 - The packaged unit file has `OOMPolicy=continue`, so that running out of memory in a check started by the daemon does not stop the daemon with it. Replace the unit file when you upgrade.
 - The CLI waits up to 10 minutes for a deploy, instead of 5.
+- The panel addresses are in English: `/databases`, `/audit`, `/access`, `/system`, `/declarative`, `/new-app` and, for an app, `/database`, `/metrics`, `/health`, `/events`. The former ones redirect.
 - The roles `operador` and `leitor` are now `operator` and `reader`. The upgrade renames the stored assignments and grants (schema migration 18). The old names are still accepted in `grants add` and `grants remove`, in the API and in `role` of a peer token. The audit trail keeps the names it was written with. To go back to 0.2.0 you need a copy of the database from before the upgrade: the older binary refuses the new schema.
 
 ## [0.2.0] - 2026-12-27

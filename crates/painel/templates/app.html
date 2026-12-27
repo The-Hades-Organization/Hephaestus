@@ -34,7 +34,7 @@
 {% endif %}
 <section aria-labelledby="evs"><h2 id="evs">{{ crate::tr("Events", "Eventos") }}</h2>
 {% if events.is_empty() %}<p class="legend">{{ crate::tr("No events yet.", "Nenhum evento ainda.") }}</p>{% else %}{% include "event_list.html" %}
-<p class="legend"><a href="/apps/{{ name }}/eventos">{{ crate::tr("See all events", "Ver todos os eventos") }}</a></p>{% endif %}</section>
+<p class="legend"><a href="/apps/{{ name }}/events">{{ crate::tr("See all events", "Ver todos os eventos") }}</a></p>{% endif %}</section>
 <section class="config" aria-labelledby="cfg"><h2 id="cfg">{{ crate::tr("Configuration", "Configuração") }}</h2>
 <details class="dobra"><summary><h2>{{ crate::tr("Scale", "Escala") }}</h2><span class="mut">{{ crate::tr!("{} instance(s)", "{} instância(s)", self.app.instances.len().max(1)) }}</span></summary><div class="corpo">
 <form hx-post="/apps/{{ name }}/scale">
@@ -70,7 +70,7 @@
 <button class="btn" type="submit">{{ crate::tr("Save", "Salvar") }}</button>
 </form></div></details>
 <details class="dobra"><summary><h2>{{ crate::tr("Limits", "Limites") }}</h2><span class="mut">{{ app.memory_max_mb }} MB · {{ app.cpu_quota_percent }}% CPU</span></summary><div class="corpo">
-<form hx-post="/apps/{{ name }}/limites" hx-confirm="{{ crate::tr!("Changing the limits restarts {}. Continue?", "Mudar os limites reinicia {}. Continuar?", self.name) }}">
+<form hx-post="/apps/{{ name }}/limits" hx-confirm="{{ crate::tr!("Changing the limits restarts {}. Continue?", "Mudar os limites reinicia {}. Continuar?", self.name) }}">
 <label>{{ crate::tr("Memory (MB)", "Memória (MB)") }} <input name="memory_max_mb" type="number" inputmode="numeric" min="1" required value="{{ app.memory_max_mb }}"></label>
 <label>{{ crate::tr("CPU (% of one core)", "CPU (% de um núcleo)") }} <input name="cpu_quota_percent" type="number" inputmode="numeric" min="1" required value="{{ app.cpu_quota_percent }}"></label>
 <button class="btn" type="submit">{{ crate::tr("Apply", "Aplicar") }}</button>
@@ -86,7 +86,7 @@
 {% if !app.aliases.is_empty() %}
 <ul class="lista">
 {% for alias in app.aliases %}<li><span class="mono">{{ alias }}</span>
-<form hx-post="/apps/{{ name }}/aliases/remover" class="inline"><input type="hidden" name="host" value="{{ alias }}"><button class="btn" type="submit" hx-confirm="{{ crate::tr!("Remove the alias {}?", "Remover o alias {}?", alias) }}">{{ crate::tr("Remove", "Remover") }}<span class="sr-only"> {{ alias }}</span></button></form></li>
+<form hx-post="/apps/{{ name }}/aliases/remove" class="inline"><input type="hidden" name="host" value="{{ alias }}"><button class="btn" type="submit" hx-confirm="{{ crate::tr!("Remove the alias {}?", "Remover o alias {}?", alias) }}">{{ crate::tr("Remove", "Remover") }}<span class="sr-only"> {{ alias }}</span></button></form></li>
 {% endfor %}</ul>
 {% endif %}
 {% if app.domain.is_some() %}
@@ -106,7 +106,7 @@
 {% if group.rules.is_empty() %}<p class="legend">{{ crate::tr("No rules: the response goes out as the app sends it.", "Nenhuma regra: a resposta sai como a app a envia.") }}</p>{% else %}
 <ul class="lista">
 {% for rule in group.rules %}<li class="regra"><span class="mono">{{ rule.name }}</span>{% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% else %}<span class="mut">{{ crate::tr("removed from the response", "removido da resposta") }}</span>{% endif %}
-<form hx-post="/apps/{{ name }}/headers/remover" class="inline"><input type="hidden" name="host" value="{{ group.host }}"><input type="hidden" name="name" value="{{ rule.name }}"><button class="btn" type="submit" hx-confirm="{{ crate::tr!("Drop the rule {} of {}?", "Tirar a regra {} de {}?", rule.name, group.host) }}">{{ crate::tr("Drop", "Tirar") }}<span class="sr-only">{{ crate::tr!(" {} of {}", " {} de {}", rule.name, group.host) }}</span></button></form></li>
+<form hx-post="/apps/{{ name }}/headers/remove" class="inline"><input type="hidden" name="host" value="{{ group.host }}"><input type="hidden" name="name" value="{{ rule.name }}"><button class="btn" type="submit" hx-confirm="{{ crate::tr!("Drop the rule {} of {}?", "Tirar a regra {} de {}?", rule.name, group.host) }}">{{ crate::tr("Drop", "Tirar") }}<span class="sr-only">{{ crate::tr!(" {} of {}", " {} de {}", rule.name, group.host) }}</span></button></form></li>
 {% endfor %}</ul>{% endif %}
 <form hx-post="/apps/{{ name }}/headers">
 <input type="hidden" name="host" value="{{ group.host }}">
@@ -118,7 +118,7 @@
 {% endfor %}</div></details>
 {% endif %}
 <details class="dobra perigo-d"><summary><h2>{{ crate::tr("Danger zone", "Zona de perigo") }}</h2><span class="mut">{{ crate::tr("remove the app", "remover a app") }}</span></summary><div class="corpo">
-<form class="perigo" hx-post="/apps/{{ name }}/remover">
+<form class="perigo" hx-post="/apps/{{ name }}/remove">
 <p>{{ crate::tr("Removing deletes the releases, the environment and the unit of ", "Remover apaga as releases, o ambiente e a unidade de ") }}<b>{{ name }}</b>{{ crate::tr(". The database stays, unless you check the box below (a final backup is taken first).", ". O banco fica, a menos que você marque abaixo (um backup final é feito antes).") }}</p>
 <label><span>{{ crate::tr("Type ", "Digite ") }}<b>{{ name }}</b>{{ crate::tr(" to confirm", " para confirmar") }}</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
 <label class="check"><input type="checkbox" name="drop_database" value="on"> {{ crate::tr("Also remove the database and the role", "Remover também o banco e o papel") }}</label>

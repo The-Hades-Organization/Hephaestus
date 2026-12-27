@@ -121,7 +121,7 @@ pub async fn database(
         return render(&DatabasePage {
             chrome,
             name,
-            tab: "banco",
+            tab: "database",
             available: true,
             database,
             backups: backups.into_iter().map(backup_row).collect(),
@@ -150,7 +150,7 @@ pub async fn database(
     render(&DatabasePage {
         chrome,
         name,
-        tab: "banco",
+        tab: "database",
         available,
         database: view.as_ref().map(facts),
         backups: backups.into_iter().map(backup_row).collect(),
@@ -169,7 +169,7 @@ pub async fn provision(
     state
         .blocking(move |manager| manager.provision_database(&caller, &target))
         .await?;
-    Ok(redirect(format!("/apps/{name}/banco")))
+    Ok(redirect(format!("/apps/{name}/database")))
 }
 
 pub async fn backup(
@@ -183,7 +183,7 @@ pub async fn backup(
     state
         .blocking(move |manager| manager.create_backup(&caller, &target))
         .await?;
-    Ok(redirect(format!("/apps/{name}/banco")))
+    Ok(redirect(format!("/apps/{name}/database")))
 }
 
 #[derive(Deserialize)]
@@ -215,7 +215,7 @@ pub async fn restore(
     state
         .blocking(move |manager| manager.restore_database(&caller, &target, &request))
         .await?;
-    Ok(redirect(format!("/apps/{name}/banco")))
+    Ok(redirect(format!("/apps/{name}/database")))
 }
 
 // ---- aliases ----

@@ -175,7 +175,9 @@ struct Filter {
 
 #[derive(Deserialize, Default)]
 pub struct FleetQuery {
-    filtro: Option<String>,
+    /// `filtro`, with the values `problema` and `paradas`, up to 0.2.
+    #[serde(alias = "filtro")]
+    filter: Option<String>,
 }
 
 #[derive(Template)]
@@ -722,19 +724,23 @@ pub async fn fleet(
     let now = OffsetDateTime::now_utc();
     let classes: Vec<RowClass> = apps.iter().map(row_class).collect();
     let is_problem = |class: RowClass| matches!(class, RowClass::Failed | RowClass::Restarting);
-    let wanted = query.filtro.as_deref().unwrap_or_default();
+    let wanted = match query.filter.as_deref() {
+        Some("problem" | "problema") => "problem",
+        Some("stopped" | "paradas") => "stopped",
+        _ => "",
+    };
     let filters = [
         (tr("All", "Todas"), "/", "", classes.len()),
         (
             tr("With a problem", "Com problema"),
-            "/?filtro=problema",
-            "problema",
+            "/?filter=problem",
+            "problem",
             classes.iter().filter(|class| is_problem(**class)).count(),
         ),
         (
             tr("Stopped", "Paradas"),
-            "/?filtro=paradas",
-            "paradas",
+            "/?filter=stopped",
+            "stopped",
             classes
                 .iter()
                 .filter(|class| **class == RowClass::Stopped)
@@ -745,7 +751,7 @@ pub async fn fleet(
         label,
         href,
         count,
-        current: key == wanted || (key.is_empty() && !matches!(wanted, "problema" | "paradas")),
+        current: key == wanted,
     });
     // Ordem: falha, reiniciando, perto do limite, ativas, paradas (estável dentro de cada grupo).
     let mut ordered: Vec<(RowClass, &AppView)> = classes.iter().copied().zip(apps.iter()).collect();
@@ -759,8 +765,8 @@ pub async fn fleet(
     let rows = ordered
         .into_iter()
         .filter(|(class, _)| match wanted {
-            "problema" => is_problem(*class),
-            "paradas" => *class == RowClass::Stopped,
+            "problem" => is_problem(*class),
+            "stopped" => *class == RowClass::Stopped,
             _ => true,
         })
         .map(|(_, app)| {
@@ -1065,7 +1071,7 @@ pub async fn app(
     render(&AppPage {
         chrome: state.chrome(&session.info),
         name: view.name.clone(),
-        tab: "visao",
+        tab: "overview",
         state_label: state_label(view.observed_state),
         pill_class: pill_class(view.observed_state),
         memory: format_memory(view.memory_bytes),
@@ -1311,12 +1317,12 @@ pub async fn audit_export(
     let (kind, name, body) = match params.format.as_str() {
         "csv" => (
             "text/csv; charset=utf-8",
-            "auditoria.csv",
+            "audit.csv",
             entries_csv(&entries),
         ),
         "json" => (
             "application/json",
-            "auditoria.json",
+            "audit.json",
             serde_json::to_string_pretty(&entries).map_err(|_| PanelError::Internal)?,
         ),
         _ => return Err(PanelError::Invalid),
@@ -1382,7 +1388,7 @@ pub async fn metrics(
     render(&MetricsPage {
         chrome: state.chrome(&session.info),
         name: series.app.clone(),
-        tab: "metricas",
+        tab: "metrics",
         range: range.as_str(),
         charts: chart::render(&series, limit.into()),
         events,
