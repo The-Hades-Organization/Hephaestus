@@ -33,7 +33,7 @@ Not covered: the Rust crates of this repository, which are not published, the te
 ## State database
 
 The daemon keeps its state in SQLite (`state_db`) and brings the schema up to date when it starts. Each version has a list
-of numbered migrations, and 0.3.1 is at migration 18.
+of numbered migrations, and 0.3.2 is at migration 18.
 
 - **Forward:** a new version opens the database of every earlier one, without skipping steps. The end-to-end test starts
   from a real 0.2.0 install.
@@ -61,8 +61,8 @@ direction:
 - a new field in the body of a request is ignored by a peer that does not know it: the request can succeed without that
   option. Upgrade the peer before you use a new option on it.
 
-Versions before 1.0 refuse the whole answer when it has a value that they do not know, so upgrade the host with the panel
-first when a peer moves to a later version. A 0.3 host can read a 0.2.0 host and the other way around, except for the
+Versions before 0.3.2 refuse the whole answer when it has a value that they do not know, so upgrade the host with the
+panel first when a peer moves to a later version. A 0.3 host can read a 0.2.0 host and the other way around, except for the
 Domains page, which needs 0.3.0 or later on both.
 
 ## Former names
@@ -88,5 +88,6 @@ They keep working in every 1.x version. The earliest version that can remove the
 | 0.3.0 | Scripts that compare the role names in `--json`, or read text output in Portuguese | [What behaves differently](upgrade.md#what-behaves-differently) |
 | 0.3.0 | Going back to 0.2.0 without a copy | [Going back to 0.2.0](upgrade.md#going-back-to-020) |
 | 0.3.1 | Response headers with `{` or `}` in the value | [Check the response headers](upgrade.md#after-the-upgrade-check-the-response-headers) |
-| 1.0.0 | A `logs --follow` whose client reads too slowly: fewer than 64 lines in 10 s while it is behind | [cli.md](cli.md) |
+| 0.3.2 | Scripts that expect exit code 9 when a host answers `rate_limited`: it is 8 now | [cli.md](cli.md) |
+| 0.3.2 | A `logs --follow` whose client reads too slowly: fewer than 64 lines in 10 s while it is behind | [cli.md](cli.md) |
 | 2.0.0, at the earliest | The former names above | Use the current names |

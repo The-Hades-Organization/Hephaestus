@@ -299,8 +299,8 @@ On a new machine the unit comes up on its own:
   prepares `ExecStartPre`.
 
 Without the `-`, which 0.3.1 and earlier do not have, systemd refuses the unit with `226/NAMESPACE` on a machine
-without `/srv/apps`. The [end-to-end test](e2e.md) installs on a clean machine by the README. On an existing installation the directories are already there, and swapping the unit changes
-nothing in them.
+without `/srv/apps`. The [end-to-end test](e2e.md) installs on a clean machine by the README. On an existing
+installation the directories are already there, and swapping the unit changes nothing in them.
 
 ## Starting with the machine
 

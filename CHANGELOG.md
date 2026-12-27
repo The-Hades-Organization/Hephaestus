@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-27
+
+The daemon now starts on a new machine. Upgrading from 0.3.0 or 0.3.1 replaces the binary and the unit file; the database schema and the config file did not change. [The upgrade guide](docs/upgrade.md) has the steps.
+
 ### Added
 
 - [Compatibility](docs/compatibility.md): what stays stable from 1.0 on, the former names that are still accepted, and what breaks and when.
@@ -17,7 +21,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- **The daemon did not start on a new machine** (0.3.1 and earlier). Without `/srv/apps`, systemd refused the unit file with `226/NAMESPACE`. The new unit file starts there. An existing install works with either unit file.
+- **The daemon did not start on a new machine** (0.3.1 and earlier). Without `/srv/apps`, systemd refused the unit file with `226/NAMESPACE`. The new unit file starts there. An install of 0.3.0 or 0.3.1 that already runs keeps working with the old one.
 - MCP over stdio: `stop_app` and `restart_app` without `confirm` ask for it. Before, they answered that the endpoint requires a token of kind `mcp`. The action was refused in both cases.
 - Panel: the live log left out some of the lines written in the same second as the last one shown.
 - Setting the first domain of an app could fail with `systemd_unavailable` when Caddy closed the connection right after its answer. The answer is used now.
@@ -126,7 +130,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...v0.2.0
