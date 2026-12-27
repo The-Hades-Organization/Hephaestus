@@ -1709,7 +1709,7 @@ async fn with_a_peer_selected_destructive_database_actions_answer_not_implemente
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     select_peer(&h, &cookie, &csrf, "alfa").await;
-    for action in ["provisionar", "backup", "restaurar"] {
+    for action in ["provision", "backup", "restore"] {
         let reply = send(
             &h,
             Request::builder()
