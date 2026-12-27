@@ -109,7 +109,7 @@ sudo hephaestus audit export --format jsonl | grep migration_output
 
 If a password, token or URL with credentials shows up, change it where it was issued, then store the new value and
 restart the app. Exported copies of the trail hold the same text. The command below reads `NAME=new-value` from the
-keyboard, so that the value does not stay in the shell history; end with Ctrl-D.
+keyboard, so that the value does not stay in the shell history: press Enter after it, then Ctrl-D.
 
 ```sh
 sudo hephaestus env set <app> --stdin --restart
@@ -176,12 +176,13 @@ made since the copy. If you changed a leaked secret, do not roll the environment
 change.
 
 ```sh
-sudo systemctl stop hephaestus.service
-sudo mv /var/lib/hephaestus /root/hephaestus-0.2.0-state
-sudo mv /etc/hephaestus /root/hephaestus-0.2.0-config
-sudo cp -a /root/hephaestus-0.1.0/state /var/lib/hephaestus
-sudo cp -a /root/hephaestus-0.1.0/config /etc/hephaestus
-sudo install -m 0755 /root/hephaestus-0.1.0/hephaestus /usr/local/bin/hephaestus
+sudo test -d /root/hephaestus-0.1.0/state &&
+sudo systemctl stop hephaestus.service &&
+sudo mv /var/lib/hephaestus /root/hephaestus-0.2.0-state &&
+sudo mv /etc/hephaestus /root/hephaestus-0.2.0-config &&
+sudo cp -a /root/hephaestus-0.1.0/state /var/lib/hephaestus &&
+sudo cp -a /root/hephaestus-0.1.0/config /etc/hephaestus &&
+sudo install -m 0755 /root/hephaestus-0.1.0/hephaestus /usr/local/bin/hephaestus &&
 sudo systemctl start hephaestus.service
 ```
 
