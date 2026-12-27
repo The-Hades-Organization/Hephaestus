@@ -56,8 +56,8 @@ impl PanelError {
                 "Outra checagem ainda está em andamento. Tente de novo em instantes.",
             ),
             Self::Unavailable => tr(
-                "systemd is unavailable right now.",
-                "O systemd está indisponível agora.",
+                "Unavailable right now. The daemon's log says why.",
+                "Indisponível agora. O log do daemon diz por quê.",
             ),
             Self::NotInstalled => tr("Unavailable in this version.", "Indisponível nesta versão."),
             Self::LocalOnly => tr(
@@ -110,10 +110,7 @@ impl PanelError {
                 "Each check takes a few seconds.",
                 "Cada checagem leva alguns segundos.",
             ),
-            Self::Unavailable => tr(
-                "The daemon could not talk to systemd. Try again in a moment.",
-                "O daemon não conseguiu falar com o systemd. Tente de novo em instantes.",
-            ),
+            Self::Unavailable => tr("Try again in a moment.", "Tente de novo em instantes."),
             Self::NotInstalled => tr(
                 "This part of Hephaestus is not installed in this version.",
                 "Esta parte do Hephaestus não está instalada nesta versão.",

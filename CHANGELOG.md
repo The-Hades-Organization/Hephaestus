@@ -15,8 +15,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - MCP over stdio: `stop_app` and `restart_app` without `confirm` ask for it. Before, they answered that the endpoint requires a token of kind `mcp`. The action was refused in both cases.
 - Panel: the live log left out some of the lines written in the same second as the last one shown.
-- Setting a domain could fail with `systemd_unavailable` when Caddy closed the connection right after its answer. The answer is used now.
-- The message of `systemd_unavailable` blamed systemd for any cause, Caddy included. It now says that the daemon's log has the reason. The code is the same.
+- Setting the first domain of an app could fail with `systemd_unavailable` when Caddy closed the connection right after its answer. The answer is used now.
+- The message of `systemd_unavailable`, and the one of the panel, blamed systemd for any cause, Caddy included. It now says that the daemon's log has the reason. The code is the same.
 - The CLI and the panel said that the default name of the checksums file is `checksums.txt`. It is `SHA256SUMS`.
 
 ## [0.3.1] - 2026-12-27
