@@ -1,8 +1,34 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to follow [Semantic Versioning](https://semver.org/) once it reaches 1.0.
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and from 1.0.0 on the project follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-27
+
+First stable version. From here on, [what is listed as stable](docs/compatibility.md) only changes in a major version. The code is the one of 1.0.0-rc.2. The database schema, the config file and the unit file did not change since 0.3.2, so coming from there only the binary changes. [The upgrade guide](docs/upgrade.md) has the steps for every version, and the way back.
+
+**Before the upgrade**, check that no app has a name ending in `-b`. Such names are refused since 0.1.0, but one from before shares its unit with the second slot of the app without the `-b`.
+
+**If you ever restored a database** with a version before 0.3.3, or with 1.0.0-rc.1, writes may be missing. The [notes of 0.3.3](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.3) say who is affected and what to check.
+
+### What changes since 0.3.3
+
+- [A firewall rule](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api), which you install yourself, keeps the apps away from Caddy's admin API. Without it, one app can change the routes of the others.
+- `drain_secs` in an app's declarative file can be at most 300, the limit that the daemon already had. Before, `plan` accepted up to 3600 and `apply` then failed.
+- Pulls and the list of releases use the GitHub source stored with `deploy-options` or `apply`. The token of the config file goes only to the repository that the file names.
+- The webhook refuses a pre-release that comes from a `workflow_run`, and a delivery cut by a restart can be redelivered.
+- `db provision` on an app without its managed role or database does not write over the `DATABASE_URL` of another one: it answers 409.
+- Deploys, pulls and rollbacks through a peer host have the time limit of the deploy routes on that host.
+- Strig goes from 1.0.2 to 1.1.0. What each role can do is the same.
+
+The sections of [1.0.0-rc.2](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.2) and [1.0.0-rc.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.1) have the details.
+
+### Known limits
+
+- The end-to-end test shows the firewall rule refusing an app while the daemon still changes routes, with Caddy running as root. The rule was not tested after a reboot, nor with Caddy running as the `caddy` account. After you install it, and after the next reboot, run the check in the guide.
+- The API ignores most unknown fields in the body of a request, and some unknown query parameters. [Do not count on that](docs/compatibility.md#not-settled-in-the-http-api): a 1.x version can begin to refuse them.
+- 0.3.x and the release candidates no longer receive security fixes. [SECURITY.md](https://github.com/The-Hades-Organization/Hephaestus/blob/v1.0.0/SECURITY.md) has the policy, how to report a flaw in private, and the other known limits.
 
 ## [1.0.0-rc.2] - 2026-12-27
 
@@ -177,7 +203,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.2...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...v1.0.0-rc.1
 [0.3.3]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...v0.3.3

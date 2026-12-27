@@ -17,7 +17,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> A release estável é a [v0.3.3](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.3). A [v1.0.0-rc.2](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.2) é uma candidata, para testar antes da 1.0.0. A API é estável a partir da 1.0.0, e o [compatibility.md](docs/compatibility.md) diz o que isso cobre. Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md).
+> A release mais recente é a [v1.0.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0). A partir da 1.0.0, o [compatibility.md](docs/compatibility.md) diz o que não muda entre as versões. Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md).
 >
 > - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem do SQL pendente antes de uma migração, com o [Eugene](https://github.com/kaaveland/eugene); os domínios com o estado do certificado TLS de cada um; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta em x86_64 e aarch64, com systemd, PostgreSQL e Caddy de verdade.
 > - **Em aberto:** métricas além dos 7 dias de amostras que o daemon guarda.
@@ -44,9 +44,7 @@ Configure o daemon:
 
 ```sh
 # Fora de um clone deste repositório, baixe antes o arquivo da unit da sua versão:
-# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.3/packaging/hephaestus.service
-# ou, para a versão candidata:
-# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0-rc.2/packaging/hephaestus.service
+# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0/packaging/hephaestus.service
 sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
 sudo install -m 0600 config.toml /etc/hephaestus/config.toml
 sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
@@ -131,6 +129,6 @@ cargo test --workspace --locked
 
 ## Segurança e licença
 
-Reporte vulnerabilidades de forma privada pelos GitHub Security Advisories, nunca em issue pública. Veja [SECURITY.md](SECURITY.md).
+Reporte vulnerabilidades de forma privada, como diz o [SECURITY.md](SECURITY.md). Nunca descreva uma em issue pública.
 
 O Hephaestus é distribuído sob a [licença MIT](LICENSE).
