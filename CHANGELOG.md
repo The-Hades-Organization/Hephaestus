@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-27
+
+Fixes for database restores and for changes made to an app while it deploys. Upgrade before the next restore. The database schema, the config file and the unit file did not change since 0.3.2. [The upgrade guide](docs/upgrade.md) has the steps, and the [notes of this release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.3) say who is affected and what to check.
+
+### Changed
+
+- During a deploy, whatever touches the app's units or its route answers 409 and changes nothing: start and stop, limits, domains, aliases, response headers, deploy options, creating the database and a restore. Repeat it when the deploy ends. Before, only restart, scaling and the removal did.
+- `env set --restart` and `env rollback --restart` during a deploy are refused before they write the file. Before, the file changed and the restart failed.
+
+### Fixed
+
+- Database restore: which units it stops and starts, and when it takes the safety dump.
+- A restore or a change of limits that is refused because of another operation is in the audit trail.
+- A domain, a header or a deploy option changed during a blue/green deploy could be lost, or leave the route on the wrong port.
+
 ## [0.3.2] - 2026-12-27
 
 The daemon now starts on a new machine. Upgrading from 0.3.0 or 0.3.1 replaces the binary and the unit file; the database schema and the config file did not change. [The upgrade guide](docs/upgrade.md) has the steps.
@@ -130,7 +145,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...v0.3.0

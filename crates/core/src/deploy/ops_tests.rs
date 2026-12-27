@@ -33,8 +33,10 @@ use crate::store::tests::{fixed_clock, memory_db};
 use crate::systemd::{ResourceUsage, ServiceManager, UnitDetails, UnitStatus};
 
 #[derive(Default)]
-struct FakeServices {
-    active: Mutex<HashMap<String, bool>>,
+pub(super) struct FakeServices {
+    pub(super) active: Mutex<HashMap<String, bool>>,
+    /// Unit that crashed too many times: `failed`, and it does not start until `reset_failed`.
+    pub(super) gave_up: Mutex<Option<String>>,
     fail_restart: Mutex<bool>,
     /// `ActiveEnterTimestamp` of the unit; changes when the new instance becomes `active`.
     entered_ms: Mutex<i64>,
@@ -46,6 +48,12 @@ struct FakeServices {
     unit_log: Mutex<Vec<String>>,
     last_unit: Mutex<String>,
     fail_start: Mutex<Option<String>>,
+    /// `start <unit>`, `stop <unit>` and, when a stop with lag ends, `stopped <unit>`, in order. Other fakes can
+    /// write here too, to show the order between them.
+    pub(super) calls: Arc<Mutex<Vec<String>>>,
+    /// `status` queries that still answer `deactivating` after a `stop`: `StopUnit` only queues the job.
+    pub(super) stop_lag_polls: Mutex<u32>,
+    pub(super) stopping: Mutex<HashMap<String, u32>>,
 }
 
 impl FakeServices {
@@ -71,10 +79,19 @@ impl ServiceManager for FakeServices {
         if self.fail_start.lock().unwrap().as_deref() == Some(unit) {
             return Err(CoreError::Unavailable("não iniciou".into()));
         }
+        self.calls.lock().unwrap().push(format!("start {unit}"));
+        if self.gave_up.lock().unwrap().as_deref() == Some(unit) {
+            return Err(CoreError::Unavailable("start limit hit".into()));
+        }
         self.active.lock().unwrap().insert(unit.to_string(), true);
         Ok(())
     }
     fn stop(&self, unit: &str) -> Result<(), CoreError> {
+        self.calls.lock().unwrap().push(format!("stop {unit}"));
+        let lag = *self.stop_lag_polls.lock().unwrap();
+        if lag > 0 {
+            self.stopping.lock().unwrap().insert(unit.to_string(), lag);
+        }
         self.active.lock().unwrap().insert(unit.to_string(), false);
         Ok(())
     }
@@ -105,7 +122,37 @@ impl ServiceManager for FakeServices {
             ..UnitDetails::default()
         }
     }
+    fn reset_failed(&self, unit: &str) -> Result<(), CoreError> {
+        let mut gave_up = self.gave_up.lock().unwrap();
+        if gave_up.as_deref() == Some(unit) {
+            *gave_up = None;
+        }
+        Ok(())
+    }
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError> {
+        if self.gave_up.lock().unwrap().as_deref() == Some(unit) {
+            return Ok(UnitStatus {
+                load_state: "loaded".into(),
+                active_state: "failed".into(),
+                sub_state: String::new(),
+            });
+        }
+        let mut stopping = self.stopping.lock().unwrap();
+        match stopping.get_mut(unit) {
+            Some(0) => {
+                stopping.remove(unit);
+                self.calls.lock().unwrap().push(format!("stopped {unit}"));
+            }
+            Some(left) => {
+                *left -= 1;
+                return Ok(UnitStatus {
+                    load_state: "loaded".into(),
+                    active_state: "deactivating".into(),
+                    sub_state: String::new(),
+                });
+            }
+            None => {}
+        }
         let active = self.active.lock().unwrap().get(unit).copied() == Some(true);
         Ok(UnitStatus {
             load_state: "loaded".into(),
@@ -248,7 +295,7 @@ impl CaddyAdmin for FakeCaddy {
 
 pub(super) struct Fixture {
     pub(super) manager: Manager,
-    services: Arc<FakeServices>,
+    pub(super) services: Arc<FakeServices>,
     probe: Arc<ScriptedProbe>,
     migration: Arc<FakeMigration>,
     caddy: Arc<FakeCaddy>,
@@ -395,7 +442,7 @@ pub(super) fn binary(version: &str) -> Vec<u8> {
     bytes
 }
 
-fn begin(
+pub(super) fn begin(
     fx: &Fixture,
     caller: &Caller,
     app: &str,
@@ -423,7 +470,7 @@ fn publish_bytes(fx: &Fixture, version: &str, bytes: &[u8]) -> Result<DeployRepo
     fx.manager.finish_release(ticket, &received)
 }
 
-fn publish(fx: &Fixture, version: &str) -> DeployReport {
+pub(super) fn publish(fx: &Fixture, version: &str) -> DeployReport {
     publish_bytes(fx, version, &binary(version)).unwrap()
 }
 
@@ -984,7 +1031,7 @@ fn a_stranger_does_not_see_the_app() {
     assert!(matches!(error, CoreError::NotFound));
 }
 
-fn domain(host: &str) -> DomainRequest {
+pub(super) fn domain(host: &str) -> DomainRequest {
     DomainRequest {
         domain: host.to_string(),
     }
@@ -1223,7 +1270,7 @@ fn readers_cannot_manage_aliases() {
     assert!(matches!(error, CoreError::Forbidden));
 }
 
-fn header(host: &str, name: &str, value: Option<&str>) -> hephaestus_api::HeaderRequest {
+pub(super) fn header(host: &str, name: &str, value: Option<&str>) -> hephaestus_api::HeaderRequest {
     hephaestus_api::HeaderRequest {
         host: host.to_string(),
         name: name.to_string(),
@@ -1490,10 +1537,10 @@ fn an_app_holds_at_most_the_header_limit() {
 
 // ---- blue/green deploy ----
 
-const HOST: &str = "loja.exemplo.com";
+pub(super) const HOST: &str = "loja.exemplo.com";
 
 /// App up with release `r1` and a domain: the next deploy is blue/green.
-fn live_with_domain() -> Fixture {
+pub(super) fn live_with_domain() -> Fixture {
     live_with_domain_on(fixture())
 }
 
@@ -1518,8 +1565,8 @@ fn event_kinds(fx: &Fixture) -> Vec<String> {
         .collect()
 }
 
-const SLOT_A: &str = "hephaestus-loja.service";
-const SLOT_B: &str = "hephaestus-loja-b.service";
+pub(super) const SLOT_A: &str = "hephaestus-loja.service";
+pub(super) const SLOT_B: &str = "hephaestus-loja-b.service";
 
 #[test]
 fn a_blue_green_deploy_runs_the_new_release_on_the_other_slot_and_routes_once() {

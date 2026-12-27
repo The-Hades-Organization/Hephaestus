@@ -200,6 +200,22 @@ if the requested one is already current or there is no previous one, and 404 if 
 Unlike deploy, manual rollback **does not undo** the switch when health fails. It returns `health_ok: false`
 and `reason`, and the caller decides what to do.
 
+## One operation at a time
+
+A deploy or a rollback of a busy app waits in the queue. The other operations that touch the app's units or its route do
+not wait: they answer 409, change nothing, and can be repeated when the deploy ends. They are start, stop and restart,
+limits, scaling, `env` with a restart, domains, aliases, response headers, deploy options, creating the database, a
+restore, and removing the app. An `env` change without a restart is accepted at any time.
+
+The lock covers the whole deploy, from the upload to the drain, and the time limit of the deploy routes ends an upload
+that stalls. To stop an app at once without waiting, stop its units on the host, with the extra instances:
+
+```sh
+sudo systemctl stop hephaestus-<app>.service hephaestus-<app>-b.service 'hephaestus-<app>@*.service'
+```
+
+The deploy in progress can still start its new release: when it ends, run `hephaestus stop <app>`.
+
 ## Domains
 
 `PUT .../domain` writes the domain to the database and creates the route in Caddy through the admin API. The

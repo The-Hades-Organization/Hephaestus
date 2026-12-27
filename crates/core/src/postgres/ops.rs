@@ -2,6 +2,7 @@
 //! and write the audit record. Included as a child of `manager` to use its private items.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use hephaestus_api::tr;
 use hephaestus_api::{
@@ -14,12 +15,13 @@ use super::{
     now_ms,
 };
 use crate::actor::Actor;
+use crate::app::{DesiredState, ObservedState};
 use crate::authz::override_decision;
 use crate::iso_utc;
 use crate::postgres::backups::{BackupEntry, BackupId};
 use crate::postgres::offsite::OffsiteOutcome;
 use crate::postgres::service::{BackupOutcome, PostgresService, RestoreTarget};
-use crate::systemd::unit_name;
+use crate::systemd::{app_instance_unit, observed_from, slot_unit_name, unit_name};
 
 fn msg_not_configured() -> &'static str {
     tr(
@@ -39,6 +41,9 @@ fn msg_offsite_failed() -> &'static str {
         "cópia externa do backup falhou",
     )
 }
+/// Over systemd's own limit for any unit of an app (30 s and the longest drain), so that systemd is the one to end a
+/// slow app.
+const STOP_TIMEOUT: Duration = Duration::from_secs(40 + crate::deploy::overrides::MAX_DRAIN_SECS);
 const SCHEDULER_OVERRIDE: &str = "hephaestus-scheduler";
 
 fn backup_view(entry: &BackupEntry) -> BackupView {
@@ -83,7 +88,7 @@ impl Manager {
         name: &str,
     ) -> Result<(DatabaseView, bool), CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
-        let app = self.load_app(&name)?;
+        self.load_app(&name)?;
         let postgres = self.postgres()?;
         let env_file = self.apps_root.layout(&name)?.env_file;
         let created = self.run_mutation(
@@ -92,6 +97,8 @@ impl Manager {
             Operation::DatabaseProvision,
             serde_json::json!({ "app": name.as_str() }),
             || {
+                let _lock = self.lock_app(&name)?;
+                let app = self.load_app(&name)?;
                 let created = self.track_env_change(caller, &name, EnvOrigin::Provision, || {
                     postgres.provision(&name, &env_file)
                 })?;
@@ -178,14 +185,8 @@ impl Manager {
         request: &RestoreRequest,
     ) -> Result<RestoreView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
-        let app = self.load_app(&name)?;
         let postgres = self.postgres()?;
-        if app.instance_count() > 1 {
-            return Err(CoreError::Conflict(
-                msg_restore_needs_single_instance().to_string(),
-            ));
-        }
-        let unit = unit_name(&name);
+        self.load_app(&name)?;
         let params = serde_json::json!({ "app": name.as_str(), "backup": request.backup });
         let outcome = self.run_mutation(
             caller,
@@ -200,10 +201,36 @@ impl Manager {
                     )));
                 }
                 let backup = BackupId::parse(&request.backup)?;
+                // From here to the answer no deploy, restart or scaling can move the app to another unit.
+                let _lock = self.lock_app(&name)?;
+                let app = self.load_app(&name)?;
+                if app.instance_count() > 1 {
+                    return Err(CoreError::Conflict(
+                        msg_restore_needs_single_instance().to_string(),
+                    ));
+                }
+                let unit = app_instance_unit(&app, 0);
+                let apps = self.db.list_apps()?;
+                // An app from before the rule on names can have this unit as its own.
+                let other_slot =
+                    Some(slot_unit_name(&name, app.active_slot.other())).filter(|unit| {
+                        !apps
+                            .iter()
+                            .any(|other| other.name != name && unit_name(&other.name) == *unit)
+                    });
+                if let Some(unit) = &other_slot
+                    && observed_from(&self.services.status(unit)?) == ObservedState::Running
+                {
+                    // Caddy may have kept the route on a refused release. That one is about to stop.
+                    self.sync_route(&app)?;
+                }
                 let target = RestoreTarget {
                     name: &name,
                     port: app.port,
                     unit: &unit,
+                    other_slot: other_slot.as_deref(),
+                    wanted_up: app.desired == DesiredState::Running,
+                    stop_timeout: STOP_TIMEOUT,
                 };
                 postgres.restore(target, self.services.as_ref(), backup, now_ms(&self.clock)?)
             },

@@ -884,6 +884,7 @@ impl Manager {
             params,
             || {
                 let alias = Domain::parse(&request.domain)?;
+                let _lock = self.lock_app(&name)?;
                 let app = self.load_app(&name)?;
                 let Some(primary) = app.domain.clone() else {
                     return Err(CoreError::Conflict(
@@ -933,6 +934,7 @@ impl Manager {
             params,
             || {
                 let alias = Domain::parse(host)?;
+                let _lock = self.lock_app(&name)?;
                 let app = self.load_app(&name)?;
                 if !app.aliases.contains(&alias) {
                     return Ok(());
@@ -952,6 +954,7 @@ impl Manager {
     /// Changes the primary and keeps the aliases; `None` removes the primary together with the
     /// aliases.
     fn change_domain(&self, name: &AppName, domain: Option<&Domain>) -> Result<(), CoreError> {
+        let _lock = self.lock_app(name)?;
         let app = self.load_app(name)?;
         let aliases = match domain {
             Some(domain) => app
@@ -966,7 +969,7 @@ impl Manager {
     }
 
     /// Writes the hosts to the database and rebuilds the route in Caddy; if Caddy refuses, undoes
-    /// the database change.
+    /// the database change. The caller holds the app's lock and read `app` after taking it.
     fn change_hosts(
         &self,
         app: &App,

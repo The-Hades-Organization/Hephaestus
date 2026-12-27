@@ -7,8 +7,8 @@ use hephaestus_api::tr;
 use hephaestus_api::{ObservedState, RemoveAppReport, RemoveAppRequest};
 
 use super::{Caller, CoreError, Manager, Operation, PERM_APP_CREATE, access_meta, now_ms};
+use crate::app::AppName;
 use crate::app::Slot;
-use crate::app::{App, AppName};
 use crate::systemd::{observed_from, slot_unit_name, template_unit_name};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -36,7 +36,7 @@ impl Manager {
         request: &RemoveAppRequest,
     ) -> Result<RemoveAppReport, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_CREATE)?;
-        let app = self.load_app(&name)?;
+        self.load_app(&name)?;
         let params = serde_json::json!({
             "app": name.as_str(),
             "drop_database": request.drop_database,
@@ -50,7 +50,7 @@ impl Manager {
                 if request.confirm != name.as_str() {
                     return Err(CoreError::invalid(msg_confirm()));
                 }
-                self.tear_down(caller, &app, request.drop_database)
+                self.tear_down(caller, &name, request.drop_database)
             },
         )
     }
@@ -58,18 +58,15 @@ impl Manager {
     fn tear_down(
         &self,
         caller: &Caller,
-        app: &App,
+        name: &AppName,
         drop_database: bool,
     ) -> Result<RemoveAppReport, CoreError> {
-        let name = &app.name;
         if drop_database && self.postgres.is_none() {
             return Err(CoreError::Conflict(msg_no_database_service().to_string()));
         }
-        let _guard = match &self.deploy {
-            Some(runtime) => Some(runtime.locks.acquire(name)?),
-            None => None,
-        };
-        let targets = self.instance_targets(app);
+        let _lock = self.lock_app(name)?;
+        let app = self.load_app(name)?;
+        let targets = self.instance_targets(&app);
         for (instance, _) in &targets {
             self.stop_if_loaded(instance)?;
         }

@@ -64,6 +64,9 @@ that:
 - **Zero downtime.** A second app (`zd`, with a domain and `deploy-strategy blue_green`) receives a `curl`
   loop through Caddy during deploy, `restart` and `rollback`. No request may fail (502 or timeout), and each
   response carries the expected version after every switch.
+- **Restore in slot b.** The same app, left in slot `b`, gets a database and a restore: the process of that slot is
+  replaced and the other slot stays stopped.
+- **Domains during a deploy.** An alias added while a slow deploy runs is refused, and accepted once it ends.
 - **Restart burst.** Seven `restart`s in a row, with no pause, go past systemd's start limit (5 in 10 s).
   The next restart must work and the unit must end `active`.
 - **Boot.** The app's unit is `enabled` while the app is `running`, and carries `After=`/`Wants=` on

@@ -5,7 +5,7 @@
 use hephaestus_api::tr;
 use hephaestus_api::{ControlAction, DesiredState, InstanceView, ObservedState, ScaleRequest};
 
-use super::Manager;
+use super::{AppLock, Manager};
 use crate::actor::Caller;
 use crate::app::{App, AppName};
 use crate::audit::Operation;
@@ -101,10 +101,7 @@ impl Manager {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_SCALE)?;
         // The lock comes before reading the app: two simultaneous scalings cannot start from the
         // same state.
-        let _guard = match &self.deploy {
-            Some(runtime) => Some(runtime.locks.acquire(&name)?),
-            None => None,
-        };
+        let _lock = self.lock_app(&name)?;
         let app = self.load_app(&name)?;
         let reducing = usize::from(request.instances) < app.instance_count();
         if reducing && request.confirm.as_deref() != Some(name.as_str()) {
@@ -315,15 +312,19 @@ impl Manager {
         }
     }
 
-    /// Start and stop on all instances; restart one at a time, waiting for each one.
+    /// Start and stop on all instances; restart one at a time, waiting for each one. `app` was read
+    /// with `lock` held.
     pub(crate) fn apply_to_instances_staged(
         &self,
         caller: &Caller,
+        lock: &AppLock,
         app: &App,
         action: ControlAction,
         stages: &mut Vec<String>,
     ) -> Result<(), CoreError> {
-        if action == ControlAction::Restart && self.restart_without_downtime(caller, app, stages)? {
+        if action == ControlAction::Restart
+            && self.restart_without_downtime(caller, lock, app, stages)?
+        {
             return Ok(());
         }
         let mut first_error = None;
@@ -345,16 +346,13 @@ impl Manager {
     fn restart_without_downtime(
         &self,
         caller: &Caller,
+        _lock: &AppLock,
         app: &App,
         stages: &mut Vec<String>,
     ) -> Result<bool, CoreError> {
         let Some(runtime) = self.deploy.as_ref() else {
             return Ok(false);
         };
-        let _guard = runtime.locks.acquire(&app.name)?;
-        // The caller's `app` was read before the lock: a deploy in between may have switched the
-        // slot.
-        let app = &self.load_app(&app.name)?;
         let layout = self.apps_root.layout(&app.name)?;
         let config = self.deploy_config(&app.name)?;
         if self.plan_deploy(runtime, &config, app, &layout)?

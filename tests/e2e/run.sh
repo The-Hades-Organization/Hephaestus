@@ -213,6 +213,32 @@ FALHAS="$(grep -vc '^200$' "${CARGA}" || true)"
 [[ "${FALHAS}" == "0" ]] || falha "${FALHAS} de ${TOTAL_PEDIDOS} pedidos falharam durante a troca de slot"
 printf 'ok: %s pedidos sem falha em deploy, restart e rollback\n' "${TOTAL_PEDIDOS}"
 rm -f "${CARGA}" "${CARGA}.fim"
+
+passo "database restore of an app in slot b"
+ZD_UNIT="hephaestus-${ZD}-b.service"
+systemctl is-active --quiet "${ZD_UNIT}" || falha "${ZD} is not in slot b (invalid test)"
+hephaestus db provision "${ZD}"
+hephaestus db backup "${ZD}"
+zd_backup="$(hephaestus --json db backups "${ZD}" | jq -r '(.backups // .)[0].id')"
+zd_pid="$(systemctl show -p MainPID --value "${ZD_UNIT}")"
+hephaestus db restore "${ZD}" "${zd_backup}" --confirm "${ZD}"
+[[ "$(systemctl show -p MainPID --value "${ZD_UNIT}")" != "${zd_pid}" ]] || falha "the app did not stop for the restore"
+systemctl is-active --quiet "${ZD_UNIT}" || falha "the app did not come back in slot b"
+systemctl is-active --quiet "hephaestus-${ZD}.service" && falha "the restore started the other slot"
+http_imediato 18080 "v1" "${ZD_HOST}"
+printf 'ok: the restore stops and starts the slot in use\n'
+
+passo "domains wait for the deploy"
+hephaestus deploy "${ZD}" "${APPS_DIR}/ola-lento" --version slow &
+ZD_DEPLOY=$!
+sleep 2
+kill -0 "${ZD_DEPLOY}" || falha "the deploy ended too soon (invalid test)"
+saida="$(hephaestus domain alias-add "${ZD}" "alias.${ZD_HOST}" 2>&1)" && falha "a domain changed during a deploy"
+[[ "${saida}" == *"another operation is in progress"* ]] || falha "refused for another reason: ${saida}"
+wait "${ZD_DEPLOY}" || falha "the deploy failed"
+hephaestus domain alias-add "${ZD}" "alias.${ZD_HOST}"
+http_imediato 18080 "v3-lento" "alias.${ZD_HOST}"
+printf 'ok: refused during the deploy, accepted after it\n'
 hephaestus apps remove "${ZD}" --confirm "${ZD}"
 
 passo "audit verify"

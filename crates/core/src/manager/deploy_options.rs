@@ -70,6 +70,7 @@ impl Manager {
             Operation::DeployOptionsSet,
             params,
             || {
+                let _lock = self.lock_app(&name)?;
                 let app = self.load_app(&name)?;
                 self.db
                     .update_deploy_overrides(&name, |stored| stored.apply(request))?;

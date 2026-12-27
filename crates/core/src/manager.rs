@@ -91,7 +91,7 @@ pub struct Manager {
     pub(crate) authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     pub(crate) deploy: Option<Arc<DeployRuntime>>,
-    postgres: Option<Arc<PostgresService>>,
+    pub(crate) postgres: Option<Arc<PostgresService>>,
     pub(crate) env_history: Option<Arc<EnvHistory>>,
     /// How long the availability history is kept (incidents read from the transitions).
     availability_retention: Duration,
@@ -103,6 +103,22 @@ pub struct Manager {
     pub(crate) staging_ports: Arc<Mutex<HashSet<u16>>>,
     /// Certificate checks in progress.
     certificate_checks: std::sync::atomic::AtomicUsize,
+}
+
+/// Proof that the caller holds the app's lock. A deploy, a restore and whatever moves the route or the units of an
+/// app take it before they read the app, because a deploy without downtime changes the active slot and port. It is
+/// not reentrant: whoever holds it hands it on instead of asking for another.
+pub(crate) struct AppLock {
+    /// `None` without deploy configured: there is no slot to change.
+    _guard: Option<crate::deploy::AppGuard>,
+}
+
+impl AppLock {
+    /// For the reconciliation, which ends before the daemon accepts its first request: no operation can move the app
+    /// yet. Taking the lock would only refuse the rebuild of the app's route, which runs at the same time.
+    fn at_startup() -> Self {
+        Self { _guard: None }
+    }
 }
 
 /// What happens to a caller who fails the check.
@@ -320,6 +336,15 @@ impl Manager {
             OnDeny::Forbidden,
         )?;
         Ok((name, allowed))
+    }
+
+    /// Takes the app's lock without waiting: `Conflict` while another operation holds it.
+    pub(crate) fn lock_app(&self, name: &AppName) -> Result<AppLock, CoreError> {
+        let guard = match &self.deploy {
+            Some(runtime) => Some(runtime.locks.acquire(name)?),
+            None => None,
+        };
+        Ok(AppLock { _guard: guard })
     }
 
     pub(crate) fn load_app(&self, name: &AppName) -> Result<App, CoreError> {
@@ -707,8 +732,14 @@ impl Manager {
             override_decision(explanation.decision, Effect::Allow, RECONCILE_OVERRIDE);
         let params = serde_json::json!({ "app": app.name.as_str(), "reason": "reconcile" });
         self.run_mutation(&caller, &explanation, Operation::AppStart, params, || {
-            self.apply_control(&caller, app, ControlAction::Start, &mut Vec::new())
-                .map(|_| ())
+            self.apply_control(
+                &caller,
+                &AppLock::at_startup(),
+                app,
+                ControlAction::Start,
+                &mut Vec::new(),
+            )
+            .map(|_| ())
         })
     }
 
@@ -719,14 +750,18 @@ impl Manager {
         action: ControlAction,
     ) -> Result<AppView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_MANAGE)?;
-        let app = self.load_app(&name)?;
+        self.load_app(&name)?;
         let params = serde_json::json!({ "app": name.as_str() });
         let desired = self.run_mutation_staged(
             caller,
             &allowed.explanation,
             Operation::from_control(action),
             params,
-            |stages| self.apply_control(caller, &app, action, stages),
+            |stages| {
+                let lock = self.lock_app(&name)?;
+                let app = self.load_app(&name)?;
+                self.apply_control(caller, &lock, &app, action, stages)
+            },
         )?;
         // The slot switch changes unit and port: the view comes from the state after the mutation.
         let mut app = self.load_app(&name)?;
@@ -737,11 +772,12 @@ impl Manager {
     fn apply_control(
         &self,
         caller: &Caller,
+        lock: &AppLock,
         app: &App,
         action: ControlAction,
         stages: &mut Vec<String>,
     ) -> Result<DesiredState, CoreError> {
-        self.apply_to_instances_staged(caller, app, action, stages)?;
+        self.apply_to_instances_staged(caller, lock, app, action, stages)?;
         let desired = match action {
             ControlAction::Start | ControlAction::Restart => DesiredState::Running,
             ControlAction::Stop => DesiredState::Stopped,
