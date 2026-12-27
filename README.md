@@ -95,7 +95,11 @@ hephaestus deploy-options shop --health-url http://127.0.0.1:9010/health
 
 ### Set a domain
 
-`domain set` adds a route to a running Caddy. Caddy needs its admin API on `127.0.0.1:2019` and a server called `srv0` that listens on `:443` only, as in [caddy-base.json](tools/migracao/caddy-base.json), and has to run with `--resume`, or it loses the routes when it restarts. The Caddyfile that comes with the Caddy package does not do this. Then:
+`domain set` adds a route to a running Caddy. Caddy needs its admin API on `127.0.0.1:2019` and a server called `srv0` that listens on `:443` only, as in [caddy-base.json](tools/migracao/caddy-base.json), and has to run with `--resume`, or it loses the routes when it restarts. The Caddyfile that comes with the Caddy package does not do this.
+
+`--resume` prefers the config that Caddy saved last over the file. If Caddy has already run with another one, load this file once with `sudo caddy reload --config caddy-base.json` while it runs. That replaces the whole config of Caddy, so do not do it on a server that already serves other sites.
+
+Then:
 
 ```sh
 hephaestus domain set shop shop.example.com
@@ -159,7 +163,7 @@ Someone with root can still rewrite the whole trail, hashes included.
 
 - **No alerts.** If an app goes down, you find out by looking.
 - **Any app on the server can reach Caddy's admin API** and change the routes of the others, until you [install the firewall rule yourself](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). The end-to-end test checks the rule with Caddy running as root. It was not tested after a reboot, nor with Caddy running as the `caddy` account, so run the check in the guide after you install it and after the next reboot. The other known limits are in [SECURITY.md](SECURITY.md#known-limits).
-- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. That counts the memory limits of all apps against `memory_ceiling_mb`, 640 MB by default, whatever the machine has: with five apps of 128 MB, deploys go back to a restart. Raise it under [`[instances]`](docs/deploy.md#multiple-instances) in `config.toml`. A database migration that already ran is not undone, so it has to work with both releases.
+- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. That counts the memory limits of all apps against `memory_ceiling_mb`, 640 MB by default, whatever the machine has: with five apps of 128 MB, deploys go back to a restart. Raise it under [`[instances]`](docs/deploy.md#multiple-instances) in `config.toml` and restart the daemon. A database migration that already ran is not undone, so it has to work with both releases.
 - **During a deploy**, most other changes to that app are refused with a 409 error and change nothing. Repeat them when it ends.
 - **An app name cannot end in `-b`**, which is reserved for the second slot of blue/green.
 - **Live logs have few places:** 3 `logs --follow` at a time, 2 for one caller, and 4 pages in the panel, 3 for one user.

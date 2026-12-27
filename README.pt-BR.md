@@ -95,7 +95,11 @@ O [cli.md](docs/cli.md) lista todos os comandos.
 
 ### Defina um domínio
 
-O `domain set` acrescenta uma rota a um Caddy em execução. O Caddy precisa da API de administração em `127.0.0.1:2019` e de um servidor chamado `srv0` que escute só em `:443`, como no [caddy-base.json](tools/migracao/caddy-base.json), e tem de rodar com `--resume`, senão perde as rotas ao reiniciar. O Caddyfile que vem no pacote do Caddy não faz isso. Depois:
+O `domain set` acrescenta uma rota a um Caddy em execução. O Caddy precisa da API de administração em `127.0.0.1:2019` e de um servidor chamado `srv0` que escute só em `:443`, como no [caddy-base.json](tools/migracao/caddy-base.json), e tem de rodar com `--resume`, senão perde as rotas ao reiniciar. O Caddyfile que vem no pacote do Caddy não faz isso.
+
+O `--resume` prefere a última configuração que o Caddy salvou ao arquivo. Se o Caddy já rodou com outra, carregue este arquivo uma vez com `sudo caddy reload --config caddy-base.json`, com ele em execução. Isso troca toda a configuração do Caddy, então não faça num servidor que já serve outros sites.
+
+Depois:
 
 ```sh
 hephaestus domain set loja loja.example.com
@@ -159,7 +163,7 @@ O `grants` também concede ou nega uma permissão só, em todos os apps ou em um
 
 - **Não há alertas.** Se um app cair, você descobre olhando.
 - **Qualquer app do servidor alcança a API de administração do Caddy** e pode mudar as rotas dos outros, até você mesmo [instalar a regra de firewall](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). O teste ponta a ponta confere a regra com o Caddy rodando como root. Ela não foi testada depois de reiniciar a máquina, nem com o Caddy rodando na conta `caddy`, então faça a checagem do guia depois de instalar e depois do próximo reinício. Os outros limites conhecidos estão no [SECURITY.md](SECURITY.md#limites-conhecidos).
-- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. A conta soma os limites de memória de todos os apps e compara com o `memory_ceiling_mb`, 640 MB por padrão, tenha a máquina o que tiver: com cinco apps de 128 MB, o deploy volta a ser um reinício. Aumente em [`[instances]`](docs/deploy.md#multiple-instances), no `config.toml`. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
+- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. A conta soma os limites de memória de todos os apps e compara com o `memory_ceiling_mb`, 640 MB por padrão, tenha a máquina o que tiver: com cinco apps de 128 MB, o deploy volta a ser um reinício. Aumente em [`[instances]`](docs/deploy.md#multiple-instances), no `config.toml`, e reinicie o daemon. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
 - **Durante um deploy**, quase todas as outras mudanças naquele app são recusadas com um erro 409 e não mudam nada. Repita quando ele terminar.
 - **O nome de um app não pode terminar em `-b`**, reservado para o segundo slot do azul/verde.
 - **Os logs ao vivo têm poucas vagas:** 3 `logs --follow` ao mesmo tempo, 2 por quem chama, e 4 telas no painel, 3 por usuário.
