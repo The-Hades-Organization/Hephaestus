@@ -134,8 +134,37 @@ lacks() {
 }
 visit "${PORT}" "${mark}"
 espera_ate 10 shows "${APP}" "${mark}" || falha "the request is not in the logs"
-hephaestus --json logs "${APP}" -n 50 | jq -e '[.lines[].at] | length > 1 and . == sort' >/dev/null \
-  || falha "the lines are not from the oldest to the newest"
+# Close lines, so that the order shows. The journal says what the order and the times are. Times are compared as
+# numbers: the CLI drops the final zeros (`.18Z`, then `.183Z`), so as text they do not sort.
+for ((i = 0; i < 60; i++)); do visit "${PORT}" "${mark}-${i}"; done
+espera_ate 10 shows "${APP}" "${mark}-59" -n 100 || falha "the last of the 60 requests is not in the logs"
+journalctl --sync
+hephaestus --json logs "${APP}" -n 100 >"${WORK}/cli.json"
+journalctl --no-pager --output=json "_SYSTEMD_UNIT=${UNIT}" --lines=100 >"${WORK}/journal.json"
+python3 -I - "${mark}-" "${WORK}/cli.json" "${WORK}/journal.json" <<'PY' || falha "the lines or their order differ from the journal"
+import json
+import sys
+from datetime import datetime
+
+mark, cli_path, journal_path = sys.argv[1:]
+
+
+def millis(text):
+    return round(datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+with open(cli_path, encoding="utf-8") as file:
+    cli = [(millis(line["at"]), line["message"]) for line in json.load(file)["lines"]]
+with open(journal_path, encoding="utf-8") as file:
+    entries = [json.loads(line) for line in file]
+journal = [(int(entry["__REALTIME_TIMESTAMP"]) // 1000, entry["MESSAGE"]) for entry in entries]
+# Only the requests above: a health check can come between the two readings.
+cli = [line for line in cli if mark in line[1]]
+journal = [line for line in journal if mark in line[1]]
+if len(cli) != 60 or cli != journal or cli != sorted(cli, key=lambda line: line[0]):
+    print("CLI:", cli, "journal:", journal, sep="\n")
+    sys.exit(1)
+PY
 afirma "the neighbor has its own logs" shows "${OTHER}" "${OTHER_PORT}"
 afirma "the logs of one app do not show another" lacks "${OTHER}" "${mark}"
 afirma "--since keeps recent lines" shows "${APP}" "${mark}" --since 10m

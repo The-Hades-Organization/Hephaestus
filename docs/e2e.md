@@ -87,7 +87,7 @@ that:
   app's account. A release that exits at startup is rolled back, and a killed process comes back.
 - **Env history.** No value is on disk in the clear, in the database or its journal, with the daemon running or stopped.
   Another key does not open a version, and neither does the content of one version put in the place of another.
-- **journald.** `logs` has the lines of that app only, `--since` cuts, and a line that another process forged with the
+- **journald.** `logs` has the lines of that app only, with the order and the times of the journal, `--since` cuts, and a line that another process forged with the
   name of the unit stays out, although `journalctl --unit` shows it. `--follow` delivers new lines, refuses a third stream of one caller and gives the place
   back.
 - **TLS.** The app answers over HTTPS with a certificate from Caddy's internal authority, which `curl` checks against
