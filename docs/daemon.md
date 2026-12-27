@@ -4,6 +4,27 @@ The daemon measures itself and shows the result in three interfaces: `GET /v1/da
 (the `daemon` block), the MCP tool `daemon_status`, and the panel's `/system` screen. It requires the
 `system.read` permission (admin, operator and reader). Reading writes nothing to the audit trail.
 
+## Paths and limits
+
+Top-level keys of `/etc/hephaestus/config.toml`, all optional. The other pages describe the rest: tokens, peers, deploys,
+instances and `[env_history]` in [deploy.md](deploy.md), the panel in [panel.md](panel.md), `[postgres]` in [postgres.md](postgres.md), `[health]`
+in [health.md](health.md) and `[events]` in [events.md](events.md).
+
+| Key | Default | What it is |
+|---|---|---|
+| `apps_root` | `/srv/apps` | Directory of the apps. |
+| `state_db` | `/var/lib/hephaestus/state.db` | State database. |
+| `socket_path` | `/run/hephaestus/api.sock` | Unix socket of the API. The CLI needs `--socket` if you change it. |
+| `socket_allowed_uids` | `[0]` | Users that the socket accepts, by uid. |
+| `http_port` | `8787` | HTTP port, on `127.0.0.1` only. |
+| `systemd_unit_dir` | `/etc/systemd/system` | Where the units of the apps go. |
+| `request_timeout_secs` | `15` | Limit of an ordinary request. |
+| `systemd_timeout_secs` | `10` | Limit of a call to systemd. |
+| `max_body_bytes` | `65536` | Largest body of a request, uploads aside. |
+| `[logs] read_timeout_secs` | `30` | Limit of a log reading without `--follow`. |
+
+A path outside the defaults also has to be in `ReadWritePaths` of the unit file.
+
 ## Samples
 
 One sample per minute goes into the `daemon_samples` table (migration 8, reversible; its `down` deletes the
@@ -52,8 +73,7 @@ Measured on the `vps-b` host: `MemoryPeak` equal to `MemoryMax` (64 MB) right af
 the panel's password hash: argon2 allocates the whole hash memory at once, and a dummy hash computed at
 startup plus simultaneous logins added up past the ceiling.
 
-Now there is no dummy hash at startup, and only one password verification runs at a time. The before and
-after numbers are in the delivery report.
+Now there is no dummy hash at startup, and only one password verification runs at a time.
 
 ## Observed events
 
@@ -67,4 +87,4 @@ events (a crash, consecutive restarts, running out of memory). Retention is `[ev
   which misses peaks between samples.
 - CPU uses `USER_HZ = 100` and is a per-minute average, not an instant.
 - The audit trail is measured in records, not bytes.
-- No alerts and no event timeline: they are left for the next unit.
+- No alerts about the daemon itself.

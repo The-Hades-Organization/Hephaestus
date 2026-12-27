@@ -11,7 +11,9 @@ trail, the on-disk layout, and how a new unit adds routes.
 | `crates/api` | The HTTP contract types (serde), versioned under `/v1`, and the enum of stable error codes. |
 | `crates/core` | Domain and rules: app model, on-disk layout, SQLite state, authorization, audit, the systemd driver behind a trait, and the `Manager` that ties them together. No HTTP framework. |
 | `crates/daemon` | axum, config, authentication, router, unix socket and HTTP on `127.0.0.1`, and the systemd driver over D-Bus (`zbus`). |
-| `crates/cli` | The `hephaestus` binary: `daemon`, `version` and `status`. The full CLI belongs to another unit. |
+| `crates/cli` | The `hephaestus` binary: it starts the daemon and has every command. See [cli.md](cli.md). |
+| `crates/mcp` | The MCP tools, over stdio and HTTP. See [mcp.md](mcp.md). |
+| `crates/painel` | The web panel. See [panel.md](panel.md). |
 | `crates/peer` | The HTTPS client for another VPS. See [Multiple hosts](#multiple-hosts). |
 
 `core` depends on `api`, because the view types live in the contract. `daemon` depends on both.
@@ -31,7 +33,7 @@ Three more pieces sit next to the metrics sampler:
 | Entry point | Authentication | Actor |
 | --- | --- | --- |
 | Unix socket `/run/hephaestus/api.sock`, mode 0600 | The daemon reads the client uid through `SO_PEERCRED` and accepts it only if it is in `socket_allowed_uids` (default: root). | `cli:<OS user>` |
-| HTTP on `127.0.0.1:<http_port>` | `Authorization: Bearer`. The config file stores only the SHA-256 of each token, with a name and a kind (`panel` or `mcp`). With no tokens configured, only `GET /v1/health` answers. | `panel:<name>` or `mcp:<name>`, never `cli:` |
+| HTTP on `127.0.0.1:<http_port>` | `Authorization: Bearer`. The config file stores only the SHA-256 of each token, with a name and a kind (`panel`, `mcp` or `peer`; a `peer` token works only under `/peer/v1`). With no tokens configured, only `GET /v1/health` answers. | `panel:<name>` or `mcp:<name>`, never `cli:` |
 | GitHub webhook `POST /v1/hooks/github/{app}` | HTTP listener only, outside the Bearer check. The HMAC signature of the body is the authentication. See [deploy.md](deploy.md). | `github:<repo>` |
 
 Every route has a cap on request body size and on request time.
@@ -64,19 +66,19 @@ The trail is append-only and hash-chained (SHA-256, Strig's `forensic` level).
 
 | Resource | Permissions |
 | --- | --- |
-| `app:<name>` | read, manage, deploy, env, logs |
+| `app:<name>` | read, manage, scale, limits, deploy, env, logs |
 | `audit:log` | read, verify |
-| `system:hephaestus` | create app, read and manage grants |
+| `system:hephaestus` | read, create app, read and manage grants |
 
 The initial roles:
 
 | Role | Can |
 | --- | --- |
 | `admin` | Everything. |
-| `operator` | Manage, deploy and logs. No env, no grants. |
-| `reader` | Read, including `audit.read`. |
+| `operator` | What a reader can, plus manage, scale, deploy and logs. No env, no limits, no new apps, no grants. |
+| `reader` | Read apps, the audit trail and the state of the daemon. No logs. |
 
-The first `cli:root` is born `admin`, once only. Grants and role assignments live in SQLite and change only
+`cli:root` becomes `admin` when the daemon first starts, once only. Grants and role assignments live in SQLite and change only
 through Strig's `Governance`, which prevents the last `admin` from being removed.
 
 ## Instances
@@ -90,7 +92,7 @@ instances, and Caddy balances across all of them. See [deploy.md](deploy.md).
 
 For a single-instance app with a domain, `core/deploy/staged.rs`:
 
-1. starts the new release as a temporary unit (`hephaestus-<app>-next.service`) on a port in the instance
+1. starts the new release as a temporary unit (`hephaestus-<app>-b.service`, or the usual one when `b` is active) on a port in the instance
    range;
 2. checks its health;
 3. switches the Caddy upstream with `PATCH`;
@@ -106,11 +108,12 @@ lives in `app_deploy_options` (migration 15). See [deploy.md](deploy.md).
   releases/<version>/   one directory per release
   current               symlink to the active release
   env                   the app's variables, mode 0600
+  data/                 the app's own files, kept between releases
   (env versions: table `env_versions` in SQLite, values encrypted; see decisions.md §20)
 /var/lib/hephaestus/state.db   SQLite in WAL mode, migrations embedded in the binary
 /etc/hephaestus/config.toml    config, read once at startup
 /run/hephaestus/api.sock       the API socket
-/etc/systemd/system/<app>.service   generated unit, one per app
+/etc/systemd/system/hephaestus-<app>.service   generated unit, one per app (see deploy.md for instances)
 ```
 
 Every path is built from validated values (a name checked by a closed regex, a typed version) and verified

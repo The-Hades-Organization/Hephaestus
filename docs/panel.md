@@ -91,19 +91,17 @@ The audit filter acts on the loaded page (50 records). Filtering on the server w
 
 ## Operations from other units
 
-Env, logs, releases, rollback, and domain belong to the `cli` and `deploy` units. The panel consumes them through the `AppOps` trait (`crates/painel/src/ops.rs`), whose default body is "unavailable in this version". With no implementation attached (`PanelState::with_ops`), the screens show that state and the actions return 501.
+The panel reads env, logs, releases, rollback, and domain through the `AppOps` trait (`crates/painel/src/ops.rs`), whose default body is "unavailable in this version". With no implementation attached (`PanelState::with_ops`), the screens show that state and the actions return 501.
 
-The daemon attaches `ManagerOps` (`crates/painel/src/manager_ops.rs`). Releases (`app.read`), rollback (`app.deploy`), and domain (`app.manage`) call the `Manager`, which decides access and audits with the actor `panel:<user>`.
+The daemon attaches `ManagerOps` (`crates/painel/src/manager_ops.rs`). Env (`app.env`), logs (`app.logs`), releases (`app.read`), rollback (`app.deploy`), and domain (`app.manage`) call the `Manager`, which decides access and audits with the actor `panel:<user>`.
 
 The Releases tab also lists releases published on GitHub (`list_remote_releases`) and has a "Deploy" button (`POST /apps/{name}/releases/pull`, `app.deploy`). The section appears only if the app has a source configured, and a network failure becomes a notice on the tab itself. In demo mode the list is a sample and the button returns 501.
-
-Env and logs stay "unavailable in this version" until the `cli` unit lands.
 
 ## Auditing live logs
 
 A reading session writes one `app.logs` row (actor `panel:<user>`): the one for the backlog that opens the SSE stream. Later polls of the same stream, and the logs page's probe, use `AppOps::poll_logs`. It checks `app.logs` on every call without writing; revoking the role cuts the stream at the next poll.
 
-`logs --follow` in the CLI and `follow=true` in the API open once (one row per opening). MCP has no logs tool.
+`logs --follow` in the CLI and `follow=true` in the API open once (one row per opening). The `read_logs` tool of MCP writes one per call and does not follow.
 
 ## Demo mode
 

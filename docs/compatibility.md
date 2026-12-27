@@ -1,0 +1,92 @@
+# Compatibility
+
+What stays the same between versions, what can change, and when. These rules apply from 1.0.0 on. Until then, a 0.x
+version or a release candidate can still change something, and the [changelog](../CHANGELOG.md) says what.
+
+Versions follow [Semantic Versioning](https://semver.org/):
+
+- **Patch** (1.0.1): fixes only.
+- **Minor** (1.1.0): adds commands, options, routes, fields, tools and config keys. Nothing listed as stable here goes
+  away. The database can change, forward only.
+- **Major** (2.0.0): the only kind of version that removes or renames something stable. The changelog of an earlier minor
+  version announces it, and [upgrade.md](upgrade.md) says how to move.
+
+**Exception: security.** If keeping a behavior is unsafe, a fix can change it in any version. The release notes say so, as
+0.3.1 did when it began to refuse `{` and `}` in the value of a response header.
+
+## What is stable
+
+| Part | Stable | Can change in a minor version |
+|---|---|---|
+| **Commands** | Names of commands and options, exit codes, the fields of `--json`, and `code` in errors | Text for people: `--help`, tables, messages, stderr. New fields in `--json` |
+| **HTTP API** (`/v1`) | Routes, methods, fields, error codes, and the way to authenticate | New routes, optional fields, error codes, and values of a field with a fixed list, such as the kind of an event: a client has to accept what it does not know. The exceptions are deploy strategies and the subjects and effects of a grant: 1.x keeps the ones of today |
+| **MCP** | Names of tools and of their arguments, and which tools need `confirm` | Descriptions, new tools and optional arguments |
+| **Daemon config** | The keys that these pages describe, their meaning, and the former names listed below | New keys and default values, which the changelog lists. `cgroup_root` and `passwd_file` exist for tests and are not covered |
+| **Declarative config** | Files with `version = 1` | New optional sections and fields. A format that is not compatible gets another `version` |
+| **Audit trail** | Operation names, fields of an exported record, and the hash chain: `audit verify` keeps checking old records | New operations and fields |
+| **Host layout** | `/srv/apps/<app>/` with `releases/`, `current`, `env` and `data/`; units `hephaestus-<app>*.service`; the default user `hph-<app>`; databases `app_<app>`, with `_` in place of `-` | Contents of the unit files, which the daemon writes |
+| **Panel** | Page addresses: an old one redirects | Everything else. The HTML and the form routes are not an API |
+
+Not covered: the Rust crates of this repository, which are not published, the text of the daemon's journal, the scripts in
+`tools/`, and the tables of the state database, which only Hephaestus should read.
+
+## State database
+
+The daemon keeps its state in SQLite (`state_db`) and brings the schema up to date when it starts. Each version has a list
+of numbered migrations, and 0.3.1 is at migration 18.
+
+- **Forward:** a new version opens the database of every earlier one, without skipping steps. The end-to-end test starts
+  from a real 0.2.0 install.
+- **Back:** a version refuses a database with a newer migration and does not start. The way back is a copy made before the
+  upgrade, as in [upgrade.md](upgrade.md). A patch version does not add migrations, unless a security fix needs one, and then its release
+  notes say so. Read those notes before going back: the older version can have the flaw that the newer one fixes.
+- **Env history:** its values open only with the key in `key_file`. Copy the two together.
+- **Database backups:** files in the custom format of `pg_dump`. A new version restores the ones that an earlier version
+  made, and `pg_restore` reads them without Hephaestus.
+
+## Config from a newer version
+
+The daemon refuses a config key that it does not know, so that a typo does not go unnoticed. A config with a key from a
+newer version therefore stops an older daemon from starting. Bring back the config together with the database when you go
+back.
+
+## Hosts on different versions
+
+A panel or a CLI can read a peer on another version. From 1.0.0 on, any two 1.x versions can talk, in either
+direction:
+
+- a screen or a command that the peer does not have answers that it is not available;
+- a value that the reading side does not know shows as unknown, and the rest of the answer is still read;
+- a value that the peer does not know in a field of a request is refused;
+- a new field in the body of a request is ignored by a peer that does not know it: the request can succeed without that
+  option. Upgrade the peer before you use a new option on it.
+
+Versions before 1.0 refuse the whole answer when it has a value that they do not know, so upgrade the host with the panel
+first when a peer moves to a later version. A 0.3 host can read a 0.2.0 host and the other way around, except for the
+Domains page, which needs 0.3.0 or later on both.
+
+## Former names
+
+0.3.0 changed names from Portuguese to English. The former ones are still accepted **as input**. What Hephaestus prints,
+`--json` included, has the current ones, except in audit records and events written before the upgrade: those cannot
+change.
+
+| Former name | Current name | Where it is accepted |
+|---|---|---|
+| `operador`, `leitor` | `operator`, `reader` | `grants add` and `grants remove`, the API, and `role` of a peer token in the config |
+| `seed-operador-...`, `seed-leitor-...` | `seed-operator-...`, `seed-reader-...` | The id in `grants remove` and in the API |
+| `{arquivo}`, `{nome}` | `{file}`, `{name}` | `offsite_command` in the config |
+| `/auditoria`, `/apps/{name}/saude` and the other pages of 0.2 | `/audit`, `/apps/{name}/health` | Panel, as a redirect |
+| `/?filtro=problema`, `/?filtro=paradas` | The filter links of the Fleet page | Panel |
+
+They keep working in every 1.x version. The earliest version that can remove them is 2.0.0.
+
+## What breaks, and when
+
+| Version | What stops working | What to do |
+|---|---|---|
+| 0.3.0 | Scripts that compare the role names in `--json`, or read text output in Portuguese | [What behaves differently](upgrade.md#what-behaves-differently) |
+| 0.3.0 | Going back to 0.2.0 without a copy | [Going back to 0.2.0](upgrade.md#going-back-to-020) |
+| 0.3.1 | Response headers with `{` or `}` in the value | [Check the response headers](upgrade.md#after-the-upgrade-check-the-response-headers) |
+| 1.0.0 | A `logs --follow` whose client reads too slowly: fewer than 64 lines in 10 s while it is behind | [cli.md](cli.md) |
+| 2.0.0, at the earliest | The former names above | Use the current names |
