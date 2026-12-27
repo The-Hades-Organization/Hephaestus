@@ -17,7 +17,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> O Hephaestus está antes da 1.0. A primeira release é a [v0.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0), e nada garante estabilidade da API ainda.
+> O Hephaestus está antes da 1.0. A release mais recente é a [v0.2.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.2.0), e nada garante estabilidade da API ainda. Quem vem da 0.1.0 segue o [guia de atualização](docs/upgrade.md).
 >
 > - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta com systemd de verdade.
 > - **Em aberto:** domínios e TLS por app no painel (os domínios se definem pela CLI, pelo MCP ou pelo arquivo de config) e métricas além dos 7 dias de amostras que o daemon guarda.
@@ -108,6 +108,7 @@ Os papéis são `admin`, `operador` e `leitor`. Um recurso que o chamador não p
 | [Painel](docs/panel.md) | Telas, login, sessões |
 | [PostgreSQL](docs/postgres.md) | Bancos gerenciados e backups |
 | [Saúde](docs/health.md) | Checagens contínuas de disponibilidade |
+| [Atualização](docs/upgrade.md) | Da 0.1.0 para a 0.2.0: cópia, passos, o que conferir, como voltar |
 | [Teste ponta a ponta](docs/e2e.md) | A execução do CI com systemd de verdade |
 | [Decisões](docs/decisions.md) | Por que o desenho é como é |
 

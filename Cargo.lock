@@ -658,7 +658,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hephaestus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "hephaestus-api",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-api"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-daemon"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-core",
@@ -730,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hephaestus-api",
  "hephaestus-peer",
@@ -745,7 +745,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-painel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "argon2",
  "askama",
@@ -768,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "hephaestus-peer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hephaestus-api",
  "rustix",

@@ -8,12 +8,28 @@ and walks through the life cycle of a real app. It runs on `pull_request`, on `p
 
 ### Setup
 
-- **Install:** the release binary, the unit from `packaging/hephaestus.service` (with `MemoryMax=64M`),
+- **Install:** the previous release's binary, downloaded and checked against a fixed SHA-256, then upgraded to the
+  build under test (see "Upgrade" below); the unit from `packaging/hephaestus.service` (with `MemoryMax=64M`),
   Postgres 16 over a socket only (role `hephaestus` SUPERUSER, `root` mapped by peer), and Caddy with a JSON
   config (admin on `127.0.0.1:2019`, server on `:18080`, no TLS).
 - **Test app** (`tests/e2e/app/ola.rs`, standard library only): answers `<MESSAGE> <version>` on `PORT`. The
   version and a wait before the port opens are compiled in. The script uses `v1`, `v2` and a variant that
   waits 5 s.
+
+### Upgrade
+
+`tests/e2e/upgrade.sh` follows [upgrade.md](upgrade.md) on state that the previous release wrote: an app with two
+releases, a database with a backup, env history, a role, a grant, a revoked panel user and the audit trail. It checks
+that:
+
+- the app keeps its process while the daemon is replaced, and the state and the trail survive;
+- the revoked role does not come back, and the panel still accepts the old password hash;
+- env versions and database backups of the previous release can be restored, and the database password can be changed
+  the way the guide says;
+- restoring the copy brings the previous release back.
+
+`run.sh` then runs on the upgraded install. The unit file is the new one from the start: under the 0.1.0 unit,
+`migrate` does not run on systemd 255.
 
 ### Script
 
@@ -66,7 +82,10 @@ mkdir -p target/e2e-apps
 E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
 E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
 E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento
-sudo HEPH_BIN="$PWD/target/release/hephaestus" tests/e2e/setup.sh
+# To skip the upgrade, set HEPH_BIN to target/release/hephaestus and leave upgrade.sh out.
+sudo HEPH_BIN="$PWD/target/hephaestus-previous" tests/e2e/setup.sh   # the previous release's binary
+sudo HEPH_ANTIGO="$PWD/target/hephaestus-previous" HEPH_NOVO="$PWD/target/release/hephaestus" \
+  APPS_DIR="$PWD/target/e2e-apps" tests/e2e/upgrade.sh
 sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/run.sh
 ```
 

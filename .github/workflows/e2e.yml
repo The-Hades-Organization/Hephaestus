@@ -33,10 +33,22 @@ jobs:
           E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
           E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
           E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento
-      - name: Install Postgres, Caddy and the daemon
+      - name: Download the previous release
+        run: |
+          curl -fsSL --retry 3 -o target/hephaestus-previous \
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.1.0/hephaestus-x86_64-unknown-linux-musl
+          echo "84156e01aa55b5078d59906877a6379ddb58a165ee60b5f2f778d434d63f76ad  target/hephaestus-previous" | sha256sum --check
+          chmod +x target/hephaestus-previous
+      - name: Install Postgres, Caddy and the daemon of the previous release
         run: sudo --preserve-env=HEPH_BIN tests/e2e/setup.sh
         env:
-          HEPH_BIN: ${{ github.workspace }}/target/release/hephaestus
+          HEPH_BIN: ${{ github.workspace }}/target/hephaestus-previous
+      - name: Upgrade to this build
+        run: sudo --preserve-env=HEPH_ANTIGO,HEPH_NOVO,APPS_DIR tests/e2e/upgrade.sh
+        env:
+          HEPH_ANTIGO: ${{ github.workspace }}/target/hephaestus-previous
+          HEPH_NOVO: ${{ github.workspace }}/target/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Run the script
         run: sudo --preserve-env=APPS_DIR,RESUMO tests/e2e/run.sh
         env:
