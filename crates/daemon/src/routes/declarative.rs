@@ -1,5 +1,5 @@
-//! Config declarativa: o corpo é o `hephaestus.toml`. O handler só traduz; o acesso, a ordem
-//! dos passos e a auditoria moram no `Manager`.
+//! Declarative config: the body is the `hephaestus.toml`. The handler only translates; the access,
+//! the order of the steps and the audit live in `Manager`.
 
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
@@ -20,7 +20,7 @@ pub fn routes() -> Router<AppState> {
 
 #[derive(Debug, Default, Deserialize)]
 struct ApplyParams {
-    /// Obrigatório quando o plano tira algo do ar (domínio, instância, cabeçalho).
+    /// Required when the plan takes something down (domain, instance, header).
     #[serde(default)]
     confirm: bool,
 }

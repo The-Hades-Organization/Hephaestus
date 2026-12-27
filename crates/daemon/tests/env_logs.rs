@@ -1,7 +1,6 @@
-//! Rotas de env e logs pela API inteira (`tower::oneshot`): redação, escrita atômica 0600,
-//! preservação de chaves, permissões do Strig, auditoria só com nomes, teto de linhas e o
-//! acompanhamento que encerra quando o cliente sai. Sem systemd nem journald: o supervisor e a
-//! fonte de logs são falsos.
+//! Env and log routes through the whole API (`tower::oneshot`): redaction, atomic 0600 writes, preservation
+//! of keys, Strig permissions, audit with names only, line limit and the follow stream that ends when the
+//! client leaves. No systemd or journald: the supervisor and the log source are fakes.
 
 use std::collections::VecDeque;
 use std::os::unix::fs::PermissionsExt;
@@ -77,7 +76,7 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Fonte de logs de mentira: devolve as linhas combinadas e conta quantos fluxos seguem abertos.
+/// Fake log source: returns the agreed lines and counts how many streams are still open.
 struct FakeLogs {
     lines: Vec<LogLine>,
     open_streams: Arc<AtomicUsize>,
@@ -102,7 +101,7 @@ impl LogSource for FakeLogs {
         let skip = self.lines.len().saturating_sub(query.lines);
         let mut tail: VecDeque<LogLine> = self.lines.iter().skip(skip).cloned().collect();
         if !query.follow {
-            // Como o journalctl com `--reverse`: leitura sem follow vem da mais nova para a mais antiga.
+            // Like journalctl with `--reverse`: a read without follow comes from newest to oldest.
             tail = tail.into_iter().rev().collect();
         }
         Ok(Box::new(FakeStream {
@@ -332,7 +331,7 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
-/// Harness com o app `loja` criado e os papéis dos tokens atribuídos.
+/// Harness with the app `loja` created and the token roles assigned.
 async fn with_app() -> Harness {
     let h = harness();
     assign(&h, "mcp:operador", "operator").await;
@@ -539,7 +538,7 @@ async fn env_is_denied_to_operator_and_reader_and_to_unknown_apps_for_everyone()
             .unwrap()
             .contains("A=")
     );
-    // Sem papel nenhum o app nem aparece: 404, igual a um app que não existe.
+    // Without any role the app does not even appear: 404, the same as an app that does not exist.
     let hidden = get(&h, As::Bearer("segredo-sem-papel"), "/v1/apps/loja/env").await;
     let missing = get(&h, As::Root, "/v1/apps/nao-existe/env").await;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
@@ -642,7 +641,7 @@ async fn logs_need_app_logs_and_hide_apps_the_caller_cannot_read() {
     assert_eq!(stranger.body, missing.body);
 }
 
-/// O teto de seguidores é global do processo; os testes de follow não podem disputar as vagas.
+/// The follower limit is global to the process; the follow tests must not compete for the slots.
 static FOLLOW_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[tokio::test]
@@ -660,8 +659,8 @@ async fn follow_streams_sse_ends_when_the_client_leaves_and_caps_concurrent_foll
         async move { router.oneshot(req).await.unwrap() }
     };
 
-    // O teste anterior pode ter acabado de soltar vagas, e o fluxo dele fecha de forma assíncrona:
-    // a fila de abertura espera as vagas voltarem em vez de tratar o 409 como falha.
+    // The previous test may have just released slots, and its stream closes asynchronously: the opening loop
+    // waits for the slots to return instead of treating the 409 as a failure.
     let mut open = Vec::new();
     for _ in 0..MAX_FOLLOWERS_PER_CALLER {
         let response = loop {
@@ -677,7 +676,7 @@ async fn follow_streams_sse_ends_when_the_client_leaves_and_caps_concurrent_foll
     let refused = follow(As::Root).await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
 
-    // O primeiro cliente sai: o fluxo dele fecha sozinho e a vaga volta.
+    // The first client leaves: its stream closes on its own and the slot returns.
     let before = h.logs.open_streams.load(Ordering::Acquire);
     assert_eq!(before, MAX_FOLLOWERS_PER_CALLER);
     drop(open.remove(0));
@@ -740,7 +739,7 @@ async fn next_chunk(
         .and_then(Result::ok)
 }
 
-/// Espera a condição por até 5 s, olhando a cada 10 ms (o fluxo fecha numa thread de bloqueio).
+/// Waits up to 5 s for the condition, looking every 10 ms (the stream closes on a blocking thread).
 async fn wait_until(condition: impl Fn() -> bool) {
     for _ in 0..500 {
         if condition() {
@@ -751,7 +750,7 @@ async fn wait_until(condition: impl Fn() -> bool) {
     panic!("a condição não ficou verdadeira em 5 s");
 }
 
-// ---- histórico de versões do env ----
+// ---- env version history ----
 
 const OTHER_VALUE: &str = "outro-valor-que-nunca-sai";
 
@@ -1028,7 +1027,7 @@ async fn history_routes_follow_the_env_permissions() {
         "/v1/apps/loja/env/history",
     )
     .await;
-    // `app.env` é do admin: o operador gere o app, mas não vê o histórico do env.
+    // `app.env` belongs to the admin: the operator manages the app, but does not see the env history.
     assert_eq!(operator.status, StatusCode::FORBIDDEN);
 }
 
@@ -1055,7 +1054,7 @@ async fn retention_keeps_only_the_latest_versions() {
     }
     let list = versions(&h).await;
     assert_eq!(list.len(), 3);
-    // A primeira mudança cria a baseline (v1); as seis mudanças vão até a v7.
+    // The first change creates the baseline (v1); the six changes go up to v7.
     assert_eq!(list[0]["version"], 7);
     assert_eq!(list[2]["version"], 5);
 }

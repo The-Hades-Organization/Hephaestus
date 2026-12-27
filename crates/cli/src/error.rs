@@ -1,12 +1,12 @@
-//! Erros da CLI e o código de saída estável de cada um.
+//! CLI errors and the stable exit code of each one.
 //!
-//! O código de saída nunca muda de significado (só ganha valores novos), para script poder
-//! ramificar nele. Erro do servidor entra pelo código estável do corpo, não pelo texto.
+//! An exit code never changes meaning (new values are only added), so that a script can branch on it. A
+//! server error is mapped by the stable code in the body, not by the text.
 
 use hephaestus_api::ErrorCode;
 use hephaestus_api::tr;
 
-/// Arquivo local ilegível (`plan`, `apply`): falha antes de falar com o daemon.
+/// Unreadable local file (`plan`, `apply`): fails before talking to the daemon.
 pub const EXIT_FILE: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_UNREACHABLE: u8 = 3;
@@ -21,43 +21,43 @@ pub const EXIT_TRAIL_INVALID: u8 = 11;
 pub const EXIT_DEPLOY_FAILED: u8 = 12;
 pub const EXIT_CONFIRMATION_REFUSED: u8 = 13;
 pub const EXIT_START_LIMIT: u8 = 14;
-/// Checksum ou assinatura da release puxada não confere.
+/// The checksum or signature of the pulled release does not match.
 pub const EXIT_VERIFICATION_FAILED: u8 = 15;
-/// O `apply` parou num passo que falhou; o que já foi aplicado fica.
+/// `apply` stopped at a step that failed; what was already applied stays.
 pub const EXIT_APPLY_INCOMPLETE: u8 = 16;
-/// `plan` achou diferença entre o arquivo e o estado atual (não é falha). Não é 2 (uso inválido)
-/// nem 3 (daemon inalcançável), que a CLI já usava.
+/// `plan` found a difference between the file and the current state (not a failure). It is not 2 (invalid
+/// usage) or 3 (daemon unreachable), which the CLI already used.
 pub const EXIT_PLAN_DIFFERS: u8 = 17;
-/// O `apply` terminou sem falha, mas pulou campo que não se aplica a um app existente.
+/// `apply` finished without a failure, but skipped a field that does not apply to an existing app.
 pub const EXIT_APPLY_SKIPPED: u8 = 18;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CliError {
-    /// Argumento que o clap deixou passar mas não faz sentido.
+    /// An argument that clap let through but that makes no sense.
     Usage(String),
-    /// Não falou com o daemon (socket ausente, sem permissão, caiu no meio).
+    /// Could not talk to the daemon (socket missing, no permission, connection lost midway).
     Unreachable(String),
-    /// O daemon respondeu com erro. `code` é o texto estável do corpo.
+    /// The daemon answered with an error. `code` is the stable text in the body.
     Server {
         status: u16,
         code: String,
         message: String,
     },
-    /// Resposta que não segue o contrato (HTTP malformado, corpo que não é o tipo esperado).
+    /// A response that does not follow the contract (malformed HTTP, a body that is not the expected type).
     Protocol(String),
-    /// A trilha de auditoria não passou na verificação.
+    /// The audit trail did not pass the verification.
     TrailInvalid(String),
-    /// O daemon concluiu o deploy ou rollback, mas a release pedida não ficou ativa.
+    /// The daemon finished the deploy or rollback, but the requested release did not become active.
     DeployFailed(String),
-    /// Ação destrutiva sem `--confirm` igual ao nome do app; recusada antes de falar com o daemon.
+    /// Destructive action without a `--confirm` equal to the app name; refused before talking to the daemon.
     ConfirmationRefused(String),
-    /// Não leu o arquivo de configuração.
+    /// Could not read the configuration file.
     File(String),
-    /// `plan` com diferença: saída 17, sem mensagem de erro (o diff já foi impresso).
+    /// `plan` with a difference: exit code 17, no error message (the diff was already printed).
     PlanDiffers,
-    /// O `apply` parou porque um passo falhou (campo não aplicável só aparece como pulado).
+    /// `apply` stopped because a step failed (a field that does not apply only appears as skipped).
     ApplyIncomplete(String),
-    /// O `apply` não falhou, mas pulou campo não aplicável: o estado não convergiu por inteiro.
+    /// `apply` did not fail, but skipped a field that does not apply: the state did not fully converge.
     ApplySkipped(String),
 }
 
@@ -99,7 +99,7 @@ impl CliError {
         }
     }
 
-    /// Código estável para a saída `--json`.
+    /// Stable code for the `--json` output.
     pub fn code(&self) -> &str {
         match self {
             Self::Usage(_) => "usage",
@@ -136,7 +136,7 @@ impl CliError {
     }
 }
 
-/// Pelo código do corpo; se ele for de uma versão mais nova que a CLI, pelo status HTTP.
+/// By the code in the body; if that comes from a version newer than the CLI, by the HTTP status.
 fn server_exit_code(status: u16, code: &str) -> u8 {
     let known: Option<ErrorCode> = serde_json::from_value(serde_json::Value::from(code)).ok();
     match known {
@@ -155,7 +155,8 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
         ) => EXIT_UNAVAILABLE,
         Some(ErrorCode::StartLimitHit) => EXIT_START_LIMIT,
         Some(ErrorCode::Internal) => EXIT_INTERNAL,
-        // `ErrorCode` é `non_exhaustive`: um código que esta CLI conhece mas não mapeia cai no status.
+        // `ErrorCode` is `non_exhaustive`: a code that this CLI knows but does not map falls back to the
+        // status.
         Some(_) | None => match status {
             400 | 413 => EXIT_INVALID_REQUEST,
             401 | 403 => EXIT_DENIED,
@@ -174,7 +175,8 @@ impl std::fmt::Display for CliError {
 }
 
 impl From<hephaestus_peer::PeerError> for CliError {
-    /// O código estável do par vira o do corpo do servidor; o resto é par inalcançável ou fora do contrato.
+    /// The peer's stable code becomes the one in the server's body; anything else is a peer that is
+    /// unreachable or outside the contract.
     fn from(error: hephaestus_peer::PeerError) -> Self {
         use hephaestus_peer::PeerError;
         match error {

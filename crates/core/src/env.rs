@@ -1,8 +1,8 @@
-//! Variáveis de ambiente de um app: o arquivo `env` (formato do `EnvironmentFile` do systemd, 0600).
+//! Environment variables of an app: the `env` file (systemd's `EnvironmentFile` format, 0600).
 //!
-//! A API nunca devolve valores. A gravação é atômica (arquivo temporário no mesmo diretório,
-//! `fsync` e `rename`) e preserva byte a byte as linhas que não mudaram, inclusive as que outra
-//! unidade escreve (`DATABASE_URL`, da unidade `postgres`).
+//! The API never returns values. The write is atomic (temporary file in the same directory, `fsync`
+//! and `rename`) and keeps byte for byte the lines that did not change, including those written by
+//! another module (`DATABASE_URL`, from `postgres`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -32,7 +32,7 @@ pub const MAX_VALUE_LEN: usize = 4096;
 pub const MAX_CHANGES: usize = 128;
 pub const MAX_FILE_BYTES: u64 = 64 * 1024;
 
-/// Serializa ler-alterar-gravar: duas mudanças simultâneas não perdem uma à outra.
+/// Serializes read-change-write: two simultaneous changes do not lose each other.
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -42,7 +42,7 @@ enum Line {
         key: String,
         raw: String,
     },
-    /// Comentário, linha vazia ou qualquer coisa que não é `CHAVE=valor`: nunca é tocada.
+    /// Comment, empty line or anything that is not `KEY=value`: never touched.
     Other(String),
 }
 
@@ -89,8 +89,8 @@ fn render(lines: &[Line]) -> String {
     out
 }
 
-/// Escreve o valor como o `EnvironmentFile` o lê de volta: sem aspas quando só tem caracteres
-/// seguros, entre aspas duplas (com `\` e `"` escapados) nos demais casos.
+/// Writes the value the way `EnvironmentFile` reads it back: unquoted when it only has safe
+/// characters, in double quotes (with `\` and `"` escaped) otherwise.
 fn encode_value(value: &str) -> Result<String, CoreError> {
     if value.len() > MAX_VALUE_LEN {
         return Err(CoreError::invalid(tr!(
@@ -152,7 +152,7 @@ fn validate(change: &EnvChange) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Aplica a mudança sobre as linhas atuais. Pura: o disco fica na borda.
+/// Applies the change to the current lines. Pure: the disk stays at the edge.
 fn apply(lines: Vec<Line>, change: &EnvChange) -> Result<Vec<Line>, CoreError> {
     validate(change)?;
     let mut pending: BTreeMap<&str, String> = BTreeMap::new();
@@ -173,7 +173,7 @@ fn apply(lines: Vec<Line>, change: &EnvChange) -> Result<Vec<Line>, CoreError> {
                     written.insert(key.clone());
                 }
             }
-            // Duplicata de chave já reescrita: o systemd vale a última, então ela some.
+            // Duplicate of a key already rewritten: systemd takes the last one, so this one goes away.
             Line::Entry { key, .. } if written.contains(key) => {}
             _ => out.push(line),
         }
@@ -206,8 +206,8 @@ fn view_of(lines: &[Line]) -> EnvView {
     }
 }
 
-/// Valor de cada nome como o systemd o lê: entre aspas duplas decodifica `\\` e `\"`, sem aspas
-/// vale o texto cru; de nome repetido vale a última linha.
+/// Value of each name as systemd reads it: inside double quotes it decodes `\\` and `\"`, without
+/// quotes the raw text counts; for a repeated name the last line wins.
 pub(crate) fn entry_values(text: &str) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     for line in parse(text) {
@@ -245,7 +245,7 @@ fn read_lines(path: &Path) -> Result<Vec<Line>, CoreError> {
     Ok(parse(&read_text(path)?))
 }
 
-/// O arquivo inteiro; sem arquivo, texto vazio.
+/// The whole file; without a file, empty text.
 pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
@@ -273,8 +273,8 @@ pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
     Ok(text)
 }
 
-/// Grava num arquivo temporário 0600 ao lado do destino e troca por `rename`: quem lê vê o arquivo
-/// antigo inteiro ou o novo inteiro, nunca um pedaço.
+/// Writes to a temporary 0600 file next to the target and swaps with `rename`: a reader sees the
+/// whole old file or the whole new one, never a piece.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
         return Err(CoreError::invalid(tr!(
@@ -315,8 +315,8 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
 }
 
 impl Manager {
-    /// Só os nomes das variáveis do app, para a config declarativa. A checagem de `app.env` é de
-    /// quem chama.
+    /// Only the names of the app's variables, for the declarative config. Checking `app.env` is up
+    /// to the caller.
     pub(crate) fn env_names(
         &self,
         name: &AppName,
@@ -329,7 +329,7 @@ impl Manager {
             .collect())
     }
 
-    /// Nomes das variáveis do app, com valores redigidos. Exige `app.env`.
+    /// Names of the app's variables, with redacted values. Requires `app.env`.
     pub fn get_env(&self, caller: &Caller, name: &str) -> Result<EnvView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;
         self.load_app(&name)?;
@@ -337,7 +337,7 @@ impl Manager {
         Ok(view_of(&read_lines(&layout.env_file)?))
     }
 
-    /// Altera as variáveis. A auditoria leva só os nomes das chaves, nunca os valores.
+    /// Changes the variables. The audit carries only the key names, never the values.
     pub fn change_env(
         &self,
         caller: &Caller,
@@ -382,8 +382,8 @@ impl Manager {
         )
     }
 
-    /// Grava o arquivo depois de registrar a versão; se a escrita falha, a versão some. Sem
-    /// histórico configurado, ou sem mudança no texto, só grava.
+    /// Writes the file after recording the version; if the write fails, the version goes away.
+    /// Without a configured history, or without a change in the text, it only writes.
     fn write_with_history(
         &self,
         caller: &Caller,
@@ -438,9 +438,10 @@ impl Manager {
             .map(Some)
     }
 
-    /// Roda `change` (que mexe no `env` por fora, como a provisão do banco) e registra uma versão
-    /// se o arquivo mudou. A versão sai depois do fato; se o registro falha, o aviso vai ao log e o
-    /// próximo registro mostra a diferença, porque compara com a última versão guardada.
+    /// Runs `change` (which touches `env` from outside, like the database provisioning) and records
+    /// a version if the file changed. The version comes after the fact; if recording fails, the
+    /// warning goes to the log and the next record shows the difference, because it compares with
+    /// the last stored version.
     pub(crate) fn track_env_change<T>(
         &self,
         caller: &Caller,
@@ -479,7 +480,7 @@ impl Manager {
         })
     }
 
-    /// Versões do env do app, da mais nova à mais antiga. Só nomes.
+    /// Versions of the app's env, newest first. Names only.
     pub fn env_history(&self, caller: &Caller, name: &str) -> Result<EnvHistoryView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_ENV)?;
         self.load_app(&name)?;
@@ -490,7 +491,7 @@ impl Manager {
         })
     }
 
-    /// Nomes que mudaram entre duas versões; `to` omitido é a última.
+    /// Names that changed between two versions; `to` omitted means the last one.
     pub fn env_diff(
         &self,
         caller: &Caller,
@@ -510,8 +511,8 @@ impl Manager {
         history.diff(&self.db, name.as_str(), from, to)
     }
 
-    /// Volta o env à versão pedida gravando uma versão nova (o histórico não é reescrito). Troca
-    /// todas as variáveis de uma vez, por isso exige o nome do app em `confirm`.
+    /// Takes the env back to the requested version by writing a new version (the history is not
+    /// rewritten). It replaces all the variables at once, so it requires the app's name in `confirm`.
     pub fn env_rollback(
         &self,
         caller: &Caller,
@@ -548,7 +549,8 @@ impl Manager {
                 let restored = history.open_text(&self.db, name.as_str(), request.version)?;
                 let (before_version, version) = {
                     let _guard = lock_writes()?;
-                    // A versão "de antes" é lida sob o lock: uma escrita concorrente não desloca o diff.
+                    // The "before" version is read under the lock: a concurrent write does not
+                    // shift the diff.
                     let before_version = history.latest_version(&self.db, name.as_str())?;
                     let before = read_text(&layout.env_file)?;
                     self.write_with_history(
@@ -567,7 +569,7 @@ impl Manager {
                 if request.restart {
                     self.apply_to_instances_staged(caller, &app, ControlAction::Restart, stages)?;
                 }
-                // Sem mudança de texto não nasce versão: o env já era o daquela versão.
+                // No version is created without a change in the text: the env already was that version's.
                 let before_version = before_version.unwrap_or(current);
                 let version = version.unwrap_or(before_version);
                 let diff = history.diff(&self.db, name.as_str(), before_version, version)?;
@@ -582,8 +584,8 @@ impl Manager {
         )
     }
 
-    /// Na subida: cada app sem histórico ganha uma versão baseline com o `env` atual. Repetir não
-    /// duplica. Devolve quantos apps ganharam a baseline.
+    /// At startup: each app without history gets a baseline version with the current `env`.
+    /// Repeating does not duplicate. Returns how many apps got the baseline.
     pub fn seed_env_history(&self) -> Result<usize, CoreError> {
         let Some(history) = &self.env_history else {
             return Ok(0);
@@ -593,7 +595,7 @@ impl Manager {
         for app in self.db.list_apps()? {
             let layout = self.apps_root.layout(&app.name)?;
             let _guard = lock_writes()?;
-            // Um env ilegível (link simbólico, grande demais) não pode derrubar a subida da frota.
+            // An unreadable env (symbolic link, too large) must not take down the startup of the whole fleet.
             let text = match read_text(&layout.env_file) {
                 Ok(text) => text,
                 Err(error) => {
@@ -626,7 +628,7 @@ fn change_origin(change: &EnvChange) -> EnvOrigin {
     }
 }
 
-/// Origem de uma versão e, no rollback, a versão restaurada.
+/// Origin of a version and, on a rollback, the restored version.
 struct Versioning {
     origin: EnvOrigin,
     restored_from: Option<u32>,

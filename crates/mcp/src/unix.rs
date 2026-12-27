@@ -1,5 +1,5 @@
-//! Gateway do transporte stdio: fala HTTP/1.1 com o daemon pelo socket unix. O ator é o do socket
-//! (`cli:<usuário do SO>`), decidido pelo daemon a partir do uid do processo.
+//! Gateway of the stdio transport: speaks HTTP/1.1 with the daemon over the unix socket. The actor
+//! is the socket's (`cli:<OS user>`), decided by the daemon from the uid of the process.
 
 use std::path::PathBuf;
 use std::time::Duration;

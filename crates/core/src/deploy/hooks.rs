@@ -1,6 +1,7 @@
-//! Webhook do GitHub: a configuração por app, a deduplicação das entregas no SQLite e o deploy
-//! disparado por elas. A assinatura HMAC é conferida pela rota; o acesso vale só para o `app.deploy`
-//! da app cujo segredo assinou o corpo (o segredo é a credencial, o repo configurado é o escopo).
+//! GitHub webhook: the per-app configuration, the deduplication of deliveries in SQLite and the
+//! deploy they trigger. The HMAC signature is checked by the route; the access covers only
+//! `app.deploy` of the app whose secret signed the body (the secret is the credential, the
+//! configured repo is the scope).
 
 use hephaestus_api::DeployReport;
 use hephaestus_api::tr;
@@ -17,10 +18,10 @@ use crate::manager::{Manager, now_ms};
 const HOOK_OVERRIDE: &str = "hephaestus-github-webhook";
 const DELIVERY_MAX: usize = 64;
 const DELIVERY_RETENTION_MS: i64 = 7 * 24 * 3600 * 1000;
-/// Teto de linhas guardadas: a mais antiga sai primeiro, mesmo dentro da janela.
+/// Cap on stored rows: the oldest goes first, even inside the window.
 const DELIVERY_ROWS_MAX: i64 = 5000;
 
-/// O que a rota precisa para autenticar e filtrar uma entrega.
+/// What the route needs to authenticate and filter a delivery.
 #[derive(Debug, Clone)]
 pub struct WebhookConfig {
     pub secret: Secret,
@@ -30,14 +31,14 @@ pub struct WebhookConfig {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Delivery {
-    /// Primeira vez (ou reentrega de uma que falhou): pode disparar o deploy.
+    /// First time (or redelivery of one that failed): may trigger the deploy.
     Fresh,
-    /// Já vista e ainda em andamento ou concluída: não dispara de novo.
+    /// Already seen and still in progress or finished: does not trigger again.
     Duplicate,
 }
 
 impl Manager {
-    /// Configuração do webhook da app; `None` se a app não tem fonte github com segredo.
+    /// Webhook configuration of the app; `None` if the app has no github source with a secret.
     pub fn webhook_config(&self, app: &str) -> Option<WebhookConfig> {
         let name = crate::app::AppName::parse(app).ok()?;
         let github = self.deploy_config_lenient(&name)?.github?;
@@ -48,7 +49,7 @@ impl Manager {
         })
     }
 
-    /// `true` se alguma app configurou webhook: só então a rota existe.
+    /// `true` if some app configured a webhook: only then does the route exist.
     pub fn has_webhooks(&self) -> bool {
         self.deploy.as_ref().is_some_and(|runtime| {
             runtime.settings.apps.values().any(|app| {
@@ -59,7 +60,7 @@ impl Manager {
         })
     }
 
-    /// Registra o id de entrega; repetido (e não falho) é [`Delivery::Duplicate`].
+    /// Records the delivery id; a repeated one (that did not fail) is [`Delivery::Duplicate`].
     pub fn begin_delivery(&self, app: &str, delivery: &str) -> Result<Delivery, CoreError> {
         let valid = !delivery.is_empty()
             && delivery.len() <= DELIVERY_MAX
@@ -112,7 +113,7 @@ impl Manager {
         })
     }
 
-    /// Deploy disparado por uma entrega já autenticada: ator `github:<repo>` na trilha.
+    /// Deploy triggered by an already authenticated delivery: actor `github:<repo>` in the trail.
     pub fn pull_from_hook(
         &self,
         app: &str,

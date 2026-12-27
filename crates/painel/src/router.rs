@@ -1,5 +1,5 @@
-//! O roteador do painel. Sem `fallback` próprio: o do daemon já existe e dois fallbacks no merge
-//! entram em pânico. Rotas sem sessão: login e assets; o resto exige `Session`.
+//! The panel router. It has no `fallback` of its own: the daemon's already exists and two fallbacks
+//! in the merge panic. Routes without a session: login and assets; the rest requires `Session`.
 
 use std::time::Duration;
 
@@ -23,7 +23,7 @@ use crate::{
 };
 
 const MAX_BODY_BYTES: usize = 16 * 1024;
-/// Um `hephaestus.toml` colado, já codificado como formulário (até 3 bytes por caractere).
+/// A pasted `hephaestus.toml`, already form-encoded (up to 3 bytes per character).
 const MAX_CONFIG_FORM_BYTES: usize = 3 * 64 * 1024 + 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -190,8 +190,9 @@ fn current_address(path: &str) -> Option<String> {
     })
 }
 
-/// Com um par selecionado só as telas que o par atende (`/peer/v1`) abrem; o resto mexeria no
-/// host local achando que é o par. Lista fechada: rota nova nasce recusada para par.
+/// With a peer selected only the screens that the peer serves (`/peer/v1`) open; the rest would
+/// touch the local host while thinking it is the peer. Closed list: a new route starts out refused
+/// for peers.
 async fn peer_scope(
     axum::extract::State(state): axum::extract::State<PanelState>,
     request: Request,
@@ -228,8 +229,8 @@ fn peer_serves(method: &axum::http::Method, path: &str) -> bool {
     }
 }
 
-/// Erro em página inteira com usuário logado: refaz a página com o layout logado (aba ativa e Sair).
-/// O pedido do htmx fica de fora (recebe só o texto, em `htmx_errors`).
+/// Full-page error with a logged-in user: rebuilds the page with the logged-in layout (active tab
+/// and Sign out). htmx requests are left out (they get only the text, in `htmx_errors`).
 async fn logged_errors(
     axum::extract::State(state): axum::extract::State<PanelState>,
     request: Request,
@@ -256,7 +257,8 @@ async fn logged_errors(
     }
 }
 
-/// Pedido do htmx recebe só o texto da mensagem: ele a coloca na região `#msg`, e a página inteira ali não serve.
+/// An htmx request gets only the text of the message: htmx puts it in the `#msg` region, where a
+/// whole page is of no use.
 async fn htmx_errors(request: Request, next: Next) -> Response {
     let htmx = request.headers().contains_key("hx-request");
     let response = next.run(request).await;
@@ -267,8 +269,8 @@ async fn htmx_errors(request: Request, next: Next) -> Response {
 }
 
 async fn timeout(request: Request, next: Next) -> Response {
-    // O timeout cobre até a resposta existir; o corpo do SSE de logs corre depois dele e tem o
-    // próprio prazo máximo.
+    // The timeout covers until the response exists; the body of the logs SSE runs after it and has
+    // its own maximum duration.
     match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
         Ok(response) => response,
         Err(_) => PanelError::Unavailable.into_response(),
@@ -311,7 +313,7 @@ async fn favicon() -> Response {
     asset("image/svg+xml", include_bytes!("../assets/favicon.svg"))
 }
 
-/// Só as três fontes embutidas; qualquer outro nome é 404 (nada de caminho vindo do cliente).
+/// Only the three embedded fonts; any other name is 404 (no path coming from the client).
 async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let body: &'static [u8] = match file.as_str() {
         "Marcellus-400.woff2" => include_bytes!("../assets/fonts/Marcellus-400.woff2"),

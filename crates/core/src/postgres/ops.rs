@@ -1,5 +1,5 @@
-//! Operações do banco gerenciado no `Manager`: decidem pelo Strig, delegam ao [`PostgresService`]
-//! e gravam a auditoria. Incluído como filho de `manager` para usar seus itens privados.
+//! Managed database operations in the `Manager`: they decide through Strig, delegate to [`PostgresService`]
+//! and write the audit record. Included as a child of `manager` to use its private items.
 
 use std::sync::Arc;
 
@@ -50,7 +50,7 @@ fn backup_view(entry: &BackupEntry) -> BackupView {
     }
 }
 
-/// Resultado da cópia externa como `Result`, para a trilha registrar êxito ou falha.
+/// Result of the offsite copy as a `Result`, so that the trail records success or failure.
 fn offsite_result(outcome: &OffsiteOutcome) -> Result<(), CoreError> {
     match outcome {
         OffsiteOutcome::Copied | OffsiteOutcome::Skipped => Ok(()),
@@ -75,7 +75,8 @@ impl Manager {
         })
     }
 
-    /// Cria papel e banco do app e grava `DATABASE_URL` no env. `true` se criou algo.
+    /// Creates the app's role and database and writes `DATABASE_URL` to the env. `true` if it created
+    /// something.
     pub fn provision_database(
         &self,
         caller: &Caller,
@@ -94,7 +95,8 @@ impl Manager {
                 let created = self.track_env_change(caller, &name, EnvOrigin::Provision, || {
                     postgres.provision(&name, &env_file)
                 })?;
-                // A unit passa a esperar o PostgreSQL do host no boot, também num banco já existente.
+                // From now on the unit waits for the host's PostgreSQL at boot, also with a database that
+                // already existed.
                 self.reinstall_units(&app)?;
                 Ok(created)
             },
@@ -124,8 +126,8 @@ impl Manager {
         Ok(backup_view(&entry))
     }
 
-    /// Faz o backup, registra o fato e, se houve cópia externa, registra o resultado dela à parte:
-    /// falha da cópia não desfaz o backup local.
+    /// Makes the backup, records the fact and, if there was an offsite copy, records its result separately: a
+    /// failed copy does not undo the local backup.
     fn audited_backup(
         &self,
         caller: &Caller,
@@ -160,8 +162,8 @@ impl Manager {
                 params,
                 || offsite_result(&offsite),
             );
-            // Falha da cópia já virou registro e não desfaz o backup local; só a falha de gravar a
-            // trilha de uma cópia que deu certo sobe para quem chamou.
+            // A failed copy is already recorded and does not undo the local backup; only a failure to write
+            // the trail for a copy that worked goes up to the caller.
             if let (Err(error), false) = (audited, matches!(offsite, OffsiteOutcome::Failed(_))) {
                 return Err(error);
             }
@@ -213,8 +215,8 @@ impl Manager {
         })
     }
 
-    /// Passada do agendador: faz o backup dos apps cujo horário venceu. O ator é `system`; o
-    /// Strig não dá papel a ele, então a decisão é um override nomeado, registrado na trilha.
+    /// Scheduler pass: makes the backup of the apps whose hour is due. The actor is `system`; Strig gives it
+    /// no role, so the decision is a named override, recorded in the trail.
     pub fn run_scheduled_backups(&self) -> Result<(), CoreError> {
         let Some(postgres) = &self.postgres else {
             return Ok(());

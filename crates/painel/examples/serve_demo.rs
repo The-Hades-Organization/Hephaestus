@@ -1,5 +1,5 @@
-//! Serve o painel em modo demonstração, sem systemd nem banco real, para capturar telas.
-//! `cargo run -p hephaestus-painel --example serve_demo` e entre com `demo` / `demo-senha-1`.
+//! Serves the panel in demo mode, without systemd or a real database, to capture screens.
+//! `cargo run -p hephaestus-painel --example serve_demo` and sign in with `demo` / `demo-senha-1`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .hash_password_with_salt(PASSWORD.as_bytes(), SALT)
         .map_err(|error| error.to_string())?;
     let hash = hash.to_string();
-    // `DEMO_PEERS=1` liga dois pares inalcançáveis, para ver o seletor de host e a tela Hosts.
+    // `DEMO_PEERS=1` adds two unreachable peers, to see the host selector and the Hosts screen.
     let peers = if std::env::var_os("DEMO_PEERS").is_some() {
         let token_file = dir.join("peer-token");
         std::fs::write(&token_file, "demo")?;

@@ -1,7 +1,8 @@
-//! Eventos que só se observam: o amostrador compara o que lê agora com o que viu na rodada
-//! anterior (o cursor, gravado no SQLite para sobreviver a uma reinicialização do daemon).
+//! Events that are only observed: the sampler compares what it reads now with what it saw in the
+//! previous round (the cursor, stored in SQLite to survive a daemon restart).
 //!
-//! A decisão é a função pura [`diff`]; [`record_observation`] lê a unit, chama `diff` e grava.
+//! The decision is the pure function [`diff`]; [`record_observation`] reads the unit, calls `diff`
+//! and writes.
 
 use hephaestus_api::tr;
 use hephaestus_api::{EventKind, ObservedState};
@@ -13,22 +14,22 @@ use crate::error::CoreError;
 use crate::store::{Db, instance_column};
 use crate::systemd::{ServiceManager, app_instance_unit, observed_from};
 
-/// Reinícios do systemd entre duas amostras a partir dos quais o app está num laço de quedas.
+/// systemd restarts between two samples from which the app is in a crash loop.
 pub const RESTART_BURST_MIN: u32 = 3;
 
-/// O que a rodada leu da unit.
+/// What the round read from the unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Observation {
     pub observed: ObservedState,
-    /// `NRestarts` do systemd (reinícios automáticos desde que a unit subiu).
+    /// systemd's `NRestarts` (automatic restarts since the unit started).
     pub restarts: Option<u32>,
-    /// Código de saída do processo principal.
+    /// Exit code of the main process.
     pub exit_code: Option<i32>,
-    /// Contador `oom_kill` de `memory.events` da cgroup do app.
+    /// `oom_kill` counter from the `memory.events` of the app's cgroup.
     pub oom_kills: Option<u64>,
 }
 
-/// O que se guarda de uma rodada para a seguinte.
+/// What is kept from one round to the next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     pub observed: ObservedState,
@@ -36,16 +37,16 @@ pub struct Cursor {
     pub oom_kills: Option<u64>,
 }
 
-/// Eventos entre a rodada anterior e esta. Sem rodada anterior só se fixa a linha de base:
-/// contadores acumulados da subida do daemon não são fatos novos. Contador que diminuiu (a cgroup
-/// ou a unit recomeçou) também só vira linha de base.
+/// Events between the previous round and this one. Without a previous round it only sets the
+/// baseline: counters accumulated before the daemon started are not new facts. A counter that went
+/// down (the cgroup or the unit started over) also just becomes the baseline.
 pub fn diff(
     app: &AppName,
     previous: Option<&Cursor>,
     now: &Observation,
     at_ms: i64,
 ) -> (Vec<NewEvent>, Cursor) {
-    // Valor ausente agora (leitura falhou) não apaga o que já se sabia.
+    // A value missing now (the read failed) does not erase what was already known.
     let cursor = Cursor {
         observed: now.observed,
         restarts: now.restarts.or(previous.and_then(|p| p.restarts)),
@@ -108,16 +109,16 @@ pub fn diff(
     (events, cursor)
 }
 
-/// Quanto o contador cresceu; `None` se não cresceu, regrediu ou falta um dos lados.
+/// How much the counter grew; `None` if it did not grow, went back or one of the sides is missing.
 fn increase<T: Into<u64> + Copy>(before: Option<T>, after: Option<T>) -> Option<u64> {
     let (before, after) = (before?.into(), after?.into());
     after.checked_sub(before).filter(|delta| *delta > 0)
 }
 
-/// Lê cada instância do app, compara com a rodada anterior e grava o que for novo. Devolve
-/// quantos eventos entraram. Falha vira erro de quem chama (o amostrador registra e segue).
-/// Evento de instância 1.. leva o índice no detalhe e na chave de deduplicação, para duas
-/// quedas na mesma rodada não se fundirem.
+/// Reads each instance of the app, compares with the previous round and writes what is new. Returns
+/// how many events were added. A failure becomes the caller's error (the sampler logs it and goes
+/// on). An event of instance 1.. carries the index in the detail and in the deduplication key, so
+/// that two crashes in the same round do not merge.
 pub fn record_observation(
     db: &Db,
     services: &dyn ServiceManager,
@@ -164,7 +165,7 @@ fn mark_instance(event: &mut NewEvent, index: usize) {
 }
 
 impl Db {
-    /// Cursor da instância 0 (a unit original do app).
+    /// Cursor of instance 0 (the app's original unit).
     pub fn event_cursor(&self, app: &AppName) -> Result<Option<Cursor>, CoreError> {
         self.event_cursor_of(app, 0)
     }

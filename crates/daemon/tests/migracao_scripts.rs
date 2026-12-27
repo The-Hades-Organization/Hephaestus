@@ -1,5 +1,5 @@
-//! Testes dos scripts de `tools/migracao`: rodam o bash de verdade com `ss`, `docker` e companhia
-//! trocados por dublês no `PATH`. Não tocam a máquina (nada de systemd, Docker ou rede).
+//! Tests of the `tools/migracao` scripts: they run the real bash with `ss`, `docker` and others replaced by
+//! stubs in the `PATH`. They do not touch the machine (no systemd, Docker or network).
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,7 +11,7 @@ fn tools_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/migracao")
 }
 
-/// Pasta temporária com os dublês de comando; apagada no fim.
+/// Temporary directory with the command stubs; deleted at the end.
 struct Sandbox {
     root: PathBuf,
 }
@@ -34,12 +34,12 @@ impl Sandbox {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    /// `ss` que responde `output` para qualquer consulta de porta.
+    /// `ss` that answers `output` to any port query.
     fn ss_prints(&self, output: &str) {
         self.stub("ss", &format!("cat <<'EOF'\n{output}\nEOF"));
     }
 
-    /// `ss` que só mostra escuta em `port`; as outras portas ficam livres.
+    /// `ss` that only shows a listener on `port`; the other ports are free.
     fn ss_listening_on(&self, port: u16, output: &str) {
         self.stub(
             "ss",

@@ -1,5 +1,5 @@
-//! Agendador dos backups do banco gerenciado: um tick por minuto pede ao `Manager` os backups que
-//! venceram. Fica de pé até o sinal de desligamento.
+//! Scheduler of the managed database backups: one tick per minute asks `Manager` for the backups
+//! that are due. Stays up until the shutdown signal.
 
 use std::time::Duration;
 

@@ -1,5 +1,5 @@
-//! Driver do systemd por D-Bus (`zbus`). Uma conexão por operação: operações são raras e a conexão
-//! ociosa custaria memória no daemon. Chamado de `spawn_blocking`; o timeout cobre cada chamada.
+//! systemd driver over D-Bus (`zbus`). One connection per operation: operations are rare and an idle
+//! connection would cost memory in the daemon. Called from `spawn_blocking`; the timeout covers each call.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -24,7 +24,7 @@ const SERVICE_INTERFACE: &str = "org.freedesktop.systemd1.Service";
 const PROPERTIES_INTERFACE: &str = "org.freedesktop.DBus.Properties";
 const REPLACE_MODE: &str = "replace";
 const UNIT_FILE_MODE: u32 = 0o644;
-/// Valor de `Service.Result` quando o systemd recusa iniciar por reinícios demais.
+/// Value of `Service.Result` when systemd refuses to start because of too many restarts.
 const RESULT_START_LIMIT_HIT: &str = "start-limit-hit";
 
 pub struct DbusServiceManager {
@@ -123,8 +123,8 @@ impl DbusServiceManager {
     }
 }
 
-/// O nome da unit vira nome de arquivo: só o que `unit_name`, `template_unit_name` e
-/// `instance_unit_name` produzem passa (um único `@`, para template e instância).
+/// The unit name becomes a file name: only what `unit_name`, `template_unit_name` and
+/// `instance_unit_name` produce gets through (a single `@`, for template and instance).
 fn check_unit_name(unit: &str) -> Result<(), CoreError> {
     let valid = unit.ends_with(".service")
         && !unit.starts_with('.')
@@ -143,7 +143,7 @@ fn check_unit_name(unit: &str) -> Result<(), CoreError> {
     }
 }
 
-/// Arquivo que define a unit: a instância `app@2.service` vem do arquivo do template `app@.service`.
+/// File that defines the unit: the instance `app@2.service` comes from the template file `app@.service`.
 fn unit_file_name(unit: &str) -> String {
     match unit.split_once('@') {
         Some((prefix, rest)) if !rest.starts_with('.') => format!("{prefix}@.service"),
@@ -151,7 +151,7 @@ fn unit_file_name(unit: &str) -> String {
     }
 }
 
-/// `app@.service`: só o arquivo do template, sem instância carregada para parar.
+/// `app@.service`: only the template file, with no loaded instance to stop.
 fn is_template(unit: &str) -> bool {
     unit.contains("@.")
 }
@@ -185,7 +185,7 @@ fn property_number<T: TryFrom<OwnedVariant>>(
 }
 
 impl DbusServiceManager {
-    /// Todas as propriedades de uma interface da unit (`LoadUnit` + `GetAll`).
+    /// All the properties of an interface of the unit (`LoadUnit` + `GetAll`).
     fn unit_properties(
         &self,
         unit: &str,
@@ -257,7 +257,7 @@ impl ServiceManager for DbusServiceManager {
 
     fn reset_failed(&self, unit: &str) -> Result<(), CoreError> {
         match self.unit_job_with("ResetFailedUnit", unit, &(unit,)) {
-            // Unit não carregada: não há estado de falha a limpar.
+            // Unit not loaded: there is no failure state to clear.
             Err(CoreError::Unavailable(detail)) if detail.contains("NoSuchUnit") => Ok(()),
             other => other,
         }
@@ -265,7 +265,7 @@ impl ServiceManager for DbusServiceManager {
 
     fn enable(&self, unit: &str) -> Result<(), CoreError> {
         check_unit_name(unit)?;
-        // runtime=false grava o link em /etc (sobrevive ao reboot); force=true troca link antigo.
+        // runtime=false writes the link in /etc (survives a reboot); force=true replaces an old link.
         self.block_on(async {
             let connection = zbus::Connection::system().await?;
             connection

@@ -1,4 +1,4 @@
-//! Leitura da linha do tempo e gravação dos eventos que nascem de operações auditadas.
+//! Reading of the timeline and writing of the events that come from audited operations.
 
 use hephaestus_api::tr;
 use hephaestus_api::{
@@ -16,13 +16,13 @@ use crate::events::EventFilter;
 use crate::events::derive::{Audited, from_operation};
 use crate::logs::Since;
 
-/// Pedido de leitura já tipado pela borda (instante em ms UTC, tipos do enum).
+/// Read request already typed by the edge (instant in UTC ms, kinds of the enum).
 #[derive(Debug, Clone, Default)]
 pub struct EventsQuery {
     pub since: Option<Since>,
     pub kinds: Vec<EventKind>,
     pub before_id: Option<i64>,
-    /// Ausente vale [`DEFAULT_EVENTS_PAGE`]; acima de [`MAX_EVENTS_PAGE`] é recusado.
+    /// When absent, [`DEFAULT_EVENTS_PAGE`]; above [`MAX_EVENTS_PAGE`] it is refused.
     pub limit: Option<usize>,
 }
 
@@ -40,7 +40,7 @@ impl EventsQuery {
 }
 
 impl Manager {
-    /// Eventos de um app (`app.read`; sem visibilidade responde como inexistente).
+    /// Events of an app (`app.read`; without visibility it answers as if the app did not exist).
     pub fn app_events(
         &self,
         caller: &Caller,
@@ -53,7 +53,7 @@ impl Manager {
         self.page_of(vec![name], query, limit)
     }
 
-    /// Feed global: eventos de todos os apps que o chamador pode ler.
+    /// Global feed: events of all the apps that the caller can read.
     pub fn events_feed(
         &self,
         caller: &Caller,
@@ -64,7 +64,7 @@ impl Manager {
         self.page_of(apps, query, limit)
     }
 
-    /// O último evento relevante de cada app que o chamador pode ler (a Frota).
+    /// The last notable event of each app that the caller can read (the Fleet).
     pub fn events_summary(&self, caller: &Caller) -> Result<EventSummary, CoreError> {
         let apps = self.readable_apps(caller)?;
         let apps = self
@@ -122,8 +122,9 @@ impl Manager {
         })
     }
 
-    /// Grava o evento de uma operação que acabou de entrar na trilha. A trilha é a verdade e o
-    /// evento é derivado dela: falha aqui vira log, nunca erro para quem pediu a operação.
+    /// Stores the event of an operation that has just entered the trail. The trail is the truth and the event
+    /// is derived from it: a failure here becomes a log line, never an error for whoever asked for the
+    /// operation.
     pub(super) fn record_event_of(
         &self,
         caller: &Caller,

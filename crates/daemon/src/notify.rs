@@ -1,9 +1,9 @@
-//! Protocolo `sd_notify` sem crate: um datagrama de texto para o socket de `$NOTIFY_SOCKET`.
+//! `sd_notify` protocol without a crate: a text datagram to the socket in `$NOTIFY_SOCKET`.
 //!
-//! Com `Type=notify` o systemd só considera a unit pronta depois de `READY=1`, e com
-//! `WatchdogSec=` mata e reinicia o daemon que parar de mandar `WATCHDOG=1`. A tarefa do watchdog
-//! roda no mesmo runtime que atende as requisições: se o laço de eventos travar, ela não manda.
-//! Fora do systemd (`NOTIFY_SOCKET` ausente) tudo aqui é no-op.
+//! With `Type=notify` systemd only considers the unit ready after `READY=1`, and with `WatchdogSec=` it kills
+//! and restarts a daemon that stops sending `WATCHDOG=1`. The watchdog task runs in the same runtime that
+//! serves the requests: if the event loop hangs, it does not send. Outside systemd (`NOTIFY_SOCKET` absent)
+//! everything here is a no-op.
 
 use std::io;
 use std::os::linux::net::SocketAddrExt;
@@ -13,11 +13,11 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-/// Para onde os avisos vão.
+/// Where the notifications go.
 #[derive(Debug, Clone)]
 enum Target {
     Path(PathBuf),
-    /// Socket abstrato (`@nome` em `$NOTIFY_SOCKET`).
+    /// Abstract socket (`@name` in `$NOTIFY_SOCKET`).
     Abstract(Vec<u8>),
 }
 
@@ -27,12 +27,12 @@ pub struct Notifier {
 }
 
 impl Notifier {
-    /// Lê `$NOTIFY_SOCKET`.
+    /// Reads `$NOTIFY_SOCKET`.
     pub fn from_env() -> Self {
         Self::from_socket(std::env::var("NOTIFY_SOCKET").ok().as_deref())
     }
 
-    /// `/caminho` é um socket de arquivo e `@nome` um abstrato; vazio ou outra coisa, nenhum.
+    /// `/path` is a file socket and `@name` an abstract one; empty or anything else, none.
     pub fn from_socket(value: Option<&str>) -> Self {
         let target = match value {
             Some(text) if text.starts_with('/') => Some(Target::Path(PathBuf::from(text))),
@@ -48,13 +48,13 @@ impl Notifier {
         self.target.is_some()
     }
 
-    /// Manda um estado (`READY=1`, `WATCHDOG=1`, `STOPPING=1`). Sem socket configurado, não faz nada.
+    /// Sends a state (`READY=1`, `WATCHDOG=1`, `STOPPING=1`). Without a configured socket, does nothing.
     pub fn send(&self, state: &str) -> io::Result<()> {
         let Some(target) = &self.target else {
             return Ok(());
         };
         let socket = UnixDatagram::unbound()?;
-        // Nunca bloqueia o laço de eventos: se o buffer do systemd estiver cheio, perde este aviso.
+        // Never blocks the event loop: if the systemd buffer is full, this notification is lost.
         socket.set_nonblocking(true)?;
         match target {
             Target::Path(path) => socket.send_to(state.as_bytes(), path).map(|_| ()),
@@ -65,7 +65,7 @@ impl Notifier {
         }
     }
 
-    /// Como `send`, mas a falha vira log: avisar o systemd nunca derruba o daemon.
+    /// Like `send`, but a failure becomes a log line: notifying systemd never brings the daemon down.
     pub fn send_logged(&self, state: &str) {
         if let Err(error) = self.send(state) {
             tracing::warn!(state, error = %error, "could not notify systemd");
@@ -73,8 +73,8 @@ impl Notifier {
     }
 }
 
-/// Metade de `WATCHDOG_USEC`, como o `sd_watchdog_enabled(3)` recomenda. `WATCHDOG_PID`, se
-/// presente, precisa ser deste processo. Sem o prazo (ou zero), o watchdog está desligado.
+/// Half of `WATCHDOG_USEC`, as `sd_watchdog_enabled(3)` recommends. `WATCHDOG_PID`, if present, must be this
+/// process. Without the deadline (or with zero), the watchdog is off.
 pub fn watchdog_interval(usec: Option<&str>, pid: Option<&str>, own_pid: u32) -> Option<Duration> {
     if let Some(pid) = pid
         && pid.trim().parse::<u32>().ok() != Some(own_pid)
@@ -93,7 +93,7 @@ pub fn watchdog_interval_from_env() -> Option<Duration> {
     )
 }
 
-/// Manda `WATCHDOG=1` a cada `interval` até `stopped` virar `true`.
+/// Sends `WATCHDOG=1` every `interval` until `stopped` becomes `true`.
 pub async fn watchdog(notifier: Notifier, interval: Duration, mut stopped: watch::Receiver<bool>) {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -189,7 +189,7 @@ mod tests {
             Duration::from_secs(10),
             stopped,
         ));
-        // O primeiro tick sai na hora; depois um por intervalo.
+        // The first tick comes at once; then one per interval.
         for _ in 0..3 {
             tokio::time::sleep(Duration::from_secs(10)).await;
         }

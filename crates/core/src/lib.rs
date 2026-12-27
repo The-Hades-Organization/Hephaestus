@@ -1,11 +1,12 @@
-//! Núcleo do Hephaestus: regras e domínio, sem framework HTTP.
+//! Hephaestus core: rules and domain, without an HTTP framework.
 //!
-//! - [`app`], [`layout`]: modelo de app e layout no disco.
-//! - [`store`]: estado em SQLite com migrações embutidas.
-//! - [`authz`]: autorização pelo Strig (catálogo, papéis, grants, governança).
-//! - [`audit`]: trilha única, o `AuditSink` do Strig sobre o SQLite.
-//! - [`systemd`], [`host`]: drivers atrás de traits, para testar sem systemd nem root.
-//! - [`manager`]: a fachada que o daemon chama; toda operação passa por autorização e auditoria aqui.
+//! - [`app`], [`layout`]: app model and layout on disk.
+//! - [`store`]: state in SQLite with embedded migrations.
+//! - [`authz`]: authorization through Strig (catalog, roles, grants, governance).
+//! - [`audit`]: single trail, Strig's `AuditSink` over SQLite.
+//! - [`systemd`], [`host`]: drivers behind traits, to test without systemd or root.
+//! - [`manager`]: the facade that the daemon calls; every operation goes through authorization and audit
+//!   here.
 
 pub mod actor;
 pub mod app;
@@ -36,10 +37,10 @@ pub mod systemd;
 
 pub use error::CoreError;
 
-/// Relógio injetável: milissegundos desde a época Unix, em UTC.
+/// Injectable clock: milliseconds since the Unix epoch, in UTC.
 pub type Clock = std::sync::Arc<dyn Fn() -> u64 + Send + Sync>;
 
-/// Relógio do sistema.
+/// System clock.
 pub fn system_clock() -> Clock {
     std::sync::Arc::new(|| {
         std::time::SystemTime::now()
@@ -48,7 +49,7 @@ pub fn system_clock() -> Clock {
     })
 }
 
-/// Instante em ISO 8601 UTC, com `Z`.
+/// Instant in ISO 8601 UTC, with `Z`.
 pub fn iso_utc(ms: i64) -> String {
     use time::format_description::well_known::Rfc3339;
     let nanos = i128::from(ms) * 1_000_000;

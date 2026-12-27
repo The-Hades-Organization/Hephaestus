@@ -1,8 +1,8 @@
-//! Logs de um app, lidos do journald pela unit dele.
+//! Logs of an app, read from journald by its unit.
 //!
-//! A fonte fica atrás de [`LogSource`]: em produção é o `journalctl --output=json` (um processo
-//! filho por leitura, encerrado ao soltar o fluxo); nos testes, um fluxo falso. Todo pedido tem
-//! teto de linhas, de bytes por mensagem e de tempo.
+//! The source sits behind [`LogSource`]: in production it is `journalctl --output=json` (one child
+//! process per read, ended when the stream is dropped); in the tests, a fake stream. Every request
+//! has a cap on lines, on bytes per message and on time.
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -23,20 +23,20 @@ use crate::systemd::app_instance_unit;
 
 pub const DEFAULT_LINES: usize = 100;
 pub const MAX_LINES: usize = 1000;
-/// Mensagem acima disto é cortada, para uma linha não estourar a memória do daemon.
+/// A message above this is cut, so that one line does not blow up the daemon's memory.
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
-/// Teto padrão de tempo de uma leitura sem `follow`, em segundos (`[logs] read_timeout_secs`).
+/// Default time limit of a read without `follow`, in seconds (`[logs] read_timeout_secs`).
 pub const DEFAULT_READ_TIMEOUT_SECS: u64 = 30;
 const JOURNALCTL: &str = "journalctl";
 const QUEUE_DEPTH: usize = 256;
 const MAX_SINCE_SECONDS: u64 = 365 * 86_400;
 
-/// Desde quando ler.
+/// Since when to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Since {
-    /// Instante absoluto, em ms desde a época Unix (UTC).
+    /// Absolute instant, in ms since the Unix epoch (UTC).
     At(i64),
-    /// Janela relativa ao momento do pedido.
+    /// Window relative to the moment of the request.
     Ago(Duration),
 }
 
@@ -47,17 +47,17 @@ pub struct LogQuery {
     pub follow: bool,
 }
 
-/// Uma espera pelo próximo item de um fluxo.
+/// One wait for the next item of a stream.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
     Line(LogLine),
-    /// Nada novo dentro do prazo: quem consome aproveita para ver se o cliente ainda está lá.
+    /// Nothing new within the deadline: the consumer uses it to check whether the client is still there.
     Idle,
-    /// Fim do fluxo (sem `follow`, acabou o histórico).
+    /// End of the stream (without `follow`, the history is over).
     End,
 }
 
-/// Fluxo de linhas de log. Soltar o fluxo encerra a leitura e o processo por trás.
+/// Stream of log lines. Dropping the stream ends the read and the process behind it.
 pub trait LogStream: Send {
     fn next(&mut self, wait: Duration) -> Result<Next, CoreError>;
 }
@@ -71,7 +71,7 @@ pub trait LogSource: Send + Sync {
     ) -> Result<Box<dyn LogStream>, CoreError>;
 }
 
-/// Lê o journald pelo `journalctl`.
+/// Reads journald through `journalctl`.
 pub struct JournalctlSource {
     program: String,
 }
@@ -100,7 +100,8 @@ fn since_argument(since: Since, now_ms: i64) -> String {
         }
     };
     let iso = iso_utc(at_ms.max(0));
-    // `journalctl --since` não lê o `T` nem o `Z` do RFC 3339: "2023-11-14 22:13:20 UTC" sim.
+    // `journalctl --since` does not read the `T` or the `Z` of RFC 3339; it does read "2023-11-14
+    // 22:13:20 UTC".
     let date = iso
         .get(..19)
         .unwrap_or("1970-01-01T00:00:00")
@@ -112,8 +113,8 @@ fn journalctl_args(unit: &str, query: &LogQuery, now_ms: i64) -> Vec<String> {
     let mut args = vec![
         "--no-pager".to_string(),
         "--output=json".to_string(),
-        // Match de campo: o journald o resolve pelo índice. `--unit` também casa mensagens do PID 1
-        // sobre a unit e varre o journal inteiro.
+        // Field match: journald resolves it through the index. `--unit` also matches messages from
+        // PID 1 about the unit and scans the whole journal.
         format!("_SYSTEMD_UNIT={unit}"),
         format!("--lines={}", query.lines),
     ];
@@ -123,8 +124,8 @@ fn journalctl_args(unit: &str, query: &LogQuery, now_ms: i64) -> Vec<String> {
     if query.follow {
         args.push("--follow".to_string());
     } else {
-        // Sem `--reverse` o journalctl varre o journal desde o começo para achar as últimas
-        // linhas; com ele, lê do fim e para ao juntar `--lines`. `read_logs` desfaz a inversão.
+        // Without `--reverse`, journalctl scans the journal from the start to find the last lines; with
+        // it, it reads from the end and stops once it has `--lines`. `read_logs` undoes the reversal.
         args.push("--reverse".to_string());
     }
     args
@@ -181,7 +182,7 @@ impl LogStream for ChildStream {
 
 impl Drop for ChildStream {
     fn drop(&mut self) {
-        // O processo pode já ter saído; o que importa é não deixar zumbi nem leitor preso.
+        // The process may already have exited; what matters is leaving no zombie and no stuck reader.
         if let Err(error) = self.child.kill()
             && error.kind() != std::io::ErrorKind::InvalidInput
         {
@@ -193,8 +194,8 @@ impl Drop for ChildStream {
     }
 }
 
-/// Uma linha do `--output=json`: `__REALTIME_TIMESTAMP` (µs, texto) e `MESSAGE` (texto, ou lista de
-/// bytes quando não é UTF-8). Linha sem os dois campos é descartada.
+/// One line of `--output=json`: `__REALTIME_TIMESTAMP` (µs, text) and `MESSAGE` (text, or a list of
+/// bytes when it is not UTF-8). A line without both fields is discarded.
 pub fn parse_entry(text: &str) -> Option<LogLine> {
     let value: serde_json::Value = serde_json::from_str(text).ok()?;
     let micros: i64 = value.get("__REALTIME_TIMESTAMP")?.as_str()?.parse().ok()?;
@@ -227,7 +228,7 @@ fn truncate(mut message: String) -> String {
     message
 }
 
-/// Valida `lines`: ausente vale o padrão; zero ou acima do teto é recusado, não encurtado.
+/// Validates `lines`: missing means the default; zero or above the cap is refused, not shortened.
 pub fn check_lines(requested: Option<usize>) -> Result<usize, CoreError> {
     let lines = requested.unwrap_or(DEFAULT_LINES);
     if (1..=MAX_LINES).contains(&lines) {
@@ -240,7 +241,7 @@ pub fn check_lines(requested: Option<usize>) -> Result<usize, CoreError> {
     }
 }
 
-/// `since` aceita instante RFC 3339 (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).
+/// `since` accepts an RFC 3339 instant (`2026-01-02T03:04:05Z`) or a window (`90s`, `10m`, `2h`, `1d`).
 pub fn parse_since(text: &str) -> Result<Since, CoreError> {
     let bad = || {
         CoreError::invalid(tr(
@@ -273,7 +274,7 @@ pub fn parse_since(text: &str) -> Result<Since, CoreError> {
     Ok(Since::At(ms))
 }
 
-/// Fluxo aberto e já autorizado, para o daemon consumir (SSE).
+/// Open and already authorized stream, for the daemon to consume (SSE).
 pub struct OpenedLogs {
     stream: Box<dyn LogStream>,
 }
@@ -289,14 +290,14 @@ impl OpenedLogs {
 }
 
 impl Manager {
-    /// Troca a fonte de logs (os testes usam uma falsa).
+    /// Replaces the log source (the tests use a fake one).
     #[must_use]
     pub fn with_log_source(mut self, source: std::sync::Arc<dyn LogSource>) -> Self {
         self.logs = source;
         self
     }
 
-    /// Teto de tempo de uma leitura de logs sem `follow`.
+    /// Time limit of a log read without `follow`.
     #[must_use]
     pub const fn with_log_read_timeout(mut self, timeout: Duration) -> Self {
         self.log_read_timeout = timeout;
@@ -330,7 +331,7 @@ impl Manager {
         )
     }
 
-    /// Últimas linhas do app. Exige `app.logs`; a leitura entra na trilha.
+    /// Last lines of the app. Requires `app.logs`; the read goes to the trail.
     pub fn read_logs(
         &self,
         caller: &Caller,
@@ -341,8 +342,8 @@ impl Manager {
         self.collect_page(opened, query.lines)
     }
 
-    /// Continuação de uma sessão de leitura já registrada (o stream do painel): confere
-    /// `app.logs` em toda chamada, mas não grava na trilha, para o poll não encher a auditoria.
+    /// Continuation of a read session already recorded (the panel's stream): checks `app.logs` on
+    /// every call, but does not write to the trail, so that polling does not flood the audit.
     pub fn poll_logs(
         &self,
         caller: &Caller,
@@ -367,7 +368,7 @@ impl Manager {
         self.guard_app(caller, name, PERM_APP_LOGS).map(|_| ())
     }
 
-    /// Abre o fluxo de `follow`. Exige `app.logs`; a abertura entra na trilha.
+    /// Opens the `follow` stream. Requires `app.logs`; the opening goes to the trail.
     pub fn follow_logs(
         &self,
         caller: &Caller,
@@ -377,8 +378,8 @@ impl Manager {
         self.open_logs(caller, name, query)
     }
 
-    /// Lê até `lines` linhas do fluxo, no prazo configurado. A leitura veio da mais nova para a
-    /// mais antiga (`--reverse`); a página é cronológica.
+    /// Reads up to `lines` lines from the stream, within the configured time. The read came newest
+    /// first (`--reverse`); the page is chronological.
     fn collect_page(&self, mut opened: OpenedLogs, lines: usize) -> Result<LogPage, CoreError> {
         let deadline = Instant::now() + self.log_read_timeout;
         let mut out = Vec::new();

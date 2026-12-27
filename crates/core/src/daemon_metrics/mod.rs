@@ -1,7 +1,7 @@
-//! O próprio daemon como série: uma amostra por minuto de RSS, CPU, threads, descritores, tamanho
-//! do SQLite e da trilha, e da cgroup (`memory.current`, `memory.peak`, swap), com retenção de
-//! 7 dias. Mesmo desenho das métricas de app: o contador de CPU é gravado como veio e a
-//! porcentagem sai da diferença entre amostras vizinhas, na leitura.
+//! The daemon itself as a series: one sample per minute of RSS, CPU, threads, descriptors, size of the SQLite
+//! database and of the trail, and the cgroup (`memory.current`, `memory.peak`, swap), kept for 7 days. Same
+//! design as the app metrics: the CPU counter is stored as it came and the percentage is the difference
+//! between neighbouring samples, computed on read.
 
 mod probe;
 
@@ -20,12 +20,12 @@ pub use probe::{CgroupReading, ProcessReading, SelfProbe};
 
 const MS_PER_SEC: i64 = 1_000;
 
-/// Uma leitura do daemon num instante.
+/// One reading of the daemon at an instant.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DaemonSample {
     pub at_ms: i64,
     pub rss_bytes: Option<u64>,
-    /// Tempo de CPU acumulado do processo, em microssegundos.
+    /// Accumulated CPU time of the process, in microseconds.
     pub cpu_usage_usec: Option<u64>,
     pub threads: Option<u64>,
     pub open_fds: Option<u64>,
@@ -37,7 +37,7 @@ pub struct DaemonSample {
     pub memory_limit_bytes: Option<u64>,
 }
 
-/// Quem é este processo, para o estado que a API devolve.
+/// Who this process is, for the status that the API returns.
 #[derive(Debug, Clone)]
 pub struct DaemonInfo {
     pub version: String,
@@ -123,7 +123,7 @@ impl Db {
         })
     }
 
-    /// Amostras com `at_ms >= since_ms`, da mais antiga para a mais nova.
+    /// Samples with `at_ms >= since_ms`, from oldest to newest.
     pub fn daemon_samples_since(&self, since_ms: i64) -> Result<Vec<DaemonSample>, CoreError> {
         self.with(|conn| {
             let mut statement = conn.prepare(&format!(
@@ -136,7 +136,7 @@ impl Db {
         })
     }
 
-    /// Apaga amostras mais velhas que a retenção. Devolve quantas.
+    /// Deletes samples older than the retention. Returns how many.
     pub fn prune_daemon_samples(&self, now_ms: i64) -> Result<usize, CoreError> {
         let limit = i64::try_from(RETENTION_SECS * 1_000).map_err(|_| {
             CoreError::Internal(tr("retention out of range", "retenção fora da faixa").into())
@@ -149,10 +149,10 @@ impl Db {
         })
     }
 
-    /// O maior valor de memória desde `since_ms`: o maior entre `memory.peak` da cgroup (ou, sem ele,
-    /// o `memory.current` amostrado) e o RSS do processo. O RSS entra porque conta páginas
-    /// mapeadas que a cgroup pode não cobrar; sem ele o pico saía menor que a "memória do
-    /// processo" exibida ao lado.
+    /// The highest memory value since `since_ms`: the larger of the cgroup's `memory.peak` (or, without it,
+    /// the sampled `memory.current`) and the process RSS. RSS is included because it counts mapped pages that
+    /// the cgroup may not charge; without it the peak came out lower than the "process memory" shown next to
+    /// it.
     pub fn daemon_peak_since(&self, since_ms: i64) -> Result<Option<u64>, CoreError> {
         self.with(|conn| {
             let peak: Option<i64> = conn.query_row(
@@ -166,7 +166,7 @@ impl Db {
         })
     }
 
-    /// Tamanho lógico do banco: páginas × tamanho da página (o WAL fica de fora).
+    /// Logical size of the database: pages × page size (the WAL is left out).
     pub fn size_bytes(&self) -> Result<u64, CoreError> {
         self.with(|conn| {
             let pages: i64 = conn.query_row("PRAGMA page_count", [], |row| row.get(0))?;
@@ -175,7 +175,7 @@ impl Db {
         })
     }
 
-    /// Registros já gravados na trilha. Lê o contador do `AUTOINCREMENT`, sem varrer a tabela.
+    /// Records already written to the trail. Reads the `AUTOINCREMENT` counter, without scanning the table.
     pub fn audit_entry_count(&self) -> Result<u64, CoreError> {
         self.with(|conn| {
             let seq: Option<i64> = conn
@@ -190,8 +190,8 @@ impl Db {
     }
 }
 
-/// Lê o processo e a cgroup e monta a amostra. Uma fonte do banco que falha vira campo vazio e log:
-/// o amostrador não para por causa de um número.
+/// Reads the process and the cgroup and builds the sample. A database source that fails becomes an empty
+/// field and a log line: the sampler does not stop because of one number.
 pub fn take_sample(db: &Db, probe: &SelfProbe, at_ms: i64) -> DaemonSample {
     let process = probe.process();
     let cgroup = probe.cgroup();
@@ -218,7 +218,7 @@ pub fn take_sample(db: &Db, probe: &SelfProbe, at_ms: i64) -> DaemonSample {
     }
 }
 
-/// Lê e grava uma amostra.
+/// Reads and stores one sample.
 pub fn record_sample(db: &Db, probe: &SelfProbe, at_ms: i64) -> Result<(), CoreError> {
     db.insert_daemon_sample(&take_sample(db, probe, at_ms))
 }
@@ -265,8 +265,8 @@ fn view(at_ms: i64, cpu_percent: Option<f64>, sample: &DaemonSample) -> DaemonSa
     }
 }
 
-/// Memória, threads e descritores saem como o máximo do balde (o que importa é o pico); CPU como
-/// média; tamanho do banco e da trilha como o último valor.
+/// Memory, threads and descriptors are the maximum of the bucket (the peak is what matters); CPU is the
+/// average; database and trail size are the last value.
 fn build_points(
     range: MetricsRange,
     now_ms: i64,
@@ -325,14 +325,14 @@ fn mean(values: &[f64]) -> Option<f64> {
     Some(values.iter().sum::<f64>() / count)
 }
 
-/// Razão do pico sobre o teto; `None` sem um dos dois ou com teto zero.
+/// Ratio of the peak to the limit; `None` if either is missing or the limit is zero.
 fn peak_ratio(peak: Option<u64>, limit: Option<u64>) -> Option<f64> {
     let (peak, limit) = (peak?, limit.filter(|l| *l > 0)?);
     #[allow(clippy::cast_precision_loss)]
     Some(peak as f64 / limit as f64)
 }
 
-/// Estado do daemon e a série da janela pedida.
+/// Daemon status and the series of the requested window.
 pub fn daemon_status(
     db: &Db,
     info: &DaemonInfo,
@@ -342,7 +342,7 @@ pub fn daemon_status(
     let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {
         CoreError::Internal(tr("window out of range", "janela fora da faixa").into())
     })?;
-    // Uma amostra a mais antes da janela, para a CPU do primeiro ponto ter com o que comparar.
+    // One more sample before the window, so that the CPU of the first point has something to compare with.
     let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000).map_err(|_| {
         CoreError::Internal(tr("interval out of range", "intervalo fora da faixa").into())
     })?;
@@ -358,7 +358,7 @@ pub fn daemon_status(
         view(sample.at_ms, cpu, sample)
     });
     let limit = latest.and_then(|sample| sample.memory_limit_bytes);
-    // O pico nunca fica abaixo do que o próprio status mostra como atual.
+    // The peak is never below what the same status shows as current.
     let peak = db
         .daemon_peak_since(info.started_at_ms)?
         .filter(|peak| *peak > 0)

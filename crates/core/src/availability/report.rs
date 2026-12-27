@@ -1,4 +1,4 @@
-//! Montagem pura do que a API devolve: porcentagens, série horária e incidentes.
+//! Pure assembly of what the API returns: percentages, hourly series and incidents.
 
 use hephaestus_api::{
     AvailabilityPercent, AvailabilityPoint, AvailabilityRange, AvailabilityReport,
@@ -15,8 +15,8 @@ use crate::store::Db;
 const MS_PER_SEC: i64 = 1_000;
 const PERCENT: f64 = 100.0;
 
-/// Porcentagem de checagens saudáveis nas últimas `hours` horas, alinhadas à hora (a hora em curso
-/// entra inteira). `None` sem nenhuma checagem na janela.
+/// Percentage of healthy checks in the last `hours` hours, aligned to the hour (the current hour counts
+/// whole). `None` without any check in the window.
 fn percent_over(rows: &[HourlyRow], now_ms: i64, hours: u64) -> Option<f64> {
     let first = first_hour(now_ms, hours);
     let (checks, ok) = rows
@@ -45,7 +45,7 @@ fn percentages(rows: &[HourlyRow], now_ms: i64) -> AvailabilityPercent {
     }
 }
 
-/// Uma ponta por hora da janela, inclusive as sem checagem (o gráfico mostra o buraco).
+/// One point per hour of the window, including those without checks (the chart shows the gap).
 fn points(rows: &[HourlyRow], now_ms: i64, range: AvailabilityRange) -> Vec<AvailabilityPoint> {
     let first = first_hour(now_ms, range.hours());
     let by_hour: std::collections::HashMap<i64, &HourlyRow> =
@@ -80,9 +80,9 @@ fn point_of(at: String, row: &HourlyRow) -> AvailabilityPoint {
     }
 }
 
-/// Incidentes (períodos em `unhealthy`) a partir das transições em ordem do mais antigo para o
-/// mais novo; o resultado vem do mais novo para o mais antigo, no máximo [`MAX_INCIDENTS`].
-/// O incidente termina na transição seguinte; sem ela, segue aberto e a duração vai até `now_ms`.
+/// Incidents (periods in `unhealthy`) from the transitions in order from oldest to newest; the result goes
+/// from newest to oldest, at most [`MAX_INCIDENTS`]. The incident ends at the next transition; without one,
+/// it is still open and the duration goes up to `now_ms`.
 pub fn build_incidents(transitions: &[StateChange], now_ms: i64) -> Vec<Incident> {
     let mut incidents = Vec::new();
     let mut open: Option<&StateChange> = None;
@@ -133,7 +133,7 @@ fn check_view(check: &StoredCheck) -> CheckView {
     }
 }
 
-/// O relatório completo de um app.
+/// The complete report of an app.
 pub fn availability_report(
     db: &Db,
     app: &AppName,
@@ -188,7 +188,7 @@ pub fn availability_report(
     })
 }
 
-/// A linha do resumo da frota.
+/// The row of the fleet summary.
 pub fn availability_summary_row(
     db: &Db,
     app: &AppName,

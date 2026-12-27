@@ -1,25 +1,25 @@
-//! Config declarativa por app (`hephaestus.toml`): o plano e o resultado do `apply`.
+//! Declarative config per app (`hephaestus.toml`): the plan and the result of `apply`.
 //!
-//! O corpo de `POST /v1/declarative/plan` e `/apply` é o próprio TOML (`text/plain`); só as
-//! respostas são JSON, e estes tipos são o contrato delas.
+//! The body of `POST /v1/declarative/plan` and `/apply` is the TOML itself (`text/plain`); only the
+//! responses are JSON, and these types are their contract.
 
 use serde::{Deserialize, Serialize};
 
-/// Versão do formato do arquivo que este servidor entende (`version = 1`).
+/// Version of the file format that this server understands (`version = 1`).
 pub const DECLARATIVE_FORMAT_VERSION: u32 = 1;
 
-/// O que o plano faz com um campo. O enum só ganha variantes.
+/// What the plan does with a field. The enum only gains variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ChangeAction {
-    /// O campo (ou o app) ainda não existe.
+    /// The field (or the app) does not exist yet.
     Create,
-    /// O valor atual é outro.
+    /// The current value is a different one.
     Change,
-    /// O campo existe e o arquivo não o quer mais (domínio, alias, cabeçalho).
+    /// The field exists and the file no longer wants it (domain, alias, header).
     Remove,
-    /// Já está como o arquivo descreve.
+    /// Already as the file describes.
     Unchanged,
 }
 
@@ -33,69 +33,69 @@ impl ChangeAction {
         }
     }
 
-    /// `true` quando o `apply` teria o que fazer.
+    /// `true` when `apply` would have something to do.
     pub const fn is_pending(self) -> bool {
         !matches!(self, Self::Unchanged)
     }
 }
 
-/// Uma linha do plano: um campo do arquivo contra o estado atual.
+/// A line of the plan: a field of the file against the current state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldChange {
-    /// Caminho do campo, como no arquivo (`app.instances`, `domains.aliases`,
-    /// `domains.headers.<host>.<nome>`).
+    /// Path of the field, as in the file (`app.instances`, `domains.aliases`,
+    /// `domains.headers.<host>.<name>`).
     pub field: String,
     pub action: ChangeAction,
-    /// Valor atual; ausente quando o campo não existe. Nunca leva segredo.
+    /// Current value; absent when the field does not exist. Never carries a secret.
     #[serde(default)]
     pub from: Option<String>,
-    /// Valor pedido; ausente quando o campo sai.
+    /// Requested value; absent when the field goes away.
     #[serde(default)]
     pub to: Option<String>,
-    /// `false` quando nenhuma operação da API muda o campo (vem do arquivo de configuração do
-    /// daemon, ou o app já existe e o campo só se define na criação).
+    /// `false` when no API operation changes the field (it comes from the daemon's configuration
+    /// file, or the app already exists and the field is only set at creation).
     pub applicable: bool,
-    /// Por que o campo não é aplicável, ou um aviso sobre ele.
+    /// Why the field is not applicable, or a warning about it.
     #[serde(default)]
     pub note: Option<String>,
 }
 
-/// Resultado de `POST /v1/declarative/plan`.
+/// Result of `POST /v1/declarative/plan`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanReport {
     pub version: u32,
     pub app: String,
-    /// `false` quando o app ainda não existe: o `apply` o cria.
+    /// `false` when the app does not exist yet: `apply` creates it.
     pub app_exists: bool,
-    /// SHA-256 (hex) do texto recebido.
+    /// SHA-256 (hex) of the received text.
     pub file_sha256: String,
     pub changes: Vec<FieldChange>,
-    /// Quantos campos o `apply` mudaria (os pendentes que são aplicáveis).
+    /// How many fields `apply` would change (the pending ones that are applicable).
     pub pending: usize,
-    /// Quantos campos diferem mas nenhuma operação da API muda (ver `FieldChange::applicable`).
+    /// How many fields differ but no API operation changes (see `FieldChange::applicable`).
     #[serde(default)]
     pub not_applicable: usize,
-    /// Quantas dessas mudanças tiram algo do ar (exigem confirmação no `apply`).
+    /// How many of these changes take something down (they require confirmation in `apply`).
     pub removals: usize,
-    /// Avisos que não são mudança: variável de env declarada que falta, por exemplo.
+    /// Warnings that are not a change: a declared env variable that is missing, for example.
     #[serde(default)]
     pub warnings: Vec<String>,
 }
 
 impl PlanReport {
-    /// `true` quando o arquivo difere do estado atual em algum campo, aplicável ou não.
+    /// `true` when the file differs from the current state in some field, applicable or not.
     pub fn has_changes(&self) -> bool {
         self.changes.iter().any(|change| change.action.is_pending())
     }
 }
 
-/// Como um passo do `apply` terminou. O enum só ganha variantes.
+/// How a step of `apply` ended. The enum only gains variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StepStatus {
     Applied,
-    /// Não aplicável pela API (ver `FieldChange::note`) ou parado por um passo anterior.
+    /// Not applicable through the API (see `FieldChange::note`) or stopped by an earlier step.
     Skipped,
     Failed,
 }
@@ -104,26 +104,26 @@ pub enum StepStatus {
 pub struct ApplyStep {
     pub field: String,
     pub status: StepStatus,
-    /// Erro (código estável e mensagem) ou o motivo do salto.
+    /// Error (stable code and message) or the reason for the skip.
     #[serde(default)]
     pub detail: Option<String>,
 }
 
-/// Resultado de `POST /v1/declarative/apply`.
+/// Result of `POST /v1/declarative/apply`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApplyReport {
-    /// O plano de que o `apply` partiu.
+    /// The plan that `apply` started from.
     pub plan: PlanReport,
     pub steps: Vec<ApplyStep>,
-    /// `true` quando nenhum passo falhou nem ficou por fazer.
+    /// `true` when no step failed or was left undone.
     pub complete: bool,
-    /// Os passos rodaram, mas a trilha de auditoria do `apply` não foi gravada. Os passos
-    /// aplicados continuam valendo (cada um já foi auditado pela própria operação).
+    /// The steps ran, but the audit record of `apply` was not written. The applied steps still hold
+    /// (each one was already audited by its own operation).
     #[serde(default)]
     pub audit_failed: bool,
 }
 
-/// Resultado de `GET /v1/apps/{nome}/export`: o arquivo do estado atual.
+/// Result of `GET /v1/apps/{name}/export`: the file of the current state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExportView {
     pub toml: String,

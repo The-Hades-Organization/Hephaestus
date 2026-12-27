@@ -1,13 +1,13 @@
-//! Endereço de quem fez um pedido HTTP, para os limites por origem.
+//! Address of whoever made an HTTP request, for the limits per origin.
 
 use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
-/// Parte de um IPv6 que identifica a rede: quem tem uma máquina costuma ter o /64 inteiro.
+/// Part of an IPv6 address that identifies the network: whoever has one machine usually has the whole /64.
 const V6_NETWORK_SEGMENTS: usize = 4;
 
-/// IP do cliente: o do socket; se o socket é loopback (o Caddy), o último valor de
-/// `X-Forwarded-For`, que é o que o Caddy acrescenta. De fora do loopback o cabeçalho é ignorado.
-/// Um IPv6 vira a sua rede /64: por endereço, uma máquina sozinha teria 2^64 cotas.
+/// Client IP: the socket's; if the socket is loopback (Caddy), the last value of `X-Forwarded-For`, which is
+/// the one that Caddy appends. From outside loopback the header is ignored. An IPv6 address becomes its /64
+/// network: per address, a single machine would have 2^64 quotas.
 pub fn client_ip(socket: Option<SocketAddr>, forwarded: Option<&str>) -> Option<IpAddr> {
     let ip = socket?.ip();
     let forwarded = forwarded

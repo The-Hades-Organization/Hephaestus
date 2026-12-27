@@ -1,9 +1,9 @@
-//! Rota de par: um painel de outro host opera esta API por `/peer/v1/...`, com token nomeado de par.
+//! Peer route: a panel on another host operates this API through `/peer/v1/...`, with a named peer token.
 //!
-//! O token resolve duas coisas no servidor: o nome do host de origem e o papel (`reader` ou
-//! `operator`). O usuário do painel de origem vem num cabeçalho e só complementa o ator
-//! (`peer:<host>/<usuário>`); ele nunca altera o papel. A decisão de acesso continua sendo do Strig,
-//! no `Manager`, e a trilha deste host registra quem agiu e de onde.
+//! The token settles two things on the server: the name of the origin host and the role (`reader` or
+//! `operator`). The user of the origin panel comes in a header and only completes the actor
+//! (`peer:<host>/<user>`); it never changes the role. The access decision is still Strig's, in the `Manager`,
+//! and this host's trail records who acted and from where.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -24,7 +24,7 @@ use crate::auth::{TokenKind, parse_digest, sha256_hex};
 use crate::config::TokenConfig;
 use crate::error::ApiError;
 
-/// Cabeçalho em que o painel de origem diz qual usuário dele agiu.
+/// Header in which the origin panel says which of its users acted.
 pub const ORIGIN_USER_HEADER: &str = "x-hephaestus-origin-user";
 
 const DIGEST_LEN: usize = 32;
@@ -36,8 +36,8 @@ struct PeerEntry {
     digest: [u8; DIGEST_LEN],
 }
 
-/// Os tokens de par, em hash. Separada da `TokenTable` de `/v1`: um token de par não abre a API
-/// completa e um token de painel ou MCP não abre a rota de par.
+/// The peer tokens, hashed. Separate from the `TokenTable` of `/v1`: a peer token does not open the full API
+/// and a panel or MCP token does not open the peer route.
 pub struct PeerTable(Vec<PeerEntry>);
 
 impl PeerTable {
@@ -61,7 +61,7 @@ impl PeerTable {
         self.0.is_empty()
     }
 
-    /// O ator do par, ou `None` com token desconhecido ou usuário fora do formato.
+    /// The peer's actor, or `None` for an unknown token or a badly formed user.
     pub fn authenticate(&self, presented: &str, user: &str) -> Option<Actor> {
         let digest = parse_digest(&sha256_hex(presented))?;
         let mut found: Option<&PeerEntry> = None;
@@ -81,8 +81,8 @@ impl PeerTable {
     }
 }
 
-/// Janela fixa de um minuto, somando todos os pares que autenticaram. Protege o `Manager` de um laço
-/// de pedidos; quem erra token é contado à parte, por IP, em `AuthFailGuard`.
+/// Fixed window of one minute, summed over all authenticated peers. Protects the `Manager` from a loop of
+/// requests; wrong tokens are counted separately, per IP, in `AuthFailGuard`.
 pub struct RateLimiter {
     limit: u32,
     window: Mutex<(Instant, u32)>,
@@ -96,7 +96,7 @@ impl RateLimiter {
         }
     }
 
-    /// `Ok` se cabe; senão, quanto falta para a janela virar.
+    /// `Ok` if it fits; otherwise, the time left until the window turns.
     pub fn check(&self, now: Instant) -> Result<(), Duration> {
         let mut window = self
             .window
@@ -113,26 +113,26 @@ impl RateLimiter {
     }
 }
 
-/// Tentativas sem token válido por minuto e por IP de origem, antes de responder 429.
+/// Attempts without a valid token per minute and per origin IP, before answering 429.
 pub const AUTH_FAIL_LIMIT: u32 = 20;
-/// Quantos IPs o guarda lembra; cheio, os de janela vencida saem e, se ainda cheio, o de janela
-/// mais antiga dá lugar ao novo (nunca cresce sem teto).
+/// How many IPs the guard remembers; when full, those with an expired window leave and, if it is still full,
+/// the one with the oldest window gives its place to the new one (it never grows without a limit).
 const GUARD_CAPACITY: usize = 4096;
 
 type Window = (Instant, u32);
 
-/// Conta os 401 da rota de par por IP de origem e barra quem passa do limite. Sem isso um laço de
-/// tokens errados tentaria sem freio, já que o balde de `RateLimiter` só vê quem autenticou.
+/// Counts the 401s of the peer route per origin IP and blocks whoever goes over the limit. Without it a loop
+/// of wrong tokens could try freely, since the `RateLimiter` bucket only sees who authenticated.
 ///
-/// A vaga é reservada antes de conferir o token e devolvida assim que ele é aceito: pedidos em
-/// paralelo não passam todos pela checagem antes de a primeira falha ser contada, e quem autentica
-/// não fica limitado pelo número de pedidos em andamento.
+/// The slot is reserved before the token is checked and given back as soon as it is accepted: parallel
+/// requests do not all pass the check before the first failure is counted, and whoever authenticates is not
+/// limited by the number of requests in flight.
 pub struct AuthFailGuard {
     limit: u32,
     seen: Mutex<HashMap<Option<IpAddr>, Window>>,
 }
 
-/// Vaga de um pedido em andamento. Largada sem [`Reservation::fail`], volta para o balde.
+/// Slot of a request in flight. Dropped without [`Reservation::fail`], it returns to the bucket.
 pub struct Reservation {
     guard: Arc<AuthFailGuard>,
     key: Option<IpAddr>,
@@ -141,7 +141,7 @@ pub struct Reservation {
 }
 
 impl Reservation {
-    /// A credencial era inválida: a vaga fica gasta até a janela virar.
+    /// The credential was invalid: the slot stays spent until the window turns.
     pub fn fail(mut self) {
         self.failed = true;
     }
@@ -174,7 +174,7 @@ impl AuthFailGuard {
         self.seen.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Reserva uma vaga, ou `Err(espera)` se o IP já gastou as desta janela.
+    /// Reserves a slot, or `Err(wait)` if the IP has already spent those of this window.
     pub fn begin(
         self: &Arc<Self>,
         key: Option<IpAddr>,
@@ -184,8 +184,8 @@ impl AuthFailGuard {
         if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
             map.retain(|_, (start, _)| now.duration_since(*start) < WINDOW);
         }
-        // Ainda cheio depois de limpar: sai a janela mais antiga. Um balde dividido entre os IPs
-        // novos barraria junto um par com o token certo.
+        // Still full after the cleanup: the oldest window leaves. One bucket shared by the new IPs would also
+        // block a peer with the right token.
         if map.len() >= GUARD_CAPACITY && !map.contains_key(&key) {
             let oldest = map.iter().min_by_key(|(_, e)| e.0).map(|(key, _)| *key);
             if let Some(oldest) = oldest {
@@ -209,7 +209,7 @@ impl AuthFailGuard {
     }
 }
 
-/// IP de origem do pedido, pela regra de [`client_ip`].
+/// Origin IP of the request, by the rule of [`client_ip`].
 pub(crate) fn request_ip(request: &Request) -> Option<IpAddr> {
     let socket = request
         .extensions()
@@ -222,7 +222,7 @@ pub(crate) fn request_ip(request: &Request) -> Option<IpAddr> {
     client_ip(socket, forwarded)
 }
 
-/// A vaga do pedido, entregue pelo [`auth_fail_guard`] a quem roda depois da autenticação.
+/// The request's slot, handed by [`auth_fail_guard`] to whatever runs after the authentication.
 #[derive(Clone)]
 struct PendingAuth(Arc<Mutex<Option<Reservation>>>);
 
@@ -232,8 +232,8 @@ impl PendingAuth {
     }
 }
 
-/// Fica fora da autenticação: barra o IP que esgotou as tentativas falhas (429 + `Retry-After`) e
-/// conta cada 401 que a rota devolve.
+/// Sits outside the authentication: blocks the IP that used up its failed attempts (429 + `Retry-After`) and
+/// counts each 401 that the route returns.
 pub async fn auth_fail_guard(
     State(guard): State<Arc<AuthFailGuard>>,
     mut request: Request,
@@ -274,7 +274,7 @@ pub async fn rate_limit(
     mut request: Request,
     next: Next,
 ) -> Response {
-    // Só roda depois da autenticação: o token valeu, então a vaga do guarda volta já.
+    // Only runs after the authentication: the token was valid, so the guard's slot is returned now.
     if let Some(pending) = request.extensions_mut().remove::<PendingAuth>() {
         drop(pending.take());
     }

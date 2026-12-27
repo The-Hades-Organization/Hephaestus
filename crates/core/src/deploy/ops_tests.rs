@@ -1,4 +1,4 @@
-//! Testes das operações de deploy do `Manager`, com fakes no lugar de systemd, saúde, migração e Caddy.
+//! Tests of `Manager`'s deploy operations, with fakes in place of systemd, health, migration and Caddy.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,13 +36,13 @@ use crate::systemd::{ResourceUsage, ServiceManager, UnitDetails, UnitStatus};
 struct FakeServices {
     active: Mutex<HashMap<String, bool>>,
     fail_restart: Mutex<bool>,
-    /// `ActiveEnterTimestamp` da unit; muda quando a instância nova entra em `active`.
+    /// `ActiveEnterTimestamp` of the unit; changes when the new instance becomes `active`.
     entered_ms: Mutex<i64>,
-    /// Consultas de `details` que faltam até a instância nova entrar em `active` depois de um
-    /// `restart`: o processo antigo segue de pé nesse intervalo, como no systemd real.
+    /// `details` queries left until the new instance becomes `active` after a `restart`: the old
+    /// process stays up in that interval, as in the real systemd.
     old_instance_polls: Mutex<Option<u32>>,
     restart_lag_polls: Mutex<u32>,
-    /// `install <unit>` e `remove <unit>`, na ordem, e o texto da última unit instalada.
+    /// `install <unit>` and `remove <unit>`, in order, and the text of the last installed unit.
     unit_log: Mutex<Vec<String>>,
     last_unit: Mutex<String>,
     fail_start: Mutex<Option<String>>,
@@ -126,12 +126,12 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Respostas de saúde em fila; fila vazia responde 200.
+/// Queued health answers; an empty queue answers 200.
 #[derive(Default)]
 struct ScriptedProbe {
     replies: Mutex<VecDeque<Result<u16, String>>>,
     watched: Mutex<Option<Arc<FakeServices>>>,
-    /// Quantas sondas chegaram enquanto o processo antigo ainda servia.
+    /// How many probes arrived while the old process was still serving.
     answered_by_old: AtomicU32,
 }
 
@@ -202,10 +202,10 @@ impl CertificateProbe for FakeCertificates {
 #[derive(Default)]
 struct FakeCaddy {
     refuse: Mutex<bool>,
-    /// Recusa só a `n`-ésima chamada a `set_route` (1 é a primeira), contada a partir de agora.
+    /// Refuses only the `n`-th call to `set_route` (1 is the first), counted from now.
     refuse_nth: Mutex<Option<usize>>,
     calls: Mutex<Vec<String>>,
-    /// Portas de cada `set_route`, na ordem.
+    /// Ports of each `set_route`, in order.
     ports: Mutex<Vec<Vec<u16>>>,
 }
 
@@ -261,7 +261,7 @@ impl Drop for Fixture {
     }
 }
 
-/// Uma tentativa de saúde, sem espera, com `health_url` na app `loja`.
+/// One health attempt, without waiting, with `health_url` on the `loja` app.
 pub(super) fn settings() -> DeploySettings {
     let mut settings = DeploySettings::new(Arch::X86_64);
     settings.health = HealthPolicy {
@@ -388,7 +388,7 @@ pub(super) fn sha_of(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-/// Binário válido e distinto por versão (o sha muda).
+/// Valid binary, distinct per version (the sha changes).
 pub(super) fn binary(version: &str) -> Vec<u8> {
     let mut bytes = fake_elf(Arch::X86_64);
     bytes.extend_from_slice(version.as_bytes());
@@ -414,7 +414,7 @@ fn begin(
     )
 }
 
-/// Upload completo de `bytes` como `version` da app `loja`, até o relatório.
+/// Full upload of `bytes` as `version` of the `loja` app, up to the report.
 fn publish_bytes(fx: &Fixture, version: &str, bytes: &[u8]) -> Result<DeployReport, CoreError> {
     let ticket = begin(fx, &root(), "loja", version, &sha_of(bytes), "x86_64")?;
     let mut session = UploadSession::create(ticket.temp_path(), ticket.max_bytes()).unwrap();
@@ -586,7 +586,7 @@ fn without_a_health_url_the_unit_being_active_is_the_health() {
     assert!(publish_bytes(&fx, "2", &binary("2")).is_err());
 }
 
-/// Uma porta livre que só passa a aceitar conexão depois de `delay`, como um app lento para subir.
+/// A free port that only starts accepting connections after `delay`, like an app that is slow to start.
 fn port_opening_after(delay: Duration) -> u16 {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -1488,11 +1488,11 @@ fn an_app_holds_at_most_the_header_limit() {
         .unwrap();
 }
 
-// ---- deploy azul/verde ----
+// ---- blue/green deploy ----
 
 const HOST: &str = "loja.exemplo.com";
 
-/// App no ar com a release `r1` e domínio: o próximo deploy é azul/verde.
+/// App up with release `r1` and a domain: the next deploy is blue/green.
 fn live_with_domain() -> Fixture {
     live_with_domain_on(fixture())
 }
@@ -1676,7 +1676,7 @@ fn a_health_failure_after_the_switch_puts_the_route_back_on_the_old_release() {
         .set_domain(&root(), "loja", &domain(HOST))
         .unwrap();
     fx.caddy.ports.lock().unwrap().clear();
-    // Sonda 1 (antes da troca) passa; a do vigia falha.
+    // Probe 1 (before the switch) passes; the watch's probe fails.
     fx.probe.push(Ok(200));
     fx.probe.push(Err("caiu".to_string()));
     let report = publish(&fx, "r2");
@@ -1692,7 +1692,7 @@ fn a_health_failure_after_the_switch_puts_the_route_back_on_the_old_release() {
 #[test]
 fn without_room_for_two_versions_the_deploy_restarts_and_says_why() {
     let fx = live_with_domain();
-    // 530 + 2 x 64 passa do teto de 640 MiB; 530 + 64 ainda cabe.
+    // 530 + 2 x 64 goes over the 640 MiB cap; 530 + 64 still fits.
     fx.manager
         .create_app(
             &root(),

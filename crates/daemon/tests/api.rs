@@ -1,6 +1,6 @@
-//! A API inteira por `tower::oneshot`: autenticação, autorização do Strig em cada rota, 404
-//! escondido, tetos de corpo e de página, verificação da trilha e grants. Sem rede, sem systemd:
-//! o `Manager` roda sobre SQLite em memória com um supervisor falso.
+//! The whole API through `tower::oneshot`: authentication, Strig's authorization on each route,
+//! hidden 404, body and page caps, verification of the trail and grants. No network, no systemd:
+//! the `Manager` runs over in-memory SQLite with a fake supervisor.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -76,7 +76,7 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Dois roteadores sobre o mesmo `Manager`: o do socket (identidade por uid) e o do HTTP (Bearer).
+/// Two routers over the same `Manager`: the socket one (identity by uid) and the HTTP one (Bearer).
 struct Harness {
     unix: Router,
     http: Router,
@@ -153,13 +153,13 @@ fn harness() -> Harness {
     Harness { unix, http, dir }
 }
 
-/// Quem faz a chamada.
+/// Who makes the call.
 enum As<'a> {
-    /// Socket unix, com o uid que o kernel reportaria.
+    /// Unix socket, with the uid that the kernel would report.
     Uid(Option<u32>),
-    /// HTTP com `Authorization: Bearer <segredo>`.
+    /// HTTP with `Authorization: Bearer <secret>`.
     Bearer(&'a str),
-    /// HTTP sem credencial.
+    /// HTTP without credentials.
     Nobody,
 }
 
@@ -261,7 +261,7 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
-/// Papéis atribuídos aos tokens que a maioria dos testes usa.
+/// Roles assigned to the tokens that most tests use.
 async fn with_roles() -> Harness {
     let h = harness();
     assign(&h, "mcp:operador", "operator").await;

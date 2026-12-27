@@ -1,9 +1,9 @@
-//! Banco Postgres gerenciado: um papel e um banco por app, backups com retenção e restauração.
+//! Managed Postgres database: one role and one database per app, backups with retention, and restore.
 //!
-//! - [`secret`], [`envfile`]: senha gerada e `DATABASE_URL` gravada no env do app.
-//! - [`backups`], [`offsite`]: arquivos de dump, retenção e cópia para fora da VPS.
-//! - [`runner`]: execução de comandos externos sem shell.
-//! - Este módulo: configuração, o acesso administrativo ([`PgAdmin`]) e a sonda de saúde.
+//! - [`secret`], [`envfile`]: generated password and `DATABASE_URL` written to the app's env.
+//! - [`backups`], [`offsite`]: dump files, retention and the copy outside the VPS.
+//! - [`runner`]: running external commands without a shell.
+//! - This module: configuration, the administrative access ([`PgAdmin`]) and the health probe.
 
 pub mod backups;
 pub mod envfile;
@@ -32,13 +32,13 @@ const HEALTH_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const ADMIN_DATABASE: &str = "postgres";
 const PG_DUMP_COMPRESSION: &str = "6";
 
-/// Configuração do Postgres gerenciado (seção `[postgres]` do daemon, já convertida).
+/// Configuration of the managed Postgres (the daemon's `[postgres]` section, already converted).
 #[derive(Debug, Clone)]
 pub struct PostgresSettings {
-    /// Papel administrativo com que o daemon entra (`peer` pelo socket local).
+    /// Administrative role the daemon logs in with (`peer` over the local socket).
     pub admin_user: String,
     pub socket_dir: PathBuf,
-    /// Pasta dos binários (`psql`, `pg_dump`, `pg_restore`); `None` usa o `PATH`.
+    /// Folder of the binaries (`psql`, `pg_dump`, `pg_restore`); `None` uses the `PATH`.
     pub bin_dir: Option<PathBuf>,
     pub backup_dir: PathBuf,
     pub default_backup_hour_utc: u8,
@@ -47,7 +47,7 @@ pub struct PostgresSettings {
     pub offsite_command: Option<String>,
     pub offsite_timeout: Duration,
     pub command_timeout: Duration,
-    /// Tentativas (de 1 s) da conferência de saúde depois de subir a app.
+    /// Attempts (1 s each) of the health check after starting the app.
     pub health_attempts: u32,
 }
 
@@ -105,7 +105,7 @@ impl PostgresSettings {
         Ok(())
     }
 
-    /// Hora (UTC) do backup agendado do app.
+    /// Hour (UTC) of the app's scheduled backup.
     pub fn hour_for(&self, app: &str) -> u8 {
         self.app_backup_hours
             .get(app)
@@ -125,7 +125,7 @@ fn is_identifier_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// Papel e banco de um app (mesmo nome): `app_<nome com - trocado por _>`.
+/// Role and database of an app (same name): `app_<name with - replaced by _>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbIdent {
     name: String,
@@ -146,17 +146,17 @@ impl DbIdent {
         &self.name
     }
 
-    /// Papel temporário da restauração. O prefixo não colide: todo papel de app começa por `app_`.
+    /// Temporary role of the restore. The prefix does not collide: every app role starts with `app_`.
     pub fn restore_role(&self) -> String {
         format!("restore_{}", self.name)
     }
 }
 
-/// O que existe hoje no servidor para o app.
+/// What exists on the server for the app today.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DbStatus {
     pub role_exists: bool,
-    /// `None` quando o banco não existe.
+    /// `None` when the database does not exist.
     pub size_bytes: Option<u64>,
 }
 
@@ -166,10 +166,11 @@ impl DbStatus {
     }
 }
 
-/// Operações administrativas no servidor. Atrás de um trait para os testes usarem um falso.
+/// Administrative operations on the server. Behind a trait so the tests can use a fake.
 pub trait PgAdmin: Send + Sync {
     fn status(&self, ident: &DbIdent) -> Result<DbStatus, CoreError>;
-    /// Cria o papel (ou troca a senha), cria o banco se faltar e fecha o acesso de `PUBLIC`.
+    /// Creates the role (or changes the password), creates the database if missing and closes the
+    /// access of `PUBLIC`.
     fn provision(
         &self,
         ident: &DbIdent,
@@ -178,16 +179,18 @@ pub trait PgAdmin: Send + Sync {
     ) -> Result<(), CoreError>;
     fn dump(&self, ident: &DbIdent, dest: &Path) -> Result<(), CoreError>;
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError>;
-    /// O banco de hoje pode ser restaurado depois? Chamado antes de parar o app: se não pode, nem o
-    /// dump de segurança voltaria. Implementação padrão (dublês de teste): sim.
+    /// Can today's database be restored later? Called before stopping the app: if it cannot, not
+    /// even the safety dump would go back in. Default implementation (test doubles): yes.
     fn check_restorable(&self, _ident: &DbIdent) -> Result<(), CoreError> {
         Ok(())
     }
-    /// Encerra as conexões e remove o banco e o papel. Idempotente: o que já não existe passa.
+    /// Closes the connections and removes the database and the role. Idempotent: what no longer
+    /// exists is fine.
     fn drop_database(&self, ident: &DbIdent) -> Result<(), CoreError>;
 }
 
-/// [`PgAdmin`] sobre `psql`, `pg_dump` e `pg_restore`. A senha só viaja pela entrada padrão.
+/// [`PgAdmin`] on top of `psql`, `pg_dump` and `pg_restore`. The password only travels through
+/// standard input.
 pub struct CliPgAdmin {
     settings: PostgresSettings,
     runner: Arc<dyn CommandRunner>,
@@ -217,7 +220,8 @@ impl CliPgAdmin {
         self.psql_as(self.connection_args(ADMIN_DATABASE), None, sql, password)
     }
 
-    /// `login` é a senha da conexão; `hide`, a que aparece no SQL e não pode sair na mensagem.
+    /// `login` is the connection's password; `hide` is the one that appears in the SQL and must not
+    /// leak into the message.
     fn psql_as(
         &self,
         connection: Vec<String>,
@@ -272,12 +276,12 @@ impl CliPgAdmin {
     }
 }
 
-/// Literal SQL entre aspas simples.
+/// SQL literal in single quotes.
 fn sql_literal(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
 }
 
-/// Identificador SQL entre aspas duplas.
+/// SQL identifier in double quotes.
 fn sql_ident(value: &str) -> String {
     format!("\"{}\"", value.replace('"', "\"\""))
 }
@@ -357,9 +361,10 @@ impl PgAdmin for CliPgAdmin {
         self.psql(sql, None).map(|_| ())
     }
 
-    /// O dump vem do banco da app, então roda código dela: uma função num `CHECK` executa durante a
-    /// cópia e pode desfazer o `SET ROLE` do `--role`. Por isso a conexão é de um papel temporário
-    /// sem privilégio próprio, só membro do papel da app, e não do superusuário.
+    /// The dump comes from the app's database, so it runs the app's code: a function in a `CHECK`
+    /// executes during the copy and can undo the `SET ROLE` of `--role`. That is why the connection
+    /// belongs to a temporary role with no privilege of its own, only a member of the app's role,
+    /// and not to the superuser.
     fn restore(&self, ident: &DbIdent, src: &Path) -> Result<(), CoreError> {
         self.as_restore_role(ident, |password| {
             self.restore_as_member(ident, src, password)
@@ -390,8 +395,8 @@ impl PgAdmin for CliPgAdmin {
     }
 }
 
-/// Permissões dadas por quem não é dono do objeto (`WITH GRANT OPTION`). O `pg_restore` as recria
-/// com `SET SESSION AUTHORIZATION`, que só um superusuário executa.
+/// Permissions granted by someone who does not own the object (`WITH GRANT OPTION`). `pg_restore`
+/// recreates them with `SET SESSION AUTHORIZATION`, which only a superuser can run.
 const CHAINED_GRANTS_SQL: &str = "\
 SELECT count(*) FROM (\
 SELECT relowner, relacl FROM pg_catalog.pg_class \
@@ -404,7 +409,7 @@ JOIN pg_catalog.pg_class c ON c.oid = a.attrelid\
 ) x(owner, acl), LATERAL pg_catalog.aclexplode(x.acl) g WHERE g.grantor <> x.owner;\n";
 
 impl CliPgAdmin {
-    /// Roda `work` com o papel temporário aberto e o desfaz no fim, com ou sem erro.
+    /// Runs `work` with the temporary role open and undoes it at the end, with or without an error.
     fn as_restore_role<T>(
         &self,
         ident: &DbIdent,
@@ -417,8 +422,8 @@ impl CliPgAdmin {
         result
     }
 
-    /// Código do dump pode ter mudado a senha, as configurações e os objetos do papel, e ele pode
-    /// ter sobrado de uma restauração interrompida: tudo volta ao começo aqui.
+    /// Code in the dump may have changed the role's password, settings and objects, and the role may
+    /// be a leftover of an interrupted restore: everything goes back to the starting point here.
     fn open_restore_role(&self, ident: &DbIdent, password: &Password) -> Result<(), CoreError> {
         let sql = format!(
             "DO $do$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {literal}) \
@@ -468,8 +473,8 @@ impl CliPgAdmin {
         self.exec(&spec, Some(password), "pg_restore").map(|_| ())
     }
 
-    /// Passa ao app o que o papel tiver criado, tranca o papel e o apaga. Se algo falhar, ele fica
-    /// sem login; a próxima restauração o reaproveita, e remover o banco o apaga.
+    /// Hands over to the app what the role created, locks the role and drops it. If something fails,
+    /// it stays without login; the next restore reuses it, and removing the database drops it.
     fn close_restore_role(&self, ident: &DbIdent, password: &Arc<Password>) {
         let temp = sql_ident(&ident.restore_role());
         let warn = |result: Result<(), CoreError>| {
@@ -478,7 +483,7 @@ impl CliPgAdmin {
             }
         };
         warn(self.open_restore_role(ident, password));
-        // No banco do app, então com o papel temporário, nunca com o superusuário.
+        // In the app's database, so with the temporary role, never with the superuser.
         let hand_over = format!(
             "REASSIGN OWNED BY {temp} TO {role};\nDROP OWNED BY {temp};\n",
             role = sql_ident(ident.role()),
@@ -497,12 +502,12 @@ impl CliPgAdmin {
     }
 }
 
-/// Confere se a app voltou a aceitar conexões depois de subir.
+/// Checks whether the app accepts connections again after it starts.
 pub trait HealthProbe: Send + Sync {
     fn wait_healthy(&self, port: u16, attempts: u32) -> bool;
 }
 
-/// Sonda TCP em `127.0.0.1:<porta>`, uma tentativa por segundo.
+/// TCP probe on `127.0.0.1:<port>`, one attempt per second.
 pub struct TcpHealth;
 
 impl HealthProbe for TcpHealth {

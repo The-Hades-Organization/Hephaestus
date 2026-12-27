@@ -1,8 +1,8 @@
-//! Eventos de sessão do painel (login, falha de login, logout) na trilha de auditoria.
+//! Panel session events (login, failed login, logout) in the audit trail.
 //!
-//! A sessão em si vive no crate do painel; o núcleo só grava o fato, com o mesmo encadeamento por
-//! hash das demais operações. O registro é um `decision` montado à mão: não há grant envolvido, a
-//! razão é o override `panel_session`.
+//! The session itself lives in the panel crate; the core only writes the fact, with the same hash
+//! chaining as the other operations. The record is a `decision` built by hand: no grant is
+//! involved, the reason is the `panel_session` override.
 
 use std::time::Instant;
 
@@ -18,10 +18,10 @@ use crate::manager::Manager;
 
 const PERM_PANEL_SESSION: &str = "panel.session";
 const OVERRIDE_NAME: &str = "panel_session";
-/// Usuário registrado quando a tentativa de login traz um nome que não é um rótulo válido.
+/// User recorded when the login attempt brings a name that is not a valid label.
 const UNKNOWN_USER: &str = "unknown";
 
-/// O que aconteceu com a sessão de um usuário do painel.
+/// What happened to a panel user's session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionEvent {
     Login,
@@ -47,9 +47,9 @@ impl SessionEvent {
 }
 
 impl Manager {
-    /// Grava um evento de sessão como `panel:<usuário>`. Nome que não é rótulo válido (tentativa
-    /// de login com lixo) vira `panel:unknown`, sem o texto digitado, para a trilha não
-    /// carregar entrada arbitrária. Falha ao gravar é erro: sem registro, o login não vale.
+    /// Writes a session event as `panel:<user>`. A name that is not a valid label (a login attempt
+    /// with garbage) becomes `panel:unknown`, without the typed text, so that the trail does not
+    /// carry arbitrary input. A failed write is an error: without a record, the login does not count.
     pub fn record_session_event(
         &self,
         user: &str,

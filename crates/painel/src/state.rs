@@ -1,4 +1,4 @@
-//! Estado compartilhado do painel: o `Manager`, os usuários, as sessões e o limite de login.
+//! Shared state of the panel: the `Manager`, the users, the sessions and the login limit.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -22,14 +22,14 @@ use crate::host::HostInfo;
 use crate::ops::{AppOps, Unavailable};
 use crate::session::{LoginThrottle, SessionInfo, SessionStore, ThrottleLimits};
 
-/// Um usuário do painel: o nome vira o ator `panel:<nome>`; a senha fica como hash PHC argon2.
+/// A panel user: the name becomes the actor `panel:<name>`; the password is kept as an argon2 PHC hash.
 #[derive(Debug, Clone)]
 pub struct PanelUser {
     pub name: String,
     pub password_hash: String,
 }
 
-/// Dados comuns do cabeçalho de toda página.
+/// Data common to the header of every page.
 #[derive(Debug, Clone, Default)]
 pub struct Chrome {
     pub csrf: String,
@@ -37,14 +37,14 @@ pub struct Chrome {
     pub host_name: String,
     pub host_ram: String,
     pub demo: bool,
-    /// Nomes dos pares configurados (o seletor só aparece se houver algum).
+    /// Names of the configured peers (the selector only appears if there is one).
     pub peers: Vec<String>,
-    /// Par selecionado; vazio é o host local.
+    /// Selected peer; empty is the local host.
     pub selected: String,
 }
 
 impl Chrome {
-    /// Cabeçalho de páginas sem sessão (erro): sem token, então sem o botão de sair.
+    /// Header of pages without a session (errors): no token, so no sign-out button.
     pub fn anonymous() -> Self {
         let host = HostInfo::read();
         Self {
@@ -59,16 +59,16 @@ impl Chrome {
     }
 }
 
-/// Configuração do painel, já lida e tipada pelo daemon.
+/// Panel configuration, already read and typed by the daemon.
 #[derive(Debug, Clone)]
 pub struct PanelConfig {
     pub users: Vec<PanelUser>,
     pub secure_cookie: bool,
     pub session_ttl: Duration,
     pub max_sessions: usize,
-    /// Serve as apps, a auditoria e as métricas do esboço, só leitura (`panel_demo`).
+    /// Serves the demo's sample apps, audit trail and metrics, read-only (`panel_demo`).
     pub demo: bool,
-    /// Pares que o painel mostra e opera; já validados pelo daemon.
+    /// Peers that the panel shows and operates; already validated by the daemon.
     pub peers: Vec<PeerConfig>,
 }
 
@@ -91,11 +91,11 @@ const LOGIN_LIMITS: ThrottleLimits = ThrottleLimits {
     address: 20,
     window: Duration::from_secs(60),
 };
-/// Verificações de senha ao mesmo tempo. O argon2 aloca a memória inteira do hash (de 4 MiB a mais
-/// de 64 MiB, conforme o hash configurado) e o daemon roda sob `MemoryMax=64M`: duas ao mesmo
-/// tempo já podem estourar o teto, e o laço de login recebe tentativas de qualquer um.
-/// Acima disto (20 MiB) um login passa de um terço do `MemoryMax` de 64 MiB do daemon.
+/// Above this (20 MiB) one login uses more than a third of the daemon's `MemoryMax` of 64 MiB.
 const HEAVY_HASH_KIB: u32 = 20 * 1024;
+/// Password verifications at the same time. argon2 allocates the whole memory of the hash (from 4 MiB to more
+/// than 64 MiB, depending on the configured hash) and the daemon runs under `MemoryMax=64M`: two at the same
+/// time can already go over the limit, and the login route takes attempts from anyone.
 const MAX_CONCURRENT_VERIFICATIONS: usize = 1;
 /// Live log pages open at the same time, of which one user has at most
 /// [`MAX_LOG_STREAMS_PER_USER`]. Each one reads the journal every 2 s on the few blocking
@@ -148,12 +148,12 @@ pub struct Inner {
     pub throttle: LoginThrottle,
     pub secure_cookie: bool,
     pub demo: bool,
-    /// Pares na ordem do config; o nome identifica o par na sessão.
+    /// Peers in config order; the name identifies the peer in the session.
     pub peers: Vec<(String, Arc<PeerBackend>)>,
-    /// Verificação da cadeia por usuário (a permissão é por usuário): vale 10 minutos.
+    /// Chain verification per user (the permission is per user): valid for 10 minutes.
     chain_cache: Mutex<HashMap<String, (Instant, VerifyReport)>>,
-    /// Hash de um usuário real, usado para gastar o mesmo trabalho quando o usuário não existe.
-    /// `None` só sem nenhum usuário configurado, caso em que ninguém existe para vazar.
+    /// Hash of a real user, used to spend the same work when the user does not exist. `None` only when no
+    /// user is configured, and then there is no user whose existence could leak.
     decoy_hash: Option<String>,
     verifications: Semaphore,
     pub(crate) log_streams: Arc<LogSlots>,
@@ -190,7 +190,7 @@ impl PanelState {
         Self::with_ops(manager, Arc::new(Unavailable), config)
     }
 
-    /// Liga as operações das outras unidades (env, logs, releases, domínio).
+    /// Connects the operations of the other modules (env, logs, releases, domain).
     pub fn with_ops(
         manager: Arc<Manager>,
         ops: Arc<dyn AppOps>,
@@ -198,7 +198,7 @@ impl PanelState {
     ) -> Result<Self, CoreError> {
         let mut users = HashMap::new();
         for user in config.users {
-            // Nome inválido para ator derruba a subida: melhor que um usuário que nunca loga.
+            // A name that is invalid as an actor stops the startup: better than a user who can never log in.
             Actor::panel(&user.name)?;
             let parsed = PasswordHash::new(&user.password_hash).map_err(|_| {
                 CoreError::invalid(tr!(
@@ -236,7 +236,7 @@ impl PanelState {
         })
     }
 
-    /// O `Manager` é síncrono (SQLite, systemd): roda fora do laço de eventos.
+    /// The `Manager` is synchronous (SQLite, systemd): it runs outside the event loop.
     pub async fn blocking<T, F>(&self, work: F) -> Result<T, PanelError>
     where
         T: Send + 'static,
@@ -253,7 +253,7 @@ impl PanelState {
         }
     }
 
-    /// Par pelo nome (`None` é o host local); nome que não está no config não existe.
+    /// Peer by name (`None` is the local host); a name that is not in the config does not exist.
     pub fn peer(&self, name: &str) -> Option<Arc<PeerBackend>> {
         self.inner
             .peers
@@ -262,8 +262,8 @@ impl PanelState {
             .map(|(_, backend)| Arc::clone(backend))
     }
 
-    /// Leitura no host selecionado na sessão: o `Manager` local ou o daemon do par. Host da sessão
-    /// que saiu do config falha fechado como "indisponível".
+    /// Read on the host selected in the session: the local `Manager` or the peer's daemon. A session host
+    /// that left the config fails closed as "unavailable".
     pub async fn read<T, F>(&self, session: &Session, work: F) -> Result<T, PanelError>
     where
         T: Send + 'static,
@@ -287,7 +287,7 @@ impl PanelState {
         }
     }
 
-    /// Escritas e telas que só o host local atende: com um par selecionado, recusa.
+    /// Writes and screens that only the local host serves: refused while a peer is selected.
     pub fn require_local(&self, session: &Session) -> Result<(), PanelError> {
         if session.info.host.is_some() {
             return Err(PanelError::LocalOnly);
@@ -295,9 +295,9 @@ impl PanelState {
         Ok(())
     }
 
-    /// Confere a senha em `spawn_blocking`, uma verificação por vez. Usuário inexistente gasta o
-    /// mesmo trabalho com o hash de um usuário real, para o tempo de resposta não revelar quem
-    /// existe, e nunca é aceito.
+    /// Checks the password in `spawn_blocking`, one verification at a time. A user that does not exist costs
+    /// the same work with a real user's hash, so that the response time does not reveal who exists, and is
+    /// never accepted.
     pub async fn verify_password(&self, user: &str, password: String) -> bool {
         let known = self.inner.users.get(user).cloned();
         let exists = known.is_some();
@@ -318,7 +318,7 @@ impl PanelState {
         }
     }
 
-    /// O que todo layout precisa: o token CSRF (vazio fora de sessão), o host e a marca de demonstração.
+    /// What every layout needs: the CSRF token (empty outside a session), the host and the demo mark.
     pub fn chrome(&self, info: &SessionInfo) -> Chrome {
         Chrome {
             csrf: info.csrf.clone(),
@@ -337,19 +337,19 @@ impl PanelState {
     }
 }
 
-/// Senha contra o hash PHC. Hash ilegível não confere com senha nenhuma.
+/// Password against the PHC hash. An unreadable hash matches no password.
 fn password_matches(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
         .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed))
         .is_ok_and(|result| result.is_ok())
 }
 
-/// Memória que o argon2 aloca por verificação, em KiB (`m` do hash PHC), lida do próprio hash.
+/// Memory that argon2 allocates per verification, in KiB (`m` of the PHC hash), read from the hash itself.
 fn hash_memory_kib(hash: &PasswordHash) -> Option<u32> {
     argon2::Params::try_from(hash).ok().map(|p| p.m_cost())
 }
 
-/// Um hash caro come o teto de memória do daemon a cada login; o aviso aponta o usuário na subida.
+/// An expensive hash uses up the daemon's memory limit at each login; the warning names the user at startup.
 fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash) {
     if let Some(kib) = hash_memory_kib(hash).filter(|kib| *kib > HEAVY_HASH_KIB) {
         tracing::warn!(
@@ -360,11 +360,11 @@ fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash) {
     }
 }
 
-/// Identificador de requisição para a trilha de auditoria (16 bytes aleatórios em hexadecimal).
+/// Request identifier for the audit trail (16 random bytes in hexadecimal).
 pub fn new_request_id() -> String {
     let mut bytes = [0_u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
-        // Sem entropia o identificador perde a unicidade, mas o fato continua auditado.
+        // Without entropy the identifier is no longer unique, but the fact is still audited.
         return tr("req-no-entropy", "req-sem-entropia").to_string();
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -374,8 +374,8 @@ pub fn new_request_id() -> String {
 mod tests {
     use super::*;
 
-    /// Hash gerado pelo argon2 0.5: os que uma instalação já tem gravados na configuração precisam
-    /// continuar valendo quando a biblioteca muda.
+    /// Hash generated by argon2 0.5: those that an installation already has in its configuration must stay
+    /// valid when the library changes.
     const STORED_HASH: &str = "$argon2id$v=19$m=4096,t=3,p=1$c2FsdHNhbHRzYWx0cw$Z+4F2B+feZgXTFcRPZx4ZvbX2r1Jl+iqUxOQSpidMag";
 
     #[test]

@@ -1,24 +1,24 @@
 use serde::{Deserialize, Serialize};
 
-/// Cabeçalhos de `POST /v1/apps/{nome}/releases`. Em minúsculas, como o hyper os entrega.
+/// Headers of `POST /v1/apps/{name}/releases`. In lower case, as hyper delivers them.
 pub const HEADER_VERSION: &str = "x-hephaestus-version";
 pub const HEADER_SHA256: &str = "x-hephaestus-sha256";
 pub const HEADER_ARCH: &str = "x-hephaestus-arch";
 
-/// Uma release instalada de um app.
+/// An installed release of an app.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseView {
     pub version: String,
     pub sha256: String,
-    /// `x86_64` ou `aarch64`.
+    /// `x86_64` or `aarch64`.
     pub arch: String,
     pub size_bytes: u64,
-    /// Instante de criação, ISO 8601 em UTC.
+    /// Creation time, ISO 8601 in UTC.
     pub created_at: String,
-    /// Ator que publicou (`cli:ana`, `panel:x`, `mcp:y`), quando o registro existe.
+    /// Actor that published it (`cli:ana`, `panel:x`, `mcp:y`), when the record exists.
     #[serde(default)]
     pub published_by: Option<String>,
-    /// `true` para a release que o symlink `current` aponta.
+    /// `true` for the release that the `current` symlink points to.
     pub current: bool,
 }
 
@@ -27,91 +27,93 @@ pub struct ReleaseList {
     pub releases: Vec<ReleaseView>,
 }
 
-/// Corpo de `POST /v1/apps/{nome}/rollback`. `release: null` volta para a anterior.
+/// Body of `POST /v1/apps/{name}/rollback`. `release: null` goes back to the previous one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RollbackRequest {
     #[serde(default)]
     pub release: Option<String>,
 }
 
-/// Corpo de `PUT /v1/apps/{nome}/domain`.
+/// Body of `PUT /v1/apps/{name}/domain`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DomainRequest {
     pub domain: String,
 }
 
-/// O que ficou no ar depois de um deploy ou rollback.
+/// What is live after a deploy or rollback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DeployOutcome {
-    /// A release pedida virou a `current` e respondeu saudável.
+    /// The requested release became `current` and answered healthy.
     Activated,
-    /// A release nova não subiu: o `current` voltou para a anterior (ver `reason`).
+    /// The new release did not come up: `current` went back to the previous one (see `reason`).
     RolledBack,
 }
 
-/// Resultado de `POST .../releases` e de `POST .../rollback`.
+/// Result of `POST .../releases` and of `POST .../rollback`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployReport {
     pub outcome: DeployOutcome,
-    /// A release que foi pedida (a enviada, ou o alvo do rollback).
+    /// The release that was requested (the uploaded one, or the rollback target).
     pub release: ReleaseView,
-    /// Versão que o `current` aponta ao fim. `None` quando o primeiro deploy falhou e não havia
-    /// release anterior.
+    /// Version that `current` points to at the end. `None` when the first deploy failed and there
+    /// was no previous release.
     #[serde(default)]
     pub current: Option<String>,
-    /// `true` quando a release pedida passou na checagem de saúde.
+    /// `true` when the requested release passed the health check.
     pub health_ok: bool,
-    /// Motivo da falha de saúde ou do rollback automático.
+    /// Reason for the health failure or for the automatic rollback.
     #[serde(default)]
     pub reason: Option<String>,
-    /// Resumo da saída do comando de migração, se o app declara um.
+    /// Summary of the migration command output, if the app declares one.
     #[serde(default)]
     pub migration_output: Option<String>,
     /// Findings of the check that runs before the migration, one per item. Empty when nothing was
     /// found or the app has no check.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub migration_check: Vec<String>,
-    /// Como a release foi posta no ar. Ausente em servidor anterior à estratégia de deploy.
+    /// How the release was put live. Absent on a server older than the deploy strategy.
     #[serde(default)]
     pub strategy: Option<DeployStrategy>,
-    /// Aviso quando a estratégia pedida não pôde ser usada (por exemplo, memória) e o deploy
-    /// seguiu pelo reinício.
+    /// Warning when the requested strategy could not be used (memory, for example) and the deploy
+    /// went on with the restart.
     #[serde(default)]
     pub notice: Option<String>,
-    /// Drenagem da release antiga, quando o deploy foi azul/verde e a troca ficou.
+    /// Drain of the old release, when the deploy was blue/green and the switch stayed.
     #[serde(default)]
     pub drain: Option<DrainReport>,
-    /// Há migração de esquema pendente na release nova e duas versões ficaram no ar juntas
-    /// (o esquema precisa ser compatível com as duas: expandir, depois contrair).
+    /// The new release has a pending schema migration and two versions were live together (the
+    /// schema has to be compatible with both: expand, then contract).
     #[serde(default)]
     pub migration_warning: Option<String>,
 }
 
-/// O que a drenagem da release antiga mediu.
+/// What the drain of the old release measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrainReport {
-    /// Prazo de drenagem configurado, em ms.
+    /// Configured drain deadline, in ms.
     pub deadline_ms: u64,
-    /// Conexões estabelecidas na porta da antiga quando a drenagem começou. `None` se não deu
-    /// para medir.
+    /// Connections established on the old release's port when the drain started. `None` if they
+    /// could not be measured.
     pub connections_at_start: Option<u32>,
-    /// Tempo entre o início da drenagem e a parada da antiga, em ms.
+    /// Time between the start of the drain and the stop of the old release, in ms.
     pub drained_ms: u64,
-    /// Conexões ainda abertas quando o prazo venceu e a antiga foi morta. `None` se não deu
-    /// para medir.
+    /// Connections still open when the deadline ran out and the old release was killed. `None` if
+    /// they could not be measured.
     pub connections_cut: Option<u32>,
 }
 
-/// Como o deploy troca a release de um app de uma instância.
+/// How the deploy switches the release of a single-instance app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum DeployStrategy {
-    /// A release nova sobe numa porta temporária e a rota do Caddy só muda depois de a saúde ok.
+    /// The new release starts on a temporary port and the Caddy route only changes after health is
+    /// ok.
     BlueGreen,
-    /// Troca o `current`, reinicia a unit e espera a saúde: há uma janela curta sem resposta.
+    /// Switches `current`, restarts the unit and waits for health: there is a short window without
+    /// answers.
     Restart,
 }
 
@@ -130,43 +132,43 @@ impl DeployStrategy {
     }
 }
 
-/// De onde vem a estratégia efetiva de um app.
+/// Where the effective strategy of an app comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum StrategySource {
-    /// Escolhida pela API, CLI, MCP ou painel.
+    /// Chosen through the API, CLI, MCP or panel.
     Chosen,
-    /// Do arquivo de configuração (`[deploy.apps.<app>] strategy`).
+    /// From the configuration file (`[deploy.apps.<app>] strategy`).
     Config,
-    /// Padrão: `blue_green` com `health_url`, senão `restart`.
+    /// Default: `blue_green` with `health_url`, otherwise `restart`.
     Default,
 }
 
-/// `GET` e `PUT /v1/apps/{nome}/deploy-strategy`.
+/// `GET` and `PUT /v1/apps/{name}/deploy-strategy`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployStrategyView {
-    /// A estratégia que o próximo deploy vai tentar.
+    /// The strategy that the next deploy will try.
     pub strategy: DeployStrategy,
     pub source: StrategySource,
-    /// O que o próximo deploy vai fazer de fato: igual a `strategy`, ou `restart` quando uma
-    /// condição do azul/verde não vale hoje. Ausente em servidor anterior a esta medida.
+    /// What the next deploy will really do: the same as `strategy`, or `restart` when a blue/green
+    /// condition does not hold today. Absent on a server that does not report it yet.
     #[serde(default)]
     pub effective: Option<DeployStrategy>,
-    /// Por que `effective` difere de `strategy` (domínio, instâncias, memória).
+    /// Why `effective` differs from `strategy` (domain, instances, memory).
     #[serde(default)]
     pub reason: Option<String>,
 }
 
-/// Corpo de `PUT /v1/apps/{nome}/deploy-strategy`. `strategy: null` volta à configuração ou ao
-/// padrão.
+/// Body of `PUT /v1/apps/{name}/deploy-strategy`. `strategy: null` goes back to the configuration
+/// or to the default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployStrategyRequest {
     #[serde(default)]
     pub strategy: Option<DeployStrategy>,
 }
 
-/// Opção de deploy por app que a API guarda (e que vence o arquivo de configuração do daemon).
+/// Per-app deploy option that the API stores (and that wins over the daemon's configuration file).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DeployOption {
@@ -191,26 +193,27 @@ impl DeployOption {
     }
 }
 
-/// Fonte GitHub de um app: de onde `deploy --from-release` e o webhook puxam as releases. Token,
-/// segredo do webhook e chave minisign continuam só no arquivo do daemon.
+/// GitHub source of an app: where `deploy --from-release` and the webhook pull releases from. The
+/// token, the webhook secret and the minisign key stay only in the daemon's file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GithubOptions {
-    /// `dono/nome`.
+    /// `owner/name`.
     pub repo: String,
     pub asset_pattern: String,
-    /// Padrão `checksums.txt`.
+    /// Default `SHA256SUMS`.
     #[serde(default)]
     pub checksums_name: Option<String>,
 }
 
-/// Um valor efetivo e de onde ele vem (`chosen`: guardado pela API; `config`: arquivo do daemon).
+/// An effective value and where it comes from (`chosen`: stored by the API; `config`: the daemon's
+/// file).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OptionValue<T> {
     pub value: Option<T>,
     pub source: StrategySource,
 }
 
-/// `GET` e `PUT /v1/apps/{nome}/deploy-options`.
+/// `GET` and `PUT /v1/apps/{name}/deploy-options`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployOptionsView {
     pub health_url: OptionValue<String>,
@@ -218,14 +221,15 @@ pub struct DeployOptionsView {
     pub github: OptionValue<GithubOptions>,
 }
 
-/// Corpo de `PUT /v1/apps/{nome}/deploy-options`. Campo ausente não muda; `clear` apaga a escolha
-/// e volta ao arquivo do daemon (ou ao padrão). Definir e apagar o mesmo campo é erro.
+/// Body of `PUT /v1/apps/{name}/deploy-options`. An absent field does not change; `clear` erases
+/// the choice and goes back to the daemon's file (or to the default). Setting and clearing the same
+/// field is an error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeployOptionsRequest {
-    /// URL de saúde em loopback; com ela o deploy passa a ser azul/verde.
+    /// Health URL on loopback; with it the deploy becomes blue/green.
     #[serde(default)]
     pub health_url: Option<String>,
-    /// Segundos de drenagem da release antiga (0 a 300).
+    /// Seconds to drain the old release (0 to 300).
     #[serde(default)]
     pub drain_secs: Option<u64>,
     #[serde(default)]
@@ -234,41 +238,41 @@ pub struct DeployOptionsRequest {
     pub clear: Vec<DeployOption>,
 }
 
-/// Corpo de `POST /v1/apps/{nome}/releases/pull`: puxa uma release da fonte GitHub da app.
+/// Body of `POST /v1/apps/{name}/releases/pull`: pulls a release from the app's GitHub source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PullReleaseRequest {
-    /// Tag da release, ou `latest` para a mais recente publicada.
+    /// Release tag, or `latest` for the most recent published one.
     pub release: String,
 }
 
-/// Uma release publicada na fonte (GitHub) da app.
+/// A release published on the app's source (GitHub).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteReleaseView {
     pub tag: String,
-    /// Instante da publicação, ISO 8601 em UTC; vazio se a fonte não informa.
+    /// Publication time, ISO 8601 in UTC; empty if the source does not give it.
     #[serde(default)]
     pub published_at: Option<String>,
     pub prerelease: bool,
-    /// Nome do asset que o padrão da app escolheu para esta máquina, se existe.
+    /// Name of the asset that the app's pattern chose for this machine, if there is one.
     #[serde(default)]
     pub asset: Option<String>,
-    /// `true` se esta tag já está instalada como release da app.
+    /// `true` if this tag is already installed as a release of the app.
     pub installed: bool,
 }
 
-/// `GET /v1/apps/{nome}/releases/remote`: as últimas releases da fonte, da mais nova à mais antiga.
+/// `GET /v1/apps/{name}/releases/remote`: the latest releases of the source, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteReleaseList {
     pub repo: String,
     pub releases: Vec<RemoteReleaseView>,
 }
 
-/// Um cabeçalho de resposta de um domínio do app. `value: null` manda remover o cabeçalho da
-/// resposta do app (`delete` no Caddy).
+/// A response header of one of the app's domains. `value: null` removes the header from the app's
+/// response (`delete` in Caddy).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderView {
     pub host: String,
-    /// Nome em minúsculas.
+    /// Name in lower case.
     pub name: String,
     #[serde(default)]
     pub value: Option<String>,
@@ -291,7 +295,7 @@ pub struct HeaderList {
     pub headers: Vec<HeaderView>,
 }
 
-/// Corpo de `PUT /v1/apps/{nome}/headers`.
+/// Body of `PUT /v1/apps/{name}/headers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderRequest {
     pub host: String,

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Confere a VPS antes de migrar. Só lê: não muda nada. Termina com código != 0 se algo bloqueia.
-# Uso: 00-preflight.sh [--dry-run]
+# Checks the VPS before the migration. Read-only: it changes nothing. Exits with code != 0 if something
+# blocks.
+# Usage: 00-preflight.sh [--dry-run]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -37,8 +38,9 @@ docker inspect "${PG_CONTAINER}" >/dev/null 2>&1 && ok "container ${PG_CONTAINER
 [[ -f "${COMPOSE_DIR}/.env" ]] && ok ".env do compose existe" || fail "${COMPOSE_DIR}/.env não existe (o 30-app.sh o importa)"
 [[ -d "${COMPOSE_DIR}/files" ]] && ok "files/ existe" || fail "${COMPOSE_DIR}/files não existe"
 
-# Portas 80/443: só o nginx pode estar nelas (o Caddy assume no corte); a 2019 é a API admin do Caddy: com outro
-# dono (o caddy do ensaio, por exemplo) o do Hephaestus não sobe; ele precisa sair antes do corte. Mostra quem escuta, sem mais nada.
+# Ports 80/443: only nginx can be on them (Caddy takes over at the cutover). Port 2019 is the Caddy admin API:
+# with another owner (the rehearsal's Caddy, for example) the one from Hephaestus does not start, so that
+# owner must leave before the cutover. Shows who is listening, nothing more.
 for port in 80 443 2019; do
   owners="$(port_owners "${port}" | tr '\n' ' ')"
   case "${owners// /}" in
@@ -46,22 +48,24 @@ for port in 80 443 2019; do
     *) fail "porta ${port} usada por: ${owners}" ;;
   esac
 done
-# A porta do app não pode estar ocupada pelo container se o app novo for subir em paralelo (ensaio isolado usa outra).
+# The app's port must not be taken by the container if the new app will run in parallel (an isolated rehearsal
+# uses another one).
 ss -Hltn "sport = :${APP_PORT}" 2>/dev/null | grep -q . && log "aviso: porta ${APP_PORT} em uso (esperado: é o container atual; use APP_PORT diferente no ensaio)"
 
-# Porta 5432 TCP: se outro processo a usa (ex.: o container do banco antigo), clientes que caem em
-# localhost:5432 falariam com ele. A DATABASE_URL do Hephaestus usa a socket, então só informa.
+# TCP port 5432: if another process uses it (e.g. the old database container), clients that fall back to
+# localhost:5432 would talk to it. The Hephaestus DATABASE_URL uses the socket, so this only informs.
 owners_pg="$(port_owners 5432 | tr '\n' ' ')"
 [[ -z "${owners_pg// /}" ]] || log "aviso: porta 5432 TCP em uso por: ${owners_pg}(informativo: o banco novo é só por socket)"
 
-# Apps já existentes no Hephaestus além do da migração (restos de ensaio saem antes do corte).
+# Apps that already exist in Hephaestus besides the one being migrated (rehearsal leftovers go before the
+# cutover).
 others="$("${HPH}" apps list 2>/dev/null | grep -oE '^[a-z][a-z0-9-]*' | grep -vxE "${APP}|NAME|name" | tr '\n' ' ' || true)"
 [[ -z "${others// /}" ]] || log "aviso: apps já existentes no Hephaestus além de ${APP}: ${others}"
 
-# Postgres gerenciado pelo Hephaestus (16) habilitado?
+# Is the Postgres managed by Hephaestus (16) enabled?
 "${HPH}" db show "${APP}" >/dev/null 2>&1 || log "aviso: banco do app ainda não existe (o 20-dados.sh faz o provision)"
 
-# Espaço para o dump: o banco atual cabe em WORK_DIR?
+# Space for the dump: does the current database fit in WORK_DIR?
 db_mb="$(docker exec "${PG_CONTAINER}" sh -c 'psql -U "${POSTGRES_USER:-postgres}" -d "${POSTGRES_DB:-postgres}" -Atc "SELECT pg_database_size(current_database())/1048576"' 2>/dev/null | cut -d. -f1 || true)"
 [[ -n "${db_mb}" ]] && ok "banco do container tem ~${db_mb} MB" || log "aviso: não consegui medir o tamanho do banco"
 

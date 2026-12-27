@@ -1,6 +1,6 @@
-//! Servidor MCP do Hephaestus. As ferramentas espelham a CLI e chamam a API `/v1` do daemon por um
-//! [`Gateway`]: no transporte stdio o gateway fala pelo socket unix; no HTTP, o daemon o implementa
-//! em processo. Autorização e auditoria são sempre as do daemon.
+//! Hephaestus MCP server. The tools mirror the CLI and call the daemon's `/v1` API through a
+//! [`Gateway`]: on the stdio transport the gateway talks over the unix socket; over HTTP, the
+//! daemon implements it in process. Authorization and audit are always the daemon's.
 
 mod gateway;
 mod http;
@@ -38,7 +38,7 @@ fn instructions() -> &'static str {
     )
 }
 
-/// O servidor MCP, genérico no gateway.
+/// The MCP server, generic over the gateway.
 pub struct McpServer<G> {
     gateway: Arc<G>,
     peers: Option<Arc<PeerHosts>>,
@@ -61,15 +61,15 @@ impl<G: Gateway> McpServer<G> {
         }
     }
 
-    /// Liga o parâmetro `host` das ferramentas de leitura aos pares configurados.
+    /// Connects the `host` parameter of the read tools to the configured peers.
     #[must_use]
     pub fn with_peers(mut self, peers: Arc<PeerHosts>) -> Self {
         self.peers = Some(peers);
         self
     }
 
-    /// Roda a ferramenta no host local ou, com `host` nos argumentos, no par escolhido. Só leitura
-    /// atravessa para um par; o daemon dele decide o acesso e audita.
+    /// Runs the tool on the local host or, with `host` in the arguments, on the chosen peer. Only
+    /// reads cross to a peer; the peer's daemon decides access and audits.
     pub async fn dispatch(
         &self,
         origin: Option<&::http::request::Parts>,
@@ -94,7 +94,7 @@ impl<G: Gateway> McpServer<G> {
     }
 }
 
-/// As definições das ferramentas, como o cliente as lista.
+/// The definitions of the tools, as the client lists them.
 pub fn tool_definitions() -> Vec<McpTool> {
     TOOLS.into_iter().map(definition).collect()
 }
@@ -116,7 +116,7 @@ fn definition(tool: Tool) -> McpTool {
     McpTool::new(tool.name(), tool.description(), schema).annotate(annotations)
 }
 
-/// Acrescenta o argumento opcional `host` ao esquema de uma ferramenta de leitura.
+/// Adds the optional `host` argument to the schema of a read tool.
 fn with_host_property(
     mut schema: serde_json::Map<String, Value>,
 ) -> serde_json::Map<String, Value> {
@@ -135,8 +135,8 @@ fn with_host_property(
     schema
 }
 
-/// Resultado de ferramenta: falha da operação volta como erro de ferramenta (o agente lê a
-/// mensagem); argumento fora do esquema é erro de protocolo.
+/// Tool result: a failure of the operation comes back as a tool error (the agent reads the
+/// message); an argument outside the schema is a protocol error.
 pub fn outcome_to_result(outcome: Result<Value, Failure>) -> Result<CallToolResult, McpError> {
     match outcome {
         Ok(value) => {
@@ -184,8 +184,8 @@ impl<G: Gateway> ServerHandler for McpServer<G> {
     }
 }
 
-/// Sobe um runtime de uma thread e serve o MCP em stdin/stdout até o cliente fechar. É o que
-/// `hephaestus mcp` chama.
+/// Starts a single-thread runtime and serves MCP on stdin/stdout until the client closes. This is
+/// what `hephaestus mcp` calls.
 pub fn run_stdio(
     socket: impl Into<std::path::PathBuf>,
     peers: Option<Arc<PeerHosts>>,

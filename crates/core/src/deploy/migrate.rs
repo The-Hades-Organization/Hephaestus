@@ -1,5 +1,5 @@
-//! Hook de migração: comando declarado na config da app, executado antes da troca do `current`.
-//! Sem shell (argv direto), com timeout e saída capturada com teto.
+//! Migration hook: a command declared in the app's config, run before `current` is switched. No shell (direct
+//! argv), with a timeout and captured output with a size limit.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
@@ -16,7 +16,7 @@ use rustix::io::Errno;
 use crate::error::CoreError;
 use hephaestus_api::tr;
 
-/// Teto do que é lido de cada fluxo e do resumo que volta para quem pediu o deploy.
+/// Limit of what is kept from each stream and of the summary returned to whoever asked for the deploy.
 const CAPTURE_CAP: usize = 16 * 1024;
 const SUMMARY_CAP: usize = 1024;
 /// SQL larger than this is not checked: the text and Eugene count against the daemon's `MemoryMax`.
@@ -29,21 +29,21 @@ const MAX_FINDINGS: usize = 50;
 const HINT_NO_LOCK_TIMEOUT: &str = "E9";
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const POLL_INTERVAL_NS: i64 = 25_000_000;
-/// Quanto esperar pelo fim da saída depois que o processo da migração terminou.
+/// How long to wait for the end of the output after the migration process has finished.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
-/// Valor do `env` com menos que isto não é tratado como segredo na saída.
+/// An `env` value shorter than this is not treated as a secret in the output.
 const MIN_SECRET_LEN: usize = 6;
 /// Lock timeout in milliseconds, for a migration whose driver ignores `PGOPTIONS`.
 const ENV_LOCK_TIMEOUT: &str = "HEPHAESTUS_LOCK_TIMEOUT_MS";
 
 pub struct MigrationRun {
-    /// `argv[0]` relativo é resolvido dentro da release; absoluto vale como está.
+    /// A relative `argv[0]` is resolved inside the release; an absolute one is used as it is.
     pub argv: Vec<String>,
     pub release_dir: PathBuf,
     pub env_file: PathBuf,
     pub port: u16,
     pub timeout: Duration,
-    /// `(uid, gid)` da app: a migração roda com a conta dela, não com a do daemon.
+    /// `(uid, gid)` of the app: the migration runs with the app's account, not the daemon's.
     pub run_as: Option<(u32, u32)>,
     /// How long a statement may wait for a lock before Postgres cancels it.
     pub lock_timeout: Option<Duration>,
@@ -70,12 +70,12 @@ pub enum CheckOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MigrationReport {
     pub success: bool,
-    /// Fim da saída (stdout e stderr), no máximo ~1 KiB, sem os valores do `env` da app.
+    /// End of the output (stdout and stderr), at most ~1 KiB, without the values of the app's `env`.
     pub output: String,
     pub reason: Option<String>,
 }
 
-/// Atrás de trait para testar sem processos.
+/// Behind a trait so that it can be tested without processes.
 pub trait MigrationRunner: Send + Sync {
     fn run(&self, run: &MigrationRun) -> Result<MigrationReport, CoreError>;
 
@@ -164,7 +164,7 @@ fn app_command(
 
 fn drop_privileges(command: &mut Command, run_as: Option<(u32, u32)>) {
     if let Some((uid, gid)) = run_as {
-        // `gid` antes de `uid`: depois de largar o root o processo não poderia mais trocar o grupo.
+        // `gid` before `uid`: after dropping root the process could no longer change its group.
         command.gid(gid).uid(uid);
     }
 }
@@ -216,7 +216,7 @@ fn execute(
     .collect();
     let outcome = supervise(&mut child, &mut streams, timeout);
     if outcome.is_err() {
-        // Sem isto a migração seguiria rodando com a trava da app já solta.
+        // Without this the migration would keep running with the app's lock already released.
         stop(&mut child);
     }
     let status = outcome.map_err(ExecError::Io)?;
@@ -352,7 +352,7 @@ fn findings(plain: &str, cut: bool) -> Vec<String> {
     found
 }
 
-/// Lê a saída até o processo terminar ou o prazo vencer; `None` é prazo vencido.
+/// Reads the output until the process finishes or the deadline passes; `None` means the deadline passed.
 fn supervise(
     child: &mut Child,
     streams: &mut [Capture],
@@ -360,8 +360,8 @@ fn supervise(
 ) -> Result<Option<ExitStatus>, CoreError> {
     let deadline = Instant::now() + timeout;
     let mut status = None;
-    // Um neto que saiu do grupo (`setsid`) pode segurar o pipe para sempre: depois que o
-    // processo termina, a leitura tem prazo curto, e fechar o pipe solta a trava da app.
+    // A grandchild that left the group (`setsid`) can hold the pipe forever: after the process finishes,
+    // reading has a short deadline, and closing the pipe releases the app's lock.
     let mut stop_reading_at: Option<Instant> = None;
     loop {
         pump(streams)?;
@@ -383,7 +383,7 @@ fn supervise(
     Ok(status)
 }
 
-/// Mata a migração e o grupo dela e recolhe o processo.
+/// Kills the migration and its group and reaps the process.
 fn stop(child: &mut Child) {
     kill_group(child.id());
     if let Err(error) = child.kill().and_then(|()| child.wait()) {
@@ -391,7 +391,7 @@ fn stop(child: &mut Child) {
     }
 }
 
-/// Mata o grupo de processos da migração, para que netos não segurem os pipes e travem a leitura.
+/// Kills the migration's process group, so that grandchildren do not hold the pipes and block the read.
 fn kill_group(pid: u32) {
     let target = format!("-{pid}");
     if let Err(error) = Command::new("kill").args(["-KILL", "--", &target]).status() {
@@ -408,12 +408,12 @@ fn resolve_program(release_dir: &Path, program: &str) -> PathBuf {
     }
 }
 
-/// Um fluxo da migração e o fim do que já saiu dele.
+/// One stream of the migration and the end of what it has output so far.
 struct Capture {
     stream: File,
     kept: Vec<u8>,
     open: bool,
-    /// O começo da saída já foi descartado?
+    /// Has the start of the output already been discarded?
     truncated: bool,
     /// How many bytes to keep, from the end.
     cap: usize,
@@ -430,14 +430,14 @@ impl Capture {
         }
     }
 
-    /// Uma leitura; só chamada com o fluxo pronto, então não bloqueia.
+    /// One read; only called when the stream is ready, so it does not block.
     fn read_ready(&mut self) {
         let mut chunk = [0_u8; 8192];
         match self.stream.read(&mut chunk) {
             Ok(0) => self.open = false,
             Ok(n) => {
                 self.kept.extend_from_slice(&chunk[..n]);
-                // Guarda o fim da saída: é nele que o erro da migração costuma aparecer.
+                // Keeps the end of the output: that is where the migration error usually appears.
                 let excess = self.kept.len().saturating_sub(self.cap);
                 self.truncated |= excess > 0;
                 self.kept.drain(..excess);
@@ -448,7 +448,7 @@ impl Capture {
     }
 }
 
-/// Espera até `POLL_INTERVAL` por saída nos fluxos abertos e lê o que chegou.
+/// Waits up to `POLL_INTERVAL` for output on the open streams and reads what arrived.
 fn pump(streams: &mut [Capture]) -> Result<(), CoreError> {
     let mut open: Vec<&mut Capture> = streams.iter_mut().filter(|s| s.open).collect();
     if open.is_empty() {
@@ -476,7 +476,7 @@ fn pump(streams: &mut [Capture]) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Últimos `SUMMARY_CAP` bytes, em UTF-8 válido, sem quebras de linha nas pontas.
+/// Last `SUMMARY_CAP` bytes, in valid UTF-8, without line breaks at the ends.
 fn summarize(text: &str) -> String {
     let mut start = text.len().saturating_sub(SUMMARY_CAP);
     while !text.is_char_boundary(start) {
@@ -485,12 +485,12 @@ fn summarize(text: &str) -> String {
     text[start..].trim().to_string()
 }
 
-/// Troca por `***` os valores do arquivo `env` da app que a migração imprimiu: o valor inteiro,
-/// cada linha dele e a senha de uma URL de conexão, como está e decodificada. Valores curtos demais
-/// ficam: são opções como `1` ou `on`, e trocá-los estragaria o texto.
+/// Replaces with `***` the values of the app's `env` file that the migration printed: the whole value, each
+/// of its lines and the password of a connection URL, both as it is and decoded. Values that are too short
+/// stay: they are options such as `1` or `on`, and replacing them would spoil the text.
 ///
-/// Com o começo já descartado (`truncated`), o corte pode ter partido um segredo: o que sobra dele
-/// não casa com nada, então o trecho inicial do tamanho do maior segredo sai junto.
+/// With the start already discarded (`truncated`), the cut may have split a secret: what is left of it
+/// matches nothing, so the first part, as long as the longest secret, is removed too.
 fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
     let mut secrets: Vec<String> = Vec::new();
     for (_, value) in env {
@@ -502,7 +502,7 @@ fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
         }
     }
     secrets.retain(|secret| secret.len() >= MIN_SECRET_LEN);
-    // O maior primeiro: trocar antes um pedaço deixaria o resto do valor à mostra.
+    // Longest first: replacing a piece earlier would leave the rest of the value visible.
     secrets.sort_by_key(|secret| std::cmp::Reverse(secret.len()));
     let unsafe_head = match secrets.first() {
         Some(longest) if truncated => longest.len(),
@@ -524,8 +524,8 @@ fn redact(text: &str, env: &[(String, String)], truncated: bool) -> String {
     out
 }
 
-/// A senha de `esquema://usuário:senha@servidor/...`, nas duas leituras possíveis: um `@` pode
-/// estar na query, e uma senha escrita sem codificar pode ter `/`, `?` ou `#`.
+/// The password of `scheme://user:password@server/...`, in both possible readings: an `@` can be in the
+/// query, and a password written without encoding can have `/`, `?` or `#`.
 fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
     let rest = value.split_once("://").map_or("", |(_, rest)| rest);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -551,7 +551,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Lê `CHAVE=valor` por linha; ignora vazias e comentários. O arquivo é do próprio daemon (0600).
+/// Reads `KEY=value` per line; skips empty lines and comments. The file is the daemon's own (0600).
 fn read_env_file(path: &Path) -> Vec<(String, String)> {
     let Ok(text) = std::fs::read_to_string(path) else {
         return Vec::new();
@@ -564,8 +564,8 @@ fn read_env_file(path: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Mesma regra do `EnvironmentFile` do systemd: aspas simples são literais; aspas duplas
-/// desfazem `\\`, `\"`, `\n`, `\t`, `\r`; sem aspas o valor vale como está.
+/// Same rule as systemd's `EnvironmentFile`: single quotes are literal; double quotes unescape `\\`, `\"`,
+/// `\n`, `\t`, `\r`; without quotes the value is used as it is.
 fn unquote_env_value(value: &str) -> String {
     if let Some(inner) = value
         .strip_prefix('\'')

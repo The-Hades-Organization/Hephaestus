@@ -1,4 +1,4 @@
-//! Uma unidade, um módulo de rotas. Veja `router.rs` para registrar.
+//! One area, one routes module. See `router.rs` to register.
 
 pub mod apps;
 pub mod audit;

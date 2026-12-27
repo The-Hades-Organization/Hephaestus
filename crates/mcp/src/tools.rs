@@ -1,8 +1,9 @@
-//! As ferramentas: nome, descrição, esquema de entrada estrito e a chamada à API que cada uma faz.
+//! The tools: name, description, strict input schema and the API call that each one makes.
 //!
-//! Toda entrada tem `deny_unknown_fields`: campo desconhecido é recusado, não ignorado. As ações
-//! destrutivas exigem `confirm` igual ao nome da app; sem ele a ferramenta recusa e registra a
-//! recusa na trilha de auditoria (pelo daemon, com o ator de quem pediu).
+//! Every input has `deny_unknown_fields`: an unknown field is refused, not ignored. Destructive
+//! actions require `confirm` equal to the app name; without it the tool refuses. The refusal of a
+//! control action is also recorded in the audit trail (by the daemon, with the actor of whoever
+//! asked).
 
 use hephaestus_api::ControlAction;
 use hephaestus_api::mcp::McpRefusal;
@@ -1072,12 +1073,12 @@ struct AuditArgs {
     outcome: Option<String>,
 }
 
-/// Falha de uma ferramenta, com texto para o agente. Não é falha de protocolo.
+/// Failure of a tool, with text for the agent. It is not a protocol failure.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
-    /// Argumentos que não cabem no esquema.
+    /// Arguments that do not fit the schema.
     BadArguments(String),
-    /// A ferramenta executou e não deu certo.
+    /// The tool ran and did not succeed.
     Failed(String),
 }
 
@@ -1085,8 +1086,8 @@ fn parse_args<T: for<'de> Deserialize<'de>>(args: Value) -> Result<T, Failure> {
     serde_json::from_value(args).map_err(|error| Failure::BadArguments(error.to_string()))
 }
 
-/// Nome de app vira segmento de caminho: só um conjunto fechado de caracteres passa, para que
-/// `/`, `?`, `#` e `..` nunca cheguem à URL.
+/// The app name becomes a path segment: only a closed set of characters passes, so that `/`, `?`,
+/// `#` and `..` never reach the URL.
 pub fn valid_app_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_APP_NAME
@@ -1095,7 +1096,7 @@ pub fn valid_app_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Domínio vira segmento de caminho: só letras, números, `.` e `-`.
+/// The domain becomes a path segment: only letters, digits, `.` and `-`.
 fn checked_host(host: &str) -> Result<&str, Failure> {
     let valid = !host.is_empty()
         && host.len() <= MAX_HOST
@@ -1115,8 +1116,8 @@ fn checked_host(host: &str) -> Result<&str, Failure> {
     }
 }
 
-/// Nome de cabeçalho vira segmento de caminho: só letras, números e `-`. A lista permitida
-/// é conferida pelo daemon.
+/// The header name becomes a path segment: only letters, digits and `-`. The allowed list is
+/// checked by the daemon.
 fn checked_header_name(name: &str) -> Result<&str, Failure> {
     let valid = !name.is_empty()
         && name.len() <= MAX_HEADER_NAME
@@ -1534,8 +1535,8 @@ fn into_result(reply: ApiReply) -> Result<Value, Failure> {
     Err(Failure::Failed(describe_error(&reply)))
 }
 
-/// `codigo: mensagem`, do corpo de erro da API; o código estável vem primeiro para o agente
-/// ramificar por ele.
+/// `code: message`, from the API error body; the stable code comes first so the agent can branch on
+/// it.
 fn describe_error(reply: &ApiReply) -> String {
     let code = reply.body.get("code").and_then(Value::as_str);
     let message = reply.body.get("message").and_then(Value::as_str);
@@ -1560,8 +1561,8 @@ async fn control<G: Gateway>(
     fetch(gateway, origin, request).await
 }
 
-/// Recusa local de ação destrutiva sem `confirm`. O endpoint de recusas do daemon só conhece as
-/// ações de controle (`ControlAction`), então estas recusas não entram na trilha.
+/// Local refusal of a destructive action without `confirm`. The daemon's refusal endpoint only
+/// knows the control actions (`ControlAction`), so these refusals do not go into the trail.
 fn require_confirm(app: &str, confirm: Option<&str>, tool: &str) -> Result<(), Failure> {
     if confirm == Some(app) {
         return Ok(());
@@ -1597,8 +1598,8 @@ async fn confirmed_control<G: Gateway>(
     let body = serde_json::to_value(&refusal).map_err(|_| {
         Failure::Failed(tr("could not build the refusal", "falha ao montar a recusa").to_string())
     })?;
-    // Só uma recusa gravada na trilha chega ao agente como recusa; se a app não é visível ou a
-    // auditoria falhou, o agente recebe o erro real da API.
+    // Only a refusal recorded in the trail reaches the agent as a refusal; if the app is not
+    // visible or the audit failed, the agent gets the real API error.
     fetch(gateway, origin, ApiRequest::post(REFUSAL_PATH, Some(body))).await?;
     Err(control_refused(app, verb))
 }
@@ -1612,7 +1613,7 @@ fn control_refused(app: &str, verb: &str) -> Failure {
     ))
 }
 
-/// Um valor de query só com caracteres que não precisam de escape (sem `+`, `&`, `#`, espaço).
+/// A query value with only characters that need no escaping (no `+`, `&`, `#`, space).
 fn plain_query_value(value: &str) -> bool {
     !value.is_empty()
         && value

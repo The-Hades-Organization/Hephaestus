@@ -1,4 +1,4 @@
-//! As telas: Frota, app e auditoria. Toda leitura passa pelo `Manager`, que decide o acesso.
+//! The screens: Fleet, app and audit. Every read goes through the `Manager`, which decides access.
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
@@ -20,7 +20,8 @@ use crate::error::PanelError;
 use crate::state::{Chrome, PanelState};
 
 const AUDIT_PAGE: usize = 50;
-/// O export junta páginas do teto do núcleo (200) até este total, para não carregar a trilha inteira.
+/// The export joins pages of the core's cap (200) up to this total, so as not to load the whole
+/// trail.
 const EXPORT_PAGE: usize = 200;
 const EXPORT_MAX_ENTRIES: usize = 1000;
 
@@ -45,12 +46,12 @@ pub(crate) fn parse_time(iso: &str) -> Option<OffsetDateTime> {
     OffsetDateTime::parse(iso, &Rfc3339).ok()
 }
 
-/// `HH:MM` (UTC) de um instante ISO 8601.
+/// `HH:MM` (UTC) of an ISO 8601 time.
 fn clock(iso: &str) -> Option<String> {
     parse_time(iso).map(|at| format!("{:02}:{:02}", at.hour(), at.minute()))
 }
 
-/// Quando algo começou: "há 3 dias" a partir de um dia inteiro, senão "hoje 13:12".
+/// When something started: "3 days ago" from one full day on, otherwise "today 13:12".
 fn when_label(iso: Option<&str>, now: OffsetDateTime) -> String {
     let Some(at) = iso.and_then(parse_time) else {
         return String::new();
@@ -67,8 +68,8 @@ fn when_label(iso: Option<&str>, now: OffsetDateTime) -> String {
     }
 }
 
-/// A linha da Frota usa o mesmo estado e a mesma palavra do selo em todo lugar: o resumo do topo,
-/// o filtro e a mensagem da linha saem das mesmas classes.
+/// The Fleet row uses the same state and the same word as the badge everywhere: the summary at the
+/// top, the filter and the row message come from the same classes.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RowClass {
     Failed,
@@ -90,12 +91,12 @@ impl RowClass {
     }
 }
 
-/// Memória acima desta fração do limite põe a app em "perto do limite".
+/// Memory above this fraction of the limit marks the app as "near the limit".
 const NEAR_LIMIT_PERCENT: u64 = 60;
 
 struct RowAlert {
     text: String,
-    /// Falha: ganha o link para os logs; o resto é só um aviso.
+    /// Failure: gets the link to the logs; the rest is only a warning.
     failed: bool,
 }
 
@@ -107,12 +108,12 @@ struct FleetRow {
     pill_class: &'static str,
     class: &'static str,
     spark: Option<chart::Spark>,
-    /// "41 MB" e "de 256"; vazios sem leitura.
+    /// "41 MB" and "of 256"; empty without a reading.
     mem_now: String,
     mem_limit: String,
     cpu_now: String,
     health_text: String,
-    /// "2/3 saudáveis"; vazio com uma instância só.
+    /// "2/3 healthy"; empty with a single instance.
     instances: String,
     avail: Option<crate::availability_screens::AvailCell>,
     domain: String,
@@ -120,19 +121,19 @@ struct FleetRow {
     last_event: Option<crate::event_screens::EventRow>,
 }
 
-/// Um item da linha de resumo da Frota; `strong` ganha a cor de erro e `warn` o sublinhado ondulado.
+/// An item of the Fleet summary line; `strong` gets the error colour and `warn` the wavy underline.
 struct Problem {
     text: String,
     strong: bool,
     warn: bool,
 }
 
-/// A app com problema que ganha o painel de foco (só no celular).
+/// The app with a problem that gets the focus panel (on phones only).
 struct Focus {
     name: String,
     title: String,
     summary: String,
-    /// A mesma frase em uma linha só, para o celular.
+    /// The same sentence on a single line, for phones.
     summary_short: String,
     failed: bool,
     release: String,
@@ -148,21 +149,21 @@ struct TrailEntry {
     failed: bool,
 }
 
-/// O friso da auditoria: os últimos registros e o estado da cadeia.
+/// The audit frieze: the latest records and the state of the chain.
 struct Trail {
     caption: String,
     broken: bool,
-    /// Onde o meandro se interrompe, em % da largura.
+    /// Where the meander breaks, in % of the width.
     cut_pct: u32,
     entries: Vec<TrailEntry>,
 }
 
-/// Uma célula da faixa de saúde. `pct` desenha a barra de uso.
+/// A cell of the health strip. `pct` draws the usage bar.
 struct Cell {
     label: &'static str,
     text: String,
     pct: Option<u32>,
-    /// `Some(true)` marca verde, `Some(false)` marca de erro.
+    /// `Some(true)` is the green mark, `Some(false)` the error mark.
     mark: Option<bool>,
 }
 
@@ -209,7 +210,7 @@ pub(crate) const fn pill_class(state: ObservedState) -> &'static str {
     }
 }
 
-/// Quantas instâncias estão no ar sobre o total, só quando há mais de uma.
+/// How many instances are up out of the total, only when there is more than one.
 pub(crate) fn instance_summary(app: &AppView) -> String {
     if app.instances.len() < 2 {
         return String::new();
@@ -243,7 +244,7 @@ fn row_class(app: &AppView) -> RowClass {
     }
 }
 
-/// Texto sob a tira de health: há quanto tempo está no ar, ou o que aconteceu.
+/// Text under the health strip: how long it has been up, or what happened.
 fn health_text(app: &AppView, now: OffsetDateTime) -> String {
     let at = app.active_since.as_deref().and_then(parse_time);
     match app.observed_state {
@@ -302,7 +303,7 @@ fn fleet_row(
         _ => None,
     };
     let running = app.observed_state == ObservedState::Running;
-    // O valor atual vem da própria leitura da unidade, não da última amostra da série.
+    // The current value comes from the unit reading itself, not from the last sample of the series.
     let mem_now = app
         .memory_bytes
         .filter(|_| running || app.observed_state == ObservedState::Transitioning)
@@ -349,7 +350,7 @@ fn fleet_row(
     }
 }
 
-/// Primeiro app com falha; senão o primeiro que devia rodar e está parado.
+/// First app with a failure; otherwise the first one that should be running and is stopped.
 fn pick_focus(apps: &[AppView]) -> Option<Focus> {
     let app = apps
         .iter()
@@ -424,7 +425,7 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
     })
 }
 
-/// O resumo do topo conta com as mesmas classes e palavras do selo de cada linha.
+/// The summary at the top counts with the same classes and words as the badge of each row.
 fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
     let count = |wanted: RowClass| classes.iter().filter(|class| **class == wanted).count();
     let mut out = Vec::new();
@@ -473,7 +474,7 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
     out
 }
 
-/// `4,5 de 15,7 GB` a partir de MB.
+/// `4.5 of 15.7 GB` from MB.
 fn gb_pair(used_mb: u64, total_mb: u64) -> String {
     let gb = |mb: u64| crate::decimal(format!("{:.1}", mb as f64 / 1024.0));
     tr!("{} of {} GB", "{} de {} GB", gb(used_mb), gb(total_mb))
@@ -485,7 +486,8 @@ fn percent(used: u64, total: u64) -> u32 {
         .min(100)
 }
 
-/// A faixa de saúde do host e do Hephaestus: tudo lido na hora, e o que não der para ler some.
+/// The health strip of the host and of Hephaestus: everything is read on the spot, and what cannot
+/// be read is left out.
 fn health_strip(
     host: Option<&crate::host::HostInfo>,
     services: Option<&[(&'static str, ObservedState)]>,
@@ -614,7 +616,8 @@ pub async fn fleet(
     Query(query): Query<FleetQuery>,
 ) -> Result<Html<String>, PanelError> {
     let caller = session.caller()?;
-    // Sem systemd a frota ainda abre, com o aviso; qualquer outro erro segue o caminho comum.
+    // Without systemd the fleet still opens, with the warning; any other error follows the common
+    // path.
     let (apps, unreachable) = if state.demo {
         (demo::apps(), false)
     } else {
@@ -630,7 +633,7 @@ pub async fn fleet(
             Err(error) => return Err(error),
         }
     };
-    // Sparklines: uma chamada para todas as apps; sem elas a Frota abre igual, com "sem dados".
+    // Sparklines: one call for all apps; without them the Fleet opens the same way, with "no data".
     let summary = if state.demo {
         Some(
             demo::apps()
@@ -659,7 +662,8 @@ pub async fn fleet(
             Some((series.app.clone(), chart::spark(&series, limit.into())?))
         })
         .collect();
-    // Disponibilidade: uma chamada para todas as apps; sem ela a célula some e o resto abre igual.
+    // Availability: one call for all apps; without it the cell is left out and the rest opens the
+    // same way.
     let availability = if state.demo {
         Some(demo::availability_summary())
     } else {
@@ -683,7 +687,7 @@ pub async fn fleet(
                 )
             })
             .collect();
-    // Sem `audit.read` o friso some; não é erro da tela.
+    // Without `audit.read` the frieze is left out; it is not an error of the screen.
     let entries = if state.demo {
         Some(demo::audit())
     } else {
@@ -698,7 +702,8 @@ pub async fn fleet(
     };
     let chain = chain_view(chain_report(&state, &session).await);
     let trail = entries.map(|entries| build_trail(entries, &chain));
-    // Caddy e Postgres pelo systemd; sem permissão ou sem systemd a célula some.
+    // Caddy and Postgres through systemd; without permission or without systemd the cell is left
+    // out.
     let services = if state.demo {
         Some(vec![
             ("Caddy", ObservedState::Running),
@@ -714,7 +719,8 @@ pub async fn fleet(
             .ok()
     };
     let mut last_events = crate::event_screens::fleet_summary(&state, &session).await;
-    // Host, memória e disco são deste host: com um par selecionado a faixa leva só o que veio dele.
+    // Host, memory and disk belong to this host: with a peer selected the strip only carries what
+    // came from the peer.
     let local_host = session
         .info
         .host
@@ -753,7 +759,7 @@ pub async fn fleet(
         count,
         current: key == wanted,
     });
-    // Ordem: falha, reiniciando, perto do limite, ativas, paradas (estável dentro de cada grupo).
+    // Order: failed, restarting, near the limit, active, stopped (stable inside each group).
     let mut ordered: Vec<(RowClass, &AppView)> = classes.iter().copied().zip(apps.iter()).collect();
     ordered.sort_by_key(|(class, _)| match class {
         RowClass::Failed => 0,
@@ -815,13 +821,13 @@ struct AppPage {
     instance_rows: Vec<InstanceRow>,
     events: Vec<crate::event_screens::EventRow>,
     header_hosts: Vec<HeaderHost>,
-    /// Estratégia de deploy; `None` em host remoto (a escolha vive no banco do daemon local).
+    /// Deploy strategy; `None` on a remote host (the choice lives in the local daemon's database).
     strategy: Option<StrategyPanel>,
-    /// Opções de deploy guardadas por app; `None` em host remoto e na demonstração.
+    /// Deploy options stored per app; `None` on a remote host and in the demo.
     options: Option<OptionsPanel>,
 }
 
-/// Estado do formulário de opções de deploy (`health_url`, `drain_secs`, fonte GitHub).
+/// State of the deploy options form (`health_url`, `drain_secs`, GitHub source).
 struct OptionsPanel {
     health_url: String,
     health_source: &'static str,
@@ -833,16 +839,16 @@ struct OptionsPanel {
     github_source: &'static str,
 }
 
-/// Estado do seletor de estratégia de deploy.
+/// State of the deploy strategy selector.
 struct StrategyPanel {
-    /// Estratégia que vale hoje e o motivo, quando difere da escolhida.
+    /// Strategy that holds today and the reason, when it differs from the chosen one.
     fallback: Option<String>,
     current: &'static str,
     source: &'static str,
     chosen: &'static str,
 }
 
-/// Cabeçalhos de resposta de um domínio da app, para a seção "Domínio e aliases".
+/// Response headers of one of the app's domains, for the "Domain and aliases" section.
 struct HeaderHost {
     host: String,
     rules: Vec<HeaderRule>,
@@ -850,13 +856,13 @@ struct HeaderHost {
 
 struct HeaderRule {
     name: String,
-    /// `None`: o cabeçalho é removido da resposta do app.
+    /// `None`: the header is removed from the app's response.
     value: Option<String>,
     /// Stored by an earlier version and no longer applied.
     ignored: bool,
 }
 
-/// Uma linha da tabela de instâncias da tela do app.
+/// A row of the instances table on the app screen.
 struct InstanceRow {
     index: u8,
     port: u16,
@@ -892,8 +898,8 @@ fn format_memory(bytes: Option<u64>) -> String {
     )
 }
 
-/// Memória em uso com unidade legível: KB abaixo de 1 MB, MB com uma casa abaixo de 10 MB e
-/// MB inteiro daí em diante (truncado, sem arredondar para cima).
+/// Memory in use with a readable unit: KB below 1 MB, MB with one decimal below 10 MB and whole MB
+/// from there on (truncated, never rounded up).
 fn format_memory_bytes(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
@@ -907,8 +913,8 @@ fn format_memory_bytes(bytes: u64) -> String {
     format!("{} MB", bytes / MB)
 }
 
-/// Um grupo por domínio da app (principal e aliases), com as regras gravadas. Em host remoto a
-/// seção fica de fora: as regras vivem no banco do daemon local.
+/// One group per domain of the app (primary and aliases), with the stored rules. On a remote host
+/// the section is left out: the rules live in the local daemon's database.
 async fn header_hosts(
     state: &PanelState,
     session: &Session,
@@ -945,7 +951,7 @@ async fn header_hosts(
         .collect())
 }
 
-/// Estratégia de deploy do app para a seção "Deploy"; em host remoto fica de fora.
+/// Deploy strategy of the app for the "Deploy" section; left out on a remote host.
 async fn strategy_panel(
     state: &PanelState,
     session: &Session,
@@ -1015,7 +1021,7 @@ fn source_label(source: hephaestus_api::StrategySource) -> &'static str {
     }
 }
 
-/// Opções de deploy do app; em host remoto e na demonstração ficam de fora.
+/// Deploy options of the app; left out on a remote host and in the demo.
 async fn options_panel(
     state: &PanelState,
     session: &Session,
@@ -1118,7 +1124,7 @@ struct AuditPageView {
     next_before_id: Option<i64>,
 }
 
-/// Resultado da verificação da cadeia, já em texto, para a tela.
+/// Result of the chain verification, already as text, for the screen.
 pub struct ChainView {
     pub known: bool,
     pub ok: bool,
@@ -1169,7 +1175,7 @@ async fn chain_report(state: &PanelState, session: &Session) -> Option<VerifyRep
         return Some(cached);
     }
     let caller = session.caller().ok()?;
-    // Sem a permissão `audit.verify` (ou com erro) a tela só omite o selo.
+    // Without the `audit.verify` permission (or on error) the screen only omits the badge.
     let report = state
         .read(session, move |manager| manager.audit_verify(&caller))
         .await
@@ -1265,7 +1271,7 @@ pub struct ExportParams {
     format: String,
 }
 
-/// Evita que uma planilha trate o texto como fórmula.
+/// Keeps a spreadsheet from treating the text as a formula.
 fn csv_cell(text: &str) -> String {
     let guarded = if text.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{text}")
@@ -1407,7 +1413,8 @@ fn parse_action(text: &str) -> Option<ControlAction> {
     }
 }
 
-/// `POST /apps/{name}/{action}`: o `csrf_guard` já exigiu o token; o `Manager` decide o acesso.
+/// `POST /apps/{name}/{action}`: `csrf_guard` has already required the token; the `Manager` decides
+/// access.
 pub async fn control(
     State(state): State<PanelState>,
     session: Session,
@@ -1424,7 +1431,7 @@ pub async fn control(
             manager.control_app(&caller, &target, action)
         })
         .await?;
-    // htmx segue o `HX-Redirect`; sem htmx, o 303 volta à tela do app.
+    // htmx follows `HX-Redirect`; without htmx, the 303 goes back to the app screen.
     let location = format!("/apps/{name}");
     Ok(([("hx-redirect", location.clone())], Redirect::to(&location)).into_response())
 }

@@ -1,5 +1,5 @@
-//! Opções de deploy por app guardadas no SQLite: `health_url`, `drain_secs` e a fonte GitHub.
-//! Valem mais que o `[deploy.apps.<app>]` do arquivo do daemon (como a estratégia de deploy).
+//! Per-app deploy options stored in SQLite: `health_url`, `drain_secs` and the GitHub source. They take
+//! precedence over the `[deploy.apps.<app>]` of the daemon's file (like the deploy strategy).
 
 use std::time::Duration;
 
@@ -14,7 +14,7 @@ use crate::app::AppName;
 use crate::error::CoreError;
 use crate::store::Db;
 
-/// Teto da drenagem, o mesmo do arquivo de configuração do daemon.
+/// Limit of the drain time, the same as in the daemon's configuration file.
 pub const MAX_DRAIN_SECS: u64 = 300;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,7 +29,7 @@ impl DeployOverrides {
         self.health_url.is_none() && self.drain_secs.is_none() && self.github.is_none()
     }
 
-    /// Valida o pedido e aplica: primeiro o que apaga, depois o que define.
+    /// Validates the request and applies it: first what it deletes, then what it sets.
     pub fn apply(&mut self, request: &DeployOptionsRequest) -> Result<(), CoreError> {
         let sets = |option: DeployOption| match option {
             DeployOption::HealthUrl => request.health_url.is_some(),
@@ -77,8 +77,8 @@ impl DeployOverrides {
         Ok(())
     }
 
-    /// A config do arquivo com o que a API guardou por cima. A fonte GitHub guardada troca repo,
-    /// padrão e checksums e mantém token, segredo do webhook e chave minisign do arquivo.
+    /// The file's config with what the API stored on top. The stored GitHub source replaces repo, pattern and
+    /// checksums and keeps the token, webhook secret and minisign key from the file.
     pub fn over(&self, mut file: AppDeployConfig) -> Result<AppDeployConfig, CoreError> {
         if let Some(url) = &self.health_url {
             file.health_url = Some(LoopbackUrl::parse(url)?);
@@ -149,7 +149,7 @@ impl Db {
         })
     }
 
-    /// Lê, muda e grava numa transação. Sem nenhuma opção sobrando, a linha some.
+    /// Reads, changes and writes in one transaction. When no option is left, the row is deleted.
     pub fn update_deploy_overrides(
         &self,
         app: &AppName,

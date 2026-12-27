@@ -1,4 +1,4 @@
-//! Modelo de app: tipos validados na fronteira, para o miolo trabalhar com valores já confiáveis.
+//! App model: types validated at the boundary, so the core works with values it can already trust.
 
 use std::fmt;
 
@@ -34,8 +34,8 @@ macro_rules! text_newtype {
     };
 }
 
-/// Nome de app: `[a-z][a-z0-9-]*[a-z0-9]`, de 2 a 32 caracteres. Vira nome de unit, de diretório e
-/// de binário, então a regra é fechada.
+/// App name: `[a-z][a-z0-9-]*[a-z0-9]`, from 2 to 32 characters. It becomes a unit, directory and
+/// binary name, so the rule is closed.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AppName(String);
 text_newtype!(AppName);
@@ -62,7 +62,7 @@ impl AppName {
     }
 }
 
-/// Usuário Linux dono do processo: `[a-z_][a-z0-9_-]*`, até 32 caracteres, nunca `root`.
+/// Linux user that owns the process: `[a-z_][a-z0-9_-]*`, up to 32 characters, never `root`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinuxUser(String);
 text_newtype!(LinuxUser);
@@ -91,18 +91,18 @@ impl LinuxUser {
         Self::parse(&format!("{LINUX_USER_PREFIX}{app}"))
     }
 
-    /// É a conta padrão de `app`, que só o Hephaestus cria?
+    /// Is it the default account of `app`, which only Hephaestus creates?
     pub fn is_default_for(&self, app: &AppName) -> bool {
         self.0.strip_prefix(LINUX_USER_PREFIX) == Some(app.as_str())
     }
 
-    /// Está no espaço de nomes das contas padrão dos apps?
+    /// Is it in the namespace of the apps' default accounts?
     pub fn is_reserved(&self) -> bool {
         self.0.starts_with(LINUX_USER_PREFIX)
     }
 }
 
-/// Nome de host em minúsculas, com ao menos dois rótulos.
+/// Host name in lower case, with at least two labels.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Domain(String);
 text_newtype!(Domain);
@@ -126,7 +126,7 @@ impl Domain {
     }
 }
 
-/// Versão de release: vira nome de diretório, então não aceita separador nem começo por ponto.
+/// Release version: it becomes a directory name, so it accepts no separator and no leading dot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version(String);
 text_newtype!(Version);
@@ -148,7 +148,7 @@ impl Version {
     }
 }
 
-/// SHA-256 em hexadecimal minúsculo (64 caracteres).
+/// SHA-256 in lower case hexadecimal (64 characters).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sha256Hex(String);
 text_newtype!(Sha256Hex);
@@ -196,7 +196,8 @@ impl Arch {
     }
 }
 
-/// Versão publicada de um app. O fluxo de deploy é de outra unidade; o modelo e a tabela ficam aqui.
+/// Published version of an app. The deploy flow belongs to another module; the model and the table
+/// are here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub version: Version,
@@ -205,14 +206,15 @@ pub struct Release {
     pub created_at_ms: i64,
 }
 
-/// Slot do app de uma instância: cada slot é uma unit com a sua porta, e o deploy sem downtime
-/// sobe a release nova no slot parado e passa a rota para ele (`docs/decisions.md` §25).
+/// Slot of a single-instance app: each slot is a unit with its own port, and the deploy without
+/// downtime starts the new release on the idle slot and moves the route to it (`docs/decisions.md`
+/// §25).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Slot {
-    /// A unit original `hephaestus-<app>.service`.
+    /// The original unit `hephaestus-<app>.service`.
     #[default]
     A,
-    /// A unit `hephaestus-<app>-b.service`.
+    /// The unit `hephaestus-<app>-b.service`.
     B,
 }
 
@@ -240,7 +242,7 @@ impl Slot {
     }
 }
 
-/// Limites de recurso da unit.
+/// Resource limits of the unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub memory_max_mb: u32,
@@ -268,7 +270,7 @@ impl Limits {
     }
 }
 
-/// App cadastrado, com o estado desejado.
+/// Registered app, with the desired state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub name: AppName,
@@ -276,25 +278,25 @@ pub struct App {
     pub linux_user: LinuxUser,
     pub limits: Limits,
     pub domain: Option<Domain>,
-    /// Outros hosts que levam ao mesmo app; só existem com `domain` definido.
+    /// Other hosts that lead to the same app; they only exist with `domain` set.
     pub aliases: Vec<Domain>,
-    /// Diretório de trabalho do processo é `data/` em vez de `current/`.
+    /// The working directory of the process is `data/` instead of `current/`.
     pub workdir_data: bool,
-    /// Portas das instâncias 1.. (a instância 0 usa `port`). Vazio: o app tem uma instância só.
+    /// Ports of instances 1.. (instance 0 uses `port`). Empty: the app has a single instance.
     pub extra_ports: Vec<u16>,
-    /// Slot que serve a instância 0; a porta dele é `port`.
+    /// Slot that serves instance 0; its port is `port`.
     pub active_slot: Slot,
     pub desired: DesiredState,
     pub created_at_ms: i64,
 }
 
 impl App {
-    /// Quantas instâncias o app tem.
+    /// How many instances the app has.
     pub fn instance_count(&self) -> usize {
         1 + self.extra_ports.len()
     }
 
-    /// Porta de cada instância, na ordem do índice (a 0 primeiro).
+    /// Port of each instance, in index order (0 first).
     pub fn ports(&self) -> Vec<u16> {
         std::iter::once(self.port)
             .chain(self.extra_ports.iter().copied())
@@ -302,7 +304,7 @@ impl App {
     }
 }
 
-/// Pedido de criação, já validado.
+/// Creation request, already validated.
 #[derive(Debug, Clone)]
 pub struct NewApp {
     pub name: AppName,

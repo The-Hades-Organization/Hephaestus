@@ -1,7 +1,7 @@
-//! O cliente de um par: GET e POST/PUT/DELETE JSON em `{url}/peer{caminho}`.
+//! The client of a peer: JSON GET and POST/PUT/DELETE at `{url}/peer{path}`.
 //!
-//! Regras: nenhum redirecionamento, timeout global explícito, teto de leitura, o token só no
-//! cabeçalho `Authorization` e nunca em erro, log ou `Debug`.
+//! Rules: no redirects, explicit global timeout, read cap, the token only in the `Authorization`
+//! header and never in an error, log or `Debug`.
 
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -19,24 +19,24 @@ use crate::config::PeerConfig;
 use crate::error::PeerError;
 use crate::{ORIGIN_USER_HEADER, PEER_PREFIX};
 
-/// Teto do corpo de resposta lido de um par.
+/// Cap of the response body read from a peer.
 const MAX_RESPONSE_BYTES: u64 = 8 * 1024 * 1024;
-/// Teto do arquivo de token e do arquivo de certificado.
+/// Cap of the token file and of the certificate file.
 const MAX_SECRET_FILE: u64 = 64 * 1024;
 const USER_AGENT: &str = concat!("hephaestus-peer/", env!("CARGO_PKG_VERSION"));
 
-/// Token em memória: sem `Debug`, sem `Display`.
+/// Token in memory: no `Debug`, no `Display`.
 struct Secret(String);
 
-/// Estado de um par para a Frota e para `peers status`.
+/// State of a peer for the Fleet and for `peers status`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PeerStatus {
     pub name: String,
     pub reachable: bool,
-    /// Tempo da chamada de sonda, em milissegundos (também quando falhou).
+    /// Time of the probe call, in milliseconds (also when it failed).
     pub latency_ms: u64,
     pub version: Option<String>,
-    /// Erro curto, sem segredo, quando não alcançável.
+    /// Short error, without secrets, when not reachable.
     pub error: Option<String>,
 }
 
@@ -58,8 +58,8 @@ impl std::fmt::Debug for PeerClient {
 }
 
 impl PeerClient {
-    /// Lê o token e o certificado fixado, e monta o agente. `origin_user` é o usuário do painel
-    /// (ou da CLI) que age; vai no cabeçalho de origem para a trilha do par.
+    /// Reads the token and the pinned certificate, and builds the agent. `origin_user` is the user
+    /// of the panel (or of the CLI) who acts; it goes in the origin header for the peer's trail.
     pub fn new(config: &PeerConfig, origin_user: &str) -> Result<Self, PeerError> {
         config.validate()?;
         let token = read_token(&config.token_file, &config.name)?;
@@ -84,7 +84,7 @@ impl PeerClient {
         &self.name
     }
 
-    /// `path` começa com `/v1/...`; a chamada vai para `/peer/v1/...`.
+    /// `path` starts with `/v1/...`; the call goes to `/peer/v1/...`.
     pub fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, PeerError> {
         let request = self.agent.get(self.url(path)?);
         let response = self.decorate(request).call().map_err(transport)?;
@@ -113,7 +113,8 @@ impl PeerClient {
         finish(response)
     }
 
-    /// Sonda o par pelo estado do daemon. Nunca devolve `Err`: o erro vira a coluna de estado.
+    /// Probes the peer through the daemon state. Never returns `Err`: the error becomes the state
+    /// column.
     pub fn probe(&self) -> PeerStatus {
         let started = Instant::now();
         let result: Result<DaemonStatus, PeerError> = self.get("/v1/daemon");
@@ -185,7 +186,7 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
             ))
         })?;
     if (200..300).contains(&status) {
-        // Corpo vazio (204) vira `null` para tipos como `()`.
+        // An empty body (204) becomes `null` for types such as `()`.
         let raw = if raw.is_empty() {
             b"null".to_vec()
         } else {
@@ -209,7 +210,7 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
     })
 }
 
-/// Classifica o erro de transporte sem carregar URL nem cabeçalhos.
+/// Classifies the transport error without carrying the URL or headers.
 fn transport(error: ureq::Error) -> PeerError {
     match error {
         ureq::Error::Timeout(_) => PeerError::Timeout,
@@ -246,7 +247,8 @@ fn read_token(path: &Path, peer: &str) -> Result<String, PeerError> {
     if meta.permissions().mode() & 0o077 != 0 {
         return Err(bad(tr("must have mode 0600", "precisa ter modo 0600")));
     }
-    // O uid vem da syscall, não de `/proc`: sem `/proc` a checagem continua valendo (fecha, não abre).
+    // The uid comes from the syscall, not from `/proc`: without `/proc` the check still holds
+    // (fails closed, not open).
     let own = rustix::process::geteuid().as_raw();
     if meta.uid() != own && meta.uid() != 0 {
         return Err(bad(tr(
@@ -291,7 +293,8 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
-    /// Par falso: atende uma conexão, devolve `status`/`body` e entrega a requisição lida.
+    /// Fake peer: serves one connection, returns `status`/`body` and hands over the request it
+    /// read.
     fn fake_peer(status: &str, body: &str) -> (String, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

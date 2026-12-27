@@ -1,5 +1,5 @@
-//! Listeners: socket unix (identidade por `SO_PEERCRED`) e HTTP só em loopback. Cada um tem dono e
-//! termina com o desligamento do processo.
+//! Listeners: unix socket (identity by `SO_PEERCRED`) and HTTP on loopback only. Each one has an
+//! owner and ends with the shutdown of the process.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
@@ -20,7 +20,7 @@ const SOCKET_DIR_MODE: u32 = 0o755;
 
 impl Connected<IncomingStream<'_, UnixListener>> for PeerUid {
     fn connect_info(stream: IncomingStream<'_, UnixListener>) -> Self {
-        // Sem credencial legível, `None`: a autenticação nega.
+        // Without readable credentials, `None`: the authentication denies.
         Self(stream.io().peer_cred().ok().map(|cred| cred.uid()))
     }
 }
@@ -39,12 +39,12 @@ pub fn bind_http(port: u16) -> Result<TcpListener, DaemonError> {
     TcpListener::from_std(listener).map_err(|error| DaemonError::Io(error.to_string()))
 }
 
-/// Remove só um socket velho (nunca outro tipo de arquivo), abre o novo e fixa o modo. A conferência
-/// de uid na autenticação cobre a janela entre o `bind` e o `chmod`.
+/// Removes only a stale socket (never another kind of file), opens the new one and sets the mode.
+/// The uid check in the authentication covers the window between the `bind` and the `chmod`.
 pub fn bind_unix(path: &Path) -> Result<UnixListener, DaemonError> {
     if let Some(parent) = path.parent() {
-        // O modo só é fixado num diretório que o daemon criou: um pai que já existia (`/run`,
-        // `/tmp`) não é dele para mudar.
+        // The mode is only set on a directory that the daemon created: a parent that already
+        // existed (`/run`, `/tmp`) is not the daemon's to change.
         let created = !parent.exists();
         std::fs::create_dir_all(parent).map_err(|error| {
             io_error(
@@ -116,7 +116,7 @@ fn io_error(action: &str, path: &Path, error: &std::io::Error) -> DaemonError {
 }
 
 async fn wait_for_shutdown(mut signal: watch::Receiver<bool>) {
-    // Se o emissor sumir, o processo está caindo: encerrar é o certo.
+    // If the sender is gone, the process is going down: ending is the right thing.
     if signal.wait_for(|stop| *stop).await.is_err() {
         tracing::debug!("shutdown channel closed");
     }

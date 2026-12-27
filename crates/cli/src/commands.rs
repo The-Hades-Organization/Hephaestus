@@ -1,7 +1,7 @@
-//! Execução dos comandos: monta a requisição, chama o daemon e imprime o resultado.
+//! Command execution: builds the request, calls the daemon and prints the result.
 //!
-//! Cada comando escreve em `out`; com `--json` sai um objeto JSON por comando (um por linha em
-//! `logs -f` e `audit export`), com os tipos da API como estão no fio.
+//! Each command writes to `out`; with `--json` one JSON object comes out per command (one per line
+//! in `logs -f` and `audit export`), with the API types as they are on the wire.
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -36,10 +36,10 @@ use crate::error::CliError;
 use crate::render;
 use crate::trail::{self, Bounds, Filter};
 
-/// Teto do arquivo de configuração que `plan` e `apply` leem; o daemon confere o dele.
+/// Size cap of the configuration file that `plan` and `apply` read; the daemon checks its own.
 const MAX_CONFIG_BYTES: u64 = 64 * 1024;
 
-/// Teto do que `env set --stdin` lê: um arquivo de env cabe com folga, um disco inteiro não.
+/// Cap on what `env set --stdin` reads: an env file fits with room to spare, a whole disk does not.
 const MAX_STDIN_BYTES: u64 = 1024 * 1024;
 
 pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
@@ -101,7 +101,7 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
     }
 }
 
-/// Os `[[peers]]` do config, já validados pelo mesmo código que valida na subida do daemon.
+/// The config's `[[peers]]`, already validated by the same code that validates them at daemon startup.
 fn load_peers(cli: &Cli) -> Result<hephaestus_peer::Peers, CliError> {
     let config = hephaestus_daemon::config::Config::load(&cli.peers_config).map_err(|error| {
         CliError::Usage(tr!(
@@ -113,7 +113,7 @@ fn load_peers(cli: &Cli) -> Result<hephaestus_peer::Peers, CliError> {
     hephaestus_peer::Peers::new(config.peers).map_err(CliError::from)
 }
 
-/// Usuário que age, para a trilha do par (`peer:<host>/<usuário>`); `interface` é `cli` ou `mcp`.
+/// User who acts, for the peer's trail (`peer:<host>/<user>`); `interface` is `cli` or `mcp`.
 fn origin_user_of(interface: &str) -> String {
     std::env::var("USER")
         .ok()
@@ -124,7 +124,8 @@ fn origin_user_of(interface: &str) -> String {
         )
 }
 
-/// O par só aceita rótulo de ator com letras, dígitos, `.`, `_` e `-` (até 64): o resto vira `_`.
+/// The peer only accepts an actor label with letters, digits, `.`, `_` and `-` (up to 64): the rest
+/// becomes `_`.
 fn label_safe(text: &str) -> String {
     text.chars()
         .take(64)
@@ -142,8 +143,8 @@ fn origin_user() -> String {
     origin_user_of("cli")
 }
 
-/// Pares que o `hephaestus mcp` oferece no argumento `host`. Sem arquivo de config ou sem
-/// `[[peers]]` o servidor segue só com o host local; config que existe e não carrega é erro.
+/// Peers that `hephaestus mcp` offers in the `host` argument. Without a config file or without `[[peers]]`
+/// the server goes on with only the local host; a config that exists and does not load is an error.
 pub fn mcp_peers(cli: &Cli) -> Result<Option<std::sync::Arc<hephaestus_mcp::PeerHosts>>, CliError> {
     if !cli.peers_config.exists() {
         return Ok(None);
@@ -248,7 +249,7 @@ struct Printer<'a> {
 }
 
 impl Printer<'_> {
-    /// Um valor: JSON compacto com `--json`, o texto humano sem ele.
+    /// One value: compact JSON with `--json`, the human text without it.
     fn show(&mut self, value: &impl Serialize, text: &str) -> Result<(), CliError> {
         if self.json {
             let line = serde_json::to_string(value).map_err(|error| {
@@ -275,7 +276,7 @@ impl Printer<'_> {
     }
 }
 
-/// Valor que vira um segmento de caminho ou de query sem escapar dela.
+/// A value that becomes a path or query segment without escaping from it.
 fn encode(value: &str) -> String {
     let mut encoded = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -395,7 +396,7 @@ fn status(client: &Client, printer: &mut Printer<'_>) -> Result<(), CliError> {
     let status = Status {
         health: client.get("/v1/health")?,
         whoami: client.get("/v1/whoami")?,
-        // Sem `system.read` o daemon responde 403: o bloco some, o resto do status continua.
+        // Without `system.read` the daemon answers 403: the block goes away, the rest of the status goes on.
         daemon: match client.get::<DaemonStatus>("/v1/daemon?range=1h") {
             Ok(daemon) => Some(daemon),
             Err(CliError::Server { status: 403, .. }) => None,
@@ -456,7 +457,7 @@ fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Re
     }
 }
 
-/// Sem flag de mudança, lê; com, grava só o que foi pedido.
+/// Without a change flag, it reads; with one, it writes only what was asked.
 fn deploy_options(
     client: &Client,
     args: &DeployOptionsArgs,
@@ -501,7 +502,8 @@ fn deploy_options_request(args: &DeployOptionsArgs) -> Result<DeployOptionsReque
     })
 }
 
-/// A remoção é destrutiva: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+/// The removal is destructive: without a `--confirm` equal to the app's name, it does not even
+/// reach the daemon.
 fn remove_request(args: &RemoveArgs) -> Result<RemoveAppRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
         return Err(CliError::ConfirmationRefused(tr!(
@@ -622,8 +624,8 @@ fn deploy_strategy(
     printer.show(&view, &render::strategy_view(&view))
 }
 
-/// Mostra o relatório e, se a release pedida não ficou ativa, sai com erro: script e CI não
-/// podem ler um rollback automático como sucesso.
+/// Shows the report and, if the requested release did not become active, exits with an error:
+/// scripts and CI must not read an automatic rollback as success.
 fn show_deploy(report: &DeployReport, printer: &mut Printer<'_>) -> Result<(), CliError> {
     printer.show(report, &render::deploy_report(report))?;
     if report.outcome == DeployOutcome::Activated {
@@ -662,7 +664,7 @@ fn file_error(path: &Path, error: &std::io::Error) -> CliError {
     ))
 }
 
-/// sha256, arquitetura (pelo cabeçalho ELF, não pela máquina local) e tamanho do binário.
+/// sha256, architecture (from the ELF header, not from the local machine) and size of the binary.
 fn inspect_binary(path: &Path) -> Result<(String, &'static str, u64), CliError> {
     let mut file = File::open(path).map_err(|error| file_error(path, &error))?;
     let metadata = file.metadata().map_err(|error| file_error(path, &error))?;
@@ -708,7 +710,7 @@ fn inspect_binary(path: &Path) -> Result<(String, &'static str, u64), CliError> 
     Ok((sha256, arch, metadata.len()))
 }
 
-/// `e_machine` do cabeçalho ELF64 little-endian.
+/// `e_machine` of the little-endian ELF64 header.
 fn elf_arch(header: &[u8; 20]) -> Option<&'static str> {
     if &header[..4] != b"\x7fELF" || header[4] != 2 || header[5] != 1 {
         return None;
@@ -755,7 +757,8 @@ fn env(client: &Client, command: &EnvCommand, printer: &mut Printer<'_>) -> Resu
     }
 }
 
-/// O rollback troca todas as variáveis: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+/// The rollback replaces all the variables: without a `--confirm` equal to the app's name, it does
+/// not even reach the daemon.
 fn env_rollback_request(args: &EnvRollbackArgs) -> Result<EnvRollbackRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
         return Err(CliError::ConfirmationRefused(tr!(
@@ -830,7 +833,7 @@ fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange,
     })
 }
 
-/// Variáveis por pedido: abaixo do teto de alterações do daemon.
+/// Variables per request: below the daemon's cap on changes.
 const IMPORT_CHUNK: usize = 100;
 
 fn env_import(
@@ -1023,7 +1026,8 @@ fn db(client: &Client, command: &DbCommand, printer: &mut Printer<'_>) -> Result
     }
 }
 
-/// O restore sobrescreve o banco: sem `--confirm` igual ao nome do app, nem chega ao daemon.
+/// The restore overwrites the database: without a `--confirm` equal to the app's name, it does not
+/// even reach the daemon.
 fn restore_request(args: &RestoreArgs) -> Result<RestoreRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
         return Err(CliError::ConfirmationRefused(tr!(
@@ -1191,8 +1195,8 @@ fn filter_of(args: &AuditFilterArgs) -> Result<Filter, CliError> {
     )
 }
 
-/// Lê a trilha do mais novo para o mais antigo, aplicando o filtro, até `limit` registros ou o fim
-/// do intervalo. Passar de [`trail::MAX_PAGES`] páginas é erro.
+/// Reads the trail from newest to oldest, applying the filter, up to `limit` records or the end of
+/// the range. Going over [`trail::MAX_PAGES`] pages is an error.
 fn collect_trail(
     client: &Client,
     filter: &Filter,

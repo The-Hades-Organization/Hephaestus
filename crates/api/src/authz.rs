@@ -7,11 +7,11 @@ pub enum EffectView {
     Deny,
 }
 
-/// A quem o grant vale.
+/// Who the grant applies to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum GrantSubject {
-    /// Um ator pelo id completo (`cli:alice`).
+    /// An actor by its full id (`cli:alice`).
     User {
         id: String,
     },
@@ -21,7 +21,7 @@ pub enum GrantSubject {
     Any,
 }
 
-/// Onde o grant se ancora: `global`, ou um tipo (`app`) com ou sem id.
+/// Where the grant is anchored: `global`, or a kind (`app`) with or without an id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantTarget {
     pub kind: String,
@@ -50,7 +50,7 @@ pub struct GrantList {
     pub assignments: Vec<RoleAssignmentView>,
 }
 
-/// Mudança de grant ou de papel. Toda mudança passa pela governança do Strig.
+/// Grant or role change. Every change goes through Strig's governance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 #[non_exhaustive]

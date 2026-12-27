@@ -1,6 +1,6 @@
-//! Rotas de deploy: releases, rollback e domínio. O handler só traduz; a decisão de acesso, a
-//! instalação e a auditoria moram no `Manager`. O corpo do upload nunca fica inteiro em memória:
-//! os pedaços vão por um canal curto até uma tarefa que grava em disco.
+//! Deploy routes: releases, rollback and domain. The handler only translates; the access decision,
+//! the installation and the audit live in the `Manager`. The upload body is never whole in memory:
+//! the chunks go through a short channel to a task that writes to disk.
 
 use std::path::PathBuf;
 
@@ -27,7 +27,7 @@ use crate::error::ApiError;
 use crate::extract::{ApiJson, Authed};
 use crate::state::AppState;
 
-/// Pedaços na fila entre a leitura da conexão e a gravação em disco.
+/// Chunks queued between the reading of the connection and the writing to disk.
 const CHANNEL_DEPTH: usize = 8;
 
 pub fn routes() -> Router<AppState> {
@@ -228,7 +228,7 @@ async fn upload(
     }
 }
 
-/// Registra a recusa do upload e devolve o erro que o cliente vê.
+/// Records the refusal of the upload and returns the error that the client sees.
 async fn abort(state: &AppState, ticket: UploadTicket, code: ErrorCode) -> ApiError {
     if let Err(error) = state
         .blocking(move |manager| manager.abort_release(ticket, code))
@@ -255,7 +255,8 @@ fn declared_length(headers: &HeaderMap) -> Option<u64> {
         .ok()
 }
 
-/// Valor do cabeçalho, ou vazio quando falta ou não é texto: a validação recusa o vazio.
+/// Value of the header, or empty when it is missing or is not text: the validation refuses the
+/// empty one.
 fn header_text(headers: &HeaderMap, key: &str) -> String {
     headers
         .get(key)
@@ -276,7 +277,8 @@ enum BodyOutcome {
     Failed(CoreError),
 }
 
-/// Lê o corpo por pedaços e entrega a uma tarefa que grava em disco, com o teto aplicado lá.
+/// Reads the body in chunks and hands them to a task that writes to disk, with the cap applied
+/// there.
 async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
     let (sender, mut queue) = mpsc::channel::<Chunk>(CHANNEL_DEPTH);
     let writer = tokio::task::spawn_blocking(move || -> Result<Received, UploadError> {
@@ -296,13 +298,14 @@ async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
             break;
         };
         let Ok(data) = data else { continue };
-        // Falha de envio: a tarefa de gravação já parou (teto ou erro); o resultado dela diz por quê.
+        // Send failure: the writing task has already stopped (cap or error); its result says why.
         if sender.send(Chunk::Data(data)).await.is_err() {
             complete = false;
             break;
         }
     }
-    // Sem `End` a tarefa devolve `Incomplete`; falha de envio aqui também é a tarefa já parada.
+    // Without `End` the task returns `Incomplete`; a send failure here also means the task has
+    // already stopped.
     if complete && sender.send(Chunk::End).await.is_err() {
         tracing::warn!("the upload stopped being written before the end of the body");
     }

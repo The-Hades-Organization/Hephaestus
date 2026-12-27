@@ -1,24 +1,24 @@
-//! Tipos do banco gerenciado: um banco e um papel por app, com backup e restore.
+//! Types of the managed database: one database and one role per app, with backup and restore.
 
 use serde::{Deserialize, Serialize};
 
-/// Como o backup nasceu. Entra no id do backup e na listagem.
+/// How the backup came to be. Goes into the backup id and the listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum BackupKind {
-    /// Disparado pelo agendador do daemon.
+    /// Triggered by the daemon's scheduler.
     Scheduled,
-    /// Disparado por `POST .../database/backups`.
+    /// Triggered by `POST .../database/backups`.
     Manual,
-    /// Dump de segurança feito antes de um restore.
+    /// Safety dump made before a restore.
     PreRestore,
 }
 
 impl BackupKind {
     pub const ALL: [Self; 3] = [Self::Scheduled, Self::Manual, Self::PreRestore];
 
-    /// Forma textual estável: a do fio e a do nome do arquivo de backup.
+    /// Stable text form: the one on the wire and in the backup file name.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Scheduled => "scheduled",
@@ -32,18 +32,18 @@ impl BackupKind {
 pub struct BackupView {
     pub id: String,
     pub kind: BackupKind,
-    /// Instante do backup, ISO 8601 em UTC.
+    /// Instant of the backup, ISO 8601 in UTC.
     pub created_at: String,
     pub size_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupList {
-    /// Do mais novo para o mais antigo.
+    /// Newest to oldest.
     pub backups: Vec<BackupView>,
 }
 
-/// O banco de um app. Nunca leva a senha.
+/// An app's database. Never carries the password.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DatabaseView {
     pub name: String,
@@ -55,17 +55,17 @@ pub struct DatabaseView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreRequest {
-    /// Id de um backup da listagem.
+    /// Id of a backup from the listing.
     pub backup: String,
-    /// Tem de ser o nome da app: o restore sobrescreve o banco.
+    /// Must be the app's name: the restore overwrites the database.
     pub confirm: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreView {
     pub restored_backup: String,
-    /// Dump do estado anterior, feito antes de restaurar.
+    /// Dump of the previous state, made before restoring.
     pub safety_backup: String,
-    /// `true` se a app subiu e respondeu depois do restore, ou se estava parada e continua parada.
+    /// `true` if the app started and answered after the restore, or if it was stopped and stays stopped.
     pub healthy: bool,
 }

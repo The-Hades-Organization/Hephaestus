@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Corte: para o nginx, sobe o Caddy (config base do 35-caddy.sh), registra os domínios do app pela API
-# admin do Caddy e confere o HTTPS. É o único passo com indisponibilidade (alvo: minutos). `--voltar` para o
-# Caddy e religa o nginx. Idempotente. DOMAINS (variável de ambiente, hosts separados por espaço) lista só
-# os hosts que devem entrar; todos precisam resolver para esta VPS.
-# Antes: 20-dados.sh --final com o app antigo parado, 30-app.sh e 35-caddy.sh feitos e o app novo respondendo.
-# Uso: 40-corte.sh [--dry-run] [--yes] | 40-corte.sh --voltar [--dry-run]
+# Cutover: stops nginx, starts Caddy (base config from 35-caddy.sh), registers the app's domains through
+# Caddy's admin API and checks HTTPS. It is the only step with downtime (target: minutes). `--voltar` stops
+# Caddy and turns nginx back on. Idempotent. DOMAINS (environment variable, hosts separated by spaces) lists
+# only the hosts that should go in; all of them must resolve to this VPS.
+# Before: 20-dados.sh --final with the old app stopped, 30-app.sh and 35-caddy.sh done and the new app answering.
+# Usage: 40-corte.sh [--dry-run] [--yes] | 40-corte.sh --voltar [--dry-run]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -29,7 +29,8 @@ if [[ "${BACK}" == 1 ]]; then
   exit 0
 fi
 
-# Pré-condições: o app novo responde, o 35-caddy.sh rodou e cada domínio tem DNS (use DOMAINS só com os que resolvem).
+# Preconditions: the new app answers, 35-caddy.sh has run and each domain has DNS (use DOMAINS with only the
+# ones that resolve).
 if [[ "${DRY_RUN}" != 1 ]]; then
   [[ -f /etc/caddy/caddy.json ]] || die "falta a config base do Caddy: rode o 35-caddy.sh antes"
   curl -s -o /dev/null --max-time 5 "http://127.0.0.1:${APP_PORT}/" || die "o app novo não responde em ${APP_PORT}"
@@ -40,8 +41,8 @@ fi
 confirm corte
 
 start_epoch="$(date +%s)"
-# O Hephaestus grava as rotas pela API admin do Caddy: ele tem de estar no ar antes do domain set.
-# O Caddy precisa das portas 80/443, então o nginx para primeiro.
+# Hephaestus writes the routes through Caddy's admin API: Caddy has to be up before the domain set. Caddy
+# needs ports 80/443, so nginx stops first.
 log "parando o nginx (início da indisponibilidade)"
 run systemctl stop nginx
 run systemctl disable nginx
@@ -66,7 +67,7 @@ for host in "${HOSTS[@]:1}"; do
 done
 
 if [[ "${DRY_RUN}" != 1 ]]; then
-  # O Caddy obtém os certificados na primeira requisição por host (ACME): dá tempo, com teto.
+  # Caddy gets the certificates on the first request per host (ACME): give it time, with a cap.
   for host in "${HOSTS[@]}"; do
     ok=0
     for _ in $(seq 1 60); do

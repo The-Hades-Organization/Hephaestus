@@ -1,9 +1,9 @@
-//! Trilha única de auditoria: o `AuditSink` do Strig sobre a tabela `audit_log` do SQLite.
+//! Single audit trail: Strig's `AuditSink` over the SQLite `audit_log` table.
 //!
-//! O encadeamento por hash é o do Strig (nível `forensic`, `Auditor::resume_chain`,
-//! `strig::audit::verify_chain_anchored`); aqui só há armazenamento, leitura paginada e a verificação em
-//! lotes. Mutações do Hephaestus entram como registros `decision` com os dados da operação no `meta`
-//! (`docs/decisions.md`). A tabela rejeita `UPDATE` e `DELETE` por trigger.
+//! The hash chaining is Strig's (`forensic` level, `Auditor::resume_chain`,
+//! `strig::audit::verify_chain_anchored`); here there is only storage, paged reads and the
+//! verification in batches. Hephaestus mutations go in as `decision` records with the operation's
+//! data in `meta` (`docs/decisions.md`). The table rejects `UPDATE` and `DELETE` by trigger.
 
 use std::sync::Arc;
 
@@ -21,12 +21,12 @@ use crate::error::CoreError;
 use crate::store::Db;
 use crate::{Clock, iso_utc};
 
-/// Teto de itens por página de `GET /v1/audit`.
+/// Cap of items per page of `GET /v1/audit`.
 pub const MAX_PAGE: usize = 200;
 const VERIFY_BATCH: usize = 500;
 const REDACTED: &str = "***";
 const MAX_REDACT_DEPTH: usize = 8;
-/// Fragmentos (minúsculos) que marcam um nome de campo como segredo.
+/// Fragments (lower case) that mark a field name as secret.
 const SECRET_KEY_FRAGMENTS: [&str; 6] = [
     "password",
     "senha",
@@ -44,7 +44,7 @@ const META_RESULT: &str = "result";
 const META_DURATION_MS: &str = "duration_ms";
 const RESULT_OK: &str = "ok";
 
-/// Operação do Hephaestus que muda estado. O enum só cresce: o texto vai para a trilha.
+/// Hephaestus operation that changes state. The enum only grows: the text goes to the trail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation {
     AppCreate,
@@ -123,15 +123,15 @@ impl Operation {
     }
 }
 
-/// Fatos de uma operação já executada, gravados no `meta` do registro.
+/// Facts of an operation already executed, written to the record's `meta`.
 #[derive(Debug, Clone)]
 pub struct OperationReport {
     pub interface: Interface,
     pub operation: Operation,
     pub request_id: String,
-    /// Parâmetros em JSON; `redact` é aplicado na gravação.
+    /// Parameters in JSON; `redact` is applied when writing.
     pub params: serde_json::Value,
-    /// `Ok` ou o código estável do erro.
+    /// `Ok` or the stable error code.
     pub result: Result<(), ErrorCode>,
     pub duration_ms: u64,
 }
@@ -153,7 +153,7 @@ impl OperationReport {
     }
 }
 
-/// Meta de um registro que não é de operação (negação de acesso): interface e request id.
+/// Meta of a record that is not of an operation (access denial): interface and request id.
 pub fn access_meta(interface: Interface, request_id: &str) -> Attributes {
     let mut meta = Attributes::new();
     meta.insert(META_INTERFACE.into(), interface.as_str().into());
@@ -161,7 +161,7 @@ pub fn access_meta(interface: Interface, request_id: &str) -> Attributes {
     meta
 }
 
-/// Troca por `***` o valor de todo campo cujo nome sugira segredo. Profundidade limitada.
+/// Replaces with `***` the value of every field whose name suggests a secret. Limited depth.
 pub fn redact(value: &serde_json::Value) -> serde_json::Value {
     redact_at(value, 0)
 }
@@ -192,7 +192,7 @@ fn redact_at(value: &serde_json::Value, depth: usize) -> serde_json::Value {
     }
 }
 
-/// Grava cada registro do Strig como uma linha de `audit_log`.
+/// Writes each Strig record as a row of `audit_log`.
 pub struct SqliteAuditSink {
     db: Db,
 }
@@ -230,7 +230,7 @@ impl AuditSink for SqliteAuditSink {
     }
 }
 
-/// Hash do último registro gravado, para retomar a cadeia.
+/// Hash of the last record written, to resume the chain.
 pub fn last_hash(db: &Db) -> Result<Option<String>, CoreError> {
     db.with(|conn| {
         Ok(conn
@@ -243,7 +243,7 @@ pub fn last_hash(db: &Db) -> Result<Option<String>, CoreError> {
     })
 }
 
-/// Id da linha da trilha com este hash, para ligar um evento ao registro que o originou.
+/// Id of the trail row with this hash, to link an event to the record that originated it.
 pub fn id_of_hash(db: &Db, hash: &str) -> Result<Option<i64>, CoreError> {
     db.with(|conn| {
         Ok(conn
@@ -256,7 +256,7 @@ pub fn id_of_hash(db: &Db, hash: &str) -> Result<Option<i64>, CoreError> {
     })
 }
 
-/// O `Auditor` do processo: nível forensic, relógio injetado, cadeia retomada do banco.
+/// The process's `Auditor`: forensic level, injected clock, chain resumed from the database.
 pub fn new_auditor(db: &Db, clock: &Clock) -> Result<Auditor, CoreError> {
     let sink = Arc::new(SqliteAuditSink::new(db.clone()));
     let clock = Arc::clone(clock);
@@ -288,7 +288,8 @@ const fn action_text(action: AuditAction) -> &'static str {
         AuditAction::RecertOpen => "recert_open",
         AuditAction::RecertDecide => "recert_decide",
         AuditAction::RecertClose => "recert_close",
-        // O enum do Strig é `non_exhaustive`: ação futura aparece com um nome visível, não some.
+        // Strig's enum is `non_exhaustive`: a future action shows up with a visible name, it does
+        // not vanish.
         _ => "unknown",
     }
 }
@@ -300,13 +301,13 @@ const fn outcome_text(outcome: AuditOutcome) -> &'static str {
         AuditOutcome::Allowed => "allowed",
         AuditOutcome::Denied => "denied",
         AuditOutcome::Pending => "pending",
-        // Também `non_exhaustive`: resultado futuro aparece como desconhecido, nunca como sucesso.
+        // Also `non_exhaustive`: a future outcome shows up as unknown, never as success.
         _ => "unknown",
     }
 }
 
-/// Papel sem escopo dado ou tirado, na forma que a trilha grava. O `RoleChange` do Strig 1.0 não tem
-/// construtor público; a forma JSON dele é estável e é a mesma que fica no registro.
+/// Unscoped role given or taken away, in the form the trail records. Strig 1.0's `RoleChange` has
+/// no public constructor; its JSON form is stable and is the same one that stays in the record.
 pub(crate) fn unscoped_role(subject: &str, role: &str) -> Result<RoleChange, CoreError> {
     let json = serde_json::json!({ "subject": subject, "role": role });
     Ok(serde_json::from_value(json)?)
@@ -362,7 +363,7 @@ fn read_rows(db: &Db, sql: &str, bind: impl rusqlite::Params) -> Result<Vec<Row>
     })
 }
 
-/// Filtros opcionais da trilha; cada um é uma igualdade exata e todos valem juntos.
+/// Optional filters of the trail; each one is an exact equality and all of them apply together.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AuditFilter {
     pub actor: Option<String>,
@@ -370,13 +371,13 @@ pub struct AuditFilter {
     pub outcome: Option<String>,
 }
 
-/// Página da trilha, do mais novo para o mais antigo. `limit` acima de [`MAX_PAGE`] é recusado.
+/// Page of the trail, newest first. `limit` above [`MAX_PAGE`] is refused.
 pub fn page(db: &Db, before_id: Option<i64>, limit: usize) -> Result<AuditPage, CoreError> {
     page_filtered(db, before_id, limit, &AuditFilter::default())
 }
 
-/// Como [`page`], filtrando na consulta: a página sai cheia mesmo quando o filtro descarta quase
-/// tudo. Os campos vêm do JSON do registro (`actor`, `meta.op`, `outcome`).
+/// Like [`page`], filtering in the query: the page comes out full even when the filter discards
+/// almost everything. The fields come from the record's JSON (`actor`, `meta.op`, `outcome`).
 pub fn page_filtered(
     db: &Db,
     before_id: Option<i64>,
@@ -450,8 +451,8 @@ impl BadReason {
 
 type Bad = (i64, BadReason);
 
-/// Confere a cadeia inteira em lotes (memória limitada). `first_bad_id` é o id do primeiro registro
-/// com problema; em `gap` e `truncated` é o id que deveria existir e não existe.
+/// Verifies the whole chain in batches (bounded memory). `first_bad_id` is the id of the first
+/// record with a problem; in `gap` and `truncated` it is the id that should exist and does not.
 pub fn verify(db: &Db) -> Result<VerifyReport, CoreError> {
     let mut checked: u64 = 0;
     let mut last_id: i64 = 0;
@@ -515,7 +516,8 @@ fn sequence_end(db: &Db) -> Result<i64, CoreError> {
     })
 }
 
-/// Ids contíguos, JSON legível, coluna `hash` igual ao hash do registro e primeiro `prev_hash` vazio.
+/// Contiguous ids, readable JSON, `hash` column equal to the record's hash and empty first
+/// `prev_hash`.
 fn parse_batch(rows: &[Row], after_id: i64, first_batch: bool) -> (Vec<AuditRecord>, Option<Bad>) {
     let mut records = Vec::with_capacity(rows.len());
     let mut expected = after_id + 1;
@@ -550,7 +552,7 @@ fn parse_batch(rows: &[Row], after_id: i64, first_batch: bool) -> (Vec<AuditReco
     (records, problem)
 }
 
-/// `verify_chain_anchored` do Strig numa janela com o último registro do lote anterior como sobreposição.
+/// Strig's `verify_chain_anchored` on a window that overlaps the last record of the previous batch.
 fn chain_problem(
     rows: &[Row],
     records: &[AuditRecord],
@@ -565,8 +567,9 @@ fn chain_problem(
         .cloned()
         .chain(records.iter().cloned())
         .collect();
-    // A janela com sobreposição não começa na abertura da cadeia: ela parte do elo que o próprio
-    // registro repetido declara, já conferido no lote anterior. Sem sobreposição, parte da abertura.
+    // The window with overlap does not start at the opening of the chain: it starts from the link
+    // that the repeated record itself declares, already verified in the previous batch. Without
+    // overlap, it starts from the opening.
     let start = carry.and_then(|record| record.prev_hash.as_deref());
     let error = verify_chain_anchored(&window, start, None).err()?;
     let (index, reason) = match error {
@@ -574,14 +577,15 @@ fn chain_problem(
         ChainError::Broken { index } => (index, BadReason::BrokenLink),
         ChainError::Unchained { index } => (index, BadReason::Unchained),
         ChainError::NonCanonical { index } => (index, BadReason::Tampered),
-        // Âncora que não fecha é elo quebrado no começo da janela; erro futuro também reprova.
+        // An anchor that does not match is a broken link at the start of the window; a future error
+        // also fails.
         _ => (0, BadReason::BrokenLink),
     };
     let row = rows.get(index.saturating_sub(overlap)).or(rows.first())?;
     Some((row.id, reason))
 }
 
-/// Confere o hash declarado contra o recalculado, para quem lê um registro avulso.
+/// Checks the declared hash against the recomputed one, for whoever reads a single record.
 pub fn hash_matches(record: &AuditRecord) -> bool {
     record_hash(record).ok().as_deref() == record.hash.as_deref()
 }

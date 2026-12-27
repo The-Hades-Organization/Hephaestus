@@ -1,6 +1,6 @@
-//! Config declarativa no painel: a aba Config de cada app (o `hephaestus.toml` do estado atual,
-//! com download) e a tela que cola um arquivo, compara e aplica. O `Manager` decide o acesso,
-//! valida o arquivo e audita; o painel só mostra o resultado e pede a confirmação.
+//! Declarative config in the panel: the Config tab of each app (the `hephaestus.toml` of the current state,
+//! with download) and the screen where a file is pasted, compared and applied. The `Manager` decides the
+//! access, validates the file and audits; the panel only shows the result and asks for the confirmation.
 
 use askama::Template;
 use axum::extract::{Form, Path, State};
@@ -16,7 +16,7 @@ use crate::demo;
 use crate::error::PanelError;
 use crate::state::{Chrome, PanelState};
 
-/// Teto do texto colado; o do `Manager` vale por cima.
+/// Limit of the pasted text; the `Manager`'s own limit applies on top.
 const MAX_CONFIG_CHARS: usize = 64 * 1024;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
@@ -26,7 +26,7 @@ fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     })
 }
 
-// ---- aba Config ----
+// ---- Config tab ----
 
 #[derive(Template)]
 #[template(path = "declarative_export.html")]
@@ -91,7 +91,7 @@ pub async fn export_download(
         .into_response())
 }
 
-// ---- plan e apply ----
+// ---- plan and apply ----
 
 #[derive(Template)]
 #[template(path = "declarative.html")]
@@ -114,7 +114,7 @@ pub async fn page(
 pub struct ConfigForm {
     #[serde(default)]
     config: String,
-    /// Marcado: o plano pode tirar algo do ar.
+    /// Checked: the plan may take something down.
     #[serde(default)]
     confirm: Option<String>,
 }

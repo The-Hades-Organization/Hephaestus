@@ -1,5 +1,5 @@
-//! `peers list`, `peers status` e `--host` de ponta a ponta: o binário real contra um config
-//! temporário. Nenhum par real: o par em loopback não tem ninguém escutando.
+//! `peers list`, `peers status` and `--host` end to end: the real binary against a temporary
+//! config. No real peer: the peer on loopback has nobody listening.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -24,7 +24,7 @@ impl Workdir {
         Self(dir)
     }
 
-    /// Config com um par `oracle` em loopback sem ninguém escutando, e o token 0600.
+    /// Config with an `oracle` peer on loopback with nobody listening, and the 0600 token.
     fn config_with_dead_peer(&self) -> PathBuf {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
         let url = format!("http://{}", listener.local_addr().expect("addr"));

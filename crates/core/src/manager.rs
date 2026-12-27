@@ -1,6 +1,5 @@
-//! Fachada que o daemon chama. Toda operação decide o acesso no servidor, antes de carregar o
-//! recurso, e toda mutação termina na trilha de auditoria. Síncrona: o daemon a chama em
-//! `spawn_blocking`.
+//! Facade that the daemon calls. Every operation decides access on the server, before loading the resource,
+//! and every mutation ends in the audit trail. Synchronous: the daemon calls it in `spawn_blocking`.
 
 use std::collections::HashSet;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -39,7 +38,7 @@ use crate::systemd::{
 };
 use crate::{Clock, authz};
 
-/// Override nomeado da decisão de acesso da reconciliação no start: o ator `system` não tem papel.
+/// Named override of the access decision for the reconciliation at startup: the `system` actor has no role.
 const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 mod declarative;
@@ -56,21 +55,21 @@ pub use events::EventsQuery;
 mod refusal;
 mod remove;
 
-/// Dependências do `Manager`: tudo que toca o mundo entra por aqui.
+/// Dependencies of `Manager`: everything that touches the outside world comes in through here.
 pub struct ManagerDeps {
     pub db: Db,
     pub clock: Clock,
     pub apps_root: AppsRoot,
     pub services: Arc<dyn ServiceManager>,
     pub users: Arc<dyn UserProvisioner>,
-    /// Portas que um app não pode usar (a do próprio daemon).
+    /// Ports an app cannot use (the daemon's own).
     pub reserved_ports: Vec<u16>,
 }
 
 const PORT_CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 const PORT_POLL: Duration = Duration::from_millis(100);
 
-/// Unidades de apoio mostradas na faixa de saúde: rótulo e nome da unit.
+/// Supporting units shown in the health strip: label and unit name.
 const HOST_UNITS: [(&str, &str); 2] = [
     ("Caddy", "caddy.service"),
     ("Postgres", "postgresql.service"),
@@ -82,36 +81,36 @@ pub struct Manager {
     pub(crate) apps_root: AppsRoot,
     pub(crate) services: Arc<dyn ServiceManager>,
     users: Arc<dyn UserProvisioner>,
-    /// Uma criação de app por vez: conferir a conta Linux e criá-la não pode se intercalar.
+    /// One app creation at a time: checking the Linux account and creating it must not interleave.
     creating: std::sync::Mutex<()>,
     reserved_ports: Vec<u16>,
     pub(crate) logs: Arc<dyn LogSource>,
     pub(crate) log_read_timeout: Duration,
-    /// Teto da espera pela porta do app depois de `restart` ou deploy; zero desliga a espera.
+    /// Longest wait for the app's port after a `restart` or a deploy; zero turns the wait off.
     pub(crate) port_wait: Duration,
     pub(crate) authz: Authz,
     pub(crate) auditor: Arc<Auditor>,
     pub(crate) deploy: Option<Arc<DeployRuntime>>,
     postgres: Option<Arc<PostgresService>>,
     pub(crate) env_history: Option<Arc<EnvHistory>>,
-    /// Quanto tempo o histórico de disponibilidade vale (incidentes lidos das transições).
+    /// How long the availability history is kept (incidents read from the transitions).
     availability_retention: Duration,
-    /// Quem é este daemon: versão, pid e instante da subida.
+    /// Who this daemon is: version, pid and start time.
     daemon_info: DaemonInfo,
     pub(crate) instance_limits: crate::instances::InstanceLimits,
-    /// Portas temporárias do deploy azul/verde em uso agora; fora do banco porque só existem durante
-    /// o deploy.
+    /// Temporary ports of the blue/green deploy in use now; not in the database because they only
+    /// exist during the deploy.
     pub(crate) staging_ports: Arc<Mutex<HashSet<u16>>>,
     /// Certificate checks in progress.
     certificate_checks: std::sync::atomic::AtomicUsize,
 }
 
-/// O que acontece com quem não passa na checagem.
+/// What happens to a caller who fails the check.
 #[derive(Clone, Copy)]
 pub(crate) enum OnDeny {
-    /// 403: o recurso existe para quem o enxerga, mas a ação não é permitida.
+    /// 403: the resource exists for those who can see it, but the action is not allowed.
     Forbidden,
-    /// 404: quem não enxerga o recurso não sabe se ele existe.
+    /// 404: a caller who cannot see the resource does not learn whether it exists.
     Hidden,
 }
 
@@ -121,7 +120,7 @@ pub(crate) struct Allowed {
 }
 
 impl Manager {
-    /// Monta o auditor e a autorização e roda o bootstrap (grants iniciais e admin local).
+    /// Builds the auditor and the authorization and runs the bootstrap (initial grants and local admin).
     pub fn new(deps: ManagerDeps) -> Result<Self, CoreError> {
         let auditor = Arc::new(audit::new_auditor(&deps.db, &deps.clock)?);
         let authz = Authz::new(
@@ -161,44 +160,45 @@ impl Manager {
         })
     }
 
-    /// Liga o ciclo de deploy. Sem isto, as operações de deploy e de domínio respondem indisponível.
+    /// Turns on the deploy cycle. Without it, the deploy and domain operations answer unavailable.
     #[must_use]
     pub fn with_deploy(mut self, runtime: Arc<DeployRuntime>) -> Self {
         self.deploy = Some(runtime);
         self
     }
 
-    /// Liga o histórico de versões do env. Sem isto, as mudanças de env seguem sem versão e as
-    /// operações de histórico respondem conflito.
+    /// Turns on the env version history. Without it, env changes go on without a version and the
+    /// history operations answer conflict.
     #[must_use]
     pub fn with_env_history(mut self, history: Arc<EnvHistory>) -> Self {
         self.env_history = Some(history);
         self
     }
 
-    /// Teto de instâncias, faixa de portas e teto de memória total para `scale`.
+    /// Instance cap, port range and total memory cap for `scale`.
     #[must_use]
     pub fn with_instance_limits(mut self, limits: crate::instances::InstanceLimits) -> Self {
         self.instance_limits = limits;
         self
     }
 
-    /// Retenção do histórico de disponibilidade, a mesma que o daemon usa para podar.
+    /// Retention of the availability history, the same one the daemon uses to prune.
     #[must_use]
     pub const fn with_availability_retention(mut self, retention: Duration) -> Self {
         self.availability_retention = retention;
         self
     }
 
-    /// Quanto esperar a porta do app aceitar conexão depois de `restart` ou deploy sem `health_url`.
-    /// A unit fica `active` antes de o app abrir a porta; sem a espera, quem chega logo recebe recusa.
+    /// How long to wait for the app's port to accept a connection after a `restart` or a deploy
+    /// without `health_url`. The unit becomes `active` before the app opens the port; without the
+    /// wait, an early client is refused.
     #[must_use]
     pub const fn with_port_wait(mut self, timeout: Duration) -> Self {
         self.port_wait = timeout;
         self
     }
 
-    /// Espera a porta do app aceitar conexão TCP em 127.0.0.1, até `port_wait`.
+    /// Waits for the app's port to accept a TCP connection on 127.0.0.1, up to `port_wait`.
     pub(crate) fn await_port(&self, port: u16) -> Result<(), String> {
         if self.port_wait.is_zero() {
             return Ok(());
@@ -220,16 +220,16 @@ impl Manager {
         }
     }
 
-    /// Limpa `failed` e o contador de limite de inicialização antes de o Hephaestus iniciar a unit.
-    /// Melhor esforço: se falhar, o início que vem a seguir mostra o erro de verdade.
+    /// Clears `failed` and the start limit counter before Hephaestus starts the unit. Best effort:
+    /// if it fails, the start that follows shows the real error.
     pub(crate) fn reset_failed(&self, unit: &str) {
         if let Err(error) = self.services.reset_failed(unit) {
             tracing::warn!(%unit, %error, "could not clear the unit's failed state");
         }
     }
 
-    /// Reinicia a unit e espera a instância nova e a porta do app, com o mesmo teto de `restart`
-    /// e de deploy. Limite de inicialização do systemd vira erro próprio, nunca prazo estourado.
+    /// Restarts the unit and waits for the new instance and for the app's port, with the same limit as
+    /// `restart` and deploy. The systemd start limit becomes its own error, never a missed deadline.
     pub(crate) fn restart_and_wait(&self, unit: &str, port: u16) -> Result<(), CoreError> {
         self.reset_failed(unit);
         let entered_before = self.services.details(unit).active_since_ms;
@@ -253,7 +253,7 @@ impl Manager {
         })
     }
 
-    /// Liga o banco gerenciado; sem isto as operações de banco respondem conflito.
+    /// Turns on the managed database; without it the database operations answer conflict.
     pub fn with_postgres(mut self, postgres: Arc<PostgresService>) -> Self {
         self.postgres = Some(postgres);
         self
@@ -299,7 +299,7 @@ impl Manager {
         self.authz.access(&caller.actor)
     }
 
-    /// Visibilidade primeiro (`app.read`, negado = 404), depois a permissão da ação (negado = 403).
+    /// Visibility first (`app.read`, denied = 404), then the permission of the action (denied = 403).
     pub(crate) fn guard_app(
         &self,
         caller: &Caller,
@@ -332,8 +332,8 @@ impl Manager {
         let memory_bytes = instances::sum_optional(instances.iter().map(|i| i.memory_bytes));
         let cpu_usage_usec = instances::sum_optional(instances.iter().map(|i| i.cpu_usage_usec));
         let details = self.services.details(&app_instance_unit(app, 0));
-        // `.ok()` deliberado: raiz e nome já foram validados; se o layout não resolve, o app só
-        // aparece sem versão atual.
+        // `.ok()` on purpose: root and name were already validated; if the layout does not resolve,
+        // the app just shows no current version.
         let current_release = self
             .apps_root
             .layout(&app.name)
@@ -377,8 +377,8 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
-    /// O próprio daemon: uptime, versão, memória, CPU e picos, com a série da janela pedida
-    /// (`system.read`).
+    /// The daemon itself: uptime, version, memory, CPU and peaks, with the series of the requested
+    /// range (`system.read`).
     pub fn daemon_status(
         &self,
         caller: &Caller,
@@ -398,7 +398,7 @@ impl Manager {
         )
     }
 
-    /// Série de métricas de um app (`app.read`; sem visibilidade responde como inexistente).
+    /// Metrics series of an app (`app.read`; without visibility it answers as if the app did not exist).
     pub fn app_metrics(
         &self,
         caller: &Caller,
@@ -409,8 +409,8 @@ impl Manager {
         crate::metrics::series_for(&self.db, &name, range, now_ms(&self.clock)?)
     }
 
-    /// Disponibilidade de um app: estado, porcentagens, série, incidentes (`app.read`; sem
-    /// visibilidade responde como inexistente).
+    /// Availability of an app: state, percentages, series, incidents (`app.read`; without
+    /// visibility it answers as if the app did not exist).
     pub fn app_availability(
         &self,
         caller: &Caller,
@@ -428,7 +428,7 @@ impl Manager {
         )
     }
 
-    /// Estado e porcentagens de todos os apps que o chamador pode ler, numa chamada só.
+    /// State and percentages of every app the caller can read, in a single call.
     pub fn availability_summary(
         &self,
         caller: &Caller,
@@ -445,7 +445,7 @@ impl Manager {
         Ok(hephaestus_api::AvailabilitySummary { apps })
     }
 
-    /// Resumo de 24 h (30 pontos) de todos os apps que o chamador pode ler, numa chamada só.
+    /// 24 h summary (30 points) of every app the caller can read, in a single call.
     pub fn metrics_summary(
         &self,
         caller: &Caller,
@@ -465,8 +465,8 @@ impl Manager {
         })
     }
 
-    /// Estado das unidades de apoio da máquina (Caddy e Postgres), lido do systemd, para a faixa
-    /// de saúde do painel. Unit que não existe volta como `Unknown`.
+    /// State of the machine's supporting units (Caddy and Postgres), read from systemd, for the
+    /// panel's health strip. A unit that does not exist comes back as `Unknown`.
     pub fn host_services(
         &self,
         caller: &Caller,
@@ -506,9 +506,9 @@ impl Manager {
         Ok(self.view(&app))
     }
 
-    /// Insere a linha, prepara usuário, disco e unit; se a instalação falha, desfaz a linha.
+    /// Inserts the row, prepares user, disk and unit; if the installation fails, undoes the row.
     fn register_and_install(&self, request: &CreateAppRequest) -> Result<App, CoreError> {
-        // `<app>-b` é o nome da unit do slot b de `<app>`: um app com esse nome colidiria com ela.
+        // `<app>-b` is the unit name of slot b of `<app>`: an app with that name would collide with it.
         if request.name.ends_with("-b") {
             return Err(CoreError::invalid(tr(
                 "an app name cannot end in -b (reserved for the unit's slot b)",
@@ -548,7 +548,8 @@ impl Manager {
             if !had_dir && let Err(cleanup) = self.remove_app_dir(&app.name) {
                 tracing::error!(app = %app.name, error = %cleanup, "could not undo the app's directory");
             }
-            // A conta própria não existia antes desta criação: deixá-la recusaria a nova tentativa.
+            // The app's own account did not exist before this creation: leaving it behind would
+            // make the retry be refused.
             if !app.linux_user.is_default_for(&app.name)
                 && let Err(cleanup) = self.users.remove_user(&app.linux_user)
             {
@@ -559,8 +560,8 @@ impl Manager {
         Ok(app)
     }
 
-    /// Uma conta escolhida no pedido precisa ser nova: a de outro app ou a de um serviço (o
-    /// `postgres`, por exemplo) daria ao processo os arquivos e os acessos dela.
+    /// An account chosen in the request must be new: the one of another app or of a service
+    /// (`postgres`, for example) would give the process its files and its access.
     fn check_linux_user(&self, name: &AppName, user: &LinuxUser) -> Result<(), CoreError> {
         if user.is_default_for(name) {
             return Ok(());
@@ -583,7 +584,7 @@ impl Manager {
         Ok(())
     }
 
-    /// `(uid, gid)` da conta da app, para processos que rodam como ela.
+    /// `(uid, gid)` of the app's account, for processes that run as it.
     pub(crate) fn app_credentials(&self, app: &App) -> Result<Option<(u32, u32)>, CoreError> {
         self.users.credentials(&app.linux_user)
     }
@@ -609,9 +610,9 @@ impl Manager {
         )
     }
 
-    /// Reescreve as units do app (slot ativo ou unit principal, e o template com várias
-    /// instâncias) a partir do estado atual: limites e ordem de boot do PostgreSQL. Só escreve os
-    /// arquivos e recarrega o systemd; a unit em execução não reinicia.
+    /// Rewrites the app's units (active slot or main unit, plus the template when there are several
+    /// instances) from the current state: limits and boot order with PostgreSQL. It only writes the
+    /// files and reloads systemd; the running unit does not restart.
     pub(crate) fn reinstall_units(&self, app: &App) -> Result<(), CoreError> {
         let with_database = self.has_database(&app.name)?;
         let layout = self.apps_root.layout(&app.name)?;
@@ -643,7 +644,8 @@ impl Manager {
         Ok(())
     }
 
-    /// Liga ou desliga a unit no boot conforme o estado desejado: `running` sobe com a máquina.
+    /// Enables or disables the unit at boot according to the desired state: `running` starts with
+    /// the machine.
     pub(crate) fn sync_boot(&self, unit: &str, desired: DesiredState) -> Result<(), CoreError> {
         match desired {
             DesiredState::Running => self.services.enable(unit),
@@ -655,9 +657,10 @@ impl Manager {
         }
     }
 
-    /// Reconciliação na subida do daemon: app com desejado `running` e unit parada (ou falhada) é
-    /// iniciado, e a unit é religada no boot (cobre instalações anteriores à habilitação). O ator é
-    /// `system`; cada início fica na trilha como `app.start`. Devolve os apps iniciados.
+    /// Reconciliation when the daemon starts: an app whose desired state is `running` and whose
+    /// unit is stopped (or failed) is started, and the unit is enabled at boot again (this covers
+    /// installations older than the enabling). The actor is `system`; each start goes to the trail
+    /// as `app.start`. Returns the apps that were started.
     pub fn reconcile_desired(&self) -> Result<Vec<String>, CoreError> {
         let mut started = Vec::new();
         for app in self.db.list_apps()? {
@@ -725,7 +728,7 @@ impl Manager {
             params,
             |stages| self.apply_control(caller, &app, action, stages),
         )?;
-        // A troca de slot muda unit e porta: a visão sai do estado depois da mutação.
+        // The slot switch changes unit and port: the view comes from the state after the mutation.
         let mut app = self.load_app(&name)?;
         app.desired = desired;
         Ok(self.view(&app))
@@ -755,8 +758,8 @@ impl Manager {
         Ok(desired)
     }
 
-    /// Como `run_mutation`, para operação que troca de release sem downtime: as etapas da troca
-    /// (subida, saúde, rota, drenagem) que `run` anotar entram em `params.stages`.
+    /// Like `run_mutation`, for an operation that switches release without downtime: the stages of
+    /// the switch (start, health, route, drain) that `run` notes down go into `params.stages`.
     pub(crate) fn run_mutation_staged<T>(
         &self,
         caller: &Caller,
@@ -776,8 +779,8 @@ impl Manager {
         settle(outcome, audit)
     }
 
-    /// Executa a operação, mede e grava o fato na trilha mesmo quando ela falha. Se a operação deu
-    /// certo e a auditoria não gravou, o chamador recebe erro interno: sem registro, sem sucesso.
+    /// Runs the operation, measures it and writes the fact to the trail even when it fails. If the operation
+    /// worked and the audit was not written, the caller gets an internal error: no record, no success.
     pub(crate) fn run_mutation<T>(
         &self,
         caller: &Caller,
@@ -793,7 +796,7 @@ impl Manager {
         settle(outcome, audit)
     }
 
-    /// Grava o fato de uma operação já executada. O erro devolvido é o da própria gravação.
+    /// Writes the fact of an operation that already ran. The returned error is that of the write itself.
     pub(crate) fn record_operation(
         &self,
         caller: &Caller,
@@ -855,7 +858,7 @@ impl Manager {
         audit::page(&self.db, before_id, limit)
     }
 
-    /// Página da trilha com filtro aplicado na consulta (ator, operação e resultado exatos).
+    /// Page of the trail with the filter applied in the query (exact actor, operation and outcome).
     pub fn audit_page_filtered(
         &self,
         caller: &Caller,
@@ -903,8 +906,8 @@ impl Manager {
         self.authz.change(caller, change, &meta)
     }
 
-    /// Na subida: cada nome que nunca teve papel vira `admin`, pela `Governance`, com o ator `system`
-    /// (auditado). Devolve os nomes que receberam o papel agora.
+    /// At startup: each name that never had a role becomes `admin`, through `Governance`, with the
+    /// `system` actor (audited). Returns the names that got the role now.
     pub fn ensure_panel_roles(&self, names: &[String]) -> Result<Vec<String>, CoreError> {
         let mut assigned = Vec::new();
         for name in names {
@@ -925,12 +928,12 @@ impl Manager {
         })
     }
 
-    /// Para o daemon e os testes: a constante do admin inicial, documentada em `docs/decisions.md`.
+    /// For the daemon and the tests: the constant of the initial admin, documented in `docs/decisions.md`.
     pub const BOOTSTRAP_ADMIN: &'static str = authz::BOOTSTRAP_ADMIN;
 }
 
-/// Junta o resultado da operação com o da auditoria: o erro da operação vale mais que o da
-/// auditoria, e sucesso sem registro vira erro.
+/// Joins the result of the operation with that of the audit: the operation's error outranks the
+/// audit's, and a success without a record becomes an error.
 pub(crate) fn settle<T>(
     outcome: Result<T, CoreError>,
     audit: Result<(), CoreError>,
@@ -1040,7 +1043,7 @@ mod tests {
         removed: Mutex<Vec<String>>,
     }
 
-    /// Conta de serviço que já existe na máquina de teste.
+    /// Service account that already exists on the test machine.
     const SERVICE_ACCOUNT: &str = "postgres";
 
     impl UserProvisioner for FakeUsers {
@@ -1550,7 +1553,7 @@ mod tests {
                 .control_app(&root(), name, ControlAction::Start)
                 .unwrap();
         }
-        // Reboot: as units de loja e blog caem; blog tinha desejado stopped, api segue de pé.
+        // Reboot: the units of loja and blog go down; blog had desired state stopped, api stays up.
         fx.services
             .active
             .lock()
@@ -1781,7 +1784,7 @@ mod tests {
         fx.manager
             .create_app(&root(), &request("loja", 8080))
             .unwrap();
-        // Uma remoção interrompida deixou o diretório já apagado e a linha no banco.
+        // An interrupted removal left the directory already deleted and the row in the database.
         std::fs::remove_dir_all(fx.root.join("loja")).unwrap();
         fx.manager
             .remove_app(&root(), "loja", &remove_request("loja", false))

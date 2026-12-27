@@ -1,5 +1,5 @@
-//! Webhook do GitHub e rotas de release puxada por `tower::oneshot`, com uma fonte de releases em
-//! memória: assinatura HMAC, evento, repositório, deduplicação, ping e a listagem remota.
+//! GitHub webhook and pulled release routes through `tower::oneshot`, with an in-memory release
+//! source: HMAC signature, event, repository, deduplication, ping and the remote listing.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -82,7 +82,7 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Uma release (`v1.0.0`) com binário e `SHA256SUMS`; o endereço do asset é o próprio nome.
+/// One release (`v1.0.0`) with a binary and `SHA256SUMS`; the asset's address is its own name.
 struct OneRelease {
     files: HashMap<String, Vec<u8>>,
 }
@@ -319,7 +319,7 @@ fn published(repo: &str, tag: &str) -> Value {
     })
 }
 
-/// Espera o deploy de fundo aparecer na lista de releases (ele roda depois da resposta 202).
+/// Waits for the background deploy to appear in the release list (it runs after the 202 answer).
 async fn installed_versions(h: &Harness) -> Vec<String> {
     for _ in 0..100 {
         let list = root(h, Method::GET, "/v1/apps/loja/releases", None).await;
@@ -360,7 +360,7 @@ async fn a_repeated_delivery_id_does_not_deploy_twice() {
         StatusCode::ACCEPTED
     );
     installed_versions(&h).await;
-    // Dá tempo de a tarefa de fundo fechar a entrega como concluída antes da repetição.
+    // Gives the background task time to close the delivery as finished before the repeat.
     tokio::time::sleep(Duration::from_millis(300)).await;
     let again = signed_hook(&h, "release", Some("d-2"), &payload).await;
     assert_eq!(again.status, StatusCode::OK);
@@ -520,7 +520,7 @@ async fn a_run_of_a_tag_pushed_to_the_repository_still_deploys() {
     assert_eq!(installed_versions(&h).await, ["v1.0.0"]);
 }
 
-/// Pedido pelo Caddy: o socket é loopback e a origem vem no `X-Forwarded-For`.
+/// Request through Caddy: the socket is loopback and the origin comes in `X-Forwarded-For`.
 async fn hook_from(
     h: &Harness,
     app: &str,
@@ -571,7 +571,7 @@ async fn stalled_bodies_delay_a_real_delivery_but_do_not_refuse_it() {
         .flat_map(|n| (0..4).map(move |_| format!("198.51.100.{n}")))
         .map(|ip| stall(&h, ip))
         .collect();
-    // Uma máquina com um /64 inteiro conta como um endereço só.
+    // A machine with a whole /64 counts as a single address.
     stalled.extend((0..40).map(|n| stall(&h, format!("2001:db8::{n:x}"))));
     tokio::time::sleep(Duration::from_millis(200)).await;
     let real = hook_from(&h, "loja", "203.0.113.9", SECRET, Body::from("{}"), b"{}").await;

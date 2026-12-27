@@ -1,49 +1,50 @@
-//! Linha do tempo de eventos: deploys, reinícios, quedas, falta de memória e mudanças de saúde de
-//! cada app. `GET /v1/apps/{nome}/events` e `GET /v1/events` (feed global), permissão `app.read`.
+//! Event timeline: deploys, restarts, crashes, out-of-memory kills and health changes of each app.
+//! `GET /v1/apps/{name}/events` and `GET /v1/events` (global feed), permission `app.read`.
 
 use serde::{Deserialize, Serialize};
 
-/// Teto de itens por página, imposto pelo servidor.
+/// Cap of items per page, enforced by the server.
 pub const MAX_EVENTS_PAGE: usize = 200;
-/// Itens por página quando o pedido não diz.
+/// Items per page when the request does not say.
 pub const DEFAULT_EVENTS_PAGE: usize = 50;
 
-/// O que aconteceu. O enum só cresce: o texto vai para o banco e para o fio.
+/// What happened. The enum only grows: the text goes to the database and to the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum EventKind {
-    /// Release nova ativa.
+    /// New release active.
     Deploy,
-    /// Release recusada ou revertida sozinha.
+    /// Release refused or reverted by itself.
     DeployFailed,
-    /// Volta para uma release anterior, manual ou automática.
+    /// Return to an earlier release, manual or automatic.
     Rollback,
     Start,
     Stop,
     Restart,
-    /// A unit falhou ou o systemd a reiniciou depois de uma falha.
+    /// The unit failed or systemd restarted it after a failure.
     Crash,
-    /// O kernel matou um processo do app por falta de memória (`oom_kill` da cgroup).
+    /// The kernel killed a process of the app for lack of memory (`oom_kill` of the cgroup).
     OomKill,
-    /// A checagem de disponibilidade passou a falhar.
+    /// The availability check started to fail.
     HealthDown,
-    /// A checagem de disponibilidade voltou a responder.
+    /// The availability check answers again.
     HealthUp,
-    /// Variáveis de ambiente alteradas (só os nomes vão no detalhe).
+    /// Environment variables changed (only the names go in the detail).
     EnvChanged,
-    /// O systemd reiniciou o app várias vezes entre duas amostras.
+    /// Systemd restarted the app several times between two samples.
     RestartBurst,
-    /// Deploy azul/verde: a release nova subiu na porta temporária e passou na saúde.
+    /// Blue/green deploy: the new release came up on the temporary port and passed health.
     DeployStaged,
-    /// Deploy azul/verde: a rota do Caddy passou para a release nova.
+    /// Blue/green deploy: the Caddy route moved to the new release.
     DeploySwitched,
-    /// Deploy azul/verde: a release antiga foi drenada e parada; a nova está na porta oficial.
+    /// Blue/green deploy: the old release was drained and stopped; the port of the new one is now
+    /// the app's port.
     DeployDrained,
 }
 
 impl EventKind {
-    /// Todos os tipos, na ordem do enum.
+    /// All the kinds, in the order of the enum.
     pub const ALL: [Self; 15] = [
         Self::Deploy,
         Self::DeployFailed,
@@ -62,7 +63,7 @@ impl EventKind {
         Self::DeployDrained,
     ];
 
-    /// Forma textual do fio e do banco.
+    /// Text form on the wire and in the database.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Deploy => "deploy",
@@ -87,7 +88,7 @@ impl EventKind {
         Self::ALL.into_iter().find(|kind| kind.as_str() == text)
     }
 
-    /// Eventos que merecem aparecer no resumo da Frota: o que mexe com a disponibilidade do app.
+    /// Events that deserve to show in the Fleet summary: what affects the availability of the app.
     pub const fn is_notable(self) -> bool {
         match self {
             Self::Deploy
@@ -109,45 +110,45 @@ impl EventKind {
     }
 }
 
-/// Um evento da linha do tempo.
+/// An event of the timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventView {
     pub id: i64,
     pub app: String,
     pub kind: EventKind,
-    /// Instante, ISO 8601 em UTC.
+    /// Time, ISO 8601 in UTC.
     pub at: String,
-    /// Quem fez (`cli:…`, `panel:…`, `mcp:…`); ausente nos eventos observados.
+    /// Who did it (`cli:…`, `panel:…`, `mcp:…`); absent in observed events.
     #[serde(default)]
     pub actor: Option<String>,
-    /// Texto curto, sem segredo.
+    /// Short text, without secrets.
     #[serde(default)]
     pub detail: Option<String>,
-    /// Id do registro na trilha de auditoria, quando o evento nasce de uma ação.
+    /// Id of the record in the audit trail, when the event comes from an action.
     #[serde(default)]
     pub audit_id: Option<i64>,
-    /// Release envolvida (deploy, rollback).
+    /// Release involved (deploy, rollback).
     #[serde(default)]
     pub release: Option<String>,
 }
 
-/// Página de eventos, do mais novo para o mais antigo.
+/// Page of events, newest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventPage {
     pub events: Vec<EventView>,
-    /// Passe em `before_id` para a página seguinte; ausente na última.
+    /// Pass it in `before_id` for the next page; absent on the last one.
     #[serde(default)]
     pub next_before_id: Option<i64>,
 }
 
-/// Último evento relevante de um app, para o resumo da Frota.
+/// Last relevant event of an app, for the Fleet summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventSummaryRow {
     pub app: String,
     pub last: EventView,
 }
 
-/// `GET /v1/events/summary`: o último evento relevante de cada app visível ao chamador.
+/// `GET /v1/events/summary`: the last relevant event of each app visible to the caller.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct EventSummary {
     pub apps: Vec<EventSummaryRow>,

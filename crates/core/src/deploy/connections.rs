@@ -1,20 +1,20 @@
-//! Conexões abertas na porta de uma instância, para medir a drenagem da release antiga.
+//! Open connections on an instance's port, to measure the drain of the old release.
 //!
-//! A fonte é a tabela de sockets do kernel (`/proc/net/tcp` e `tcp6`): não depende de o Caddy
-//! expor métricas (o `metrics` do servidor vem desligado), não abre processo nem gasta memória
-//! além de uma leitura pequena. O custo é contar também a sonda de saúde, que dura um instante.
+//! The source is the kernel's socket table (`/proc/net/tcp` and `tcp6`): it does not depend on Caddy
+//! exposing metrics (the server's `metrics` comes turned off), and it opens no process and spends no
+//! memory beyond a small read. The cost is that it also counts the health probe, which lasts an instant.
 
 use std::fs;
 use std::io::Read;
 
-/// Estado `TCP_ESTABLISHED` na tabela do kernel.
+/// `TCP_ESTABLISHED` state in the kernel table.
 const TCP_ESTABLISHED: &str = "01";
-/// Teto de leitura de cada tabela: 1 MiB cobre milhares de sockets.
+/// Read cap of each table: 1 MiB covers thousands of sockets.
 const TABLE_READ_CAP: u64 = 1024 * 1024;
 
-/// Quantas conexões estão estabelecidas numa porta local. Atrás de trait para testar sem kernel.
+/// How many connections are established on a local port. Behind a trait to test without a kernel.
 pub trait ConnectionCounter: Send + Sync {
-    /// `None` quando não dá para medir (sem `/proc`, tabela ilegível).
+    /// `None` when it cannot be measured (no `/proc`, unreadable table).
     fn established(&self, port: u16) -> Option<u32>;
 }
 
@@ -45,7 +45,7 @@ fn read_capped(path: &str) -> Option<String> {
     Some(text)
 }
 
-/// Conta as linhas `ESTABLISHED` cujo endereço local termina na porta (`0100007F:1F90 ...`).
+/// Counts the `ESTABLISHED` lines whose local address ends in the port (`0100007F:1F90 ...`).
 pub fn count_established(table: &str, port: u16) -> u32 {
     let wanted = format!(":{port:04X}");
     let count = table

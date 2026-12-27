@@ -1,5 +1,6 @@
-//! Operações de deploy do `Manager`: listar, receber e ativar uma release, voltar para outra e
-//! ligar domínios. Cada mutação decide o acesso antes de ler o corpo e termina na auditoria.
+//! Deploy operations of the `Manager`: list, receive and activate a release, go back to another one
+//! and attach domains. Every mutation decides access before reading the body and ends in the audit
+//! trail.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,11 +33,11 @@ use crate::layout::AppLayout;
 use crate::manager::{Manager, now_ms, settle};
 use crate::systemd::observed_from;
 
-/// Teto de aliases por app: a rota do Caddy cresce com eles.
+/// Cap of aliases per app: the Caddy route grows with them.
 const MAX_ALIASES: usize = 8;
 const PART_SUFFIX: &str = ".part";
 const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
-/// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
+/// Cap of the wait until the restarted unit is another instance, and the step of the check.
 const NEW_INSTANCE_TIMEOUT: Duration = Duration::from_secs(30);
 const NEW_INSTANCE_POLL: Duration = Duration::from_millis(100);
 fn msg_migration_two_versions() -> &'static str {
@@ -54,15 +55,15 @@ fn msg_start_limit() -> &'static str {
     )
 }
 
-/// Cabeçalhos do upload, ainda como texto.
+/// Upload headers, still as text.
 pub struct ReleaseHeaders<'a> {
     pub version: &'a str,
     pub sha256: &'a str,
     pub arch: &'a str,
 }
 
-/// Upload autorizado e em andamento. Segura o trava da app até o fim; o arquivo parcial some se o
-/// bilhete é largado sem ser concluído.
+/// Authorized upload in progress. Holds the app's lock until the end; the partial file is removed
+/// if the ticket is dropped without being finished.
 pub struct UploadTicket {
     pub(super) app: AppName,
     pub(super) version: Version,
@@ -74,7 +75,8 @@ pub struct UploadTicket {
     pub(super) temp_path: PathBuf,
     pub(super) max_bytes: u64,
     pub(super) _guard: AppGuard,
-    /// De onde veio o artefato, quando não é upload (`source`, `repo`, `tag`): entra na auditoria.
+    /// Where the artifact came from, when it is not an upload (`source`, `repo`, `tag`): it goes
+    /// into the audit trail.
     pub(super) source: Option<serde_json::Value>,
 }
 
@@ -111,26 +113,26 @@ impl Drop for UploadTicket {
     }
 }
 
-/// Saída da ativação de uma release, antes de virar `DeployReport`.
+/// Output of a release activation, before it becomes a `DeployReport`.
 pub(crate) struct Activation {
     pub(crate) outcome: DeployOutcome,
     pub(crate) current: Option<Version>,
     pub(crate) health_ok: bool,
     pub(crate) reason: Option<String>,
-    /// Há volta automática a registrar na auditoria (só o reinício a faz; no azul/verde a
-    /// release antiga nunca saiu do ar).
+    /// There is an automatic rollback to record in the audit trail (only the restart does one; in
+    /// blue/green the old release never went down).
     pub(crate) audit_rollback: bool,
-    /// Medidas da drenagem da release antiga (só no deploy sem downtime que ficou).
+    /// Measurements of the old release's drain (only in a deploy without downtime that stayed).
     pub(crate) drain: Option<DrainReport>,
 }
 
-/// Fatos do deploy que só aparecem durante a ativação e entram na auditoria e no relatório.
+/// Deploy facts that only show up during the activation and go into the audit trail and the report.
 #[derive(Default)]
 struct DeployExtras {
     migration_output: Option<String>,
     migration_check: Vec<String>,
     audit_rollback: bool,
-    /// Etapas da troca de slot, para a auditoria.
+    /// Steps of the slot switch, for the audit trail.
     stages: Vec<String>,
 }
 
@@ -149,7 +151,7 @@ impl Manager {
         Ok(ReleaseList { releases })
     }
 
-    /// Autoriza e valida o pedido antes de qualquer byte do corpo ser lido.
+    /// Authorizes and validates the request before any byte of the body is read.
     pub fn begin_release(
         &self,
         caller: &Caller,
@@ -217,7 +219,8 @@ impl Manager {
         })
     }
 
-    /// O corpo foi recusado antes do fim (teto, conexão caída): grava o fato e solta o bilhete.
+    /// The body was refused before the end (cap, dropped connection): records the fact and releases
+    /// the ticket.
     pub fn abort_release(&self, ticket: UploadTicket, code: ErrorCode) -> Result<(), CoreError> {
         self.record_operation(
             &ticket.caller,
@@ -229,7 +232,8 @@ impl Manager {
         )
     }
 
-    /// Confere, instala, migra, troca e verifica a saúde; volta sozinho se a release não sobe.
+    /// Verifies, installs, migrates, switches and checks health; goes back by itself if the release
+    /// does not come up.
     pub fn finish_release(
         &self,
         ticket: UploadTicket,
@@ -383,7 +387,8 @@ impl Manager {
         Ok(release)
     }
 
-    /// Roda o comando de migração da app, se houver. Falhou: a release nova não fica instalada.
+    /// Runs the app's migration command, if there is one. On failure the new release does not stay
+    /// installed.
     fn migrate_or_remove(
         &self,
         runtime: &DeployRuntime,
@@ -427,8 +432,9 @@ impl Manager {
             }
         };
         if !report.success {
-            // A saída não entra na trilha, que todo `leitor` lê e que não pode ser corrigida depois.
-            // Sem release não há relatório de deploy: ela só existe no log do daemon.
+            // The output does not go into the trail, which every `reader` can read
+            // and which cannot be corrected later. Without a release there is no deploy report: the
+            // output only exists in the daemon's log.
             tracing::warn!(app = %app.name, output = %report.output, "the migration failed");
             self.discard_release(layout, &app.name, &release.version);
             let reason = report.reason.as_deref().unwrap_or(tr("failed", "falhou"));
@@ -447,7 +453,7 @@ impl Manager {
         }
     }
 
-    /// Troca os links, reinicia e confere a saúde. Falhou: restaura os links e reinicia.
+    /// Switches the links, restarts and checks health. On failure: restores the links and restarts.
     fn activate(
         &self,
         runtime: &DeployRuntime,
@@ -530,9 +536,9 @@ impl Manager {
         }
     }
 
-    /// Reinicia as instâncias uma de cada vez e espera a saúde de cada uma antes de passar à
-    /// próxima, para o balanceador nunca ficar sem instância boa. O erro é o motivo, sem detalhe
-    /// interno.
+    /// Restarts the instances one at a time and waits for the health of each one before moving to
+    /// the next, so the load balancer is never left without a good instance. The error is the
+    /// reason, without internal detail.
     fn restart_and_check(
         &self,
         runtime: &DeployRuntime,
@@ -552,8 +558,9 @@ impl Manager {
         Ok(())
     }
 
-    /// Depois de uma troca de slot a unit ativa roda `releases/<v>` fixa, não o link `current`.
-    /// O reinício simples troca só o link: sem refazer a unit, ele subiria o binário antigo.
+    /// After a slot switch the active unit runs a fixed `releases/<v>`, not the `current` link. The
+    /// plain restart only switches the link: without rewriting the unit, it would start the old
+    /// binary.
     fn repin_active_unit(&self, runtime: &DeployRuntime, app: &App) -> Result<(), String> {
         let slots_used = self.db.standby_port(&app.name).map_err(|error| {
             tracing::warn!(app = %app.name, error = %error, "could not read the app's slots");
@@ -613,10 +620,10 @@ impl Manager {
         self.await_healthy(runtime, config, unit, health_port)
     }
 
-    /// `RestartUnit` volta assim que o job entra na fila: até o processo antigo terminar, a unit
-    /// ainda está `active` e a porta ainda responde com a release velha. A instância nova é a que
-    /// entrou em `active` depois de `entered_before` (`ActiveEnterTimestamp`). Sem esse dado
-    /// (supervisor que não o informa) não há o que esperar.
+    /// `RestartUnit` returns as soon as the job is queued: until the old process ends, the unit is
+    /// still `active` and the port still answers with the old release. The new instance is the one
+    /// that became `active` after `entered_before` (`ActiveEnterTimestamp`). Without that value (a
+    /// supervisor that does not report it) there is nothing to wait for.
     pub(crate) fn await_new_instance(
         &self,
         unit: &str,
@@ -702,7 +709,7 @@ impl Manager {
         }
     }
 
-    /// Mantém as últimas N releases; nunca apaga a atual nem a anterior.
+    /// Keeps the last N releases; never deletes the current one nor the previous one.
     fn apply_retention(&self, runtime: &DeployRuntime, layout: &AppLayout, app: &AppName) {
         let releases = match self.db.list_releases(app) {
             Ok(releases) => releases,
@@ -722,7 +729,7 @@ impl Manager {
         }
     }
 
-    /// Volta para a release pedida (ou a anterior, se `release` é nulo).
+    /// Goes back to the requested release (or to the previous one, if `release` is null).
     pub fn rollback_release(
         &self,
         caller: &Caller,
@@ -824,7 +831,8 @@ impl Manager {
         })
     }
 
-    /// Liga um domínio à app: grava no banco e cria a rota no Caddy; se o Caddy recusa, desfaz.
+    /// Attaches a domain to the app: writes it to the database and creates the route in Caddy; if
+    /// Caddy refuses, undoes it.
     pub fn set_domain(
         &self,
         caller: &Caller,
@@ -859,8 +867,8 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
-    /// Acrescenta um alias (outro host para o mesmo app). Exige o domínio principal; repetir um
-    /// alias que já existe não muda nada.
+    /// Adds an alias (another host for the same app). Requires the primary domain; repeating an
+    /// alias that already exists changes nothing.
     pub fn add_alias(
         &self,
         caller: &Caller,
@@ -909,7 +917,7 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
-    /// Remove um alias; o que não existe não é erro.
+    /// Removes an alias; one that does not exist is not an error.
     pub fn remove_alias(
         &self,
         caller: &Caller,
@@ -941,7 +949,8 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
-    /// Troca o principal e mantém os aliases; `None` remove o principal e os aliases junto.
+    /// Changes the primary and keeps the aliases; `None` removes the primary together with the
+    /// aliases.
     fn change_domain(&self, name: &AppName, domain: Option<&Domain>) -> Result<(), CoreError> {
         let app = self.load_app(name)?;
         let aliases = match domain {
@@ -956,7 +965,8 @@ impl Manager {
         self.change_hosts(&app, domain.cloned(), aliases)
     }
 
-    /// Grava os hosts no banco e refaz a rota no Caddy; se o Caddy recusa, desfaz o banco.
+    /// Writes the hosts to the database and rebuilds the route in Caddy; if Caddy refuses, undoes
+    /// the database change.
     fn change_hosts(
         &self,
         app: &App,
@@ -994,7 +1004,7 @@ impl Manager {
             None => caddy.remove_route(&app.name),
         };
         if let Err(error) = applied {
-            // Desfazer devolve também os cabeçalhos que a troca de hosts podou.
+            // Undoing also gives back the headers that the change of hosts pruned.
             let revert = self
                 .db
                 .replace_hosts(&app.name, app.domain.as_ref(), &app.aliases, now)

@@ -28,7 +28,8 @@ struct PageParams {
     outcome: Option<String>,
 }
 
-/// Texto de filtro curto e sem controle: vira parâmetro da consulta, mas o teto evita lixo.
+/// Filter text must be short and free of control characters: it becomes a query parameter, but the
+/// cap keeps garbage out.
 const MAX_FILTER_LEN: usize = 128;
 
 fn filter_of(params: &PageParams) -> Result<AuditFilter, ApiError> {
@@ -50,7 +51,7 @@ fn filter_of(params: &PageParams) -> Result<AuditFilter, ApiError> {
     })
 }
 
-/// Pedido acima do teto é recusado, não encurtado em silêncio.
+/// A request above the cap is refused, not silently shortened.
 fn page_size(requested: Option<usize>) -> Result<usize, ApiError> {
     let limit = requested.unwrap_or(DEFAULT_PAGE);
     if (1..=MAX_PAGE).contains(&limit) {

@@ -1,5 +1,5 @@
-//! Erro da fronteira HTTP: código estável de enum mais mensagem. O detalhe de erro interno fica no
-//! log do servidor, nunca na resposta.
+//! Error at the HTTP boundary: stable enum code plus a message. The detail of an internal error stays in the
+//! server log, never in the response.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -67,7 +67,7 @@ impl ApiError {
             ErrorCode::HeaderNotAllowed | ErrorCode::HeaderValueInvalid => StatusCode::BAD_REQUEST,
             ErrorCode::UpstreamUnavailable => StatusCode::BAD_GATEWAY,
             ErrorCode::RateLimited => StatusCode::TOO_MANY_REQUESTS,
-            // `ErrorCode` é `non_exhaustive`: um código novo sem status explícito é falha do servidor.
+            // `ErrorCode` is `non_exhaustive`: a new code without an explicit status is a server failure.
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }

@@ -1,4 +1,4 @@
-//! Saída humana dos comandos. Funções puras: recebem os tipos da API e devolvem texto.
+//! Human output of the commands. Pure functions: they receive the API types and return text.
 
 use hephaestus_api::tr;
 use hephaestus_api::{
@@ -9,7 +9,7 @@ use hephaestus_api::{
 };
 use serde::Serialize;
 
-/// Nome do enum como ele vai no fio (`running`, `allow`...).
+/// Name of the enum as it goes on the wire (`running`, `allow`...).
 fn label<T: Serialize>(value: &T) -> String {
     serde_json::to_value(value)
         .ok()
@@ -136,7 +136,7 @@ pub fn app_table(apps: &[AppView]) -> String {
     )
 }
 
-/// `n/m`: instâncias no ar sobre o total. Servidor sem instâncias na resposta conta uma só.
+/// `n/m`: instances up out of the total. A server without instances in the response counts as one.
 fn instance_ratio(app: &AppView) -> String {
     if app.instances.is_empty() {
         let running = usize::from(app.observed_state == ObservedState::Running);
@@ -568,7 +568,7 @@ pub fn deploy_report(report: &DeployReport) -> String {
     lines.join("\n")
 }
 
-/// Uma linha com as medidas da drenagem; `?` onde a contagem de conexões não pôde ser lida.
+/// One line with the drain measurements; `?` where the connection count could not be read.
 pub fn drain_line(drain: &hephaestus_api::DrainReport) -> String {
     let count = |value: Option<u32>| value.map_or_else(|| "?".to_string(), |n| n.to_string());
     tr!(
@@ -744,7 +744,7 @@ fn subject(subject: &GrantSubject) -> String {
     }
 }
 
-/// Tabela de colunas alinhadas à esquerda, separadas por dois espaços.
+/// Table of left-aligned columns, separated by two spaces.
 fn table<const N: usize>(header: [&str; N], rows: &[[String; N]]) -> String {
     let mut widths = header.map(|cell| cell.chars().count());
     for row in rows {
@@ -855,8 +855,8 @@ pub fn restore_view(view: &RestoreView) -> String {
     .join("\n")
 }
 
-/// Tamanho com unidade legível: bytes abaixo de 1 KB, KB abaixo de 1 MB, MB com uma casa abaixo
-/// de 10 MB e MB inteiro daí em diante (truncado, sem arredondar para cima).
+/// Size with a readable unit: bytes below 1 KB, KB below 1 MB, MB with one decimal below 10 MB and
+/// whole MB from there on (truncated, never rounded up).
 fn human_size(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = 1024 * KB;
@@ -895,7 +895,7 @@ fn duration(secs: u64) -> String {
     }
 }
 
-/// Linha do tempo: um evento por linha, do mais novo para o mais antigo.
+/// Timeline: one event per line, newest first.
 pub fn events(page: &EventPage, with_app: bool) -> String {
     if page.events.is_empty() {
         return tr("no events in the period", "nenhum evento no período").to_string();
@@ -928,7 +928,7 @@ pub fn events(page: &EventPage, with_app: bool) -> String {
     out.trim_end().to_string()
 }
 
-/// Disponibilidade de um app: o estado atual, as três janelas e os últimos incidentes.
+/// Availability of an app: the current state, the three windows and the latest incidents.
 pub fn availability(report: &AvailabilityReport) -> String {
     let mut out = format!("{}: {}", report.app, state_label(report.state));
     if let Some(since) = &report.since {

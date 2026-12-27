@@ -1,4 +1,5 @@
-//! Senha do papel do app e a URL de conexão. A senha nunca vai para log, auditoria nem resposta.
+//! Password of the app's role and the connection URL. The password never goes to a log, audit record or
+//! response.
 
 use std::fmt;
 use std::io::Read;
@@ -9,17 +10,17 @@ use hephaestus_api::tr;
 
 const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 pub const PASSWORD_LEN: usize = 32;
-/// Maior múltiplo de 62 abaixo de 256: bytes a partir daqui são descartados para o sorteio não
-/// favorecer os primeiros símbolos do alfabeto.
+/// Largest multiple of 62 below 256: bytes from here on are discarded so that the draw does not favour the
+/// first symbols of the alphabet.
 const REJECT_FROM: u8 = 248;
 const URANDOM: &str = "/dev/urandom";
 
-/// Fonte de bytes aleatórios, injetável para os testes serem determinísticos.
+/// Source of random bytes, injectable so that the tests are deterministic.
 pub trait RandomSource: Send + Sync {
     fn fill(&self, buf: &mut [u8]) -> Result<(), CoreError>;
 }
 
-/// `/dev/urandom` do kernel.
+/// The kernel's `/dev/urandom`.
 pub struct OsRandom;
 
 impl RandomSource for OsRandom {
@@ -35,7 +36,7 @@ impl RandomSource for OsRandom {
     }
 }
 
-/// Senha gerada. Só letras e dígitos: entra em SQL e em URL sem escape.
+/// Generated password. Only letters and digits: it goes into SQL and URLs without escaping.
 pub struct Password(String);
 
 impl Password {
@@ -54,7 +55,7 @@ impl Password {
         Ok(Self(text))
     }
 
-    /// O texto da senha. Quem chama é responsável por não o registrar.
+    /// The text of the password. The caller is responsible for not logging it.
     pub fn expose(&self) -> &str {
         &self.0
     }
@@ -66,7 +67,7 @@ impl fmt::Debug for Password {
     }
 }
 
-/// Troca a senha por `***` num texto (saída de erro de `psql`, que pode ecoar o comando).
+/// Replaces the password with `***` in a text (error output of `psql`, which can echo the command).
 pub fn scrub(text: &str, password: &Password) -> String {
     text.replace(password.expose(), "***")
 }
@@ -83,9 +84,9 @@ fn percent_encode(text: &str) -> String {
     out
 }
 
-/// `DATABASE_URL` do app, pelo socket local do Postgres. O diretório do socket vai codificado na
-/// autoridade (`@%2Fvar%2Frun%2Fpostgresql/`): clientes que ignoram parâmetros da query (tokio_postgres,
-/// por exemplo) iriam por TCP em `localhost`, que pode ser outro servidor.
+/// The app's `DATABASE_URL`, through the local Postgres socket. The socket directory is encoded in the
+/// authority (`@%2Fvar%2Frun%2Fpostgresql/`): clients that ignore query parameters (tokio_postgres, for
+/// example) would go over TCP to `localhost`, which can be another server.
 pub fn database_url(role: &str, password: &Password, database: &str, socket_dir: &Path) -> String {
     format!(
         "postgresql://{}:{}@{}/{}",
@@ -96,8 +97,8 @@ pub fn database_url(role: &str, password: &Password, database: &str, socket_dir:
     )
 }
 
-/// Converte a forma antiga (`@localhost/<banco>?host=<socket>`) para a atual, mantendo usuário e senha.
-/// `None` se a URL já está na forma atual ou não é a forma antiga.
+/// Converts the old form (`@localhost/<database>?host=<socket>`) to the current one, keeping user and
+/// password. `None` if the URL is already in the current form or is not the old form.
 pub fn upgrade_legacy_url(url: &str) -> Option<String> {
     let (userinfo, rest) = url
         .strip_prefix("postgresql://")?
@@ -115,7 +116,7 @@ pub mod tests {
 
     use super::*;
 
-    /// Bytes de uma sequência fixa, repetida.
+    /// Bytes of a fixed, repeated sequence.
     pub struct CountingRandom(pub Mutex<u8>);
 
     impl Default for CountingRandom {
@@ -141,7 +142,7 @@ pub mod tests {
         }
     }
 
-    /// Alterna um byte descartável (255) com o byte 3.
+    /// Alternates a byte to be discarded (255) with the byte 3.
     struct Alternating;
 
     impl RandomSource for Alternating {

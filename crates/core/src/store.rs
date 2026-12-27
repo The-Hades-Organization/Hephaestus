@@ -1,8 +1,8 @@
-//! Estado em SQLite (modo WAL) com migrações versionadas embutidas no binário.
+//! State in SQLite (WAL mode) with versioned migrations embedded in the binary.
 //!
-//! Instantes são `INTEGER` em milissegundos UTC (`iso_utc` formata para a borda). Toda consulta usa
-//! parâmetros. O `Db` serializa o acesso com um mutex: quem chama o `Auditor` do Strig nunca
-//! segura esse lock, porque o sink de auditoria usa o mesmo `Db`.
+//! Instants are `INTEGER` in UTC milliseconds (`iso_utc` formats them for the edge). Every query
+//! uses parameters. `Db` serializes access with a mutex: whoever calls Strig's `Auditor` never
+//! holds that lock, because the audit sink uses the same `Db`.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,7 +22,8 @@ use crate::headers::{MAX_HEADERS_PER_APP, ResponseHeader};
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
-/// rusqlite 0.41 não liga `usize` a uma coluna: o índice de instância vira `i64` ou a operação falha.
+/// rusqlite 0.41 does not bind `usize` to a column: the instance index becomes an `i64` or the
+/// operation fails.
 pub(crate) fn instance_column(index: usize) -> Result<i64, CoreError> {
     i64::try_from(index).map_err(|_| {
         CoreError::Invalid(
@@ -35,8 +36,8 @@ pub(crate) fn instance_column(index: usize) -> Result<i64, CoreError> {
     })
 }
 
-/// Uma migração. `down` é o texto de como voltar e se perde dado: migração aplicada não se edita e
-/// o código anterior continua rodando sobre o esquema novo (só se adiciona, remove-se depois).
+/// A migration. `down` is the text on how to go back and whether data is lost: an applied migration is
+/// never edited and the previous code keeps running on the new schema (only add now, remove later).
 pub struct Migration {
     pub version: i64,
     pub name: &'static str,
@@ -411,12 +412,12 @@ pub const MIGRATIONS: &[Migration] = &[
     },
 ];
 
-/// Conexão única, compartilhada entre threads.
+/// Single connection, shared between threads.
 #[derive(Clone)]
 pub struct Db(Arc<Mutex<Connection>>);
 
 impl Db {
-    /// Abre (ou cria) o arquivo, liga WAL e chaves estrangeiras e aplica as migrações pendentes.
+    /// Opens (or creates) the file, turns on WAL and foreign keys and applies the pending migrations.
     pub fn open(path: &Path, clock: &Clock) -> Result<Self, CoreError> {
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
@@ -434,7 +435,7 @@ impl Db {
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 
-    /// Executa `f` com a conexão. Mantenha curto: sem rede, sem chamar o `Auditor`.
+    /// Runs `f` with the connection. Keep it short: no network, no calls to `Auditor`.
     pub fn with<R>(
         &self,
         f: impl FnOnce(&mut Connection) -> Result<R, CoreError>,
@@ -475,7 +476,7 @@ impl Db {
         })
     }
 
-    /// Desfaz um cadastro cuja instalação falhou.
+    /// Undoes a registration whose installation failed.
     pub fn delete_app(&self, name: &AppName) -> Result<(), CoreError> {
         self.with(|conn| {
             conn.execute("DELETE FROM apps WHERE name = ?1", params![name.as_str()])?;
@@ -519,7 +520,7 @@ impl Db {
         })
     }
 
-    /// Porta do slot parado, se o app já fez um deploy sem downtime.
+    /// Port of the stopped slot, if the app already had a deploy without downtime.
     pub fn standby_port(&self, app: &AppName) -> Result<Option<u16>, CoreError> {
         self.with(|conn| {
             Ok(conn
@@ -532,7 +533,7 @@ impl Db {
         })
     }
 
-    /// Guarda a porta do slot parado (o slot ativo segue sendo o `a`). Só vale uma vez por app.
+    /// Stores the port of the stopped slot (the active slot is still `a`). Only takes effect once per app.
     pub fn reserve_standby_port(&self, app: &AppName, port: u16) -> Result<(), CoreError> {
         self.with(|conn| {
             conn.execute(
@@ -544,9 +545,9 @@ impl Db {
         })
     }
 
-    /// Confirma a troca de slot numa transação: `apps.port` passa a ser a do slot que entrou e o
-    /// slot que saiu guarda a porta antiga. Falha se não há porta reservada ou se o slot ativo
-    /// não é o esperado (outra troca correu no meio).
+    /// Confirms the slot switch in a transaction: `apps.port` becomes that of the slot that came in
+    /// and the slot that went out keeps the old port. Fails if there is no reserved port or if the
+    /// active slot is not the expected one (another switch ran in between).
     pub fn swap_slot(&self, app: &AppName, from: Slot, to: Slot) -> Result<(), CoreError> {
         self.with(|conn| {
             let tx = conn.transaction()?;
@@ -568,8 +569,8 @@ impl Db {
                 params![app.as_str()],
                 |row| row.get(0),
             )?;
-            // O UNIQUE de `standby_port` e a chave de `apps.port` não aceitam as duas portas
-            // ao mesmo tempo: libera a do slot parado antes de gravar a do ativo.
+            // The UNIQUE of `standby_port` and the key of `apps.port` do not accept both ports at
+            // the same time: free the stopped slot's before writing the active one's.
             tx.execute(
                 "UPDATE app_slots SET standby_port = -1 WHERE app = ?1",
                 params![app.as_str()],
@@ -587,7 +588,7 @@ impl Db {
         })
     }
 
-    /// Toda porta registrada: a da instância 0 de cada app e as das demais instâncias.
+    /// Every registered port: that of instance 0 of each app and those of the other instances.
     pub fn used_ports(&self) -> Result<Vec<u16>, CoreError> {
         self.with(|conn| {
             let mut statement = conn.prepare(
@@ -599,8 +600,9 @@ impl Db {
         })
     }
 
-    /// Troca, numa transação, as portas das instâncias 1.. do app (a posição na lista é o índice
-    /// menos um). `NotFound` se o app não existe; porta já usada por outro é conflito.
+    /// Replaces, in a transaction, the ports of the app's instances 1.. (the position in the list
+    /// is the index minus one). `NotFound` if the app does not exist; a port already used by
+    /// another is a conflict.
     pub fn replace_extra_ports(&self, name: &AppName, ports: &[u16]) -> Result<(), CoreError> {
         self.with(|conn| {
             let tx = conn.transaction()?;
@@ -641,8 +643,8 @@ impl Db {
         })
     }
 
-    /// Grava, numa transação, o domínio principal e os aliases do app (substitui os anteriores).
-    /// `NotFound` se o app não existe.
+    /// Writes, in a transaction, the app's main domain and aliases (replaces the previous ones).
+    /// `NotFound` if the app does not exist.
     pub fn replace_hosts(
         &self,
         name: &AppName,
@@ -669,7 +671,8 @@ impl Db {
                     params![alias.as_str(), name.as_str(), at_ms],
                 )?;
             }
-            // Cabeçalho de host que saiu da rota não sobrevive: voltar o host não o ressuscita.
+            // A header of a host that left the route does not survive: bringing the host back does
+            // not revive it.
             tx.execute(
                 "DELETE FROM domain_headers WHERE app = ?1 AND host NOT IN \
                  (SELECT domain FROM apps WHERE name = ?1 AND domain IS NOT NULL \
@@ -681,7 +684,7 @@ impl Db {
         })
     }
 
-    /// Estratégia de deploy escolhida para o app; `None` se ninguém escolheu.
+    /// Deploy strategy chosen for the app; `None` if nobody chose one.
     pub fn get_deploy_strategy(&self, app: &AppName) -> Result<Option<DeployStrategy>, CoreError> {
         let text: Option<String> = self.with(|conn| {
             Ok(conn
@@ -703,7 +706,7 @@ impl Db {
         .transpose()
     }
 
-    /// Grava a escolha (`Some`) ou volta à configuração e ao padrão (`None`).
+    /// Writes the choice (`Some`) or goes back to the configuration and the default (`None`).
     pub fn set_deploy_strategy(
         &self,
         app: &AppName,
@@ -733,7 +736,7 @@ impl Db {
         })
     }
 
-    /// Cabeçalhos de resposta do app, por host e nome.
+    /// Response headers of the app, by host and name.
     pub fn list_headers(&self, app: &AppName) -> Result<Vec<ResponseHeader>, CoreError> {
         self.with(|conn| {
             let mut statement = conn.prepare(
@@ -760,7 +763,7 @@ impl Db {
         })
     }
 
-    /// Define (ou troca) um cabeçalho; recusa passar de `MAX_HEADERS_PER_APP` regras.
+    /// Sets (or replaces) a header; refuses to go over `MAX_HEADERS_PER_APP` rules.
     pub fn put_header(
         &self,
         app: &AppName,
@@ -793,7 +796,7 @@ impl Db {
         })
     }
 
-    /// `false` se a regra não existia.
+    /// `false` if the rule did not exist.
     pub fn delete_header(
         &self,
         app: &AppName,
@@ -809,7 +812,7 @@ impl Db {
         })
     }
 
-    /// Troca todos os cabeçalhos do app (usado para desfazer).
+    /// Replaces all of the app's headers (used to undo).
     pub fn replace_headers(
         &self,
         app: &AppName,
@@ -840,7 +843,7 @@ impl Db {
         })
     }
 
-    /// O host é o principal ou alias de outro app.
+    /// The host is the main domain or an alias of another app.
     pub fn host_taken_by_other(&self, name: &AppName, host: &Domain) -> Result<bool, CoreError> {
         self.with(|conn| {
             let taken: bool = conn.query_row(
@@ -853,7 +856,7 @@ impl Db {
         })
     }
 
-    /// `false` se o app não existe.
+    /// `false` if the app does not exist.
     pub fn set_desired(&self, name: &AppName, desired: DesiredState) -> Result<bool, CoreError> {
         self.with(|conn| {
             let changed = conn.execute(
@@ -864,7 +867,7 @@ impl Db {
         })
     }
 
-    /// Grava os limites de recurso da unit. `false` se o app não existe.
+    /// Writes the unit's resource limits. `false` if the app does not exist.
     pub fn set_limits(&self, name: &AppName, limits: Limits) -> Result<bool, CoreError> {
         self.with(|conn| {
             let changed = conn.execute(
@@ -986,7 +989,7 @@ fn extra_ports_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<u16>, Co
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Linha do banco que não passa mais na validação: dado corrompido, é erro interno, não um padrão.
+/// A database row that no longer passes validation: corrupted data is an internal error, not a default.
 fn corrupt(error: CoreError) -> CoreError {
     CoreError::Internal(tr!(
         "invalid data in the database: {error}",

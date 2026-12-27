@@ -8,7 +8,7 @@ pub enum DesiredState {
     Stopped,
 }
 
-/// Estado lido do systemd. `Unknown` quando a unit não existe ou o systemd não respondeu.
+/// State read from systemd. `Unknown` when the unit does not exist or systemd did not answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -44,37 +44,37 @@ pub struct AppView {
     pub cpu_quota_percent: u32,
     #[serde(default)]
     pub domain: Option<String>,
-    /// Outros hosts que levam ao app (além de `domain`).
+    /// Other hosts that lead to the app (besides `domain`).
     #[serde(default)]
     pub aliases: Vec<String>,
     pub desired_state: DesiredState,
     pub observed_state: ObservedState,
-    /// Versão apontada pelo symlink `current`, se houver.
+    /// Version that the `current` symlink points to, if any.
     #[serde(default)]
     pub current_release: Option<String>,
-    /// Instante de criação, ISO 8601 em UTC.
+    /// Creation time, ISO 8601 in UTC.
     pub created_at: String,
     #[serde(default)]
     pub memory_bytes: Option<u64>,
-    /// Tempo de CPU acumulado da cgroup, em microssegundos.
+    /// Accumulated CPU time of the cgroup, in microseconds.
     #[serde(default)]
     pub cpu_usage_usec: Option<u64>,
-    /// Reinícios da unit (`NRestarts`). Ausente: o systemd não informou.
+    /// Restarts of the unit (`NRestarts`). Absent: systemd did not report it.
     #[serde(default)]
     pub restarts: Option<u32>,
-    /// Código de saída do processo principal (`ExecMainStatus`).
+    /// Exit code of the main process (`ExecMainStatus`).
     #[serde(default)]
     pub exit_code: Option<i32>,
-    /// Desde quando a unit está ativa, ISO 8601 em UTC.
+    /// Since when the unit is active, ISO 8601 in UTC.
     #[serde(default)]
     pub active_since: Option<String>,
-    /// Uma entrada por instância, na ordem do índice. Vazio: servidor anterior às instâncias
-    /// (um cliente novo trata como uma instância só, a de `port`).
+    /// One entry per instance, in index order. Empty: a server older than instances (a new client
+    /// treats it as a single instance, the one on `port`).
     #[serde(default)]
     pub instances: Vec<InstanceView>,
 }
 
-/// Estado de uma instância do app. `port` da instância 0 é a mesma de `AppView::port`.
+/// State of an instance of the app. The `port` of instance 0 is the same as `AppView::port`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstanceView {
     pub index: u8,
@@ -88,17 +88,18 @@ pub struct InstanceView {
     pub restarts: Option<u32>,
 }
 
-/// Corpo de `POST /v1/apps/{nome}/scale`.
+/// Body of `POST /v1/apps/{name}/scale`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScaleRequest {
-    /// Quantas instâncias o app deve ter (de 1 ao teto do daemon).
+    /// How many instances the app should have (from 1 to the daemon's cap).
     pub instances: u8,
-    /// Obrigatório (igual ao nome do app) para reduzir: tira instâncias do ar.
+    /// Required (equal to the app name) to scale down: it takes instances down.
     #[serde(default)]
     pub confirm: Option<String>,
 }
 
-/// Corpo de `PUT /v1/apps/{nome}/limits`. Campo ausente mantém o valor atual; ao menos um.
+/// Body of `PUT /v1/apps/{name}/limits`. An absent field keeps the current value; at least one is
+/// needed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LimitsRequest {
     #[serde(default)]
@@ -116,36 +117,37 @@ pub struct AppList {
 pub struct CreateAppRequest {
     pub name: String,
     pub port: u16,
-    /// Padrão: `hph-<nome>`.
+    /// Default: `hph-<name>`.
     #[serde(default)]
     pub linux_user: Option<String>,
     pub memory_max_mb: u32,
     pub cpu_quota_percent: u32,
     #[serde(default)]
     pub domain: Option<String>,
-    /// O processo roda com `data/` como diretório de trabalho (o padrão é `current/`), para apps que
-    /// gravam em caminhos relativos (`./files`, `./logs`). `data/files` e `data/logs` são criados.
+    /// The process runs with `data/` as its working directory (the default is `current/`), for apps
+    /// that write to relative paths (`./files`, `./logs`). `data/files` and `data/logs` are
+    /// created.
     #[serde(default)]
     pub workdir_data: bool,
 }
 
-/// Corpo de `DELETE /v1/apps/{nome}`.
+/// Body of `DELETE /v1/apps/{name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveAppRequest {
-    /// Tem de ser o nome do app: a remoção apaga releases, env e a unit.
+    /// Must be the app name: the removal deletes releases, env and the unit.
     pub confirm: String,
-    /// Remove também o banco e o papel do app, depois de um backup final. Padrão: o banco fica.
+    /// Also removes the app's database and role, after a final backup. Default: the database stays.
     #[serde(default)]
     pub drop_database: bool,
 }
 
-/// Resultado de `DELETE /v1/apps/{nome}`.
+/// Result of `DELETE /v1/apps/{name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoveAppReport {
     pub name: String,
-    /// `true` se o banco e o papel foram removidos nesta chamada.
+    /// `true` if the database and the role were removed in this call.
     pub database_dropped: bool,
-    /// Backup final feito antes de remover o banco, quando houve remoção.
+    /// Final backup made before removing the database, when it was removed.
     #[serde(default)]
     pub final_backup: Option<String>,
 }

@@ -1,8 +1,8 @@
-//! `POST /mcp` (MCP sobre HTTP) por `tower::oneshot`: só token `mcp` entra, o ator na trilha é
-//! `mcp:<nome>`, e uma ação destrutiva sem confirmação é recusada e auditada. O harness é o de
-//! `api.rs`, mais um token de painel.
+//! `POST /mcp` (MCP over HTTP) through `tower::oneshot`: only an `mcp` token gets in, the actor in
+//! the trail is `mcp:<name>`, and a destructive action without confirmation is refused and audited.
+//! The harness is the one from `api.rs`, plus a panel token.
 
-// O harness é copiado de `api.rs`; aqui nem tudo dele é usado.
+// The harness is copied from `api.rs`; not all of it is used here.
 #![allow(dead_code)]
 
 use std::collections::HashMap;
@@ -79,7 +79,7 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Dois roteadores sobre o mesmo `Manager`: o do socket (identidade por uid) e o do HTTP (Bearer).
+/// Two routers over the same `Manager`: the socket one (identity by uid) and the HTTP one (Bearer).
 struct Harness {
     unix: Router,
     http: Router,
@@ -157,13 +157,13 @@ fn harness() -> Harness {
     Harness { unix, http, dir }
 }
 
-/// Quem faz a chamada.
+/// Who makes the call.
 enum As<'a> {
-    /// Socket unix, com o uid que o kernel reportaria.
+    /// Unix socket, with the uid that the kernel would report.
     Uid(Option<u32>),
-    /// HTTP com `Authorization: Bearer <segredo>`.
+    /// HTTP with `Authorization: Bearer <secret>`.
     Bearer(&'a str),
-    /// HTTP sem credencial.
+    /// HTTP without credentials.
     Nobody,
 }
 
@@ -254,7 +254,7 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
-/// Papéis atribuídos aos tokens que a maioria dos testes usa.
+/// Roles assigned to the tokens that most tests use.
 async fn with_roles() -> Harness {
     let h = harness();
     assign(&h, "mcp:operador", "operator").await;
@@ -267,7 +267,8 @@ async fn create_app(h: &Harness, name: &str, port: u16) {
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
 }
 
-/// POST JSON-RPC em `/mcp`. O transporte streamable exige os dois `Accept` e um `Host` local.
+/// JSON-RPC POST to `/mcp`. The streamable transport requires both `Accept` types and a local
+/// `Host`.
 async fn rpc(h: &Harness, secret: Option<&str>, message: &Value) -> Reply {
     let mut builder = Request::builder()
         .method(Method::POST)
@@ -388,7 +389,7 @@ async fn destructive_call_without_confirm_is_refused_and_audited() {
         .find(|e| e["actor"] == "mcp:operador" && e["operation"] == "app.stop")
         .expect("a recusa fica na trilha com a operação tentada");
     assert_eq!(refusal["result"], "invalid_request", "{refusal:?}");
-    // Sem efeito: a única entrada de parada é a recusa, nenhuma execução.
+    // No effect: the only stop entry is the refusal, no execution.
     let stops = entries
         .iter()
         .filter(|e| e["operation"] == "app.stop")

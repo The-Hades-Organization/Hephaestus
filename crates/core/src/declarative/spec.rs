@@ -1,5 +1,5 @@
-//! `hephaestus.toml`: leitura e validação. Campo ausente = não gerenciado (`None`); o que está no
-//! arquivo é validado aqui, na fronteira, com linha e campo no erro.
+//! `hephaestus.toml`: reading and validation. Absent field = not managed (`None`); what is in the
+//! file is validated here, at the boundary, with line and field in the error.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -15,18 +15,18 @@ use crate::env::valid_key;
 use crate::error::CoreError;
 use crate::headers::{parse_name, parse_value};
 
-/// Teto do arquivo: o corpo vem de fora (API, MCP, painel) e é lido inteiro.
+/// Cap of the file: the body comes from outside (API, MCP, panel) and is read whole.
 pub const MAX_SPEC_BYTES: usize = 64 * 1024;
 const MAX_ENV_NAMES: usize = 256;
 const MAX_ALIASES: usize = 8;
 const MAX_DRAIN_SECS: u64 = 3600;
 
-/// Erro de leitura do arquivo, com a posição de quem o causou.
+/// Error reading the file, with the position of what caused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SpecError {
     pub line: usize,
     pub column: usize,
-    /// Campo no formato do arquivo (`app.port`), quando se sabe.
+    /// Field in the format of the file (`app.port`), when known.
     pub field: Option<String>,
     pub message: String,
 }
@@ -56,7 +56,7 @@ impl From<SpecError> for CoreError {
     }
 }
 
-/// Fonte de releases do GitHub declarada no arquivo (sem token nem chave: segredo não entra).
+/// GitHub release source declared in the file (no token and no key: secrets do not go in).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GithubSpec {
     pub repo: String,
@@ -64,7 +64,7 @@ pub struct GithubSpec {
     pub checksums_name: Option<String>,
 }
 
-/// O que o arquivo descreve de um app. Cada `None` é "não mexe".
+/// What the file describes about an app. Each `None` means "leave it alone".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub name: AppName,
@@ -78,11 +78,11 @@ pub struct Spec {
     pub health_url: Option<String>,
     pub github: Option<GithubSpec>,
     pub database: Option<bool>,
-    /// Nomes (nunca valores) das variáveis de env esperadas.
+    /// Names (never values) of the expected env variables.
     pub env_expected: Option<BTreeSet<String>>,
     pub domain: Option<Domain>,
     pub aliases: Option<BTreeSet<Domain>>,
-    /// Host → nome → valor; `None` manda remover o cabeçalho da resposta do app.
+    /// Host → name → value; `None` removes the header from the app's response.
     pub headers: Option<BTreeMap<Domain, BTreeMap<String, Option<String>>>>,
 }
 
@@ -145,7 +145,7 @@ struct RawDomains {
     headers: Option<BTreeMap<String, BTreeMap<String, Spanned<toml::Value>>>>,
 }
 
-/// Converte posição em bytes para linha e coluna (base 1).
+/// Converts a position in bytes to line and column (base 1).
 fn locate(text: &str, offset: usize) -> (usize, usize) {
     let end = offset.min(text.len());
     let head = text.as_bytes().get(..end).unwrap_or_default();
@@ -220,7 +220,7 @@ impl Reader<'_> {
 type RangeInclusive32 = std::ops::RangeInclusive<u32>;
 
 impl Spec {
-    /// Lê e valida o texto. Nunca grava nada nem consulta o servidor.
+    /// Reads and validates the text. Never writes anything and never queries the server.
     pub fn parse(text: &str) -> Result<Self, SpecError> {
         if text.len() > MAX_SPEC_BYTES {
             return Err(SpecError {
@@ -235,7 +235,7 @@ impl Spec {
         }
         let raw: RawFile = toml::from_str(text).map_err(|error| {
             let (line, column) = error.span().map_or((1, 1), |span| locate(text, span.start));
-            // O erro do TOML não traz o caminho; a chave da linha dá o campo.
+            // The TOML error does not carry the path; the key on the line gives the field.
             let field = text
                 .lines()
                 .nth(line - 1)
@@ -370,7 +370,7 @@ impl Reader<'_> {
         let health_url = match &deploy.health_url {
             Some(url) => {
                 let parsed = crate::deploy::http::LoopbackUrl::parse(url.get_ref());
-                // Normalizada (com o `/` final): é a forma que o estado atual devolve.
+                // Normalized (with the final `/`): it is the form that the current state returns.
                 Some(
                     self.core(parsed, &url.span(), "deploy.health_url")?
                         .as_text(),

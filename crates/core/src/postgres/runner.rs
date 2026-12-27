@@ -1,5 +1,5 @@
-//! Execução de comandos externos (`psql`, `pg_dump`, `pg_restore`, o comando de cópia) sem shell,
-//! com timeout e saída limitada. Atrás de um trait para os testes usarem um falso.
+//! Execution of external commands (`psql`, `pg_dump`, `pg_restore`, the copy command) without a shell, with a
+//! timeout and limited output. Behind a trait so that the tests can use a fake.
 
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -9,16 +9,16 @@ use std::time::{Duration, Instant};
 use super::secret::Password;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-/// Saída guardada por stream; o resto é lido e descartado para o processo não travar no pipe.
+/// Output kept per stream; the rest is read and discarded so that the process does not hang on the pipe.
 const OUTPUT_CAP: u64 = 64 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct CommandSpec {
     pub program: String,
     pub args: Vec<String>,
-    /// Texto enviado à entrada padrão (SQL com a senha, por exemplo: nunca vai em argumento).
+    /// Text sent to standard input (SQL with the password, for example: it never goes in an argument).
     pub stdin: Option<String>,
-    /// Senha do PostgreSQL, entregue ao processo em `PGPASSWORD` (nunca em argumento).
+    /// PostgreSQL password, handed to the process in `PGPASSWORD` (never in an argument).
     pub pg_password: Option<Arc<Password>>,
     pub timeout: Duration,
 }
@@ -56,7 +56,7 @@ fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle
             .read_to_end(&mut kept)
             .is_ok()
         {
-            // Descarta o excedente: a leitura só interessa para não bloquear o processo.
+            // Discards the excess: the only point of reading it is not to block the process.
             if let Err(error) = std::io::copy(&mut stream, &mut std::io::sink()) {
                 tracing::debug!(error = %error, "could not discard the extra output");
             }

@@ -1,5 +1,5 @@
-//! `plan`, `apply` e `export` de ponta a ponta: o binário real contra um daemon falso no socket
-//! unix, que grava a requisição e devolve a resposta combinada.
+//! `plan`, `apply` and `export` end to end: the real binary against a fake daemon on the unix socket, which
+//! records the request and returns the agreed response.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixListener;
@@ -28,7 +28,7 @@ struct FakeDaemon {
 }
 
 impl FakeDaemon {
-    /// Atende uma conexão por resposta de `replies`, em ordem, e devolve o que viu.
+    /// Serves one connection per response in `replies`, in order, and returns what it saw.
     fn start(replies: Vec<(u16, &'static str)>) -> Self {
         let socket = std::env::temp_dir().join(format!(
             "hph-cli-test-{}-{}.sock",

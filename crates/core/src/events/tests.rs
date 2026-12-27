@@ -1,4 +1,4 @@
-//! Testes da linha do tempo. Nenhum relógio real: todo instante é passado pelo teste.
+//! Timeline tests. No real clock: the test passes every instant.
 
 use hephaestus_api::{AvailabilityState, ErrorCode, EventKind, ObservedState};
 use serde_json::json;
@@ -228,9 +228,9 @@ fn missing_reading_keeps_the_previous_counter() {
     assert_eq!((next.restarts, next.oom_kills), (Some(5), Some(2)));
 }
 
-// ---- banco ----
+// ---- database ----
 
-/// Banco em memória com os apps que os testes citam (a tabela tem chave estrangeira para `apps`).
+/// In-memory database with the apps that the tests name (the table has a foreign key to `apps`).
 fn seeded_db() -> Db {
     let db = memory_db();
     for (port, name) in [(3001, "loja"), (3002, "blog")] {

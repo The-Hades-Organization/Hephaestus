@@ -1,5 +1,5 @@
-//! A seção `[[peers]]`: nome, URL base, arquivo do token, timeout e, opcionalmente, o certificado
-//! esperado do par.
+//! The `[[peers]]` section: name, base URL, token file, timeout and, optionally, the peer's expected
+//! certificate.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -17,17 +17,18 @@ const DEFAULT_TIMEOUT_SECS: u64 = 5;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerConfig {
-    /// Nome curto do par (aparece no seletor de host e na CLI). Letras, números, `.`, `_` e `-`.
+    /// Short name of the peer (shown in the host selector and in the CLI). Letters, numbers, `.`, `_` and
+    /// `-`.
     pub name: String,
-    /// URL base HTTPS do par, sem caminho (`https://vps-b.example.com`). `http` só em loopback.
+    /// HTTPS base URL of the peer, without a path (`https://vps-b.example.com`). `http` only on loopback.
     pub url: String,
-    /// Arquivo com o token do par (modo 0600, dono do processo ou root).
+    /// File with the peer's token (mode 0600, owned by the process user or root).
     pub token_file: PathBuf,
-    /// Prazo de cada chamada, em segundos (1 a 60). Não há valor implícito além deste padrão.
+    /// Deadline of each call, in seconds (1 to 60). There is no implicit value besides this default.
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
-    /// Certificado PEM (do par ou da CA dele) que a conexão aceita. Com ele o cliente confia só
-    /// nesse certificado, não nas autoridades públicas: é o pin.
+    /// PEM certificate (the peer's or its CA's) that the connection accepts. With it the client trusts only
+    /// this certificate, not the public authorities: it is the pin.
     #[serde(default)]
     pub ca_file: Option<PathBuf>,
 }
@@ -41,7 +42,8 @@ impl PeerConfig {
         Duration::from_secs(self.timeout_secs)
     }
 
-    /// O nome serve de ator na trilha do par (`peer:<origem>/...` usa o nome deste host, não este).
+    /// Checks the name, the timeout and the URL. The name is only local: the actor in the peer's trail
+    /// (`peer:<origin>/...`) uses the name that the peer gave to this host's token.
     pub fn validate(&self) -> Result<(), PeerError> {
         let bad = |why: &str| Err(PeerError::Config(format!("{}: {why}", self.name)));
         if self.name.is_empty()
@@ -67,7 +69,7 @@ impl PeerConfig {
     }
 }
 
-/// `https://host[:porta]` sem usuário, caminho, query ou fragmento; `http` só para loopback.
+/// `https://host[:port]` without user, path, query or fragment; `http` only for loopback.
 fn validate_url(url: &str) -> Result<(), String> {
     let (scheme, rest) = url.split_once("://").ok_or_else(|| {
         tr(
@@ -104,7 +106,7 @@ fn validate_url(url: &str) -> Result<(), String> {
     }
 }
 
-/// A lista de pares, já validada: nomes únicos.
+/// The list of peers, already validated: unique names.
 #[derive(Debug, Clone, Default)]
 pub struct Peers(Vec<PeerConfig>);
 

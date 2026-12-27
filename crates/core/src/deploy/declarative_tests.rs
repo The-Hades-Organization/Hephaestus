@@ -1,5 +1,5 @@
-//! `plan`, `apply` e `export` da config declarativa sobre um `Manager` de verdade (serviços,
-//! Caddy e banco de teste falsos). O diff puro tem os testes dele em `declarative/tests.rs`.
+//! `plan`, `apply` and `export` of the declarative config over a real `Manager` (fake test services, Caddy
+//! and database). The pure diff has its own tests in `declarative/tests.rs`.
 
 use std::sync::Arc;
 
@@ -139,7 +139,8 @@ fn given_a_removal_when_applied_without_confirm_then_it_is_refused_and_nothing_c
 #[test]
 fn given_a_failing_step_when_applied_then_it_stops_and_a_rerun_converges() {
     let fx = fixture();
-    // Sem PostgreSQL no host de teste, provisionar o banco falha; o domínio vem depois na ordem.
+    // Without PostgreSQL on the test host, provisioning the database fails; the domain comes later in the
+    // order.
     let broken = format!("{LOJA_WITH_HEADER}\n[database]\nprovision = true\n");
     let report = apply(&fx, &broken, false).unwrap();
     assert!(!report.complete);

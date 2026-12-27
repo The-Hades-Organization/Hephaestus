@@ -1,8 +1,8 @@
-//! Cliente HTTPS da fonte de releases do GitHub (a implementação real de `ReleaseSource`).
+//! HTTPS client of the GitHub release source (the real implementation of `ReleaseSource`).
 //!
-//! Regras de saída: só os hosts da lista, redirecionamento seguido à mão (o token vai só ao host da
-//! API, nunca ao de armazenamento), timeout em toda chamada, teto de bytes no download e nenhum
-//! segredo em mensagem de erro ou log.
+//! Outgoing rules: only the hosts on the list, redirects followed by hand (the token goes only to
+//! the API host, never to the storage one), a timeout on every call, a byte cap on the download and
+//! no secret in an error message or log.
 
 use std::io::{Read, Write};
 use std::time::Duration;
@@ -17,7 +17,7 @@ use serde::Deserialize;
 use ureq::Agent;
 
 pub const DEFAULT_API_BASE: &str = "https://api.github.com";
-/// Teto da resposta JSON da API (uma página de releases com muitos assets cabe folgado).
+/// Size cap of the API's JSON answer (a page of releases with many assets fits with room to spare).
 const JSON_MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 const USER_AGENT: &str = concat!("hephaestus/", env!("CARGO_PKG_VERSION"));
@@ -41,9 +41,9 @@ pub struct HttpsReleaseSource {
     api_agent: Agent,
     download_agent: Agent,
     base: String,
-    /// Hosts para onde um redirecionamento pode ir.
+    /// Hosts a redirect may go to.
     allowed: Vec<String>,
-    /// Só os testes aceitam `http`.
+    /// Only the tests accept `http`.
     plain_http: bool,
 }
 
@@ -68,7 +68,7 @@ impl HttpsReleaseSource {
         }
     }
 
-    /// Aponta para um servidor falso local, só em teste.
+    /// Points to a local fake server, only in tests.
     #[cfg(test)]
     fn for_test(base: &str, timeouts: Timeouts) -> Self {
         let mut source = Self::new(timeouts);
@@ -86,8 +86,8 @@ impl HttpsReleaseSource {
         url.starts_with("https://") || (self.plain_http && url.starts_with("http://"))
     }
 
-    /// GET que segue redirecionamentos só para hosts permitidos. O token acompanha apenas pedidos
-    /// ao host da API. Devolve a resposta final já com status 2xx.
+    /// GET that follows redirects only to allowed hosts. The token goes along only on requests to
+    /// the API host. Returns the final answer, already with a 2xx status.
     fn get(
         &self,
         agent: &Agent,
@@ -114,7 +114,7 @@ impl HttpsReleaseSource {
                 }
             }
             let response = request.call().map_err(|error| {
-                // O texto do erro de transporte não carrega cabeçalhos; ainda assim só a classe sai.
+                // The text of the transport error carries no headers; even so, only its class goes out.
                 tracing::warn!(error = %error, "network failure talking to the release source");
                 upstream(tr(
                     "network failure with the release source",
@@ -340,12 +340,12 @@ mod tests {
 
     use super::*;
 
-    /// Caminho, cabeçalho `Authorization` (se veio) de cada pedido recebido.
+    /// Path and `Authorization` header (if sent) of each request received.
     type Seen = Vec<(String, Option<String>)>;
-    /// Caminho, status, cabeçalhos e corpo da resposta.
+    /// Path, status, headers and body of the answer.
     type Route = (&'static str, u16, Vec<(&'static str, String)>, Vec<u8>);
 
-    /// Servidor falso: responde por caminho e guarda o cabeçalho `Authorization` de cada pedido.
+    /// Fake server: answers by path and keeps the `Authorization` header of each request.
     struct Fake {
         port: u16,
         auth_seen: Arc<Mutex<Seen>>,

@@ -1,17 +1,17 @@
-//! Disponibilidade contínua: o resultado de cada checagem periódica, o histórico por hora, o estado
-//! atual de cada app e as transições entre estados.
+//! Continuous availability: the result of each periodic check, the hourly history, the current
+//! state of each app and the transitions between states.
 //!
-//! Quatro tabelas, todas com retenção explícita (`prune_availability`):
-//! - `health_checks`: cada checagem (resultado, latência, código HTTP, motivo curto); retenção curta;
-//! - `health_hourly`: agregado por hora, atualizado a cada checagem; é daqui que saem as
-//!   porcentagens e o gráfico, e é o que fica 30 dias sem estourar o teto de disco;
-//! - `health_state`: o estado atual e há quanto tempo, uma linha por app;
-//! - `health_transitions`: uma linha por mudança de estado.
+//! Four tables, all with explicit retention (`prune_availability`):
+//! - `health_checks`: each check (result, latency, HTTP code, short reason); short retention;
+//! - `health_hourly`: hourly aggregate, updated at every check; the percentages and the chart come
+//!   from it, and it is what stays for 30 days without going over the disk cap;
+//! - `health_state`: the current state and since when, one row per app;
+//! - `health_transitions`: one row per state change.
 //!
-//! Ponto de extensão da linha do tempo de eventos: toda mudança de estado devolve um
-//! [`StateChange`] a quem gravou a checagem (o monitor do daemon) e fica em `health_transitions`,
-//! lida por [`Db::transitions_since`]. Uma unidade que queira consumir transições (alerta, linha do
-//! tempo) implementa [`TransitionObserver`] e a registra no monitor; nada aqui depende dela.
+//! Extension point of the event timeline: every state change returns a [`StateChange`] to whoever
+//! recorded the check (the daemon's monitor) and stays in `health_transitions`, read by
+//! [`Db::transitions_since`]. A module that wants to consume transitions (alert, timeline)
+//! implements [`TransitionObserver`] and registers it in the monitor; nothing here depends on it.
 
 mod decide;
 mod monitor;
@@ -32,23 +32,23 @@ pub use monitor::{
 pub use report::{availability_report, availability_summary_row, build_incidents};
 
 pub const MS_PER_HOUR: i64 = 3_600_000;
-/// Quantas checagens seguidas precisam falhar para o app virar `unhealthy`.
+/// How many checks in a row have to fail for the app to become `unhealthy`.
 pub const DEFAULT_FAILURE_THRESHOLD: u32 = 2;
-/// Quanto tempo as checagens brutas ficam no banco.
+/// How long the raw checks stay in the database.
 pub const DEFAULT_RAW_RETENTION_HOURS: u64 = 48;
-/// Quanto tempo ficam os agregados horários, as transições e, portanto, os incidentes.
+/// How long the hourly aggregates, the transitions and, therefore, the incidents stay.
 pub const DEFAULT_RETENTION_DAYS: u64 = 30;
-/// Teto de transições lidas para montar os incidentes de um app.
+/// Cap of transitions read to build an app's incidents.
 const TRANSITIONS_READ_CAP: i64 = 5_000;
 
-/// Resultado de uma checagem, já resumido.
+/// Result of a check, already summarized.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckOutcome {
     pub result: CheckResult,
     pub probe: ProbeKind,
     pub latency_ms: Option<u64>,
     pub http_status: Option<u16>,
-    /// Motivo curto, sem detalhe interno.
+    /// Short reason, without internal detail.
     pub detail: Option<String>,
 }
 
@@ -74,7 +74,7 @@ impl CheckOutcome {
     }
 }
 
-/// O estado gravado de um app.
+/// The stored state of an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredState {
     pub state: AvailabilityState,
@@ -87,7 +87,7 @@ pub struct StoredState {
     pub consecutive_failures: u32,
 }
 
-/// Uma mudança de estado.
+/// A state change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StateChange {
     pub app: String,
@@ -97,14 +97,14 @@ pub struct StateChange {
     pub detail: Option<String>,
 }
 
-/// Uma checagem lida do banco.
+/// A check read from the database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredCheck {
     pub at_ms: i64,
     pub outcome: CheckOutcome,
 }
 
-/// O agregado de uma hora.
+/// The aggregate of one hour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HourlyRow {
     pub hour_ms: i64,
@@ -115,7 +115,7 @@ pub struct HourlyRow {
     pub latency_max_ms: u64,
 }
 
-/// O que `prune_availability` apagou.
+/// What `prune_availability` deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Pruned {
     pub checks: usize,
@@ -171,9 +171,10 @@ fn unsigned(value: i64) -> u64 {
 }
 
 impl Db {
-    /// Grava uma checagem e atualiza o agregado da hora, o estado e, se mudou, a transição, tudo
-    /// numa transação. Gravar a mesma checagem (mesmo `at_ms`) de novo troca a linha bruta mas
-    /// soma de novo no agregado: o monitor roda uma rodada por vez, então isso não acontece.
+    /// Records a check and updates the hour's aggregate, the state and, if it changed, the
+    /// transition, all in one transaction. Recording the same check (same `at_ms`) again replaces
+    /// the raw row but adds to the aggregate again: the monitor runs one round at a time, so that
+    /// does not happen.
     pub fn record_check(
         &self,
         app: &AppName,
@@ -256,7 +257,7 @@ impl Db {
         self.with(|conn| read_state(conn, app))
     }
 
-    /// Agregados das horas com `hour_ms >= since_hour_ms`, do mais antigo para o mais novo.
+    /// Aggregates of the hours with `hour_ms >= since_hour_ms`, oldest first.
     pub fn hourly_since(
         &self,
         app: &AppName,
@@ -283,8 +284,8 @@ impl Db {
         })
     }
 
-    /// Transições com `at_ms >= since_ms`, da mais antiga para a mais nova. É o ponto de leitura
-    /// da linha do tempo de eventos.
+    /// Transitions with `at_ms >= since_ms`, oldest first. This is the read point of the event
+    /// timeline.
     pub fn transitions_since(
         &self,
         app: &AppName,
@@ -322,7 +323,7 @@ impl Db {
         })
     }
 
-    /// As últimas `limit` checagens brutas, da mais nova para a mais antiga.
+    /// The last `limit` raw checks, newest first.
     pub fn recent_checks(
         &self,
         app: &AppName,
@@ -371,8 +372,8 @@ impl Db {
         })
     }
 
-    /// Apaga checagens brutas, agregados e transições mais velhos que a retenção de cada um.
-    /// O estado atual de cada app fica.
+    /// Deletes raw checks, aggregates and transitions older than the retention of each one. The
+    /// current state of each app stays.
     pub fn prune_availability(
         &self,
         now_ms: i64,
@@ -387,7 +388,7 @@ impl Db {
                     "DELETE FROM health_checks WHERE at_ms < ?1",
                     params![raw_limit],
                 )?,
-                // A hora inteira sai quando termina antes do limite.
+                // The whole hour goes when it ends before the limit.
                 hourly: conn.execute(
                     "DELETE FROM health_hourly WHERE hour_ms + ?2 <= ?1",
                     params![limit, MS_PER_HOUR],

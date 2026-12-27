@@ -1,6 +1,5 @@
-//! Remoção de app: desfaz, em ordem e de forma repetível, tudo que `create_app`, os deploys e o
-//! domínio criaram. A linha do app sai por último: uma remoção interrompida volta a aparecer e
-//! pode ser repetida.
+//! App removal: undoes, in order and in a repeatable way, everything that `create_app`, the deploys and
+//! the domain created. The app's row goes last: an interrupted removal shows up again and can be repeated.
 
 use std::time::{Duration, Instant};
 
@@ -28,7 +27,8 @@ fn msg_no_database_service() -> &'static str {
 }
 
 impl Manager {
-    /// Remove o app (`app.create`, só o admin: criar e remover são o mesmo ciclo de vida). O banco só sai com `drop_database`, depois de um backup final.
+    /// Removes the app (`app.create`, admin only: creating and removing are the same life cycle).
+    /// The database only goes with `drop_database`, after a final backup.
     pub fn remove_app(
         &self,
         caller: &Caller,
@@ -87,7 +87,7 @@ impl Manager {
             self.services.disable(&unit)?;
             self.services.remove_unit(&unit)?;
         }
-        // Um app reduzido de volta a 1 instância ainda deixa o template em disco.
+        // An app scaled back to 1 instance still leaves the template on disk.
         self.services.remove_unit(&template_unit_name(name))?;
         if app.domain.is_some()
             && let Some(caddy) = self
@@ -98,7 +98,8 @@ impl Manager {
             caddy.remove_route(name)?;
         }
         self.remove_app_dir(name)?;
-        // Só a conta padrão é certamente do app: uma escolhida no pedido pode ser de outro dono.
+        // Only the default account certainly belongs to the app: one chosen in the request may have
+        // another owner.
         if app.linux_user.is_default_for(name) {
             self.users.remove_user(&app.linux_user)?;
         } else {
@@ -114,7 +115,8 @@ impl Manager {
         })
     }
 
-    /// Remoção repetida: a unit pode já ter saído do systemd, e parar o que não existe é erro.
+    /// Repeated removal: the unit may already be gone from systemd, and stopping what does not
+    /// exist is an error.
     fn stop_if_loaded(&self, unit: &str) -> Result<(), CoreError> {
         let loaded = match self.services.status(unit) {
             Ok(status) => status.load_state != "not-found",
@@ -149,7 +151,7 @@ impl Manager {
         }
     }
 
-    /// `StopUnit` volta com o job na fila; sem esperar, o `userdel` encontraria o processo vivo.
+    /// `StopUnit` returns with the job queued; without waiting, `userdel` would find the process alive.
     pub(crate) fn await_stopped(&self, unit: &str) -> Result<(), CoreError> {
         let deadline = Instant::now() + STOP_TIMEOUT;
         loop {
@@ -158,7 +160,7 @@ impl Manager {
                     observed_from(&status),
                     ObservedState::Running | ObservedState::Transitioning
                 ),
-                // Unit já sem arquivo: nada a esperar.
+                // Unit already without a file: nothing to wait for.
                 Err(_) => true,
             };
             if stopped {

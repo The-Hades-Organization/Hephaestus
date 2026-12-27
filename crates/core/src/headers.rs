@@ -1,6 +1,6 @@
-//! Cabeçalhos de resposta por domínio: o que a rota do Caddy define (`set`) ou remove (`delete`)
-//! antes de entregar a resposta do app. Só nomes de uma lista fechada, para o painel e a API não
-//! virarem um jeito de reescrever qualquer resposta (`Set-Cookie`, `Location`...).
+//! Response headers per domain: what the Caddy route sets (`set`) or removes (`delete`) before it delivers
+//! the app's response. Only names from a closed list, so that the panel and the API do not become a way to
+//! rewrite any response (`Set-Cookie`, `Location`...).
 
 use hephaestus_api::tr;
 use hephaestus_api::{ErrorCode, header_value_has_braces};
@@ -12,7 +12,7 @@ use crate::error::CoreError;
 pub const MAX_HEADERS_PER_APP: usize = 32;
 pub const MAX_VALUE_LEN: usize = 1024;
 const MAX_NAME_LEN: usize = 64;
-/// Nomes exatos permitidos (minúsculas).
+/// Exact names allowed (lowercase).
 const ALLOWED_NAMES: [&str; 7] = [
     "cache-control",
     "x-frame-options",
@@ -22,14 +22,14 @@ const ALLOWED_NAMES: [&str; 7] = [
     "permissions-policy",
     "x-content-type-options",
 ];
-/// Família inteira permitida (`Access-Control-Allow-Origin`, `-Methods`, `-Headers`...).
+/// A whole family allowed (`Access-Control-Allow-Origin`, `-Methods`, `-Headers`...).
 const ALLOWED_PREFIX: &str = "access-control-allow-";
 
-/// Um cabeçalho de resposta de um domínio. `value: None` manda o Caddy remover o cabeçalho.
+/// A response header of a domain. `value: None` tells Caddy to remove the header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResponseHeader {
     pub host: Domain,
-    /// Em minúsculas: a unicidade no banco não depende da caixa que o usuário digitou.
+    /// In lowercase: uniqueness in the database does not depend on the case that the user typed.
     pub name: String,
     pub value: Option<String>,
 }
@@ -49,7 +49,7 @@ impl ResponseHeader {
     }
 }
 
-/// Nome normalizado para minúsculas, só se estiver na lista permitida.
+/// Name normalized to lowercase, only if it is in the allowed list.
 pub fn parse_name(name: &str) -> Result<String, CoreError> {
     let lower = name.to_ascii_lowercase();
     let token = !lower.is_empty()
@@ -76,7 +76,7 @@ pub fn parse_name(name: &str) -> Result<String, CoreError> {
     }
 }
 
-/// ASCII imprimível (e tab), sem CR/LF nem chaves, de 1 a `MAX_VALUE_LEN` bytes.
+/// Printable ASCII (and tab), without CR/LF or braces, from 1 to `MAX_VALUE_LEN` bytes.
 pub fn parse_value(value: &str) -> Result<String, CoreError> {
     let printable = value
         .bytes()
@@ -97,9 +97,9 @@ pub fn parse_value(value: &str) -> Result<String, CoreError> {
     Ok(value.to_string())
 }
 
-/// Handler(s) do Caddy que aplicam os cabeçalhos, só nos hosts que têm regra. Vazio sem regras.
-/// Um `subroute` por host: o handler `headers` não casa host, e o subroute não encerra a cadeia,
-/// então o `reverse_proxy` seguinte continua valendo para todos os hosts.
+/// Caddy handler(s) that apply the headers, only on the hosts that have a rule. Empty without rules. One
+/// `subroute` per host: the `headers` handler does not match hosts, and the subroute does not end the chain,
+/// so the `reverse_proxy` that follows still applies to all hosts.
 pub fn caddy_handlers(headers: &[ResponseHeader]) -> Vec<Value> {
     let headers: Vec<&ResponseHeader> = headers.iter().filter(|h| !h.is_ignored()).collect();
     let mut hosts: Vec<&Domain> = Vec::new();
@@ -124,7 +124,8 @@ pub fn caddy_handlers(headers: &[ResponseHeader]) -> Vec<Value> {
                     None => delete.push(header.name.clone()),
                 }
             }
-            // `deferred` aplica as regras depois do proxy, senão a resposta da app sobrescreve o efeito.
+            // `deferred` applies the rules after the proxy; otherwise the app's response overwrites the
+            // effect.
             let mut response = Map::new();
             response.insert("deferred".into(), Value::Bool(true));
             if !set.is_empty() {

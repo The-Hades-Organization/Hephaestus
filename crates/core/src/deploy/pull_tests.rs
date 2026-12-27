@@ -1,4 +1,4 @@
-//! Testes do deploy puxado de uma fonte de releases, com uma fonte em memória no lugar do GitHub.
+//! Tests of the deploy pulled from a release source, with an in-memory source in place of GitHub.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -18,7 +18,7 @@ RUQf6LRCGA9i559r3g7V1qNyJDApGip8MfqcadIgT9CuhV3EMhHoN1mGTkUidF/z7SrlQgXdy8ofjb7b
 trusted comment: timestamp:1633700835\tfile:test\tprehashed
 wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJAgAooBQ==";
 
-/// Releases e arquivos em memória; o endereço do asset é `<tag>/<nome>`.
+/// Releases and files in memory; the address of the asset is `<tag>/<name>`.
 #[derive(Default)]
 struct FakeReleases {
     releases: Mutex<Vec<RemoteRelease>>,
@@ -129,7 +129,7 @@ fn sums_for(name: &str, bytes: &[u8]) -> Vec<u8> {
     format!("{}  {name}\n", sha_of(bytes)).into_bytes()
 }
 
-/// Publica uma release completa: binário e `SHA256SUMS`.
+/// Publishes a complete release: binary and `SHA256SUMS`.
 fn publish_good(setup: &Setup, tag: &str) {
     let bytes = binary(tag);
     let name = format!("loja-{tag}-x86_64");
@@ -258,8 +258,8 @@ fn a_wrong_signature_is_refused() {
 #[test]
 fn a_valid_signature_passes_to_the_checksum_step() {
     let s = setup_with(signed, None);
-    // O vetor da biblioteca assina exatamente `test`: passa na assinatura e só então falha como
-    // checksum malformado, o que prova que a assinatura é conferida antes do conteúdo.
+    // The library's vector signs exactly `test`: it passes the signature and only then fails as a
+    // malformed checksum, which proves that the signature is checked before the content.
     s.releases.publish(
         "v1.0.0",
         &[

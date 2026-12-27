@@ -1,6 +1,6 @@
-//! Telas e ações do app que falam direto com o `Manager`: aba Banco (provisionar, backup,
-//! restore), aliases de domínio, criar app e remover app. O `Manager` decide o acesso e audita;
-//! o painel valida o formato, pede a confirmação por nome e redireciona.
+//! App screens and actions that talk directly to the `Manager`: Database tab (provision, backup, restore),
+//! domain aliases, create app and remove app. The `Manager` decides the access and audits; the panel
+//! validates the format, asks for the confirmation by name and redirects.
 
 use askama::Template;
 use axum::extract::{Form, Path, State};
@@ -39,7 +39,7 @@ fn redirect(path: String) -> Response {
     ([("hx-redirect", path.clone())], Redirect::to(&path)).into_response()
 }
 
-/// Mutação: o modo demonstração é só leitura.
+/// Mutation: demo mode is read-only.
 fn writable(state: &PanelState) -> Result<(), PanelError> {
     if state.demo {
         return Err(PanelError::Demo);
@@ -47,7 +47,7 @@ fn writable(state: &PanelState) -> Result<(), PanelError> {
     Ok(())
 }
 
-// ---- aba Banco ----
+// ---- Database tab ----
 
 pub struct BackupRow {
     pub id: String,
@@ -61,7 +61,7 @@ fn kind_label(kind: BackupKind) -> &'static str {
         BackupKind::Scheduled => tr("scheduled", "agendado"),
         BackupKind::Manual => "manual",
         BackupKind::PreRestore => tr("before a restore", "antes de restaurar"),
-        // O tipo é `non_exhaustive`: um tipo novo aparece com o nome do fio até ganhar rótulo.
+        // The type is `non_exhaustive`: a new kind appears with its wire name until it gets a label.
         other => other.as_str(),
     }
 }
@@ -87,12 +87,12 @@ struct DatabasePage {
     chrome: Chrome,
     name: String,
     tab: &'static str,
-    /// `None`: o Postgres gerenciado não está nesta versão.
+    /// `false`: managed Postgres is not available on this host.
     available: bool,
-    /// `None` com `available`: a app ainda não tem banco.
+    /// `None` with `available`: the app has no database yet.
     database: Option<DatabaseFacts>,
     backups: Vec<BackupRow>,
-    /// Host selecionado é um par: a tela só lê, as ações de banco são do host local.
+    /// The selected host is a peer: the screen only reads, the database actions belong to the local host.
     remote: bool,
 }
 
@@ -139,7 +139,8 @@ pub async fn database(
                     Ok((true, Some(view), list.backups))
                 }
                 Err(CoreError::NotFound) => Ok((true, None, Vec::new())),
-                // Sem Postgres configurado o Manager responde Conflict; sem o serviço, Unavailable.
+                // Without Postgres configured the `Manager` answers Conflict; without the service,
+                // Unavailable.
                 Err(CoreError::Unavailable(_) | CoreError::Conflict(_)) => {
                     Ok((false, None, Vec::new()))
                 }
@@ -194,8 +195,8 @@ pub struct RestoreForm {
     confirm: String,
 }
 
-/// O restore sobrescreve o banco: o painel só repassa se o nome digitado é o da app (o `Manager`
-/// confere de novo). Id de backup vazio ou comprido demais é recusado na borda.
+/// The restore overwrites the database: the panel only passes it on if the typed name is the app's (the
+/// `Manager` checks it again). An empty or too long backup id is refused at the edge.
 pub async fn restore(
     State(state): State<PanelState>,
     session: Session,
@@ -269,7 +270,7 @@ pub async fn alias_remove(
     Ok(redirect(format!("/apps/{name}")))
 }
 
-// ---- cabeçalhos de resposta ----
+// ---- response headers ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -280,7 +281,7 @@ pub struct HeaderForm {
     name: String,
     #[serde(default)]
     value: String,
-    /// Marcado: o cabeçalho é removido da resposta do app em vez de receber um valor.
+    /// Checked: the header is removed from the app's response instead of getting a value.
     #[serde(default)]
     strip: Option<String>,
 }
@@ -307,8 +308,8 @@ pub async fn header_set(
     writable(&state)?;
     let caller = session.caller()?;
     let target = name.clone();
-    // Nome e valor chegam como o operador digitou: quem valida a lista fechada e o formato do
-    // valor é o `Manager`, que recusa com código estável.
+    // Name and value arrive as the operator typed them: the `Manager` validates the closed list and the value
+    // format, and refuses with a stable code.
     let request = HeaderRequest {
         host,
         name: form.name.trim().to_string(),
@@ -383,7 +384,7 @@ pub struct OptionsForm {
 }
 
 impl OptionsForm {
-    /// Campo vazio apaga a escolha guardada e volta ao arquivo do daemon.
+    /// An empty field deletes the stored choice and goes back to the daemon's file.
     fn request(&self) -> Result<hephaestus_api::DeployOptionsRequest, PanelError> {
         use hephaestus_api::DeployOption;
         let mut request = hephaestus_api::DeployOptionsRequest::default();
@@ -453,7 +454,7 @@ pub async fn limits_set(
     Ok(redirect(format!("/apps/{name}")))
 }
 
-// ---- nova app ----
+// ---- new app ----
 
 #[derive(Template)]
 #[template(path = "new_app.html")]
@@ -487,7 +488,7 @@ pub struct NewAppForm {
     workdir_data: Option<String>,
 }
 
-/// Valida o formato na borda; nome e porta em uso, usuário e demais regras são do `Manager`.
+/// Validates the format at the edge; name and port in use, user and the other rules belong to the `Manager`.
 fn parse_new_app(form: NewAppForm) -> Result<CreateAppRequest, PanelError> {
     let name = form.name.trim().to_string();
     let domain = form.domain.trim().to_lowercase();
@@ -530,7 +531,7 @@ pub async fn new_app(
     Ok(redirect(format!("/apps/{name}")))
 }
 
-// ---- escala ----
+// ---- scale ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -540,7 +541,8 @@ pub struct ScaleForm {
     confirm: String,
 }
 
-/// O `Manager` confere o teto, a memória e o `confirm` ao reduzir; aqui só se monta o pedido.
+/// The `Manager` checks the limit, the memory and the `confirm` when scaling down; this only builds the
+/// request.
 pub async fn scale(
     State(state): State<PanelState>,
     session: Session,
@@ -561,7 +563,7 @@ pub async fn scale(
     Ok(redirect(format!("/apps/{name}")))
 }
 
-// ---- remover app ----
+// ---- remove app ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -572,7 +574,8 @@ pub struct RemoveForm {
     drop_database: Option<String>,
 }
 
-/// A remoção apaga releases, env e a unit: exige o nome digitado. O banco só sai com a caixa marcada.
+/// The removal deletes releases, env and the unit: it requires the typed name. The database is only removed
+/// with the box checked.
 pub async fn remove_app(
     State(state): State<PanelState>,
     session: Session,

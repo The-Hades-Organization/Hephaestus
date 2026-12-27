@@ -1,6 +1,6 @@
-//! Config declarativa por app: `hephaestus.toml` descreve o estado desejado; [`diff`] compara com o
-//! estado atual (função pura) e [`export`] gera o arquivo do estado atual. A aplicação do diff
-//! está em `manager::declarative`, que reusa as operações do core.
+//! Declarative config per app: `hephaestus.toml` describes the desired state; [`diff`] compares it
+//! with the current state (pure function) and [`export`] generates the file of the current state.
+//! Applying the diff is in `manager::declarative`, which reuses the core's operations.
 
 mod diff;
 mod export;
@@ -15,7 +15,7 @@ pub use self::export::export;
 pub use self::spec::{GithubSpec, MAX_SPEC_BYTES, Spec, SpecError};
 use crate::app::{AppName, Domain};
 
-/// O estado atual de um app, na forma que o arquivo descreve.
+/// The current state of an app, in the shape the file describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppState {
     pub name: AppName,
@@ -24,14 +24,14 @@ pub struct AppState {
     pub cpu_quota_percent: u32,
     pub workdir_data: bool,
     pub instances: u8,
-    /// A estratégia que o próximo deploy usa, e se alguém a escolheu (banco) ou é padrão/arquivo.
+    /// The strategy the next deploy uses, and whether someone chose it (database) or it is the default/file.
     pub strategy: DeployStrategy,
     pub strategy_chosen: bool,
     pub drain_secs: u64,
     pub health_url: Option<String>,
     pub github: Option<GithubSpec>,
     pub database: bool,
-    /// Só os nomes das variáveis de env; `None` quando o ator não tem `app.env` para vê-las.
+    /// Only the names of the env variables; `None` when the actor has no `app.env` to see them.
     pub env_names: Option<BTreeSet<String>>,
     pub domain: Option<Domain>,
     pub aliases: BTreeSet<Domain>,

@@ -1,6 +1,6 @@
-//! Quem está chamando. No socket unix, o uid vem de `SO_PEERCRED` (o kernel, não o cliente); no HTTP,
-//! de um token Bearer comparado por SHA-256 em tempo constante. Sem identidade, a requisição não
-//! chega ao `Manager`.
+//! Who is calling. On the unix socket, the uid comes from `SO_PEERCRED` (the kernel, not the
+//! client); over HTTP, from a Bearer token compared by SHA-256 in constant time. Without identity,
+//! the request does not reach the `Manager`.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,25 +25,25 @@ const PASSWD_READ_CAP: u64 = 1024 * 1024;
 pub enum TokenKind {
     Panel,
     Mcp,
-    /// Painel de outro host: só vale na rota de par, nunca em `/v1`.
+    /// Panel of another host: only valid on the peer route, never on `/v1`.
     Peer,
 }
 
-/// Uid do processo do outro lado do socket unix; `None` se o kernel não informou.
+/// Uid of the process on the other side of the unix socket; `None` if the kernel did not report it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PeerUid(pub Option<u32>);
 
-/// O ator que a autenticação resolveu, a caminho dos handlers.
+/// The actor that the authentication resolved, on its way to the handlers.
 #[derive(Debug, Clone)]
 pub struct Authenticated(pub Actor);
 
-/// SHA-256 em hexadecimal minúsculo: o formato do token no arquivo de configuração.
+/// SHA-256 in lower case hexadecimal: the format of the token in the configuration file.
 pub fn sha256_hex(text: &str) -> String {
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-/// Lê 64 caracteres hexadecimais minúsculos.
+/// Reads 64 lower case hexadecimal characters.
 pub fn parse_digest(hex: &str) -> Option<[u8; DIGEST_LEN]> {
     if hex.len() != DIGEST_LEN * 2
         || !hex
@@ -60,7 +60,7 @@ pub fn parse_digest(hex: &str) -> Option<[u8; DIGEST_LEN]> {
     Some(out)
 }
 
-/// Comparação sem saída antecipada: o tempo não depende de onde os bytes divergem.
+/// Comparison without early exit: the time does not depend on where the bytes differ.
 fn constant_time_eq(a: &[u8; DIGEST_LEN], b: &[u8; DIGEST_LEN]) -> bool {
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
@@ -73,8 +73,8 @@ struct TokenEntry {
 pub struct TokenTable(Vec<TokenEntry>);
 
 impl TokenTable {
-    /// Os tokens já passaram pela validação da configuração; um inválido aqui é erro de programação
-    /// e fica de fora (a tabela fecha em vez de abrir).
+    /// The tokens have already passed the configuration validation; an invalid one here is a
+    /// programming error and is left out (the table closes instead of opening).
     pub fn from_config(tokens: &[TokenConfig]) -> Self {
         let entries = tokens
             .iter()
@@ -82,7 +82,7 @@ impl TokenTable {
                 let actor = match token.kind {
                     TokenKind::Panel => Actor::panel(&token.name),
                     TokenKind::Mcp => Actor::mcp(&token.name),
-                    // Token de par não abre `/v1`: ele só existe na `PeerTable`.
+                    // A peer token does not open `/v1`: it only exists in the `PeerTable`.
                     TokenKind::Peer => return None,
                 }
                 .ok()?;
@@ -107,7 +107,7 @@ impl TokenTable {
     }
 }
 
-/// Usuário do SO por uid, lido de um texto no formato do `/etc/passwd`.
+/// OS user by uid, read from a text in the `/etc/passwd` format.
 pub fn username_for_uid(passwd: &str, uid: u32) -> Option<&str> {
     passwd.lines().find_map(|line| {
         let mut fields = line.split(':');
@@ -149,11 +149,11 @@ fn read_passwd(path: &std::path::Path) -> Option<String> {
 pub enum Authenticator {
     Unix(Arc<UnixAuth>),
     Http(Arc<TokenTable>),
-    /// Rota de par: o token resolve o host de origem e o papel; o usuário vem no cabeçalho.
+    /// Peer route: the token resolves the origin host and the role; the user comes in the header.
     Peer(Arc<crate::peer::PeerTable>),
 }
 
-/// Resolve o ator ou responde 401. Corre antes de qualquer rota autenticada.
+/// Resolves the actor or answers 401. Runs before any authenticated route.
 pub async fn authenticate(
     State(authenticator): State<Authenticator>,
     mut request: Request,

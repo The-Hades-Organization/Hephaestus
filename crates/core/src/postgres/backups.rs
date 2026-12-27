@@ -1,5 +1,5 @@
-//! Arquivos de backup: nome, listagem, escolha do que a retenção apaga e quando um backup agendado
-//! vence. O estado é o próprio diretório: `<backup_dir>/<app>/<instante>-<tipo>.dump`.
+//! Backup files: name, listing, choice of what the retention deletes and when a scheduled backup is due. The
+//! state is the directory itself: `<backup_dir>/<app>/<instant>-<kind>.dump`.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,16 +20,16 @@ const BACKUP_DIR_MODE: u32 = 0o700;
 const MS_PER_SECOND: i64 = 1000;
 const MS_PER_HOUR: i64 = 3_600_000;
 pub const MS_PER_DAY: i64 = 86_400_000;
-/// 1970-01-01 foi uma quinta: somar 3 alinha a semana na segunda-feira.
+/// 1970-01-01 was a Thursday: adding 3 aligns the week to Monday.
 const EPOCH_WEEKDAY_OFFSET: i64 = 3;
 const DAYS_PER_WEEK: i64 = 7;
-/// Depois de uma tentativa (que deu certo, falhou ou achou o app sem banco), o agendador espera
-/// isto antes de tentar o mesmo app de novo.
+/// After an attempt (that worked, failed or found the app without a database), the scheduler waits this long
+/// before it tries the same app again.
 pub const RETRY_AFTER_MS: i64 = MS_PER_HOUR;
 const TIMESTAMP_LEN: usize = 16;
 
-/// Identidade de um backup: instante (segundos, UTC) e tipo. Vira nome de arquivo, então a
-/// gramática é fechada: `20231114T221320Z-manual`.
+/// Identity of a backup: instant (seconds, UTC) and kind. It becomes a file name, so the grammar is closed:
+/// `20231114T221320Z-manual`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupId {
     at_ms: i64,
@@ -123,14 +123,14 @@ pub struct BackupEntry {
     pub size_bytes: u64,
 }
 
-/// Diretório raiz dos backups, canônico, com um subdiretório por app.
+/// Root directory of the backups, canonical, with one subdirectory per app.
 #[derive(Debug, Clone)]
 pub struct BackupStore {
     root: PathBuf,
 }
 
 impl BackupStore {
-    /// Cria a raiz (0700) se faltar e a resolve. Falha cedo se o caminho não for absoluto.
+    /// Creates the root (0700) if it is missing and resolves it. Fails early if the path is not absolute.
     pub fn open(root: &Path) -> Result<Self, CoreError> {
         if !root.is_absolute() {
             return Err(CoreError::invalid(tr(
@@ -151,20 +151,20 @@ impl BackupStore {
         contain(&self.root, &self.root.join(app.as_str()))
     }
 
-    /// Caminho do dump de um backup, dentro da raiz.
+    /// Path of a backup's dump, inside the root.
     pub fn path_of(&self, app: &AppName, id: BackupId) -> Result<PathBuf, CoreError> {
         let dir = self.app_dir(app)?;
         contain(&self.root, &dir.join(format!("{id}.{DUMP_EXTENSION}")))
     }
 
-    /// Caminho de escrita enquanto o dump roda; só vira backup por renomeação.
+    /// Path to write to while the dump runs; it only becomes a backup by a rename.
     pub fn partial_path(&self, app: &AppName, id: BackupId) -> Result<PathBuf, CoreError> {
         let mut path = self.path_of(app, id)?.into_os_string();
         path.push(PARTIAL_SUFFIX);
         Ok(PathBuf::from(path))
     }
 
-    /// Garante o diretório do app (0700) e devolve o caminho final do backup, sem sobrescrever.
+    /// Ensures the app's directory (0700) and returns the final path of the backup, without overwriting.
     pub fn prepare(&self, app: &AppName, id: BackupId) -> Result<(PathBuf, PathBuf), CoreError> {
         let dir = self.app_dir(app)?;
         fs::DirBuilder::new()
@@ -184,7 +184,7 @@ impl BackupStore {
         Ok((self.partial_path(app, id)?, target))
     }
 
-    /// Backups do app, do mais novo para o mais antigo. Arquivo que não segue o nome é ignorado.
+    /// Backups of the app, from newest to oldest. A file that does not follow the naming is ignored.
     pub fn list(&self, app: &AppName) -> Result<Vec<BackupEntry>, CoreError> {
         let dir = self.app_dir(app)?;
         let reader = match fs::read_dir(&dir) {
@@ -227,12 +227,12 @@ impl BackupStore {
     }
 }
 
-/// Quantos backups a retenção guarda.
+/// How many backups the retention keeps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetentionPolicy {
-    /// Último backup de cada um dos N dias mais recentes que têm backup.
+    /// Last backup of each of the N most recent days that have a backup.
     pub daily: u32,
-    /// Último backup de cada uma das N semanas (segunda a domingo, UTC) mais recentes.
+    /// Last backup of each of the N most recent weeks (Monday to Sunday, UTC).
     pub weekly: u32,
 }
 
@@ -245,8 +245,8 @@ impl Default for RetentionPolicy {
     }
 }
 
-/// Backups que a política manda apagar. `entries` vem do mais novo para o mais antigo; o que não é
-/// diário nem semanal guardado sai.
+/// Backups that the policy says to delete. `entries` comes from newest to oldest; whatever is not a kept
+/// daily or weekly backup is deleted.
 pub fn expired(entries: &[BackupEntry], policy: RetentionPolicy) -> Vec<BackupId> {
     let mut days = BTreeSet::new();
     let mut weeks = BTreeSet::new();
@@ -268,8 +268,8 @@ pub fn expired(entries: &[BackupEntry], policy: RetentionPolicy) -> Vec<BackupId
     expired
 }
 
-/// O backup agendado do dia deve rodar agora? Vence quando o horário de hoje (UTC) já passou, não
-/// há backup desde esse horário e a última tentativa não foi há pouco.
+/// Should today's scheduled backup run now? It is due when today's hour (UTC) has passed, there is no backup
+/// since that hour and the last attempt was not recent.
 pub fn is_due(
     now_ms: i64,
     hour_utc: u8,
@@ -287,7 +287,7 @@ mod tests {
     use super::*;
 
     const DAY: i64 = MS_PER_DAY;
-    /// 2023-11-14T22:13:20Z, uma terça.
+    /// 2023-11-14T22:13:20Z, a Tuesday.
     const T0: i64 = 1_700_000_000_000;
 
     fn entry(at_ms: i64) -> BackupEntry {
@@ -324,8 +324,8 @@ mod tests {
         let entries = newest_first(0..40);
         let dropped = expired(&entries, RetentionPolicy::default());
         let kept = entries.len() - dropped.len();
-        // 7 diários (dias 0 a 6), mais o último backup das semanas 3 e 4 (dias 9 e 16): a semana
-        // de T0 e a anterior já estão entre os diários.
+        // 7 daily (days 0 to 6), plus the last backup of weeks 3 and 4 (days 9 and 16): the week of T0 and
+        // the one before are already among the daily ones.
         assert_eq!(kept, 9);
         assert!(!dropped.contains(&entries[9].id));
         assert!(!dropped.contains(&entries[16].id));

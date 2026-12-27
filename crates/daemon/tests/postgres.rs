@@ -1,5 +1,5 @@
-//! Rotas do banco gerenciado por `tower::oneshot`, com `PgAdmin`, sonda de saúde e systemd falsos:
-//! confirmação do restore, 404 escondido e 403, env sem vazar a senha, backup e restore com volta.
+//! Managed database routes through `tower::oneshot`, with fake `PgAdmin`, health probe and systemd: restore
+//! confirmation, hidden 404 and 403, env that does not leak the password, backup and restore with rollback.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -80,7 +80,7 @@ impl UserProvisioner for FakeUsers {
     }
 }
 
-/// Banco falso: o "conteúdo" é uma string que o dump grava e o restore lê de volta.
+/// Fake database: the "content" is a string that the dump writes and the restore reads back.
 #[derive(Default)]
 struct FakeAdmin {
     state: Mutex<AdminState>,
@@ -163,7 +163,7 @@ impl HealthProbe for AlwaysHealthy {
     }
 }
 
-/// Sem cópia externa configurada, o runner nunca é chamado.
+/// Without an offsite copy configured, the runner is never called.
 struct NoRunner;
 
 impl CommandRunner for NoRunner {
@@ -298,13 +298,13 @@ fn harness() -> Harness {
     }
 }
 
-/// Quem faz a chamada.
+/// Who makes the call.
 enum As<'a> {
-    /// Socket unix, com o uid que o kernel reportaria.
+    /// Unix socket, with the uid that the kernel would report.
     Uid(Option<u32>),
-    /// HTTP com `Authorization: Bearer <segredo>`.
+    /// HTTP with `Authorization: Bearer <secret>`.
     Bearer(&'a str),
-    /// HTTP sem credencial.
+    /// HTTP without a credential.
     Nobody,
 }
 
@@ -395,7 +395,7 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
     assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
 }
 
-/// App `loja` criada, com operador e leitor, mas sem banco ainda.
+/// App `loja` created, with operator and reader, but no database yet.
 async fn with_app() -> Harness {
     let h = harness();
     assign(&h, "mcp:operador", "operator").await;
@@ -405,7 +405,7 @@ async fn with_app() -> Harness {
     h
 }
 
-/// App com banco provisionado.
+/// App with a provisioned database.
 async fn with_database() -> Harness {
     let h = with_app().await;
     let reply = post(&h, root(), DB_PATH, &json!({})).await;

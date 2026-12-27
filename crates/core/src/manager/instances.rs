@@ -1,5 +1,6 @@
-//! Várias instâncias por app: escalar, e operar start/stop/restart em todas. A instância 0 é a
-//! unit original `hephaestus-<app>.service`; as demais são `hephaestus-<app>@<i>.service` do template.
+//! Several instances per app: scaling, and running start/stop/restart on all of them. Instance 0 is
+//! the original unit `hephaestus-<app>.service`; the others are `hephaestus-<app>@<i>.service` from
+//! the template.
 
 use hephaestus_api::tr;
 use hephaestus_api::{ControlAction, DesiredState, InstanceView, ObservedState, ScaleRequest};
@@ -17,9 +18,9 @@ use crate::systemd::{
     template_unit_name,
 };
 
-/// Estado do app a partir das instâncias: igual quando todas concordam; com transição em curso,
-/// `Transitioning`; qualquer outra mistura (parte no ar, parte não) é `Failed`, porque o app está
-/// servindo abaixo do que foi pedido. O detalhe por instância vai em `AppView::instances`.
+/// State of the app from its instances: the same when they all agree; with a transition in
+/// progress, `Transitioning`; any other mix (some up, some not) is `Failed`, because the app is
+/// serving below what was asked. The detail per instance goes in `AppView::instances`.
 pub(crate) fn aggregate_state(instances: &[InstanceView]) -> ObservedState {
     let Some(first) = instances.first() else {
         return ObservedState::Unknown;
@@ -39,7 +40,7 @@ pub(crate) fn aggregate_state(instances: &[InstanceView]) -> ObservedState {
     ObservedState::Failed
 }
 
-/// Soma só o que foi informado: nenhuma instância informou, `None`.
+/// Sums only what was reported: if no instance reported, `None`.
 pub(crate) fn sum_optional<T>(values: impl Iterator<Item = Option<T>>) -> Option<T>
 where
     T: std::iter::Sum<T>,
@@ -49,7 +50,7 @@ where
 }
 
 impl Manager {
-    /// Unit e porta de cada instância do app, na ordem do índice.
+    /// Unit and port of each instance of the app, in index order.
     pub(crate) fn instance_targets(&self, app: &App) -> Vec<(String, u16)> {
         app.ports()
             .into_iter()
@@ -80,7 +81,7 @@ impl Manager {
             .collect()
     }
 
-    /// Memória que os outros apps reservam (instâncias × `MemoryMax`), em MiB.
+    /// Memory that the other apps reserve (instances × `MemoryMax`), in MiB.
     pub(crate) fn other_apps_memory_mb(&self, name: &AppName) -> Result<u64, CoreError> {
         Ok(self
             .db
@@ -98,7 +99,8 @@ impl Manager {
         request: &ScaleRequest,
     ) -> Result<hephaestus_api::AppView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_SCALE)?;
-        // O lock vem antes de ler o app: duas escalas simultâneas não podem partir do mesmo estado.
+        // The lock comes before reading the app: two simultaneous scalings cannot start from the
+        // same state.
         let _guard = match &self.deploy {
             Some(runtime) => Some(runtime.locks.acquire(&name)?),
             None => None,
@@ -143,12 +145,13 @@ impl Manager {
         }
     }
 
-    /// Sobe as instâncias novas, espera a saúde e só então põe no Caddy.
+    /// Starts the new instances, waits for health and only then puts them in Caddy.
     fn scale_up(&self, app: &App, target: usize) -> Result<(), CoreError> {
         let layout = self.apps_root.layout(&app.name)?;
         let missing = target - app.instance_count();
-        // A trava vale da leitura das portas usadas até a gravação das novas: sem ela, o deploy
-        // azul/verde de outra app reservaria a mesma porta no meio (`standby_port`).
+        // The lock holds from the reading of the used ports to the writing of the new ones: without
+        // it, the blue/green deploy of another app would reserve the same port in between
+        // (`standby_port`).
         let ports = {
             let held = self
                 .staging_ports
@@ -193,7 +196,8 @@ impl Manager {
         Ok(())
     }
 
-    /// Com `health_url` configurada, a instância só entra no balanceador depois de responder saúde.
+    /// With `health_url` configured, the instance only enters the load balancer after answering
+    /// healthy.
     fn await_instance_health(&self, app: &App, unit: &str, port: u16) -> Result<(), CoreError> {
         let Some(runtime) = &self.deploy else {
             return Ok(());
@@ -208,7 +212,7 @@ impl Manager {
             .map_err(CoreError::Unavailable)
     }
 
-    /// Tira do Caddy primeiro e só depois para as instâncias que saem.
+    /// Takes the outgoing instances out of Caddy first and only then stops them.
     fn scale_down(&self, app: &App, target: usize) -> Result<(), CoreError> {
         let mut kept = app.clone();
         kept.extra_ports.truncate(target - 1);
@@ -218,7 +222,7 @@ impl Manager {
         Ok(())
     }
 
-    /// Para e desliga as instâncias de índice `from` em diante; melhor esforço, com log.
+    /// Stops and disables the instances from index `from` on; best effort, with a log.
     fn stop_instances(&self, app: &App, from: usize) {
         for (unit, _) in self.instance_targets(app).into_iter().skip(from) {
             if let Err(error) = self.services.stop(&unit) {
@@ -230,7 +234,7 @@ impl Manager {
         }
     }
 
-    /// Grava o template da unit e o arquivo de porta de cada instância 1...
+    /// Writes the unit template and the port file of each instance from 1 on.
     fn write_instance_files(
         &self,
         app: &App,
@@ -249,7 +253,7 @@ impl Manager {
         )
     }
 
-    /// O template espera o PostgreSQL do host no boot quando o app tem banco gerenciado.
+    /// The template waits for the host's PostgreSQL at boot when the app has a managed database.
     pub(crate) fn has_database(&self, name: &AppName) -> Result<bool, CoreError> {
         let Some(postgres) = &self.postgres else {
             return Ok(false);
@@ -261,13 +265,14 @@ impl Manager {
         }
     }
 
-    /// Refaz a rota do Caddy com todas as instâncias; sem domínio ou sem Caddy não há o que fazer.
+    /// Rebuilds the Caddy route with all instances; without a domain or without Caddy there is
+    /// nothing to do.
     pub(crate) fn sync_route(&self, app: &App) -> Result<(), CoreError> {
         self.sync_route_to(app, &app.ports())
     }
 
-    /// Como `sync_route`, mas apontando para as portas dadas. O Caddy troca a rota no lugar
-    /// (PATCH no `@id`), então não há instante sem rota.
+    /// Like `sync_route`, but pointing to the given ports. Caddy replaces the route in place (PATCH
+    /// on the `@id`), so there is no moment without a route.
     pub(crate) fn sync_route_to(&self, app: &App, ports: &[u16]) -> Result<(), CoreError> {
         let Some(primary) = &app.domain else {
             return Ok(());
@@ -310,7 +315,7 @@ impl Manager {
         }
     }
 
-    /// Start e stop em todas as instâncias; restart uma de cada vez, esperando cada uma.
+    /// Start and stop on all instances; restart one at a time, waiting for each one.
     pub(crate) fn apply_to_instances_staged(
         &self,
         caller: &Caller,
@@ -328,15 +333,15 @@ impl Manager {
                 if action != ControlAction::Stop {
                     return Err(error);
                 }
-                // Parar é melhor esforço: as demais instâncias saem mesmo se uma falhar.
+                // Stopping is best effort: the other instances go down even if one fails.
                 first_error.get_or_insert(error);
             }
         }
         first_error.map_or(Ok(()), Err)
     }
 
-    /// Reinício pelo mesmo fluxo do deploy (slot parado, saúde, rota, drenagem) quando o plano
-    /// é sem downtime. `Ok(false)`: o plano manda reiniciar a unit do jeito de sempre.
+    /// Restart through the same flow as the deploy (idle slot, health, route, drain) when the plan
+    /// is without downtime. `Ok(false)`: the plan says to restart the unit the usual way.
     fn restart_without_downtime(
         &self,
         caller: &Caller,
@@ -347,7 +352,8 @@ impl Manager {
             return Ok(false);
         };
         let _guard = runtime.locks.acquire(&app.name)?;
-        // O `app` do chamador foi lido antes do cadeado: um deploy no meio pode ter trocado o slot.
+        // The caller's `app` was read before the lock: a deploy in between may have switched the
+        // slot.
         let app = &self.load_app(&app.name)?;
         let layout = self.apps_root.layout(&app.name)?;
         let config = self.deploy_config(&app.name)?;

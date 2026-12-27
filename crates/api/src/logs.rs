@@ -1,15 +1,15 @@
 use serde::{Deserialize, Serialize};
 
-/// Uma linha do journal da unit do app.
+/// One line of the journal of the app's unit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogLine {
-    /// ISO 8601 em UTC.
+    /// ISO 8601 in UTC.
     pub at: String,
     pub message: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LogPage {
-    /// Da mais antiga para a mais nova.
+    /// Oldest to newest.
     pub lines: Vec<LogLine>,
 }

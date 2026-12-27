@@ -1,9 +1,9 @@
-//! Métricas históricas de um app: CPU e memória da cgroup e o resultado do health, uma amostra por
-//! minuto e retenção de 7 dias. `GET /v1/apps/{nome}/metrics?range=1h|24h|7d`, permissão `app.read`.
+//! Historical metrics of an app: CPU and memory of the cgroup and the health result, one sample per
+//! minute and 7 days of retention. `GET /v1/apps/{name}/metrics?range=1h|24h|7d`, permission `app.read`.
 
 use serde::{Deserialize, Serialize};
 
-/// Janela pedida. O servidor decide a resolução (`step_secs` na resposta).
+/// Requested range. The server decides the resolution (`step_secs` in the answer).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MetricsRange {
@@ -16,7 +16,7 @@ pub enum MetricsRange {
 }
 
 impl MetricsRange {
-    /// Forma textual do fio.
+    /// Text form on the wire.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Hour => "1h",
@@ -43,23 +43,23 @@ impl MetricsRange {
     }
 }
 
-/// Resultado do health numa amostra: a porta do app aceitou conexão, ou não.
+/// Health result in a sample: the app's port accepted a connection, or not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum HealthResult {
     Healthy,
     Unhealthy,
-    /// A unit não estava ativa: não houve o que checar.
+    /// The unit was not active: there was nothing to check.
     NotRunning,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MetricPoint {
-    /// Instante da amostra (ou do início do balde), ISO 8601 em UTC.
+    /// Instant of the sample (or of the start of the bucket), ISO 8601 in UTC.
     pub at: String,
-    /// Uso de CPU da cgroup no intervalo, em porcentagem de um núcleo. Ausente na primeira amostra
-    /// depois de uma pausa ou de uma reinicialização do contador.
+    /// CPU usage of the cgroup in the interval, as a percentage of one core. Missing in the first
+    /// sample after a pause or a restart of the counter.
     #[serde(default)]
     pub cpu_percent: Option<f64>,
     #[serde(default)]
@@ -71,17 +71,17 @@ pub struct MetricPoint {
 pub struct MetricsSeries {
     pub app: String,
     pub range: MetricsRange,
-    /// Largura de cada ponto, em segundos.
+    /// Width of each point, in seconds.
     pub step_secs: u64,
-    /// Do mais antigo para o mais novo.
+    /// Oldest to newest.
     pub points: Vec<MetricPoint>,
 }
 
-/// `GET /v1/metrics/summary`: 24 h em 30 pontos de cada app que o chamador lê, numa chamada só
-/// (a Frota do painel usa para as sparklines, sem uma consulta por app).
+/// `GET /v1/metrics/summary`: 24 h in 30 points for each app the caller reads, in a single call
+/// (the panel's Fleet uses it for the sparklines, without one query per app).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MetricsSummary {
-    /// Largura de cada ponto, em segundos (2880 = 48 min).
+    /// Width of each point, in seconds (2880 = 48 min).
     pub step_secs: u64,
     pub apps: Vec<MetricsSeries>,
 }

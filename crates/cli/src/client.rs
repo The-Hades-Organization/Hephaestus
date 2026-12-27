@@ -1,7 +1,7 @@
-//! Cliente HTTP mínimo sobre o socket unix do daemon, com timeouts e teto de leitura.
+//! Minimal HTTP client over the daemon's unix socket, with timeouts and a read cap.
 //!
-//! Fala HTTP/1.1 com `Connection: close`, entende `Content-Length` e `chunked` (o SSE de logs) e
-//! nunca lê mais que [`MAX_RESPONSE`] de um corpo.
+//! It speaks HTTP/1.1 with `Connection: close`, understands `Content-Length` and `chunked` (the
+//! logs SSE) and never reads more than [`MAX_RESPONSE`] of a body.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -15,13 +15,13 @@ use crate::error::CliError;
 use hephaestus_api::tr;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-/// Quem acompanha logs recebe um sinal de vida do servidor a cada 15 s; sem nada em 60 s, caiu.
+/// Whoever follows logs gets a sign of life from the server every 15 s; with nothing in 60 s, it is down.
 const FOLLOW_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A deploy answers only after the migration, its check and the health check. With the default limits
 /// the migration steps alone can take 300 s.
 const DEPLOY_TIMEOUT: Duration = Duration::from_secs(600);
-/// Leitura de logs sem `follow`: o daemon aceita até 120 s em `[logs] read_timeout_secs` e mais 5 s
-/// de margem na requisição; o cliente espera um pouco além disso, para o erro vir do daemon.
+/// Log read without `follow`: the daemon accepts up to 120 s in `[logs] read_timeout_secs` plus 5 s of slack
+/// on the request; the client waits a little longer than that, so that the error comes from the daemon.
 const LOGS_TIMEOUT: Duration = Duration::from_secs(130);
 const JSON_TYPE: &str = "application/json";
 const TEXT_TYPE: &str = "text/plain; charset=utf-8";
@@ -31,7 +31,7 @@ const MAX_HEADERS: usize = 64;
 
 pub struct Client {
     socket: PathBuf,
-    /// Com um par, as chamadas JSON vão para o daemon dele; o resto (upload, logs ao vivo) não.
+    /// With a peer, the JSON calls go to its daemon; the rest (upload, live logs) does not.
     peer: Option<hephaestus_peer::PeerClient>,
 }
 
@@ -56,7 +56,7 @@ impl Client {
         }
     }
 
-    /// Chamada JSON pelo par. `None` quando o cliente fala pelo socket local.
+    /// JSON call through the peer. `None` when the client talks over the local socket.
     fn via_peer<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -120,13 +120,13 @@ impl Client {
         decode(&self.send("GET", path, None)?)
     }
 
-    /// GET com o prazo das leituras de logs, que podem varrer um journal grande.
+    /// GET with the deadline of log reads, which may scan a large journal.
     pub fn get_logs<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         self.peer_unsupported()?;
         self.send_slow("GET", path, None, LOGS_TIMEOUT)
     }
 
-    /// DELETE sem corpo.
+    /// DELETE without a body.
     pub fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         if let Some(result) = self.via_peer("DELETE", path, None) {
             return result;
@@ -134,7 +134,7 @@ impl Client {
         decode(&self.send("DELETE", path, None)?)
     }
 
-    /// POST sem corpo, com o prazo longo de operações que dependem de dump ou restore do banco.
+    /// POST without a body, with the long deadline of operations that depend on a database dump or restore.
     pub fn post_slow<T: DeserializeOwned>(&self, path: &str) -> Result<T, CliError> {
         if let Some(result) = self.via_peer("POST", path, None) {
             return result;
@@ -142,7 +142,7 @@ impl Client {
         self.send_slow("POST", path, None, DEPLOY_TIMEOUT)
     }
 
-    /// Como [`Client::send_json`], com o prazo longo de operações que esperam a saúde do app.
+    /// Like [`Client::send_json`], with the long deadline of operations that wait for the app's health.
     pub fn send_json_slow<T: DeserializeOwned>(
         &self,
         method: &str,
@@ -198,7 +198,7 @@ impl Client {
         decode(&self.send(method, path, Some(&bytes))?)
     }
 
-    /// POST de um texto (o `hephaestus.toml`) que o daemon lê inteiro; só no host local.
+    /// POST of a text (the `hephaestus.toml`) that the daemon reads whole; only on the local host.
     pub fn post_text<T: DeserializeOwned>(&self, path: &str, text: &str) -> Result<T, CliError> {
         self.peer_unsupported()?;
         let mut stream = self.connect(DEPLOY_TIMEOUT)?;
@@ -213,7 +213,7 @@ impl Client {
         }
     }
 
-    /// Como [`Client::send_json`], para respostas sem corpo (204).
+    /// Like [`Client::send_json`], for answers without a body (204).
     pub fn send_json_empty(
         &self,
         method: &str,
@@ -232,7 +232,7 @@ impl Client {
         self.send(method, path, Some(&bytes)).map(|_| ())
     }
 
-    /// POST de um arquivo em fluxo, com cabeçalhos próprios, sem carregá-lo na memória.
+    /// Streamed POST of a file, with its own headers, without loading it into memory.
     pub fn upload<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -298,8 +298,8 @@ impl Client {
         }
     }
 
-    /// Abre um fluxo SSE e entrega o `data:` de cada evento a `on_event`, até o servidor fechar,
-    /// `on_event` devolver `false` ou o fluxo ficar mudo além do prazo.
+    /// Opens an SSE stream and hands the `data:` of each event to `on_event`, until the server
+    /// closes, `on_event` returns `false` or the stream stays silent past the deadline.
     pub fn stream_events(
         &self,
         path: &str,
@@ -468,7 +468,7 @@ fn io(error: std::io::Error) -> CliError {
     }
 }
 
-/// Decodifica `Transfer-Encoding: chunked`.
+/// Decodes `Transfer-Encoding: chunked`.
 struct Chunked<R> {
     inner: R,
     left_in_chunk: u64,
@@ -546,7 +546,7 @@ mod tests {
         ))
     }
 
-    /// Daemon de mentira: lê a requisição, devolve `reply` e fecha. Devolve a requisição lida.
+    /// Pretend daemon: reads the request, returns `reply` and closes. Returns the request it read.
     fn fake_daemon(reply: &'static [u8]) -> (PathBuf, std::thread::JoinHandle<String>) {
         let path = temp_socket();
         let listener = UnixListener::bind(&path).unwrap();

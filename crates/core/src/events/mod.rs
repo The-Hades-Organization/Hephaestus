@@ -1,12 +1,12 @@
-//! Linha do tempo de eventos por app, em SQLite.
+//! Event timeline per app, in SQLite.
 //!
-//! Dois caminhos alimentam a tabela, os dois idempotentes (`UNIQUE (app, kind, dedup)`):
-//! - ações do próprio Hephaestus nascem em [`derive::from_operation`], no mesmo ponto que grava a
-//!   auditoria da operação (`Manager::record_operation`), com o id do registro da trilha;
-//! - o que só se observa (queda, falta de memória, reinício do systemd, mudança de saúde) vem do
-//!   amostrador ([`observe`]) e do monitor de saúde ([`HealthEvents`]).
+//! Two paths feed the table, both idempotent (`UNIQUE (app, kind, dedup)`):
+//! - Hephaestus's own actions start in [`derive::from_operation`], at the same point that writes the
+//!   operation's audit record (`Manager::record_operation`), with the id of the trail record;
+//! - what can only be observed (crash, out of memory, systemd restart, health change) comes from the sampler
+//!   ([`observe`]) and from the health monitor ([`HealthEvents`]).
 //!
-//! A tabela tem retenção explícita (`[events] retention_days`, padrão 30): [`Db::prune_events`].
+//! The table has an explicit retention (`[events] retention_days`, default 30): [`Db::prune_events`].
 
 pub mod derive;
 pub mod observe;
@@ -23,14 +23,14 @@ use crate::store::Db;
 
 pub use hephaestus_api::{DEFAULT_EVENTS_PAGE, MAX_EVENTS_PAGE};
 
-/// Quanto tempo um evento fica no banco, se a config não disser.
+/// How long an event stays in the database, if the config does not say.
 pub const DEFAULT_RETENTION_DAYS: u64 = 30;
-/// Maior retenção aceita na config.
+/// Longest retention accepted in the config.
 pub const MAX_RETENTION_DAYS: u64 = 365;
-/// Tamanho máximo do detalhe gravado (em caracteres).
+/// Maximum size of the stored detail (in characters).
 pub const MAX_DETAIL_CHARS: usize = 200;
 
-/// Um evento a gravar.
+/// An event to store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewEvent {
     pub app: AppName,
@@ -40,12 +40,12 @@ pub struct NewEvent {
     pub detail: Option<String>,
     pub audit_id: Option<i64>,
     pub release: Option<String>,
-    /// Chave de idempotência dentro de (app, tipo): o id da auditoria ou o instante da observação.
+    /// Idempotency key within (app, kind): the audit id or the instant of the observation.
     pub dedup: String,
 }
 
 impl NewEvent {
-    /// Evento observado (sem ator): a chave é o instante da amostra.
+    /// Observed event (no actor): the key is the instant of the sample.
     pub fn observed(app: &AppName, kind: EventKind, at_ms: i64, detail: Option<String>) -> Self {
         Self {
             app: app.clone(),
@@ -60,7 +60,7 @@ impl NewEvent {
     }
 }
 
-/// Corta o texto no teto de caracteres, sem partir um caractere ao meio.
+/// Cuts the text at the character limit, without splitting a character.
 pub(crate) fn shorten(text: &str) -> String {
     if text.chars().count() <= MAX_DETAIL_CHARS {
         return text.to_string();
@@ -70,8 +70,8 @@ pub(crate) fn shorten(text: &str) -> String {
     cut
 }
 
-/// Filtro de leitura. `apps` são os apps que o chamador pode ler (decididos antes, pela
-/// autorização); lista vazia não devolve nada.
+/// Read filter. `apps` are the apps that the caller can read (decided earlier, by the authorization); an
+/// empty list returns nothing.
 #[derive(Debug, Clone, Default)]
 pub struct EventFilter {
     pub apps: Vec<AppName>,
@@ -127,7 +127,7 @@ fn view(row: Row) -> Result<EventView, CoreError> {
 }
 
 impl Db {
-    /// Grava o evento; repetir a mesma chave não faz nada. Devolve se gravou.
+    /// Stores the event; repeating the same key does nothing. Returns whether it stored it.
     pub fn insert_event(&self, event: &NewEvent) -> Result<bool, CoreError> {
         self.with(|conn| {
             let inserted = conn.execute(
@@ -149,8 +149,8 @@ impl Db {
         })
     }
 
-    /// Uma página, do mais novo para o mais antigo (o `id` cresce com o tempo de gravação).
-    /// Devolve até `limit + 1` itens: o excedente avisa que há mais.
+    /// One page, from newest to oldest (the `id` grows with the time of writing). Returns up to `limit + 1`
+    /// items: the extra one tells that there are more.
     pub fn events_page(
         &self,
         filter: &EventFilter,
@@ -166,7 +166,7 @@ impl Db {
             Box::new(filter.before_id),
             Box::new(fetch),
         ];
-        // Só marcadores numerados no texto: nomes e tipos vão sempre como parâmetros.
+        // Only numbered placeholders in the text: names and kinds always go as parameters.
         let mut marks = |values: Vec<String>| {
             values
                 .into_iter()
@@ -205,7 +205,7 @@ impl Db {
         .collect()
     }
 
-    /// O último evento relevante (`EventKind::is_notable`) de cada app, pelo instante.
+    /// The last notable event (`EventKind::is_notable`) of each app, by instant.
     pub fn last_notable_events(&self, apps: &[AppName]) -> Result<Vec<EventView>, CoreError> {
         let notable: Vec<&str> = EventKind::ALL
             .into_iter()
@@ -237,7 +237,7 @@ impl Db {
         .collect()
     }
 
-    /// Apaga eventos mais velhos que a retenção. Devolve quantos.
+    /// Deletes events older than the retention. Returns how many.
     pub fn prune_events(&self, now_ms: i64, retention_ms: i64) -> Result<usize, CoreError> {
         self.with(|conn| {
             Ok(conn.execute(
@@ -248,7 +248,8 @@ impl Db {
     }
 }
 
-/// Liga a saúde contínua à linha do tempo: queda e volta viram `health_down` e `health_up`.
+/// Connects continuous health to the timeline: going down and coming back become `health_down` and
+/// `health_up`.
 pub struct HealthEvents {
     db: Db,
 }

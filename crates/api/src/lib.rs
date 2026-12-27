@@ -1,8 +1,8 @@
-//! Contrato HTTP do Hephaestus, versão `/v1`.
+//! Hephaestus HTTP contract, version `/v1`.
 //!
-//! Regras de evolução (`docs/architecture.md`): campo novo é opcional (`#[serde(default)]`), enum só
-//! ganha variantes, e remover ou mudar o sentido de algo exige `/v2`. Os tipos não dependem do
-//! domínio: o daemon converte.
+//! Evolution rules (`docs/architecture.md`): a new field is optional (`#[serde(default)]`), an enum
+//! only gains variants, and removing something or changing its meaning requires `/v2`. The types do
+//! not depend on the domain: the daemon converts.
 
 mod apps;
 mod audit;
@@ -62,5 +62,5 @@ pub use logs::{LogLine, LogPage};
 pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries, MetricsSummary};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};
 
-/// Prefixo de todas as rotas desta versão.
+/// Prefix of all routes of this version.
 pub const API_PREFIX: &str = "/v1";

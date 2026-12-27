@@ -1,6 +1,6 @@
-//! Config declarativa: `plan`, `apply` e `export` sobre as operações que o core já tem. Cada passo
-//! do `apply` passa pela autorização e pela auditoria da própria operação; o registro
-//! `declarative.apply` fecha a execução com o hash do arquivo e o resumo do diff.
+//! Declarative config: `plan`, `apply` and `export` on top of the operations the core already has.
+//! Each step of `apply` goes through the authorization and the audit of its own operation; the
+//! `declarative.apply` record closes the run with the file's hash and the summary of the diff.
 
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -28,7 +28,7 @@ fn sha256_hex(text: &str) -> String {
         .collect()
 }
 
-/// O pedido de `deploy.options_set` que leva o campo do arquivo para o SQLite.
+/// The `deploy.options_set` request that takes the file's field to SQLite.
 fn options_request(spec: &Spec, option: DeployOption) -> Result<DeployOptionsRequest, CoreError> {
     let missing = || {
         CoreError::invalid(tr!(
@@ -55,7 +55,7 @@ fn options_request(spec: &Spec, option: DeployOption) -> Result<DeployOptionsReq
     Ok(request)
 }
 
-/// O que `plan` e `apply` precisam do app antes de comparar.
+/// What `plan` and `apply` need from the app before comparing.
 struct Resolved {
     spec: Spec,
     state: Option<AppState>,
@@ -65,7 +65,7 @@ struct Resolved {
 }
 
 impl Manager {
-    /// Mostra o que o arquivo mudaria. Só leitura: não grava nada nem entra na trilha de mutação.
+    /// Shows what the file would change. Read only: it writes nothing and does not go to the mutation trail.
     pub fn plan_config(&self, caller: &Caller, text: &str) -> Result<PlanReport, CoreError> {
         let resolved = self.resolve_config(caller, text)?;
         Ok(plan_report(
@@ -76,7 +76,7 @@ impl Manager {
         ))
     }
 
-    /// O arquivo do estado atual de um app (o caminho de volta do `plan`).
+    /// The file of an app's current state (the way back from `plan`).
     pub fn export_config(&self, caller: &Caller, name: &str) -> Result<ExportView, CoreError> {
         let (name, _) = self.guard_app(caller, name, PERM_APP_READ)?;
         let state = self.app_state(caller, &name)?.ok_or(CoreError::NotFound)?;
@@ -85,9 +85,9 @@ impl Manager {
         })
     }
 
-    /// Aplica o diff na ordem segura. Remover algo (instância, domínio, alias, cabeçalho) exige
-    /// `confirm`. Um passo que falha para a execução; o que já foi aplicado fica (sem rollback) e
-    /// rodar de novo converge.
+    /// Applies the diff in the safe order. Removing something (instance, domain, alias, header)
+    /// requires `confirm`. A step that fails stops the run; what was already applied stays (no
+    /// rollback) and running it again converges.
     pub fn apply_config(
         &self,
         caller: &Caller,
@@ -131,7 +131,7 @@ impl Manager {
                 .map(|c| format!("{} {}", c.action.as_str(), c.field))
                 .collect::<Vec<_>>(),
         });
-        // A auditoria que falha não desfaz passos já aplicados: o relatório leva os dois fatos.
+        // An audit that fails does not undo steps already applied: the report carries both facts.
         let audit_failed = self
             .record_operation(
                 caller,
@@ -150,7 +150,7 @@ impl Manager {
         })
     }
 
-    /// Os passos e as permissões que eles exercitaram (as das operações chamadas, sem repetir).
+    /// The steps and the permissions they exercised (those of the operations called, without repeats).
     fn run_steps(
         &self,
         caller: &Caller,
@@ -211,7 +211,7 @@ impl Manager {
         (steps, permissions)
     }
 
-    /// Uma operação do core por passo, com o `caller` do pedido: a autorização é a dela.
+    /// One core operation per step, with the request's `caller`: the authorization is the operation's.
     fn apply_target(
         &self,
         caller: &Caller,
@@ -323,7 +323,7 @@ impl Manager {
         }
     }
 
-    /// Lê o arquivo, confere o acesso e compara com o estado atual.
+    /// Reads the file, checks access and compares with the current state.
     fn resolve_config(&self, caller: &Caller, text: &str) -> Result<Resolved, CoreError> {
         let spec = Spec::parse(text)?;
         let exists = self.db.get_app(&spec.name)?.is_some();
@@ -331,8 +331,8 @@ impl Manager {
             let (name, allowed) = self.guard_app(caller, spec.name.as_str(), PERM_APP_READ)?;
             (self.app_state(caller, &name)?, allowed.explanation)
         } else {
-            // Para quem não enxerga este nome, a resposta é a de um app que existe e está oculto: um
-            // 403 diria que o nome está livre.
+            // For a caller who cannot see this name, the answer is that of an app that exists and
+            // is hidden: a 403 would say that the name is free.
             let visible = self
                 .access_for(caller)?
                 .allows(PERM_APP_READ, &app_resource(spec.name.as_str()));
@@ -354,7 +354,7 @@ impl Manager {
         })
     }
 
-    /// O estado atual do app na forma do arquivo. `None` quando o app não existe.
+    /// The app's current state in the shape of the file. `None` when the app does not exist.
     fn app_state(&self, caller: &Caller, name: &AppName) -> Result<Option<AppState>, CoreError> {
         let Some(app) = self.db.get_app(name)? else {
             return Ok(None);

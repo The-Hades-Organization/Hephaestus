@@ -1,8 +1,9 @@
-//! De onde o painel lê: o `Manager` deste host ou o daemon de um par.
+//! Where the panel reads from: this host's `Manager` or a peer's daemon.
 //!
-//! A trait cobre só o que o par expõe pela rota `/peer/v1`: leituras (inclusive a do banco) e
-//! `control_app`. Telas que precisam de mais (env, logs, releases) e as ações destrutivas de banco
-//! seguem no host local e dizem isso quando o host selecionado é um par. Quem decide o acesso é sempre o daemon dono dos dados.
+//! The trait covers only what the peer exposes through the `/peer/v1` route: reads (including the database
+//! one) and `control_app`. Screens that need more (env, logs, releases) and the destructive database actions
+//! stay on the local host and say so when the selected host is a peer. The access decision always belongs to
+//! the daemon that owns the data.
 
 use hephaestus_api::tr;
 use hephaestus_api::{
@@ -159,8 +160,8 @@ impl Backend for Manager {
     }
 }
 
-/// Um par visto como `Backend`. Cada chamada monta o cliente com o usuário do painel que age
-/// (vai no cabeçalho de origem e entra no ator da trilha do par) e relê o arquivo do token.
+/// A peer seen as a `Backend`. Each call builds the client with the panel user who acts (sent in the origin
+/// header and included in the actor of the peer's trail) and reads the token file again.
 pub struct PeerBackend {
     config: PeerConfig,
 }
@@ -172,7 +173,7 @@ impl PeerBackend {
 
     fn client(&self, caller: &Caller) -> Result<PeerClient, CoreError> {
         let user = caller.actor.to_string();
-        // `panel:ana` → `ana`; o par monta `peer:<token>/ana`.
+        // `panel:ana` → `ana`; the peer builds `peer:<token>/ana`.
         let user = user.strip_prefix("panel:").unwrap_or(&user).to_string();
         PeerClient::new(&self.config, &user).map_err(peer_error)
     }
@@ -181,12 +182,13 @@ impl PeerBackend {
         &self.config.name
     }
 
-    /// Teto de uma sonda mais a listagem: duas chamadas, cada uma com o timeout do config.
+    /// Limit for one probe plus the listing: two calls, each with the timeout from the config.
     pub fn round_trip_budget(&self) -> std::time::Duration {
         self.config.timeout() * 2 + std::time::Duration::from_secs(1)
     }
 
-    /// Sonda e, se o par respondeu, lista os apps visíveis ao token. Erro vira `PeerStatus`.
+    /// Probes and, if the peer answered, lists the apps visible to the token. An error becomes a
+    /// `PeerStatus`.
     pub fn survey(&self, caller: &Caller) -> (hephaestus_peer::PeerStatus, Vec<AppView>) {
         let client = match self.client(caller) {
             Ok(client) => client,
@@ -228,9 +230,9 @@ fn not_via_peer() -> &'static str {
     tr("not available through a peer", "não disponível via par")
 }
 
-/// Erro do par vira o `CoreError` de mesmo código; o resto vira falha de origem externa.
-/// Os códigos que têm variante própria voltam a ela: um `not_found` do par é "não encontrado"
-/// aqui também, e não "par fora do ar".
+/// A peer error becomes the `CoreError` with the same code; the rest becomes a failure of external origin.
+/// Codes that have their own variant go back to it: a `not_found` from the peer is "not found" here too, and
+/// not "peer down".
 pub fn peer_error(error: PeerError) -> CoreError {
     match error {
         PeerError::Api {
@@ -382,7 +384,7 @@ impl Backend for PeerBackend {
     }
 }
 
-/// Nome de app como segmento de caminho: só o alfabeto de nomes válidos, nada de `/` nem `..`.
+/// App name as a path segment: only the alphabet of valid names, no `/` or `..`.
 fn segment(name: &str) -> Result<&str, CoreError> {
     let ok = !name.is_empty()
         && name.len() <= 64

@@ -1,4 +1,4 @@
-//! Camada externa de toda rota: identificador de requisição, span de log e timeout total.
+//! Outer layer of every route: request identifier, log span and total timeout.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,7 +20,7 @@ pub struct RequestId(pub String);
 
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
-/// Sempre gerado aqui: o valor que o cliente mandar não entra na trilha de auditoria.
+/// Always generated here: the value that the client sends does not go into the audit trail.
 fn new_request_id() -> String {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -28,7 +28,7 @@ fn new_request_id() -> String {
     format!("{millis:x}-{:x}", SEQUENCE.fetch_add(1, Ordering::Relaxed))
 }
 
-/// Tempo limite por classe de rota.
+/// Time limit per route class.
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
     pub default: Duration,
@@ -36,7 +36,8 @@ pub struct Timeouts {
 }
 
 impl Timeouts {
-    /// Upload, pull e rollback de release esperam a fila, a migração e a saúde; o resto usa o padrão.
+    /// Release upload, pull and rollback wait for the queue, the migration and health; the rest
+    /// uses the default.
     fn for_request(&self, method: &Method, path: &str) -> Duration {
         let is_deploy = method == Method::POST
             && path.strip_prefix("/v1/apps/").is_some_and(|rest| {

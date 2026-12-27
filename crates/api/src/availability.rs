@@ -1,27 +1,27 @@
-//! Disponibilidade contínua de um app: o resultado das checagens periódicas (HTTP no `health_url`
-//! ou TCP na porta), o histórico por hora e os incidentes.
-//! `GET /v1/apps/{nome}/availability?range=24h|7d|30d` e `GET /v1/availability/summary`,
-//! permissão `app.read`.
+//! Continuous availability of an app: the result of the periodic checks (HTTP on the `health_url` or TCP on
+//! the port), the hourly history and the incidents.
+//! `GET /v1/apps/{name}/availability?range=24h|7d|30d` and `GET /v1/availability/summary`, permission
+//! `app.read`.
 
 use serde::{Deserialize, Serialize};
 
-/// Estado do app segundo a última decisão do monitor.
+/// State of the app according to the monitor's last decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum AvailabilityState {
-    /// A checagem respondeu.
+    /// The check got an answer.
     Healthy,
-    /// Falhou o número de vezes seguidas que o monitor exige, ou a unit devia rodar e está parada.
+    /// Failed as many times in a row as the monitor requires, or the unit should be running and is stopped.
     Unhealthy,
-    /// O estado desejado é parado: não há o que checar e não conta como queda.
+    /// The desired state is stopped: there is nothing to check and it does not count as downtime.
     Stopped,
-    /// Ainda sem checagem registrada.
+    /// No check recorded yet.
     Unknown,
 }
 
 impl AvailabilityState {
-    /// Forma textual do fio e do banco.
+    /// Text form used on the wire and in the database.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Healthy => "healthy",
@@ -42,16 +42,16 @@ impl AvailabilityState {
     }
 }
 
-/// Como o monitor checou.
+/// How the monitor checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProbeKind {
-    /// GET no `health_url` do app; 2xx é saudável, redirecionamento não é seguido.
+    /// GET on the app's `health_url`; 2xx is healthy, redirects are not followed.
     Http,
-    /// Conexão TCP na porta do app.
+    /// TCP connection to the app's port.
     Tcp,
-    /// Nem chegou a checar: a unit não estava ativa.
+    /// Did not get to check: the unit was not active.
     Unit,
 }
 
@@ -74,15 +74,15 @@ impl ProbeKind {
     }
 }
 
-/// Resultado de uma checagem isolada. Uma falha só vira estado `unhealthy` depois de falhar o
-/// número de vezes seguidas que o monitor exige.
+/// Result of a single check. A failure only becomes the `unhealthy` state after as many failures in a row as
+/// the monitor requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum CheckResult {
     Ok,
     Failed,
-    /// O app devia estar parado: sem checagem, fora da conta de disponibilidade.
+    /// The app was meant to be stopped: no check, not counted in the availability.
     Stopped,
 }
 
@@ -105,7 +105,7 @@ impl CheckResult {
     }
 }
 
-/// Uma checagem do histórico bruto.
+/// One check of the raw history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CheckView {
     pub at: String,
@@ -119,7 +119,7 @@ pub struct CheckView {
     pub detail: Option<String>,
 }
 
-/// Janela do gráfico. A resolução é de uma hora (os agregados horários).
+/// Chart window. The resolution is one hour (the hourly aggregates).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum AvailabilityRange {
@@ -158,8 +158,8 @@ impl AvailabilityRange {
     }
 }
 
-/// Porcentagem de checagens saudáveis nas janelas de 24 h, 7 d e 30 d. Ausente quando a janela
-/// não tem nenhuma checagem (app novo, parado o tempo todo ou monitor desligado).
+/// Percentage of healthy checks in the 24 h, 7 d and 30 d windows. Absent when the window has no check (new
+/// app, stopped the whole time, or monitor off).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct AvailabilityPercent {
     #[serde(default)]
@@ -170,12 +170,12 @@ pub struct AvailabilityPercent {
     pub last_30d: Option<f64>,
 }
 
-/// Um ponto do gráfico: uma hora.
+/// One chart point: one hour.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvailabilityPoint {
-    /// Início da hora, ISO 8601 em UTC.
+    /// Start of the hour, ISO 8601 in UTC.
     pub at: String,
-    /// Checagens feitas na hora, sem contar as de app parado.
+    /// Checks made in the hour, not counting those of a stopped app.
     pub checks: u64,
     #[serde(default)]
     pub availability_percent: Option<f64>,
@@ -185,25 +185,26 @@ pub struct AvailabilityPoint {
     pub latency_max_ms: Option<u64>,
 }
 
-/// Um período fora do ar.
+/// A period of downtime.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Incident {
     pub started_at: String,
-    /// Ausente enquanto o incidente segue aberto.
+    /// Absent while the incident is still open.
     #[serde(default)]
     pub ended_at: Option<String>,
-    /// Até agora, se aberto.
+    /// Up to now, if still open.
     pub duration_secs: u64,
-    /// Motivo curto da falha que abriu o incidente, como `status 503` ou `sem resposta (ConnectionRefused)`.
+    /// Short reason of the failure that opened the incident, such as `status 503` or
+    /// `no answer (ConnectionRefused)`.
     #[serde(default)]
     pub detail: Option<String>,
 }
 
-/// Uma mudança de estado. É o ponto de entrada da linha do tempo de eventos.
+/// A state change. It is the entry point of the event timeline.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StateTransition {
     pub at: String,
-    /// Ausente na primeira checagem do app.
+    /// Absent on the app's first check.
     #[serde(default)]
     pub from: Option<AvailabilityState>,
     pub to: AvailabilityState,
@@ -211,12 +212,12 @@ pub struct StateTransition {
     pub detail: Option<String>,
 }
 
-/// `GET /v1/apps/{nome}/availability`: estado atual, porcentagens, série e incidentes.
+/// `GET /v1/apps/{name}/availability`: current state, percentages, series and incidents.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvailabilityReport {
     pub app: String,
     pub state: AvailabilityState,
-    /// Desde quando o app está neste estado.
+    /// Since when the app has been in this state.
     #[serde(default)]
     pub since: Option<String>,
     #[serde(default)]
@@ -225,32 +226,32 @@ pub struct AvailabilityReport {
     pub probe: Option<ProbeKind>,
     #[serde(default)]
     pub latency_ms: Option<u64>,
-    /// Código HTTP da última checagem HTTP.
+    /// HTTP status code of the last HTTP check.
     #[serde(default)]
     pub http_status: Option<u16>,
-    /// Motivo curto da última falha, se a última checagem falhou.
+    /// Short reason of the last failure, if the last check failed.
     #[serde(default)]
     pub detail: Option<String>,
     pub availability: AvailabilityPercent,
     pub range: AvailabilityRange,
-    /// Largura de cada ponto, em segundos.
+    /// Width of each point, in seconds.
     pub step_secs: u64,
-    /// Do mais antigo para o mais novo.
+    /// From oldest to newest.
     pub points: Vec<AvailabilityPoint>,
-    /// Do mais novo para o mais antigo, no máximo [`MAX_INCIDENTS`].
+    /// From newest to oldest, at most [`MAX_INCIDENTS`].
     pub incidents: Vec<Incident>,
-    /// Mudanças de estado dos últimos 30 dias, da mais nova para a mais antiga.
+    /// State changes of the last 30 days, from newest to oldest.
     pub transitions: Vec<StateTransition>,
-    /// Últimas checagens brutas, da mais nova para a mais antiga, no máximo [`MAX_RECENT_CHECKS`].
+    /// Last raw checks, from newest to oldest, at most [`MAX_RECENT_CHECKS`].
     pub recent_checks: Vec<CheckView>,
 }
 
-/// Teto de incidentes e de transições numa resposta.
+/// Limit of incidents and of transitions in one response.
 pub const MAX_INCIDENTS: usize = 50;
-/// Teto de checagens brutas numa resposta.
+/// Limit of raw checks in one response.
 pub const MAX_RECENT_CHECKS: usize = 20;
 
-/// Uma linha do resumo da frota.
+/// One row of the fleet summary.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvailabilitySummaryRow {
     pub app: String,
@@ -266,7 +267,7 @@ pub struct AvailabilitySummaryRow {
     pub availability: AvailabilityPercent,
 }
 
-/// `GET /v1/availability/summary`: uma linha por app que o chamador lê.
+/// `GET /v1/availability/summary`: one row per app that the caller can read.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AvailabilitySummary {
     pub apps: Vec<AvailabilitySummaryRow>,

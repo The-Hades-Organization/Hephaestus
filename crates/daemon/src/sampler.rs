@@ -1,7 +1,7 @@
-//! Amostrador de métricas: a cada minuto lê CPU, memória e saúde de cada app e grava no SQLite.
+//! Metrics sampler: every minute it reads CPU, memory and health of each app and writes them to SQLite.
 //!
-//! Roda fora do laço de eventos (`spawn_blocking`): systemd e SQLite são síncronos. Uma falha ao
-//! ler um app vira log e a rodada segue com o próximo; nunca derruba o daemon.
+//! It runs outside the event loop (`spawn_blocking`): systemd and SQLite are synchronous. A failure to read
+//! one app becomes a log line and the round goes on with the next; it never brings the daemon down.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ use tokio::sync::watch;
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const PRUNE_EVERY_ROUNDS: u64 = 60;
 
-/// Uma rodada: uma amostra por app. Devolve quantas foram gravadas.
+/// One round: one sample per app. Returns how many were stored.
 pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usize {
     let apps = match db.list_apps() {
         Ok(apps) => apps,
@@ -32,7 +32,7 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
     let mut written = 0;
     for app in apps {
         let sample = sample_app(services, &app, now_ms);
-        // Eventos observados (queda, falta de memória, reinício do systemd) saem da mesma rodada.
+        // Observed events (crash, out of memory, systemd restart) come from the same round.
         if let Err(error) = events::observe::record_observation(db, services, &app, now_ms) {
             tracing::warn!(app = %app.name, error = %error, "sampler: could not write events");
         }
@@ -46,8 +46,8 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
     written
 }
 
-/// Amostra do app: memória e CPU somam as instâncias em execução; a saúde é a pior entre elas
-/// (uma instância fora já aparece como indisponível), e `NotRunning` só se nenhuma roda.
+/// Sample of the app: memory and CPU are the sum of the running instances; the health is the worst among them
+/// (one instance down already shows as unavailable), and `NotRunning` only if none runs.
 fn sample_app(services: &dyn ServiceManager, app: &App, now_ms: i64) -> Sample {
     let mut sample = Sample {
         at_ms: now_ms,
@@ -78,7 +78,7 @@ fn sum_optional(total: Option<u64>, part: Option<u64>) -> Option<u64> {
     }
 }
 
-/// `NotRunning` cede a qualquer leitura de instância viva; `Unhealthy` vence `Healthy`.
+/// `NotRunning` gives way to any reading of a live instance; `Unhealthy` beats `Healthy`.
 fn worst_health(current: HealthResult, next: HealthResult) -> HealthResult {
     match (current, next) {
         (HealthResult::NotRunning, other) | (other, HealthResult::NotRunning) => other,
@@ -96,7 +96,7 @@ fn probe(port: u16) -> HealthResult {
     }
 }
 
-/// Laço do amostrador; termina quando `stopped` vira `true`.
+/// Sampler loop; it ends when `stopped` becomes `true`.
 pub async fn run(
     db: Db,
     services: Arc<dyn ServiceManager>,
@@ -117,7 +117,7 @@ pub async fn run(
         let (db_round, services_round) = (db.clone(), Arc::clone(&services));
         let probe_round = Arc::clone(&probe);
         let joined = tokio::task::spawn_blocking(move || {
-            // O próprio daemon entra na mesma rodada; falha dele não atrasa os apps.
+            // The daemon itself is part of the same round; its failure does not hold up the apps.
             if let Err(error) = daemon_metrics::record_sample(&db_round, &probe_round, now_ms) {
                 tracing::warn!(error = %error, "sampler: could not write the daemon's sample");
             }

@@ -1,5 +1,5 @@
-//! Opções de deploy por app guardadas no SQLite (`health_url`, `drain_secs`, fonte GitHub). A
-//! config efetiva de um app é o `[deploy.apps.<app>]` do arquivo do daemon com o SQLite por cima.
+//! Per-app deploy options stored in SQLite (`health_url`, `drain_secs`, GitHub source). The effective config
+//! of an app is the `[deploy.apps.<app>]` of the daemon's file with SQLite on top.
 
 use hephaestus_api::{
     DeployOptionsRequest, DeployOptionsView, GithubOptions, OptionValue, StrategySource,
@@ -15,15 +15,15 @@ use crate::deploy::{AppDeployConfig, DEFAULT_DRAIN};
 use crate::error::CoreError;
 
 impl Manager {
-    /// Config de deploy efetiva do app. Sem deploy configurado no daemon, é erro de
-    /// indisponibilidade (como as demais operações de deploy).
+    /// Effective deploy config of the app. Without deploy configured in the daemon, it is an unavailable
+    /// error (like the other deploy operations).
     pub(crate) fn deploy_config(&self, name: &AppName) -> Result<AppDeployConfig, CoreError> {
         let file = self.deploy_runtime()?.settings.app(name);
         self.db.get_deploy_overrides(name)?.over(file)
     }
 
-    /// Para quem não tem como propagar o erro (rota do Caddy, webhook): `None` sem deploy; se o
-    /// SQLite falha, registra e segue com o arquivo, que é o comportamento anterior.
+    /// For callers that cannot propagate the error (Caddy route, webhook): `None` without deploy; if SQLite
+    /// fails, logs it and goes on with the file, which is the earlier behaviour.
     pub(crate) fn deploy_config_lenient(&self, name: &AppName) -> Option<AppDeployConfig> {
         let runtime = self.deploy.as_ref()?;
         let file = runtime.settings.app(name);
@@ -73,7 +73,7 @@ impl Manager {
                 let app = self.load_app(&name)?;
                 self.db
                     .update_deploy_overrides(&name, |stored| stored.apply(request))?;
-                // O `health_uri` da rota do Caddy acompanha o `health_url`.
+                // The `health_uri` of the Caddy route follows the `health_url`.
                 self.sync_route(&app)
             },
         )?;

@@ -1,5 +1,5 @@
-//! Rotas de deploy por `tower::oneshot`: autorização, upload em fluxo, teto de tamanho, listagem,
-//! rollback e domínio. Sem rede nem systemd: saúde pela unit falsa, sem migração, sem Caddy.
+//! Deploy routes through `tower::oneshot`: authorization, streamed upload, size limit, listing, rollback and
+//! domain. No network or systemd: health from the fake unit, no migration, no Caddy.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -215,7 +215,7 @@ async fn json_call(h: &Harness, who: As, method: Method, path: &str, body: Optio
     send(h, who, method, path, &headers, bytes).await
 }
 
-/// Cabeçalho ELF de 64 bits para a arquitetura desta máquina (ou da outra, se `other`).
+/// 64-bit ELF header for this machine's architecture (or for the other one, if `other`).
 fn elf(other: bool) -> Vec<u8> {
     let x86 = std::env::consts::ARCH == "x86_64";
     let machine: u16 = if x86 != other { 62 } else { 183 };

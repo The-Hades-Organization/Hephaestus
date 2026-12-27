@@ -1,71 +1,71 @@
-//! O próprio daemon: uptime, versão, uso de memória e CPU do processo e da cgroup, e os picos.
-//! `GET /v1/daemon?range=1h|24h|7d`, permissão `system.read`.
+//! The daemon itself: uptime, version, memory and CPU usage of the process and of the cgroup, and
+//! the peaks. `GET /v1/daemon?range=1h|24h|7d`, permission `system.read`.
 
 use serde::{Deserialize, Serialize};
 
 use crate::MetricsRange;
 
-/// Fração do teto de memória da cgroup a partir da qual o pico vira aviso.
+/// Fraction of the cgroup's memory limit from which the peak becomes a warning.
 pub const PEAK_WARNING_RATIO: f64 = 0.8;
 
-/// Uma leitura do processo num instante. Campo ausente: a fonte não estava legível.
+/// One reading of the process at an instant. Missing field: the source was not readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonSampleView {
-    /// Instante da leitura, ISO 8601 em UTC.
+    /// Instant of the reading, ISO 8601 in UTC.
     pub at: String,
-    /// Memória residente do processo.
+    /// Resident memory of the process.
     #[serde(default)]
     pub rss_bytes: Option<u64>,
-    /// CPU do processo no intervalo, em porcentagem de um núcleo. Ausente na primeira amostra
-    /// depois de uma reinicialização do daemon (o contador recomeça).
+    /// CPU of the process in the interval, as a percentage of one core. Missing in the first sample
+    /// after a daemon restart (the counter starts over).
     #[serde(default)]
     pub cpu_percent: Option<f64>,
     #[serde(default)]
     pub threads: Option<u32>,
     #[serde(default)]
     pub open_fds: Option<u32>,
-    /// Tamanho do arquivo SQLite (páginas × tamanho da página).
+    /// Size of the SQLite file (pages × page size).
     #[serde(default)]
     pub db_bytes: Option<u64>,
-    /// Registros na trilha de auditoria.
+    /// Records in the audit trail.
     #[serde(default)]
     pub audit_entries: Option<u64>,
-    /// `memory.current` da cgroup do daemon (inclui cache de arquivo).
+    /// `memory.current` of the daemon's cgroup (includes file cache).
     #[serde(default)]
     pub cgroup_memory_bytes: Option<u64>,
-    /// Maior valor de `memory.peak` visto na janela do balde.
+    /// Highest `memory.peak` value seen in the bucket's window.
     #[serde(default)]
     pub cgroup_peak_bytes: Option<u64>,
     #[serde(default)]
     pub cgroup_swap_bytes: Option<u64>,
 }
 
-/// Estado do daemon e a série da janela pedida.
+/// State of the daemon and the series of the requested range.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonStatus {
     pub version: String,
     pub pid: u32,
-    /// Instante da subida, ISO 8601 em UTC.
+    /// Start instant, ISO 8601 in UTC.
     pub started_at: String,
     pub uptime_secs: u64,
-    /// `MemoryMax` da cgroup; ausente sem teto ou sem cgroup legível.
+    /// `MemoryMax` of the cgroup; missing without a limit or without a readable cgroup.
     #[serde(default)]
     pub memory_limit_bytes: Option<u64>,
-    /// Maior memória da cgroup vista desde a subida do daemon (`memory.peak` ou, sem ele, o maior
-    /// `memory.current` amostrado).
+    /// Highest cgroup memory seen since the daemon started (`memory.peak` or, without it, the
+    /// highest sampled `memory.current`).
     #[serde(default)]
     pub memory_peak_bytes: Option<u64>,
-    /// `memory_peak_bytes` sobre `memory_limit_bytes`.
+    /// `memory_peak_bytes` over `memory_limit_bytes`.
     #[serde(default)]
     pub peak_ratio: Option<f64>,
-    /// O pico passou de 80% do teto.
+    /// The peak went over 80% of the limit.
     pub peak_warning: bool,
-    /// A leitura mais recente; ausente se o amostrador ainda não gravou nada.
+    /// The most recent reading; missing if the sampler has not written anything yet.
     #[serde(default)]
     pub current: Option<DaemonSampleView>,
     pub range: MetricsRange,
-    /// Largura de cada ponto, em segundos.
+    /// Width of each point, in seconds.
     pub step_secs: u64,
-    /// Do mais antigo para o mais novo.
+    /// Oldest to newest.
     pub points: Vec<DaemonSampleView>,
 }

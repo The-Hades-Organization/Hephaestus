@@ -1,5 +1,5 @@
-//! Deploy puxado de uma fonte de releases (GitHub): resolve a release, baixa o asset e o arquivo de
-//! checksums, confere sha256 e (se configurada) a assinatura, e entrega ao mesmo fluxo do upload.
+//! Deploy pulled from a release source (GitHub): resolves the release, downloads the asset and the checksums
+//! file, checks sha256 and (if configured) the signature, and hands over to the same flow as the upload.
 
 use std::io::Write;
 use std::time::Instant;
@@ -27,14 +27,14 @@ use crate::manager::Manager;
 
 const PART_SUFFIX: &str = ".part";
 
-/// Resultado do download: o que ficou em disco, com o nome do asset e a tag resolvida.
+/// Result of the download: what ended up on disk, with the asset name and the resolved tag.
 struct Fetched {
     version: Version,
     received: Received,
     source: serde_json::Value,
 }
 
-/// `Write` sobre a sessão de upload; lembra se o teto estourou para devolver o código certo.
+/// `Write` over the upload session; remembers whether the cap was exceeded, to return the right code.
 struct SessionSink {
     session: UploadSession,
     too_large: bool,
@@ -72,7 +72,7 @@ impl Manager {
         })
     }
 
-    /// As últimas releases da fonte da app, com o asset que serve a esta máquina.
+    /// The latest releases of the app's source, with the asset that fits this machine.
     pub fn list_remote_releases(
         &self,
         caller: &Caller,
@@ -118,7 +118,7 @@ impl Manager {
         self.pull_authorized(caller, &allowed.explanation, &name, &request.release)
     }
 
-    /// Com o acesso já decidido (Strig ou a assinatura do webhook): baixa, confere e ativa.
+    /// With the access already decided (Strig or the webhook's signature): downloads, checks and activates.
     pub(crate) fn pull_authorized(
         &self,
         caller: &Caller,
@@ -230,7 +230,7 @@ impl Manager {
         })
     }
 
-    /// Baixa o arquivo de checksums e, com chave configurada, exige e confere a assinatura dele.
+    /// Downloads the checksums file and, with a configured key, requires and checks its signature.
     fn fetch_checksums(
         &self,
         runtime: &DeployRuntime,

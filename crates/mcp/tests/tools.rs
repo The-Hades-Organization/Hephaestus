@@ -1,5 +1,5 @@
-//! As ferramentas contra um gateway falso: o que é listado, o que cada ferramenta pede à API e
-//! quando uma ação destrutiva é recusada.
+//! The tools against a fake gateway: what is listed, what each tool asks of the API and when a
+//! destructive action is refused.
 
 use std::sync::{Arc, Mutex};
 
@@ -9,7 +9,7 @@ use hephaestus_mcp::{
 };
 use serde_json::{Value, json};
 
-/// Grava o que recebeu e responde sempre a mesma coisa.
+/// Records what it received and always answers the same thing.
 struct Fake {
     seen: Mutex<Vec<ApiRequest>>,
     reply: Result<ApiReply, String>,
@@ -257,7 +257,7 @@ async fn destructive_tool_without_confirm_is_refused_and_recorded() {
     };
     assert!(message.starts_with("refused:"), "{message}");
     assert!(message.contains("confirm: \"web\""), "{message}");
-    // A única chamada é o registro da recusa; nada para/reinicia a app.
+    // The only call is the record of the refusal; nothing stops/restarts the app.
     let calls = fake.calls();
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].0, "POST");
@@ -323,7 +323,7 @@ async fn api_errors_surface_code_and_message() {
         panic!("esperava falha");
     };
     assert_eq!(message, "not_found: app inexistente");
-    // Falha de operação é erro de ferramenta, não de protocolo.
+    // A failure of the operation is a tool error, not a protocol one.
     assert!(
         outcome_to_result(outcome)
             .unwrap()

@@ -1,32 +1,32 @@
 use serde::{Deserialize, Serialize};
 
-/// Um registro da trilha. Vem do `AuditRecord` do Strig (nível `forensic`); os campos de
-/// operação do Hephaestus saem do `meta` dele.
+/// A record of the trail. It comes from Strig's `AuditRecord` (`forensic` level); the Hephaestus
+/// operation fields come from its `meta`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditEntryView {
     pub id: i64,
-    /// ISO 8601 em UTC.
+    /// ISO 8601 in UTC.
     pub at: String,
-    /// `cli:<usuário>`, `panel:<usuário>`, `mcp:<token>` ou `system`.
+    /// `cli:<user>`, `panel:<user>`, `mcp:<token>` or `system`.
     pub actor: String,
-    /// Ação do Strig (`grant_add`, `role_assign`, `decision`...).
+    /// Strig action (`grant_add`, `role_assign`, `decision`...).
     pub action: String,
     pub object: String,
-    /// `applied`, `rejected`, `allowed` ou `denied`.
+    /// `applied`, `rejected`, `allowed` or `denied`.
     pub outcome: String,
     #[serde(default)]
     pub interface: Option<String>,
-    /// Operação do Hephaestus (`app.create`...), quando o registro é de uma operação.
+    /// Hephaestus operation (`app.create`...), when the record is of an operation.
     #[serde(default)]
     pub operation: Option<String>,
     #[serde(default)]
     pub request_id: Option<String>,
-    /// `ok` ou o código estável do erro.
+    /// `ok` or the stable error code.
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
     pub duration_ms: Option<u64>,
-    /// Parâmetros da operação, com segredos redigidos.
+    /// Parameters of the operation, with secrets redacted.
     #[serde(default)]
     pub params: Option<serde_json::Value>,
     pub hash: String,
@@ -34,9 +34,9 @@ pub struct AuditEntryView {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AuditPage {
-    /// Do mais novo para o mais antigo.
+    /// Newest first.
     pub entries: Vec<AuditEntryView>,
-    /// Passe em `before_id` para a próxima página; ausente na última.
+    /// Pass it in `before_id` for the next page; absent on the last one.
     #[serde(default)]
     pub next_before_id: Option<i64>,
 }
@@ -47,7 +47,7 @@ pub struct VerifyReport {
     pub checked: u64,
     #[serde(default)]
     pub first_bad_id: Option<i64>,
-    /// `tampered`, `broken_link`, `unchained`, `gap` ou `truncated`.
+    /// `tampered`, `broken_link`, `unchained`, `gap` or `truncated`.
     #[serde(default)]
     pub reason: Option<String>,
 }

@@ -1,5 +1,5 @@
-//! `GET /v1/apps/{name}/availability?range=24h|7d|30d` e `GET /v1/availability/summary`:
-//! disponibilidade contínua dos apps. Só leitura (`app.read`).
+//! `GET /v1/apps/{name}/availability?range=24h|7d|30d` and `GET /v1/availability/summary`:
+//! continuous availability of the apps. Read-only (`app.read`).
 
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -49,7 +49,7 @@ async fn show(
     Ok(Json(report))
 }
 
-/// Estado e porcentagens de todos os apps visíveis ao chamador.
+/// State and percentages of all the apps visible to the caller.
 async fn summary(
     State(state): State<AppState>,
     Authed(caller): Authed,

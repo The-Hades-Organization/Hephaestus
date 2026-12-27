@@ -1,5 +1,5 @@
-//! Grava uma chave no arquivo `env` do app sem apagar as outras: lê, troca só a linha da chave e
-//! substitui o arquivo por renomeação. O resultado é sempre 0600.
+//! Writes a key to the app's `env` file without erasing the others: reads, replaces only the key's
+//! line and swaps the file by renaming. The result is always 0600.
 
 use std::fs;
 use std::io::Write;
@@ -36,7 +36,7 @@ fn is_assignment_of(line: &str, key: &str) -> bool {
         .is_some_and(|rest| rest.trim_start().starts_with('='))
 }
 
-/// Valor atual da chave, se houver. A última linha vence, como no `EnvironmentFile` do systemd.
+/// Current value of the key, if any. The last line wins, as in systemd's `EnvironmentFile`.
 pub fn read_key(path: &Path, key: &str) -> Result<Option<String>, CoreError> {
     let content = read_capped(path)?;
     Ok(content
@@ -46,8 +46,8 @@ pub fn read_key(path: &Path, key: &str) -> Result<Option<String>, CoreError> {
         .map(|(_, value)| value.trim().to_string()))
 }
 
-/// Texto novo do arquivo: a primeira linha da chave vira `chave=valor`, as repetidas somem e
-/// todo o resto fica como está.
+/// New text of the file: the key's first line becomes `key=value`, the repeated ones go away and
+/// everything else stays as it is.
 pub fn merge_key(content: &str, key: &str, value: &str) -> String {
     let mut out = String::with_capacity(content.len() + key.len() + value.len() + 2);
     let mut written = false;
@@ -68,7 +68,7 @@ pub fn merge_key(content: &str, key: &str, value: &str) -> String {
     out
 }
 
-/// Grava `chave=valor` no arquivo, preservando as outras chaves.
+/// Writes `key=value` to the file, preserving the other keys.
 pub fn upsert_key(path: &Path, key: &str, value: &str) -> Result<(), CoreError> {
     let merged = merge_key(&read_capped(path)?, key, value);
     let mut temp = path.as_os_str().to_owned();

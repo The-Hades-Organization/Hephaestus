@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Copia os dados do app antigo para o Hephaestus: dump do Postgres 15 do container (pg_dump -Fc), banco
-# do app no Postgres 16 gerenciado (db provision) com restore, contagem de linhas por tabela antes e
-# depois, e files/ com rsync e checksum. Pode ser repetido: o restore refaz o banco do zero e o rsync só
-# acerta a diferença. O app antigo continua no ar; use --final no dia do corte para a cópia que vale.
-# Volta: `hephaestus apps remove <app> --confirm <app> --drop-database` descarta o que este passo criou.
-# Uso: 20-dados.sh [--dry-run] [--final]
+# Copies the old app's data to Hephaestus: dump of the container's Postgres 15 (pg_dump -Fc), app database in
+# the managed Postgres 16 (db provision) with restore, row count per table before and after, and files/ with
+# rsync and checksum. It can be repeated: the restore rebuilds the database from scratch and rsync only fixes
+# the difference. The old app stays up; use --final on cutover day for the copy that counts.
+# Undo: `hephaestus apps remove <app> --confirm <app> --drop-database` discards what this step created.
+# Usage: 20-dados.sh [--dry-run] [--final]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -18,12 +18,12 @@ ensure_work_dir
 DUMP="${WORK_DIR}/${APP}.dump"
 BEFORE="${WORK_DIR}/rows-before.txt"
 AFTER="${WORK_DIR}/rows-after.txt"
-# Usuário e banco do container saem das variáveis dele, avaliadas lá dentro.
+# The container's database user and name come from its own variables, evaluated inside it.
 old_exec() { docker exec -i "${PG_CONTAINER}" sh -c "$1"; }
 OLD_USER_EXPR='${POSTGRES_USER:-postgres}'
 OLD_DB_EXPR='${POSTGRES_DB:-${POSTGRES_USER:-postgres}}'
 
-# O banco exige o app cadastrado: cria sem iniciar.
+# The database requires a registered app: create it without starting it.
 if ! hph apps show "${APP}" >/dev/null 2>&1; then
   log "criando o app ${APP} (parado) para receber o banco"
   run "${HPH}" apps create "${APP}" --port "${APP_PORT}" --memory-mb 512 --cpu-percent 100 --workdir-data
@@ -37,7 +37,7 @@ if [[ "${DRY_RUN}" != 1 ]]; then
   log "dump: $(stat -c %s "${DUMP}") bytes, sha256 $(sha256sum "${DUMP}" | cut -c1-16)…"
 fi
 
-# "tabela|linhas" por tabela de usuário, ordenado. $@ = comando que lê SQL da entrada padrão.
+# "table|rows" per user table, sorted. $@ = command that reads SQL from standard input.
 rows_of() {
   local gen query
   gen="SELECT string_agg(format('SELECT %L, count(*) FROM %I.%I', schemaname||'.'||tablename, schemaname, tablename), ' UNION ALL ' ORDER BY schemaname, tablename) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema');"
@@ -55,8 +55,8 @@ fi
 log "provisionando o banco no Postgres 16 gerenciado"
 run "${HPH}" db provision "${APP}"
 
-# Restore pelo cliente do host no Postgres 16 gerenciado. A URL vem do env do app (gravado pelo
-# `db provision`) e vai para as variáveis PG* do processo, nunca para a linha de comando.
+# Restore with the host's client into the managed Postgres 16. The URL comes from the app's env (written by
+# `db provision`) and goes to the PG* variables of the process, never to the command line.
 if [[ "${DRY_RUN}" != 1 ]]; then
   ENV_FILE="${APPS_DIR}/${APP}/env"
   [[ -r "${ENV_FILE}" ]] || die "env do app não encontrado em ${ENV_FILE}"
@@ -83,7 +83,7 @@ run rsync -a --checksum --delete --numeric-ids "${COMPOSE_DIR}/files/" "${DATA_F
 if [[ "${DRY_RUN}" != 1 ]]; then
   APP_USER="hph-${APP}"
   chown -R "${APP_USER}:${APP_USER}" "${APPS_DIR}/${APP}/data"
-  # Verificação: mesmas contagens e mesmo manifesto de hashes dos dois lados.
+  # Verification: same counts and same hash manifest on both sides.
   old_sum="$(cd "${COMPOSE_DIR}/files" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
   new_sum="$(cd "${DATA_FILES}" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum | sha256sum | cut -d' ' -f1)"
   [[ "${old_sum}" == "${new_sum}" ]] || die "manifesto de checksums de files/ difere"

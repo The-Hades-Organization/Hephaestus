@@ -1,6 +1,6 @@
-//! Aba Ambiente, parte do histórico: lista de versões, diff de nomes contra a versão atual e o
-//! voltar com confirmação pelo nome do app. O `Manager` decide o acesso (`app.env`), audita e
-//! confere a confirmação de novo; aqui só se valida a forma e se traduz. Valores nunca aparecem.
+//! Environment tab, history part: list of versions, diff of names against the current version and the
+//! rollback with confirmation by the app name. The `Manager` decides the access (`app.env`), audits and
+//! checks the confirmation again; this only validates the form and translates. Values never appear.
 
 use askama::Template;
 use axum::extract::{Form, Path, State};
@@ -15,7 +15,7 @@ use crate::error::PanelError;
 use crate::global_screens::when_text;
 use crate::state::{Chrome, PanelState};
 
-/// Uma versão pronta para a tela: instante legível e os nomes já separados por sinal.
+/// A version ready for the screen: readable instant and the names already split by sign.
 pub struct VersionRow {
     pub version: u32,
     pub at: String,
@@ -59,7 +59,7 @@ pub fn history_rows(view: EnvHistoryView) -> HistoryRows {
     }
 }
 
-/// O histórico desta tela: `None` quando o daemon roda sem ele (a aba segue sem a seção).
+/// The history of this screen: `None` when the daemon runs without it (the tab goes on without the section).
 pub async fn load_history(
     state: &PanelState,
     caller: hephaestus_core::actor::Caller,
@@ -138,8 +138,8 @@ pub struct RollbackForm {
     restart: Option<String>,
 }
 
-/// O rollback troca todas as variáveis: só segue se o nome digitado é o do app (o `Manager`
-/// confere de novo).
+/// The rollback replaces all the variables: it only goes on if the typed name is the app's (the `Manager`
+/// checks it again).
 pub async fn rollback(
     State(state): State<PanelState>,
     session: Session,

@@ -1,4 +1,5 @@
-//! Cria e remove o usuário Linux de cada app com `useradd` e `userdel`, sem shell e sem home.
+//! Creates and removes the Linux user of each app with `useradd` and `userdel`, without shell and
+//! without home.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -45,7 +46,7 @@ impl UserProvisioner for UseraddProvisioner {
         if self.exists(user)? {
             return Ok(());
         }
-        // Argumentos separados, sem shell: o nome já passou pela validação de `LinuxUser`.
+        // Separate arguments, no shell: the name has already passed the `LinuxUser` validation.
         run_with_timeout(
             Command::new("useradd")
                 .args(["--system", "--no-create-home", "--shell", NOLOGIN_SHELL])
@@ -72,7 +73,7 @@ impl UserProvisioner for UseraddProvisioner {
     }
 }
 
-/// `uid` e `gid` primário do usuário numa linha `nome:x:uid:gid:...` do passwd.
+/// `uid` and primary `gid` of the user on a passwd line `name:x:uid:gid:...`.
 fn passwd_ids(passwd: &str, user: &str) -> Option<(u32, u32)> {
     let line = passwd
         .lines()
@@ -131,9 +132,10 @@ mod tests {
         let absent = LinuxUser::default_for(&AppName::parse("web").unwrap()).unwrap();
         assert!(provisioner.exists(&present).unwrap());
         assert!(!provisioner.exists(&absent).unwrap());
-        // Só o caso "já existe" é exercitado: `ensure_user` não chama `useradd` nesse caminho.
+        // Only the "already exists" case is exercised: `ensure_user` does not call `useradd` on
+        // that path.
         assert!(provisioner.ensure_user(&present).is_ok());
-        // Remover quem já não existe não chama `userdel` e não falha.
+        // Removing someone who no longer exists does not call `userdel` and does not fail.
         assert!(provisioner.remove_user(&absent).is_ok());
         std::fs::remove_file(path).ok();
     }

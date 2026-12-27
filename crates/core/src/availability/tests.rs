@@ -1,5 +1,5 @@
-//! Testes da disponibilidade: relógio injetado (`at_ms` explícito), sonda e systemd falsos, banco
-//! em memória. Nenhum teste abre rede.
+//! Availability tests: injected clock (explicit `at_ms`), fake probe and systemd, in-memory
+//! database. Network only on loopback.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -93,10 +93,10 @@ fn failure_threshold_boundary() {
     let two = decide(Some(&stored(AvailabilityState::Healthy, 1)), &fail("x"), 2);
     assert_eq!(two.state, AvailabilityState::Unhealthy);
     assert!(two.changed);
-    // Limite 0 vale como 1: nunca deixa de detectar queda.
+    // Threshold 0 counts as 1: an outage is always detected.
     let zero = decide(Some(&healthy), &fail("x"), 0);
     assert_eq!(zero.state, AvailabilityState::Unhealthy);
-    // Limite máximo: só na última.
+    // Maximum threshold: only on the last one.
     let almost = decide(
         Some(&stored(AvailabilityState::Healthy, u32::MAX - 2)),
         &fail("x"),
@@ -252,10 +252,10 @@ fn prune_deletes_by_each_retention_and_keeps_the_current_state() {
     let now = T0 + 40 * DAY;
     let raw = 48 * MS_PER_HOUR;
     let kept = 30 * DAY;
-    // Bruta na borda (mantida) e um ms antes (apagada).
+    // Raw check on the edge (kept) and one ms before it (deleted).
     db.record_check(&app, now - raw, &ok(1), 2).unwrap();
     db.record_check(&app, now - raw - 1, &ok(1), 2).unwrap();
-    // Hora que termina exatamente no limite sai; a que ainda cobre o limite fica.
+    // An hour that ends exactly at the limit goes; the one that still covers the limit stays.
     let limit = now - kept;
     let old_hour = hour_start(limit) - MS_PER_HOUR;
     db.record_check(&app, old_hour, &ok(1), 2).unwrap();
@@ -276,7 +276,7 @@ fn prune_on_an_empty_database_is_a_no_op() {
     assert_eq!(pruned, Pruned::default());
 }
 
-// --- incidentes e relatório ---
+// --- incidents and report ---
 
 fn change(at_ms: i64, from: Option<AvailabilityState>, to: AvailabilityState) -> StateChange {
     StateChange {
@@ -299,7 +299,7 @@ fn incidents_open_closed_and_many() {
     ];
     let incidents = build_incidents(&transitions, T0 + 30 * MIN);
     assert_eq!(incidents.len(), 2);
-    // Do mais novo para o mais antigo.
+    // Newest first.
     assert!(incidents[0].ended_at.is_none());
     assert_eq!(incidents[0].duration_secs, 600);
     assert!(incidents[1].ended_at.is_some());
@@ -344,7 +344,7 @@ fn report_has_percentages_series_and_no_data_is_none() {
     assert_eq!(empty.availability.last_24h, None);
     assert_eq!(empty.points.len(), 24);
     assert!(empty.points.iter().all(|point| point.checks == 0));
-    // 3 checagens boas e 1 ruim na hora corrente: 75 %.
+    // 3 good checks and 1 bad one in the current hour: 75%.
     for (index, outcome) in [ok(10), ok(20), ok(30), fail("status 500")]
         .into_iter()
         .enumerate()
@@ -366,7 +366,7 @@ fn report_has_percentages_series_and_no_data_is_none() {
 fn windows_exclude_hours_outside_them() {
     let db = db_with(&["web"]);
     let app = name("web");
-    // Uma hora ruim há 3 dias não entra na janela de 24 h, mas entra na de 7 d.
+    // A bad hour 3 days ago does not enter the 24 h window, but enters the 7 d one.
     db.record_check(&app, T0 - 3 * DAY, &fail("x"), 1).unwrap();
     db.record_check(&app, T0, &ok(5), 1).unwrap();
     let report =
@@ -385,7 +385,7 @@ fn summary_row_uses_the_same_numbers() {
     assert_eq!(row.availability.last_24h, Some(100.0));
 }
 
-// --- migração ---
+// --- migration ---
 
 #[test]
 fn availability_migration_is_reversible_with_a_warning() {
@@ -536,7 +536,7 @@ fn probe_target_drops_a_url_for_another_port() {
     assert!(target.url.is_none() && !dropped);
 }
 
-// --- sonda de rede (só loopback, em porta efêmera local) ---
+// --- network probe (loopback only, on a local ephemeral port) ---
 
 #[test]
 fn network_probe_reads_the_http_status_and_tcp_reachability() {
@@ -566,7 +566,7 @@ fn network_probe_reads_the_http_status_and_tcp_reachability() {
     assert_eq!(bad.result, CheckResult::Failed);
     assert_eq!(bad.detail.as_deref(), Some("status 503"));
     server.join().unwrap();
-    // Sem ouvinte: recusa, com motivo curto e sem vazar nada além do tipo do erro.
+    // No listener: refused, with a short reason and leaking nothing beyond the kind of error.
     let refused = NetworkProbe.check(&ProbeTarget { port, url: None }, timeout);
     assert_eq!(refused.result, CheckResult::Failed);
     assert_eq!(refused.probe, ProbeKind::Tcp);

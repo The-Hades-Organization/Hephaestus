@@ -1,4 +1,4 @@
-//! `GET /v1/apps/{name}/metrics?range=1h|24h|7d`: série histórica de CPU, memória e health.
+//! `GET /v1/apps/{name}/metrics?range=1h|24h|7d`: historical series of CPU, memory and health.
 
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -48,7 +48,7 @@ async fn show(
     Ok(Json(series))
 }
 
-/// Resumo de 24 h de todos os apps visíveis ao chamador.
+/// 24 h summary of all the apps visible to the caller.
 async fn summary(
     State(state): State<AppState>,
     Authed(caller): Authed,

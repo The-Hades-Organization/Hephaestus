@@ -1,5 +1,5 @@
-//! Montagem pura da série: baldes por janela, CPU pela diferença entre amostras e o pior health
-//! de cada balde.
+//! Pure assembly of the series: buckets per window, CPU from the difference between samples and the
+//! worst health of each bucket.
 
 use hephaestus_api::{HealthResult, MetricPoint, MetricsRange, MetricsSeries};
 
@@ -9,19 +9,20 @@ use crate::iso_utc;
 const MS_PER_SEC: i64 = 1_000;
 const USEC_PER_MS: f64 = 1_000.0;
 
-/// Largura de cada balde: 1 h em pontos de 1 min, 24 h em 10 min, 7 d em 1 h.
+/// Width of each bucket: 1 h in 1 min points, 24 h in 10 min, 7 d in 1 h.
 pub const fn step_secs(range: MetricsRange) -> u64 {
     match range {
         MetricsRange::Hour => 60,
         MetricsRange::Day => 600,
         MetricsRange::Week => 3_600,
-        // `MetricsRange` é `non_exhaustive`: janela nova sem resolução própria usa a mais grossa.
+        // `MetricsRange` is `non_exhaustive`: a new window without its own resolution uses the
+        // coarsest one.
         _ => 3_600,
     }
 }
 
-/// Porcentagem de um núcleo entre duas amostras. `None` se o contador voltou atrás (reinício da
-/// unit) ou se o relógio não andou.
+/// Percentage of one core between two samples. `None` if the counter went backwards (unit restart)
+/// or if the clock did not move.
 pub fn cpu_percent(previous: &Sample, current: &Sample) -> Option<f64> {
     cpu_percent_between(
         (previous.at_ms, previous.cpu_usage_usec?),
@@ -29,14 +30,14 @@ pub fn cpu_percent(previous: &Sample, current: &Sample) -> Option<f64> {
     )
 }
 
-/// Como [`cpu_percent`] sobre pares (instante em ms, CPU acumulada em µs), para quem amostra
-/// outra coisa que não uma unit de app.
+/// Like [`cpu_percent`] over pairs (time in ms, accumulated CPU in µs), for whoever samples
+/// something other than an app unit.
 pub fn cpu_percent_between(previous: (i64, u64), current: (i64, u64)) -> Option<f64> {
     let wall_ms = current.0.checked_sub(previous.0)?;
     if wall_ms <= 0 || current.1 < previous.1 {
         return None;
     }
-    // Precisão de f64 sobra para microssegundos de CPU numa janela de um minuto.
+    // The precision of f64 is more than enough for microseconds of CPU in a one-minute window.
     #[allow(clippy::cast_precision_loss)]
     let (used_usec, wall_usec) = (
         (current.1 - previous.1) as f64,
@@ -70,10 +71,10 @@ pub fn build_series(
     build_series_with_step(app, range, step_secs(range), now_ms, samples)
 }
 
-/// Largura do balde do resumo da frota: 24 h em 30 pontos de 48 min.
+/// Bucket width of the fleet summary: 24 h in 30 points of 48 min.
 pub const SUMMARY_STEP_SECS: u64 = 2_880;
 
-/// Como [`build_series`], com a largura do balde escolhida por quem chama.
+/// Like [`build_series`], with the bucket width chosen by the caller.
 pub fn build_series_with_step(
     app: &str,
     range: MetricsRange,
@@ -155,7 +156,7 @@ mod tests {
     #[test]
     fn cpu_percent_is_the_counter_delta_over_wall_time() {
         let a = at(0, Some(0), None, HealthResult::Healthy);
-        // 30 s de CPU em 60 s de relógio: meio núcleo.
+        // 30 s of CPU in 60 s of clock: half a core.
         let b = at(1, Some(30_000_000), None, HealthResult::Healthy);
         let percent = cpu_percent(&a, &b).unwrap();
         assert!((percent - 50.0).abs() < 1e-9);

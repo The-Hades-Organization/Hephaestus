@@ -1,4 +1,4 @@
-//! Painel web do Hephaestus: HTML no servidor (askama + htmx), embutido no binário.
+//! Hephaestus web panel: server-side HTML (askama + htmx), embedded in the binary.
 
 pub mod app_screens;
 pub mod auth;

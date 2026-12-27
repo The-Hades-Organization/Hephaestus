@@ -1,14 +1,14 @@
-//! Chave do histórico de env e a criptografia das versões.
+//! Key of the env history and the encryption of the versions.
 //!
-//! Escolha: `chacha20poly1305` (RustCrypto), cifra XChaCha20-Poly1305. É pequena (sem `std`, sem
-//! `aes`), tem revisão externa publicada (NCC Group, 2020), roda em tempo constante sem depender de
-//! instrução de CPU e o nonce de 192 bits é sorteado por versão sem risco prático de colisão (com
-//! AES-GCM, o nonce de 96 bits pede contador ou conta de colisões).
+//! Choice: `chacha20poly1305` (RustCrypto), XChaCha20-Poly1305 cipher. It is small (no `std`, no
+//! `aes`), has a published external review (NCC Group, 2020), runs in constant time without
+//! depending on a CPU instruction, and the 192-bit nonce is drawn per version with no practical
+//! risk of collision (with AES-GCM, the 96-bit nonce needs a counter or a collision estimate).
 //!
-//! O arquivo da chave guarda 32 bytes aleatórios em hexadecimal (0600). Dele saem duas subchaves
-//! por HMAC-SHA256 com rótulos distintos: uma para a AEAD e outra para as impressões dos valores
-//! (o que decide "alterada" sem guardar nem mostrar o valor). A chave nunca sai pela API, pelo log
-//! nem pela auditoria: o `Debug` dela não imprime nada.
+//! The key file holds 32 random bytes in hexadecimal (0600). Two subkeys come from it by
+//! HMAC-SHA256 with distinct labels: one for the AEAD and one for the fingerprints of the values
+//! (which decide "changed" without storing or showing the value). The key never leaves through the
+//! API, the log or the audit trail: its `Debug` prints nothing.
 
 use std::fmt;
 use std::fs;
@@ -27,7 +27,7 @@ use hephaestus_api::tr;
 pub(crate) const MASTER_BYTES: usize = 32;
 pub const NONCE_BYTES: usize = 24;
 const FINGERPRINT_BYTES: usize = 16;
-/// Modo do arquivo da chave: só o dono do daemon lê.
+/// Mode of the key file: only the daemon's user reads it.
 pub const KEY_FILE_MODE: u32 = 0o600;
 const AEAD_LABEL: &[u8] = b"hephaestus/env-history/aead/v1";
 const FINGERPRINT_LABEL: &[u8] = b"hephaestus/env-history/fingerprint/v1";
@@ -105,9 +105,10 @@ impl EnvHistoryKey {
         })
     }
 
-    /// Lê a chave do arquivo; se não existe, cria com 32 bytes aleatórios (0600, sem sobrescrever).
-    /// Arquivo com permissão aberta, de outro dono ou mal formado derruba a subida: a chave
-    /// não é refeita em silêncio, porque isso tornaria o histórico antigo ilegível sem aviso.
+    /// Reads the key from the file; if there is none, creates it with 32 random bytes (0600,
+    /// without overwriting). A file with open permissions, owned by someone else or malformed
+    /// aborts the startup: the key is not remade silently, because that would make the old history
+    /// unreadable without warning.
     pub fn load_or_create(path: &Path) -> Result<Self, CoreError> {
         match fs::symlink_metadata(path) {
             Ok(_) => Self::load(path),
@@ -124,8 +125,9 @@ impl EnvHistoryKey {
             fs::create_dir_all(dir)?;
         }
         let master = random::<MASTER_BYTES>()?;
-        // Escreve num temporário e publica com link físico, que falha se o destino já existe: o
-        // arquivo da chave nunca aparece vazio nem pela metade, e duas subidas não se sobrescrevem.
+        // Writes to a temporary file and publishes it with a hard link, which fails if the
+        // destination already exists: the key file never shows up empty or half written, and two
+        // startups do not overwrite each other.
         let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
         let mut file = fs::OpenOptions::new()
             .write(true)
@@ -136,10 +138,10 @@ impl EnvHistoryKey {
         file.write_all(format!("{}\n", hex(&master)).as_bytes())?;
         file.sync_all()?;
         let linked = fs::hard_link(&tmp, path);
-        fs::remove_file(&tmp).ok(); // o temporário só serviu de ponte; sobrar um não abre a chave
+        fs::remove_file(&tmp).ok(); // the temporary file was only a bridge; a leftover does not expose the key
         match linked {
             Ok(()) => tracing::info!(path = %path.display(), "env history key created"),
-            // Outra subida publicou antes: usa a dela.
+            // Another startup published first: use its key.
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(key_error(path, &error.to_string())),
         }
@@ -179,8 +181,8 @@ impl EnvHistoryKey {
         Self::from_master(&master)
     }
 
-    /// Cifra com nonce novo; o app e a versão entram como dado associado, então uma linha trocada
-    /// de lugar não decifra.
+    /// Encrypts with a fresh nonce; the app and the version go in as associated data, so a row
+    /// moved to another place does not decrypt.
     pub fn seal(
         &self,
         app: &str,
@@ -238,8 +240,9 @@ impl EnvHistoryKey {
             })
     }
 
-    /// Impressão do valor de uma variável: HMAC com a subchave, ligado ao app e ao nome. Serve só
-    /// para dizer "mudou ou não"; sem a chave, não dá para testar palpites de valor contra ela.
+    /// Fingerprint of a variable's value: HMAC with the subkey, bound to the app and to the name.
+    /// It only serves to say "changed or not"; without the key, guesses of the value cannot be
+    /// tested against it.
     pub fn fingerprint(&self, app: &str, name: &str, value: &str) -> Result<String, CoreError> {
         let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&self.fingerprint).map_err(|_| {
             CoreError::Internal(
@@ -254,7 +257,7 @@ impl EnvHistoryKey {
     }
 }
 
-/// O texto do erro nomeia o arquivo e o conserto, nunca o conteúdo.
+/// The error text names the file and the fix, never the content.
 fn key_error(path: &Path, reason: &str) -> CoreError {
     CoreError::Internal(tr!(
         "env history key ({}): {reason}",
@@ -319,7 +322,7 @@ mod tests {
         assert_ne!(base, k.fingerprint("loja", "A", "2").unwrap());
         assert_ne!(base, k.fingerprint("loja", "B", "1").unwrap());
         assert_ne!(base, k.fingerprint("blog", "A", "1").unwrap());
-        // Sem ambiguidade de fronteira entre os campos.
+        // No boundary ambiguity between the fields.
         assert_ne!(
             k.fingerprint("a", "bc", "d").unwrap(),
             k.fingerprint("ab", "c", "d").unwrap()

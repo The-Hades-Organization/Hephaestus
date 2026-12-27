@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Prepara o Caddy para o Hephaestus, sem tocar nas portas 80/443 (o nginx segue no ar): instala a config
-# base JSON (API admin em 127.0.0.1:2019, servidor srv0 só em :443, sem rotas; o Hephaestus acrescenta
-# as rotas pela API), aponta o caddy.service do pacote para ela e confere o [deploy] do config.toml.
-# O srv0 escuta só em :443 de propósito: com :80 na lista, o Caddy serve as rotas em HTTP puro. Sem ela, ele
-# cria sozinho o servidor da :80 que redireciona para HTTPS e atende o desafio ACME dos hosts das rotas.
-# O serviço só sobe no 40-corte.sh, depois que o nginx parar. Idempotente.
-# Volta: `rm /etc/caddy/caddy.json /etc/systemd/system/caddy.service.d/hephaestus.conf` e `systemctl daemon-reload`.
-# Uso: 35-caddy.sh [--dry-run]
+# Prepares Caddy for Hephaestus without touching ports 80/443 (nginx stays up): installs the base JSON
+# config (admin API on 127.0.0.1:2019, server srv0 only on :443, no routes; Hephaestus adds the routes
+# through the API), points the package's caddy.service at it and checks the [deploy] section of config.toml.
+# srv0 listens only on :443 on purpose: with :80 on the list, Caddy serves the routes over plain
+# HTTP. Without it, Caddy itself creates the :80 server that redirects to HTTPS and answers the ACME
+# challenge for the hosts of the routes.
+# The service only starts in 40-corte.sh, after nginx stops. Idempotent.
+# Undo: `rm /etc/caddy/caddy.json /etc/systemd/system/caddy.service.d/hephaestus.conf` and
+# `systemctl daemon-reload`.
+# Usage: 35-caddy.sh [--dry-run]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -19,7 +21,8 @@ CADDY_BIN="$(command -v caddy || true)"
 need_cmd caddy systemctl
 [[ "${DRY_RUN}" == 1 ]] || need_root
 
-# [deploy] do Hephaestus: o que não está no arquivo usa o padrão (127.0.0.1:2019, srv0), que é o desta config.
+# Hephaestus's [deploy]: what is not in the file uses the default (127.0.0.1:2019, srv0), which is
+# what this config has.
 if [[ -r "${HEPHAESTUS_CONFIG}" ]]; then
   admin_url="$(grep -E '^[[:space:]]*caddy_admin_url[[:space:]]*=' "${HEPHAESTUS_CONFIG}" | tail -1 | cut -d= -f2- | tr -d " \"'" || true)"
   server="$(grep -E '^[[:space:]]*caddy_server[[:space:]]*=' "${HEPHAESTUS_CONFIG}" | tail -1 | cut -d= -f2- | tr -d " \"'" || true)"
@@ -39,8 +42,8 @@ log "instalando ${CADDY_CONFIG}"
 run install -d -m 0755 "$(dirname "${CADDY_CONFIG}")"
 run install -m 0644 "${SELF_DIR}/caddy-base.json" "${CADDY_CONFIG}"
 
-# O pacote traz o caddy.service com o Caddyfile padrão. O drop-in troca só o comando. --resume: depois de
-# um restart o Caddy volta com as rotas que o Hephaestus acrescentou (autosave), não com a base vazia.
+# The package ships caddy.service with the default Caddyfile. The drop-in replaces only the command. --resume:
+# after a restart Caddy comes back with the routes that Hephaestus added (autosave), not with the empty base.
 log "apontando o caddy.service para a config JSON"
 run install -d -m 0755 "${CADDY_DROPIN_DIR}"
 if [[ "${DRY_RUN}" == 1 ]]; then
@@ -54,7 +57,8 @@ ExecReload=
 ExecReload=${CADDY_BIN} reload --config ${CADDY_CONFIG} --force
 UNIT
 fi
-# O ensaio mascarou o caddy.service para ele não subir sozinho; na VPS real o unmask é idempotente.
+# The rehearsal masked caddy.service so that it would not start by itself; on the real VPS the
+# unmask is idempotent.
 run systemctl unmask caddy.service
 run systemctl daemon-reload
 log "Caddy pronto (parado até o corte)"

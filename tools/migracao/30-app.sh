@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Cria o app no Hephaestus, importa o .env do compose, extrai o binário da imagem, confere a glibc,
-# faz o deploy e confere a saúde. Idempotente: app e env já existentes são atualizados, não recriados.
-# O app roda com data/ como diretório de trabalho (./files e ./logs relativos, como no container).
-# Volta: `hephaestus apps remove <app> --confirm <app>` (o banco fica, salvo --drop-database).
-# Uso: 30-app.sh [--dry-run] [--version <tag>]   (padrão da versão: data UTC)
+# Creates the app in Hephaestus, imports the compose .env, extracts the binary from the image, checks
+# glibc, deploys and checks health. Idempotent: an existing app and env are updated, not recreated.
+# The app runs with data/ as its working directory (relative ./files and ./logs, as in the container).
+# Undo: `hephaestus apps remove <app> --confirm <app>` (the database stays, unless --drop-database).
+# Usage: 30-app.sh [--dry-run] [--version <tag>]   (default version: UTC date)
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -13,8 +13,8 @@ for ((i = 0; i < ${#ARGS_REST[@]}; i++)); do
 done
 
 need_cmd docker "${HPH}" python3 getconf ss
-# A saúde do passo olha a APP_PORT: com o container antigo ainda nela, a resposta dele passaria por a do app novo.
-# Só a unit do app pode estar na porta (rodar o passo de novo é normal).
+# This step's health check looks at APP_PORT: with the old container still on it, its answer would
+# pass for the new app's. Only the app's unit may be on the port (running the step again is normal).
 if [[ "${DRY_RUN}" != 1 ]]; then
   foreign="$(port_pids_outside_unit "${APP_PORT}" "hephaestus-${APP}.service" | tr '\n' ' ')"
   [[ -z "${foreign// /}" ]] ||
@@ -34,7 +34,7 @@ else
 fi
 
 log "montando o env do app a partir do .env do compose (valores não são impressos)"
-# Runtimes de /opt (10-runtimes.sh): o app executa código de usuário com go, zig e wasmtime no PATH.
+# Runtimes in /opt (10-runtimes.sh): the app runs user code with go, zig and wasmtime on the PATH.
 apply_app_env "${APP}" "${ENV_SRC}"
 
 log "extraindo o binário da imagem ${APP_IMAGE}"
@@ -46,7 +46,7 @@ if [[ "${DRY_RUN}" != 1 ]]; then
   trap - EXIT
   chmod 0700 "${BIN}"
   log "binário: $(stat -c %s "${BIN}") bytes, sha256 $(sha256sum "${BIN}" | cut -c1-16)…"
-  # glibc: o binário não pode pedir símbolo mais novo que o do host.
+  # glibc: the binary must not ask for a symbol newer than the host's.
   host_glibc="$(getconf GNU_LIBC_VERSION | cut -d' ' -f2)"
   need_glibc="$(strings -a "${BIN}" 2>/dev/null | grep -o 'GLIBC_[0-9]\+\.[0-9]\+' | sed 's/GLIBC_//' | sort -V | tail -1 || true)"
   if [[ -n "${need_glibc}" ]]; then

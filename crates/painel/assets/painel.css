@@ -2,8 +2,8 @@
 @font-face { font-family: "Figtree"; font-weight: 300 900; font-display: swap; src: url("/assets/fonts/Figtree-Variable.woff2") format("woff2"); }
 @font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/assets/fonts/GeistMono-Variable.woff2") format("woff2"); }
 
-/* Folha do painel: o CSS de design/frota-desktop.html e design/frota-celular.html, unificado por media query
-   (celular abaixo de 720 px). Escrita à mão, sem etapa de build. */
+/* Panel stylesheet: the CSS of design/frota-desktop.html and design/frota-celular.html, merged by media query
+   (phone below 720 px). Written by hand, with no build step. */
 :root{--terracota:#FF5B14;--terracota-2:#C73A00;--verniz:#1E1512;--argila:#FBF8F4;--argila-2:#F2E9E0;--barro:#6A4535;--verde:#0A7A51;--erro:#C4161C;--linha:#E1D2C4;--claro:#D9C3B3;--titulo:Marcellus,Georgia,serif;--mono:"Geist Mono",ui-monospace,monospace}
 *{box-sizing:border-box;margin:0;padding:0}
 html{-webkit-text-size-adjust:100%}
@@ -177,7 +177,7 @@ h1+.links{margin-top:6px}
 @media (max-width:719px){.tab-saude th,.tab-saude td{padding-right:8px;font-size:13px}.tab-saude td:first-child,.tab-saude td:last-child{white-space:normal}.tab-saude td:last-child{overflow-wrap:anywhere}.tab-saude .col-sonda{display:none}}
 @media (max-width:640px){.saude-resumo{gap:8px 20px}.saude-resumo dd{font-size:18px}}
 
-/* login e erro: o mesmo mundo, sem a navegação */
+/* login and error: the same world, without the navigation */
 .cartao{width:100%;max-width:400px;margin:64px auto;padding:0}
 .cartao h1{font-size:28px;margin-bottom:6px}
 .cartao>p{color:var(--barro);line-height:1.5;margin-bottom:20px}
@@ -295,7 +295,7 @@ td .aviso{color:var(--erro);font-weight:600}
 .host-sel{font:inherit;font-size:13px;font-weight:600;color:inherit;background:transparent;border:1px solid currentColor;border-radius:6px;padding:6px 8px;min-height:36px}
 @media (max-width:719px){.host:has(.host-sel) .m{display:none}.host-sel{max-width:50vw;font-size:14px}}
 
-/* select na mesma forma dos campos (pílula, 1 px em barro, 44 px); seta em SVG embutido */
+/* select in the same shape as the fields (pill, 1 px in barro, 44 px); arrow in embedded SVG */
 select{font:inherit;min-height:44px;border-radius:999px;border:1px solid var(--barro);color:var(--verniz);padding:0 44px 0 18px;appearance:none;-webkit-appearance:none;background:var(--argila) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%231E1512' stroke-width='2'/%3E%3C/svg%3E") no-repeat right 18px center;max-width:100%}
 .cab .host-sel{background-repeat:no-repeat;min-height:40px;border-radius:999px;border:1px solid rgba(251,248,244,.35);padding:0 40px 0 16px;color:var(--argila);background-color:transparent;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='9'%3E%3Cpath d='M1 1l6 6 6-6' fill='none' stroke='%23FBF8F4' stroke-width='2'/%3E%3C/svg%3E");background-position:right 14px center}
 .cab .host-sel option{color:var(--verniz);background:var(--argila)}
@@ -307,7 +307,7 @@ select{font:inherit;min-height:44px;border-radius:999px;border:1px solid var(--b
  .ex{order:3;flex-basis:100%;border:0;padding:0;font-size:11px;line-height:1.4}
 }
 
-/* tela do app: ritmo entre blocos, ações no topo, regras em grade, perigo alinhado à esquerda */
+/* app screen: rhythm between blocks, actions at the top, rules in a grid, danger aligned to the left */
 .acoes-app{margin:0 0 24px}
 .sec{margin-top:36px}
 .config{margin-top:40px}
@@ -341,7 +341,7 @@ form+.legend{margin-top:8px}
  .lista li.regra form{grid-column:2;grid-row:1/span 2}
 }
 
-/* hosts: um bloco por host, separado por régua, estado em pílula como na Frota */
+/* hosts: one block per host, separated by a rule, state in a pill as in the Fleet */
 .host-bloco{padding:20px 0 24px;border-bottom:1px solid var(--linha)}
 .host-bloco:first-of-type{border-top:1px solid var(--verniz);margin-top:20px}
 .host-bloco h2{margin:0 0 4px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}

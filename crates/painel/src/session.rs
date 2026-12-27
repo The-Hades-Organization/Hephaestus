@@ -1,8 +1,8 @@
-//! Sessões do painel em memória e o limite de tentativas de login.
+//! Panel sessions in memory and the limit on login attempts.
 //!
-//! O token do cookie nunca fica guardado: a chave do mapa é o SHA-256 dele. Sessões se perdem no
-//! reinício do daemon (decisão documentada). Todo método recebe o `Instant` atual, o que deixa o
-//! tempo sob controle dos testes.
+//! The cookie token is never stored: the map key is its SHA-256. Sessions are lost when the daemon
+//! restarts (a documented decision). Every method takes the current `Instant`, which leaves time
+//! under the control of the tests.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::IpAddr;
@@ -15,12 +15,12 @@ use subtle::ConstantTimeEq;
 const TOKEN_BYTES: usize = 32;
 type Key = [u8; 32];
 
-/// O que o painel sabe de uma sessão válida.
+/// What the panel knows about a valid session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     pub user: String,
     pub csrf: String,
-    /// Par selecionado na barra; `None` é o host local.
+    /// Peer selected in the bar; `None` is the local host.
     pub host: Option<String>,
 }
 
@@ -29,7 +29,7 @@ struct Entry {
     expires: Instant,
 }
 
-/// Token do cookie e token CSRF recém-criados.
+/// Cookie token and CSRF token just created.
 #[derive(Debug, Clone)]
 pub struct NewSession {
     pub token: String,
@@ -55,8 +55,8 @@ impl SessionStore {
         self.ttl
     }
 
-    /// Cria uma sessão. Com o teto cheio, descarta as expiradas e, se ainda não couber, a mais
-    /// antiga: quem entra agora não fica de fora por causa de sessões esquecidas.
+    /// Creates a session. When the cap is reached, it discards the expired ones and, if there is
+    /// still no room, the oldest: whoever logs in now is not kept out by forgotten sessions.
     pub fn create(&self, user: &str, now: Instant) -> Option<NewSession> {
         let token = random_hex()?;
         let csrf = random_hex()?;
@@ -85,7 +85,7 @@ impl SessionStore {
         Some(NewSession { token, csrf })
     }
 
-    /// A sessão do token, se ainda vale. Expirada some na consulta.
+    /// The token's session, if still valid. An expired one goes away on lookup.
     pub fn lookup(&self, token: &str, now: Instant) -> Option<SessionInfo> {
         let key = digest(token);
         let mut entries = self.lock();
@@ -99,7 +99,7 @@ impl SessionStore {
         }
     }
 
-    /// Troca o host da sessão; `false` se a sessão não existe mais.
+    /// Changes the session's host; `false` if the session no longer exists.
     pub fn set_host(&self, token: &str, host: Option<String>, now: Instant) -> bool {
         match self.lock().get_mut(&digest(token)) {
             Some(entry) if entry.expires > now => {
@@ -129,7 +129,7 @@ impl SessionStore {
     }
 }
 
-/// Compara o token CSRF enviado com o da sessão em tempo constante.
+/// Compares the submitted CSRF token with the session's in constant time.
 pub fn csrf_matches(expected: &str, given: &str) -> bool {
     expected.as_bytes().ct_eq(given.as_bytes()).into()
 }
@@ -149,40 +149,40 @@ fn random_hex() -> Option<String> {
     Some(out)
 }
 
-/// O que é contado a cada tentativa de login.
+/// What is counted on each login attempt.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ThrottleKey {
-    /// Usuário digitado e endereço de origem (`None` quando a origem é o próprio host).
+    /// Typed user and source address (`None` when the source is the host itself).
     Pair(String, Option<IpAddr>),
     User(String),
     Address(IpAddr),
 }
 
-/// Tetos por janela.
+/// Limits per window.
 #[derive(Debug, Clone, Copy)]
 pub struct ThrottleLimits {
-    /// Do mesmo endereço contra o mesmo usuário.
+    /// From the same address against the same user.
     pub pair: usize,
-    /// Contra o mesmo usuário, de qualquer endereço. Maior que `pair`, para que um endereço sozinho
-    /// não tranque a conta dos outros.
+    /// Against the same user, from any address. Larger than `pair`, so that a single address does
+    /// not lock the account for everyone else.
     pub user: usize,
-    /// Do mesmo endereço, contra qualquer usuário.
+    /// From the same address, against any user.
     pub address: usize,
     pub window: Duration,
 }
 
-/// Janela deslizante de tentativas de login. A tentativa é contada antes de a senha ser conferida e
-/// só o sucesso a devolve: uma rajada em paralelo não passa toda pela checagem antes da primeira
-/// falha. Passou de um teto, bloqueia até a tentativa mais antiga dele sair da janela.
+/// Sliding window of login attempts. The attempt is counted before the password is checked and only
+/// a success gives it back: a parallel burst does not all get past the check before the first
+/// failure. Once over a limit, it blocks until that limit's oldest attempt leaves the window.
 pub struct LoginThrottle {
     attempts: Mutex<HashMap<ThrottleKey, VecDeque<Instant>>>,
     limits: ThrottleLimits,
-    /// Usuários configurados: a contagem deles nunca é descartada para dar lugar a outra.
+    /// Configured users: their count is never discarded to make room for another.
     known: HashSet<String>,
     max_keys: usize,
 }
 
-/// Tentativa já contada, à espera do resultado.
+/// Attempt already counted, waiting for the result.
 #[must_use]
 pub struct LoginAttempt {
     user: String,
@@ -220,8 +220,8 @@ impl LoginThrottle {
         .max(1)
     }
 
-    /// Conta a tentativa, ou `Err(espera)` se algum teto já foi atingido (e então não conta nada).
-    /// Loopback não identifica quem pediu, então não vale como endereço.
+    /// Counts the attempt, or returns `Err(wait)` if some limit was already reached (and then
+    /// counts nothing). Loopback does not identify who asked, so it does not count as an address.
     pub fn begin(
         &self,
         user: &str,
@@ -260,8 +260,8 @@ impl LoginThrottle {
         Ok(attempt)
     }
 
-    /// Login aceito: esquece as falhas deste usuário neste endereço e devolve a tentativa aos
-    /// outros tetos.
+    /// Login accepted: forgets this user's failures at this address and gives the attempt back to
+    /// the other limits.
     pub fn succeed(&self, attempt: &LoginAttempt) {
         let mut map = self.lock();
         for key in attempt.keys() {
@@ -281,8 +281,8 @@ impl LoginThrottle {
         }
     }
 
-    /// Com o mapa cheio, tira o que venceu e, se não bastar, a chave parada há mais tempo que não
-    /// seja de um usuário configurado.
+    /// With the map full, drops what has expired and, if that is not enough, the key idle for the
+    /// longest time that does not belong to a configured user.
     fn make_room(&self, map: &mut HashMap<ThrottleKey, VecDeque<Instant>>, now: Instant) {
         if map.len() < self.max_keys {
             return;

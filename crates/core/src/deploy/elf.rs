@@ -1,4 +1,4 @@
-//! Confere o cabeçalho ELF do artefato: o binário precisa ser da arquitetura declarada.
+//! Checks the ELF header of the artifact: the binary must be of the declared architecture.
 
 use std::fs::File;
 use std::io::Read;
@@ -13,7 +13,7 @@ const CLASS_64: u8 = 2;
 const DATA_LITTLE_ENDIAN: u8 = 1;
 const TYPE_EXEC: u16 = 2;
 const TYPE_DYN: u16 = 3;
-/// `e_machine` (System V ABI, tabela de máquinas ELF).
+/// `e_machine` (System V ABI, table of ELF machines).
 const MACHINE_X86_64: u16 = 62;
 const MACHINE_AARCH64: u16 = 183;
 const TYPE_OFFSET: usize = 16;
@@ -22,7 +22,7 @@ const HEADER_LEN: usize = 20;
 const CLASS_OFFSET: usize = 4;
 const DATA_OFFSET: usize = 5;
 
-/// Arquitetura do executável ELF de 64 bits little-endian em `path`.
+/// Architecture of the 64-bit little-endian ELF executable at `path`.
 pub fn elf_arch(path: &Path) -> Result<Arch, CoreError> {
     let mut header = [0_u8; HEADER_LEN];
     File::open(path)?.read_exact(&mut header).map_err(|_| {
@@ -64,7 +64,7 @@ fn parse_header(header: &[u8; HEADER_LEN]) -> Result<Arch, CoreError> {
     }
 }
 
-/// Cabeçalho ELF mínimo para os testes de várias camadas.
+/// Minimal ELF header for the tests of several layers.
 #[cfg(test)]
 pub fn fake_elf(arch: Arch) -> Vec<u8> {
     let machine = match arch {

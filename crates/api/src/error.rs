@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Código estável de erro. Só ganha variantes: nunca renomeia nem remove, e não se traduz.
-/// Quem consome ramifica pelo código, não pelo texto nem só pelo status HTTP.
+/// Stable error code. It only gains variants: never renamed, never removed, and not translated.
+/// Consumers branch on the code, not on the text nor on the HTTP status alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
@@ -16,26 +16,26 @@ pub enum ErrorCode {
     SystemdUnavailable,
     GrantRejected,
     Internal,
-    /// O systemd recusou iniciar a unit: reinícios demais num intervalo curto.
+    /// Systemd refused to start the unit: too many restarts in a short interval.
     StartLimitHit,
-    /// A release pedida (ou o asset dela) não existe na fonte configurada.
+    /// The requested release (or its asset) does not exist on the configured source.
     ReleaseNotFound,
-    /// O sha256 do asset baixado não bate com o do arquivo de checksums.
+    /// The sha256 of the downloaded asset does not match the one in the checksums file.
     ChecksumMismatch,
-    /// A assinatura minisign falta, é inválida ou não é da chave configurada.
+    /// The minisign signature is missing, invalid or not from the configured key.
     SignatureInvalid,
-    /// A fonte (GitHub) não respondeu, recusou ou mandou algo fora do esperado.
+    /// The source (GitHub) did not answer, refused or sent something unexpected.
     UpstreamUnavailable,
-    /// Limite de taxa da rota de par; o `Retry-After` diz quando tentar de novo.
+    /// Rate limit of the peer route; `Retry-After` says when to try again.
     RateLimited,
-    /// O cabeçalho de resposta não está na lista permitida.
+    /// The response header is not in the allowed list.
     HeaderNotAllowed,
-    /// O valor do cabeçalho de resposta é inválido (vazio, grande demais, CR/LF ou fora de ASCII).
+    /// The value of the response header is invalid (empty, too large, CR/LF or outside ASCII).
     HeaderValueInvalid,
 }
 
 impl ErrorCode {
-    /// Forma textual estável, a mesma do fio. Vai para a auditoria.
+    /// Stable text form, the same as on the wire. It goes into the audit trail.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidRequest => "invalid_request",
@@ -60,11 +60,11 @@ impl ErrorCode {
     }
 }
 
-/// Corpo de toda resposta de erro.
+/// Body of every error response.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorBody {
     pub code: ErrorCode,
-    /// Texto para humanos. Em erro interno é genérico: o detalhe fica no log do servidor.
+    /// Text for humans. For an internal error it is generic: the detail stays in the server log.
     pub message: String,
 }
 
