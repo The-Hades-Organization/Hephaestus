@@ -65,10 +65,11 @@ pub enum DaemonError {
 
 /// Sobe o daemon e só volta quando ele termina (sinal) ou falha na subida.
 pub fn run(config_path: &Path) -> Result<(), DaemonError> {
-    let config = Config::load(config_path)?;
+    let config = Config::read(config_path)?;
     if let Some(language) = config.language {
         hephaestus_api::set_lang(language);
     }
+    config.validate()?;
     init_logging();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

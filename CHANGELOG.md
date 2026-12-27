@@ -14,7 +14,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI. Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
+- The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI (with `sudo`, use `--lang pt-BR`, because `sudo` usually drops the variable). Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
+- The columns of the audit CSV that the panel exports are `id,when,who,action,object,result`, in both languages. They were in Portuguese.
+- A login attempt with a name that is not valid is recorded as `panel:unknown`, instead of `panel:desconhecido`.
 - `offsite_command` takes `{file}` and `{name}`. The former `{arquivo}` and `{nome}` are still accepted.
 - The packaged unit file has `OOMPolicy=continue`, so that running out of memory in a check started by the daemon does not stop the daemon with it. Replace the unit file when you upgrade.
 - The CLI waits up to 10 minutes for a deploy, instead of 5.

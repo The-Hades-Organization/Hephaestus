@@ -47,7 +47,7 @@ starting.
 | API | `GET /v1/apps/{name}/availability?range=24h\|7d\|30d` and `GET /v1/availability/summary`. Needs `app.read`; an app the caller cannot see answers 404, the same as a missing app. |
 | CLI | `hephaestus health <app> [--range]` (see [cli.md](cli.md)). |
 | MCP | `app_health` (see [mcp.md](mcp.md)). |
-| Panel | The app's Saúde tab, and the state on the Frota page (see [panel.md](panel.md)). |
+| Panel | The app's Health tab, and the state on the Fleet page (see [panel.md](panel.md)). |
 
 The panel always shows the state with a label and a glyph (✓ healthy, ✕ down, ❚❚ stopped, – no check),
 never with color alone.

@@ -638,7 +638,7 @@ async fn audit_shows_the_chain_seal_detail_and_exports() {
     assert!(page.body.contains("panel:ana"));
     let csv = get(&h, Some(&cookie), "/auditoria/exportar?format=csv").await;
     assert_eq!(csv.status, StatusCode::OK);
-    assert!(csv.body.starts_with("id,quando,quem"));
+    assert!(csv.body.starts_with("id,when,who"));
     assert_eq!(
         get(&h, Some(&cookie), "/auditoria/exportar?format=xml")
             .await

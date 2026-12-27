@@ -112,7 +112,7 @@ Roles are `admin`, `operator` and `reader`. A resource the caller cannot see ans
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |
 
-The documentation, the CLI, the panel and the MCP tools are in English. The CLI, the panel and MCP also speak Brazilian Portuguese: `language = "pt-BR"` in `config.toml` for the daemon and the panel, `HEPHAESTUS_LANG=pt-BR` for the CLI.
+The documentation, the CLI, the panel and the MCP tools are in English. The CLI, the panel and MCP also speak Brazilian Portuguese: `language = "pt-BR"` in `config.toml` for the daemon and the panel, `HEPHAESTUS_LANG=pt-BR` or `--lang pt-BR` for the CLI.
 
 ## Contributing
 

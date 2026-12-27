@@ -48,7 +48,7 @@ impl SessionEvent {
 
 impl Manager {
     /// Grava um evento de sessão como `panel:<usuário>`. Nome que não é rótulo válido (tentativa
-    /// de login com lixo) vira `panel:desconhecido`, sem o texto digitado, para a trilha não
+    /// de login com lixo) vira `panel:unknown`, sem o texto digitado, para a trilha não
     /// carregar entrada arbitrária. Falha ao gravar é erro: sem registro, o login não vale.
     pub fn record_session_event(
         &self,

@@ -201,7 +201,7 @@ fn apply_exits_eighteen_when_a_field_was_skipped() {
     let daemon = FakeDaemon::start(vec![(200, APPLY_SKIPPED)]);
     let output = daemon.run(&["apply", file.to_str().expect("path"), "--yes"]);
     assert_eq!(output.status.code(), Some(EXIT_APPLY_SKIPPED));
-    assert!(stderr(&output).contains("pulou campo"));
+    assert!(stderr(&output).contains("skipped a field"));
     daemon.finish();
     let _ = std::fs::remove_file(file);
 }

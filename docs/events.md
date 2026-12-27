@@ -37,7 +37,7 @@ reprocessing does not duplicate.
 | --- | --- |
 | App events | `GET /v1/apps/{name}/events?since=&types=&limit=&before_id=` |
 | Feed | `GET /v1/events`: the same, for every app the caller can read. |
-| Summary | `GET /v1/events/summary`: the latest relevant event per app. It feeds the Frota page. |
+| Summary | `GET /v1/events/summary`: the latest relevant event per app. It feeds the Fleet page. |
 | CLI | `hephaestus events [<app>] [--since] [--type a,b] [-n N] [--json]` |
 | MCP | `list_events` with `app`, `since`, `types`, `limit`, and `before_id`. |
 
@@ -54,7 +54,7 @@ restart bursts.
 
 ## In the panel
 
-- **Métricas and Saúde tabs:** a strip of markers under the charts, over the same window. Each type has its
+- **Metrics and Health tabs:** a strip of markers under the charts, over the same window. Each type has its
   own shape (triangle, diamond, circle, square, cross) and a filled or hollow outline. Color only
   reinforces. The strip has an accessible label with the count, each marker carries "label · time" in its
   `<title>`, and the legend lists only the types present. Detail never goes into the SVG.

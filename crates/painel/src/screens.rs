@@ -1267,10 +1267,8 @@ fn csv_cell(text: &str) -> String {
 }
 
 fn entries_csv(entries: &[AuditEntryView]) -> String {
-    let mut out = String::from(tr(
-        "id,when,who,action,object,result\n",
-        "id,quando,quem,acao,objeto,resultado\n",
-    ));
+    // An exported format: the same in every language.
+    let mut out = String::from("id,when,who,action,object,result\n");
     for entry in entries {
         out.push_str(&format!(
             "{},{},{},{},{},{}\n",

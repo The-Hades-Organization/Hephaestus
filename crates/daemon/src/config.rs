@@ -485,18 +485,29 @@ impl Default for Config {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let config = Self::read(path)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// The file before the validation, so that the daemon can report its problems in the language
+    /// that the file asks for.
+    pub(crate) fn read(path: &Path) -> Result<Self, ConfigError> {
         let text = read_capped(path).map_err(|error| ConfigError::Read {
             path: path.to_path_buf(),
             reason: error.to_string(),
         })?;
-        Self::parse(&text)
+        Self::from_toml(&text)
     }
 
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self =
-            toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))?;
+        let config = Self::from_toml(text)?;
         config.validate()?;
         Ok(config)
+    }
+
+    fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))
     }
 
     pub const fn panel_session_ttl(&self) -> Duration {
@@ -519,7 +530,7 @@ impl Config {
         Duration::from_secs(self.systemd_timeout_secs)
     }
 
-    fn validate(&self) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         require_absolute("apps_root", &self.apps_root)?;
         require_absolute("state_db", &self.state_db)?;
         require_absolute("socket_path", &self.socket_path)?;

@@ -3,7 +3,7 @@
 `hephaestus` talks to the daemon over a unix socket (`--socket`, default `/run/hephaestus/api.sock`).
 The daemon makes every access decision; the CLI only formats the result.
 
-Messages and `--help` are in English. For Brazilian Portuguese, use `--lang pt-BR` or set `HEPHAESTUS_LANG=pt-BR`; the option wins. A few words that the argument parser writes itself ("Usage", "Options") stay in English. Error codes, exit codes and `--json` fields are the same in both languages. A message that comes from the daemon follows the `language` of the daemon's config.
+Messages and `--help` are in English. For Brazilian Portuguese, use `--lang pt-BR` or set `HEPHAESTUS_LANG=pt-BR`; the option wins. `sudo` usually drops the variable, so write `sudo HEPHAESTUS_LANG=pt-BR hephaestus status` or `sudo hephaestus --lang pt-BR status`. A few words that the argument parser writes itself ("Usage", "Options") stay in English. Error codes, exit codes and `--json` fields are the same in both languages. A message that comes from the daemon follows the `language` of the daemon's config, and the details of events and the reasons in the audit trail keep the language of the moment they were recorded.
 
 ## Global options
 

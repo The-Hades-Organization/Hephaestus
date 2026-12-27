@@ -112,7 +112,7 @@ Os papéis são `admin`, `operator` (operador) e `reader` (leitor). Um recurso q
 | [Teste ponta a ponta](docs/e2e.md) | A execução do CI com systemd de verdade |
 | [Decisões](docs/decisions.md) | Por que o desenho é como é |
 
-A documentação em `docs/` está em inglês. A CLI, o painel e o MCP falam inglês por padrão e português do Brasil se você escolher: `language = "pt-BR"` no `config.toml` para o daemon e o painel, `HEPHAESTUS_LANG=pt-BR` para a CLI.
+A documentação em `docs/` está em inglês. A CLI, o painel e o MCP falam inglês por padrão e português do Brasil se você escolher: `language = "pt-BR"` no `config.toml` para o daemon e o painel, `HEPHAESTUS_LANG=pt-BR` ou `--lang pt-BR` para a CLI.
 
 ## Contribuindo
 

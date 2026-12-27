@@ -2090,7 +2090,7 @@ mod tests {
         let expected = [
             ("panel:ana", "panel.login", "allowed", "ok"),
             (
-                "panel:desconhecido",
+                "panel:unknown",
                 "panel.login_failed",
                 "denied",
                 "unauthorized",
