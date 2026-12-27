@@ -42,11 +42,13 @@ Restart the daemon after the change. The user acts as `cli:<name>` and starts wi
 sudo hephaestus grants add role cli:ana operator
 ```
 
-Only add people you trust with that role, and never the account of an app (`hph-<app>`).
+The user has to be in `/etc/passwd`, which is where the daemon reads the name. Only add people you trust with that
+role, and never the account of an app (`hph-<app>`).
 
 On a file system without access lists the socket stays with root, and the journal has a warning that starts with
 `socket_allowed_uids`. Do not change the mode by hand: the daemon creates the socket again at every start. If you
-moved `socket_path`, the user also has to be able to enter its directory.
+moved `socket_path`, its directory has to belong to root, without write permission for others, or the socket stays with
+root and the journal says so. The user only needs to be able to enter it (mode 0755).
 
 Up to 1.0.0 the other uids had no effect, because the socket stayed 0600 without an access list.
 

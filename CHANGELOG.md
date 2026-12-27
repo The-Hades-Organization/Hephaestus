@@ -24,7 +24,7 @@ Fixes for blue/green and for the API socket. Only the binary changes: the databa
 ### Known limits
 
 - A `health_url` on a port that is of neither slot of the app is not used by the continuous check, which then only looks at the app's own port. [Health](docs/health.md#what-a-check-does) says why.
-- On a file system without POSIX access lists, only root can open the socket. The journal says so when the daemon starts.
+- On a file system without POSIX access lists, or with `socket_path` in a directory that others can write to, only root can open the socket. The journal says so when the daemon starts.
 - The known limits of 1.0.0 still apply.
 
 ## [1.0.0] - 2026-12-27

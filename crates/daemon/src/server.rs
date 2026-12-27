@@ -73,6 +73,18 @@ fn socket_acl(uids: &BTreeSet<u32>) -> Vec<u8> {
     out
 }
 
+/// Whether only root or the owner of the socket can replace what is in its directory.
+fn directory_is_protected(path: &Path, owner: u32) -> bool {
+    const WRITABLE_BY_OTHERS: u32 = 0o022;
+    const STICKY: u32 = 0o1000;
+    let Some(Ok(parent)) = path.parent().map(std::fs::metadata) else {
+        return false;
+    };
+    let mode = parent.permissions().mode();
+    [ROOT_UID, owner].contains(&parent.uid())
+        && (mode & WRITABLE_BY_OTHERS == 0 || mode & STICKY != 0)
+}
+
 /// Lets the listed users open the socket, which is already 0600: one call adds exactly them, so nobody else can open
 /// it at any moment. With only root on the list nothing is touched. On a failure (a file system without access
 /// lists) the socket stays with root and the journal says so.
@@ -90,6 +102,14 @@ fn admit_listed_users(path: &Path, allowed_uids: &[u32]) {
         .filter(|uid| *uid != ROOT_UID && *uid != owner)
         .collect();
     if uids.is_empty() {
+        return;
+    }
+    if !directory_is_protected(path, owner) {
+        tracing::warn!(
+            socket = %path.display(),
+            ?uids,
+            "socket_allowed_uids: the directory of the socket has to belong to root, without write permission for others; only root can open the socket"
+        );
         return;
     }
     match rustix::fs::lsetxattr(path, ACL_XATTR, &socket_acl(&uids), XattrFlags::empty()) {
@@ -292,6 +312,26 @@ mod tests {
         );
         drop(listener);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[tokio::test]
+    async fn in_a_directory_that_others_can_write_to_the_socket_stays_with_the_owner() {
+        let parent = std::env::temp_dir().join(format!("hph-sock-open-{}", std::process::id()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let path = parent.join("api.sock");
+        let owner = std::fs::metadata(&parent).unwrap().uid();
+        for (mode, listed) in [
+            (0o777, false),
+            (0o770, false),
+            (0o755, true),
+            (0o1777, true),
+        ] {
+            std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(mode)).unwrap();
+            let listener = bind_unix(&path, &[ROOT_UID, owner + 1]).unwrap();
+            assert_eq!(acl_of(&path).is_some(), listed, "{mode:o}");
+            drop(listener);
+        }
+        std::fs::remove_dir_all(&parent).ok();
     }
 
     #[test]

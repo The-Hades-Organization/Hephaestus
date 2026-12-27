@@ -69,7 +69,9 @@ jq -e --arg actor "cli:${LISTED}" '.whoami.actor == $actor and .daemon == null' 
   || falha "a user without a role: ${out}"
 hephaestus grants add role "cli:${LISTED}" reader
 as_listed --json apps list >/dev/null || falha "a reader cannot list the apps"
-if as_listed apps create intruder --port 19051; then falha "a reader created an app"; fi
+code=0
+as_listed apps create intruder --port 19051 || code=$?
+[[ "${code}" == 5 ]] || falha "a reader creating an app should be denied (5), the CLI left with ${code}"
 printf 'ok: the user acts as cli:%s, with its role only\n' "${LISTED}"
 hephaestus grants remove role "cli:${LISTED}" reader
 

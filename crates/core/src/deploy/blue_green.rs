@@ -141,8 +141,8 @@ pub fn memory_warning(input: &PlanInput<'_>) -> Option<String> {
     }
     memory_shortfall(input).map(|reason| {
         tr!(
-            "a deploy of this app will be a restart, not blue/green: {reason}. {}",
-            "o deploy deste app será um reinício, não azul/verde: {reason}. {}",
+            "while this app is running, a deploy will be a restart, not blue/green: {reason}. {}",
+            "com este app em execução, o deploy será um reinício, não azul/verde: {reason}. {}",
             ceiling_advice()
         )
     })

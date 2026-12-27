@@ -134,6 +134,8 @@ checks and its changes of behavior apply to you too.
 - The copy below includes the database dumps in `/var/lib/hephaestus/backups`. Check that the disk has room.
 - If `state_db`, `key_file` or `backup_dir` point somewhere else in your config, copy those paths too, and restore them
   too if you go back.
+- Look at `socket_allowed_uids` in the config. A uid there other than 0 had no effect in 0.2.0, and from 1.0.1 on that user
+  can open the API socket, with the roles that `cli:<user>` has. Remove the uids that you do not want.
 - If you have an app whose name ends in `-b`, read the second paragraph of
   [From 1.0.0, 0.3.x or a release candidate](#from-100-03x-or-a-release-candidate): it applies to you too.
 - If a script reads the text output of the CLI, see [What behaves differently](#what-behaves-differently): the default
