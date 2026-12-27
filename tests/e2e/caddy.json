@@ -1,2 +1,6 @@
 {"admin":{"listen":"127.0.0.1:2019"},
- "apps":{"http":{"servers":{"srv0":{"listen":[":18080"],"automatic_https":{"disable":true},"routes":[]}}}}}
+ "apps":{"http":{"servers":{"srv0":{"listen":[":18080"],"automatic_https":{"disable":true},"routes":[]},
+   "tls":{"listen":["127.0.0.1:18443"],"automatic_https":{"disable":true},"tls_connection_policies":[{}],"routes":[]}}},
+  "pki":{"certificate_authorities":{"local":{"install_trust":false}}},
+  "tls":{"certificates":{"automate":["cert.e2e.test"]},
+   "automation":{"policies":[{"subjects":["cert.e2e.test"],"issuers":[{"module":"internal"}]}]}}}}

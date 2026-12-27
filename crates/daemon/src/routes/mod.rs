@@ -6,6 +6,7 @@ pub mod availability;
 pub mod daemon;
 pub mod declarative;
 pub mod deploy;
+pub mod domains;
 pub mod env;
 pub mod events;
 pub mod grants;

@@ -13,6 +13,7 @@ pub mod audit;
 pub mod authz;
 pub mod availability;
 pub mod caddy;
+pub mod certificates;
 pub mod daemon_metrics;
 pub mod declarative;
 pub mod deploy;

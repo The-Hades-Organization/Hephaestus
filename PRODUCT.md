@@ -44,7 +44,7 @@ forensic) que pode ser verificada. A autorização é a mesma em toda interface,
 - Auditoria: lista paginada, filtro, e verificação da cadeia com motivos de quebra (tampered, broken_link, unchained, gap, truncated).
 - Concessões (grants) e papéis só mudam pela governança do Strig; nunca deixar o sistema sem admin.
 - Termos: app, release, deploy, unidade, grant, papel, trilha de auditoria, verificação.
-- Em aberto: domínios e TLS por app no painel; métricas históricas (hoje só o instante atual).
+- Em aberto: métricas históricas (hoje só o instante atual).
 
 ## Brand Commitments
 

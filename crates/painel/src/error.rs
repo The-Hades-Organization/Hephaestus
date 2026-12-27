@@ -100,6 +100,7 @@ pub struct ErrorKind(pub PanelError);
 /// Aba do cabeçalho que fica ativa na página de erro.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
+    Domains,
     None,
     Fleet,
     Banks,

@@ -66,6 +66,8 @@ Route names are in Portuguese, as in the product.
 | Route | What it shows |
 | --- | --- |
 | `/apps/{nome}/banco` | The app's database: create, back up now, backups, and restore (type the app name). |
+| `/domains` | Hosts of all apps with the TLS certificate that Caddy serves for each one: state, end of validity, issuer, and what to check when something is wrong. Also read through a peer; a peer older than 0.3.0 shows as unavailable. |
+| `/apps/{nome}/domains` | The same for one app, as the fragment that the "Domínio e aliases" section loads when it is opened. |
 | `/bancos`, `/acessos` | Databases of all apps; who I am and grants (read-only). |
 | `/apps/{nome}/env` | Variables (values always redacted) and a Versões section: a list with time, actor, origin, and changed names. |
 | `/apps/{nome}/env/versoes/{n}` | Name diff of version `n` against the current one, and a Voltar button. `POST /apps/{nome}/env/voltar` proceeds only with the app name typed and `app.env`. Read-only in demo mode (501). |

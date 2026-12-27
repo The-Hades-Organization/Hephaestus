@@ -347,3 +347,10 @@ form+.legend{margin-top:8px}
 .host-bloco h2{margin:0 0 4px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .host-bloco .sub{margin:0 0 14px}
 .host-bloco .lista{margin-top:16px}
+
+/* domains and certificates */
+.dica{display:block;font-size:13px;line-height:18px;white-space:normal;max-width:44ch}
+.lista li.cert{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px}
+.lista li.cert .mono{overflow-wrap:anywhere}
+.lista li.cert .mut{grid-column:1/-1;font-size:13px}
+@media (max-width:719px){.cab nav[aria-label="Principal"]:has(a[href="/hosts"]) a[href="/domains"]{display:none}}

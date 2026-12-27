@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::{AppName, Arch};
 use crate::caddy::CaddyAdmin;
+use crate::certificates::CertificateProbe;
 use crate::error::CoreError;
 
 use self::connections::ConnectionCounter;
@@ -330,6 +331,8 @@ pub struct DeployRuntime {
     pub releases: Arc<dyn ReleaseSource>,
     /// Conexões abertas na porta da release antiga, medidas na drenagem.
     pub connections: Arc<dyn ConnectionCounter>,
+    /// Reads the certificate that the proxy serves for a host.
+    pub certificates: Arc<dyn CertificateProbe>,
 }
 
 #[cfg(test)]

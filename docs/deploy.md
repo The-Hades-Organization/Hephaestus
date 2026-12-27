@@ -217,6 +217,27 @@ An app can serve hosts besides the primary one (up to 8). `POST .../aliases` add
 - A host is unique across the primaries and aliases of all apps (409).
 - `DELETE .../domain` deletes the whole route, aliases included.
 
+### TLS certificates
+
+Caddy issues and renews the certificates. `GET /v1/domains` (every app that the caller can read) and
+`GET .../domains` (one app) say what it serves for each host, and so do `hephaestus domain list [app]` and the
+Domains page of the panel. The admin API of Caddy does not list certificates, so on each request the daemon does
+a TLS handshake with `caddy_tls_addr` per host and reads the certificate that comes back. It sends nothing else,
+keeps nothing, and spends at most 4 s in total.
+
+| State | Meaning |
+|---|---|
+| `valid` | From a public authority, for the host, in date |
+| `expiring` | In date, with less than a fifth of its lifetime left. Caddy renews when a third is left, so the renewal is late |
+| `expired` | Out of date |
+| `not_yet_valid` | Its validity starts in the future, so the clock of the server is probably behind |
+| `missing` | Caddy has no certificate for the host. The usual causes are DNS that does not point to the server and closed ports 80 and 443 |
+| `wrong_host` | Caddy answered with the certificate of another host, whatever else is wrong with it |
+| `untrusted` | From an authority that browsers do not know, such as the internal one of Caddy or a CDN's origin certificate |
+| `unreachable` | Nothing answered TLS at `caddy_tls_addr`, or the time ran out |
+
+The check goes from the server to itself: it does not prove that the host is reachable from outside.
+
 ### Response headers
 
 Each domain (primary or alias) can set (`set`) or remove (`delete`) headers on the app's response. The rules
@@ -331,6 +352,7 @@ queue_max = 4                   # 0 to 16 deploys waiting per app
 caddy_admin_url = "http://127.0.0.1:2019"   # loopback only
 caddy_server = "srv0"
 caddy_timeout_secs = 5          # 1 to 60
+caddy_tls_addr = "127.0.0.1:443"   # loopback only; where to read the certificates
 drain_secs = 10                 # draining of the old release in blue/green; range checked at startup
 switch_watch_secs = 5           # watch on the candidate after the route switch
 

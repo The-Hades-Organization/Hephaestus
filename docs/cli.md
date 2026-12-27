@@ -80,6 +80,7 @@ printf 'DATABASE_URL=...\n' | hephaestus env set myapp --stdin
 |---|---|
 | `domain set <name> <host>` / `domain unset <name>` | Sets or removes the app's public domain (`unset` removes the aliases too). Shows the app after the change. |
 | `domain alias-add <name> <host>` / `domain alias-remove <name> <host>` | Adds or removes an alias: another host for the same app. Needs the primary domain; up to 8 aliases. |
+| `domain list [name]` | Hosts of every app (or of one) with the TLS certificate that Caddy serves: state, end of validity and issuer. The states are in [deploy.md](deploy.md). |
 | `domain header set <name> <host> <Name> <value>` / `domain header strip <name> <host> <Name>` | Sets a header on the domain's response (primary or alias), or strips it from the response the app returns. Only names on the allowed list and a one-line ASCII value up to 1024 bytes. A refusal exits 4, with `header_not_allowed` or `header_value_invalid` in `--json`. Needs `app.manage`; audited. |
 | `domain header unset <name> <host> <Name>` / `domain header list <name>` | Drops the rule (the header comes from the app again), or lists the rules of every domain of the app. |
 

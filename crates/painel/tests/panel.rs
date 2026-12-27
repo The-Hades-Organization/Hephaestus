@@ -1973,3 +1973,36 @@ async fn demo_mode_shows_the_config_tab_but_refuses_plan_and_apply() {
         assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{uri}");
     }
 }
+
+#[tokio::test]
+async fn domains_show_the_certificates_and_a_host_without_a_proxy_says_so() {
+    let demo = harness_with(Duration::from_secs(3_600), true);
+    let cookie = session(&demo, "ana").await;
+    let page = get(&demo, Some(&cookie), "/domains").await;
+    assert_eq!(page.status, StatusCode::OK);
+    for part in [
+        "href=\"/domains\" aria-current=\"page\"",
+        "vps-a.example.com",
+        "www.example.com",
+        "Encrypt, R11",
+        "Sem certificado",
+        "Renovação atrasada",
+    ] {
+        assert!(page.body.contains(part), "{part}: {}", page.body);
+    }
+    let block = get(&demo, Some(&cookie), "/apps/docs/domains").await;
+    assert_eq!(block.status, StatusCode::OK);
+    assert!(block.body.contains("docs.example.com") && !block.body.contains("vps-a"));
+
+    let real = default_harness();
+    let cookie = session(&real, "ana").await;
+    let page = get(&real, Some(&cookie), "/domains").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body.contains("Indisponível nesta versão"),
+        "{}",
+        page.body
+    );
+    let missing = get(&real, Some(&cookie), "/apps/nada-aqui/domains").await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}

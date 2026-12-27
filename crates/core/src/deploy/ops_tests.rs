@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hephaestus_api::{
-    AuditEntryView, CreateAppRequest, DeployOutcome, DeployReport, DeployStrategy,
-    DeployStrategyRequest, DesiredState, DomainRequest, GrantChange, RollbackRequest,
-    StrategySource,
+    AuditEntryView, CertificateState, CertificateView, CreateAppRequest, DeployOutcome,
+    DeployReport, DeployStrategy, DeployStrategyRequest, DesiredState, DomainRequest, GrantChange,
+    RollbackRequest, StrategySource,
 };
 use sha2::{Digest, Sha256};
 
@@ -24,6 +24,7 @@ use crate::actor::{Actor, Caller};
 use crate::app::{Arch, LinuxUser};
 use crate::authz::ROLE_READER;
 use crate::caddy::CaddyAdmin;
+use crate::certificates::{CertificateProbe, ProxyDown, without_certificate};
 use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::layout::AppsRoot;
@@ -179,6 +180,25 @@ impl MigrationRunner for FakeMigration {
     }
 }
 
+/// Knows `app.example.com`. At a `down.` host the proxy is gone, `slow.` runs out of time and the others
+/// have no certificate.
+struct FakeCertificates;
+
+impl CertificateProbe for FakeCertificates {
+    fn probe(
+        &self,
+        host: &crate::app::Domain,
+        _timeout: Duration,
+    ) -> Result<CertificateView, ProxyDown> {
+        Ok(without_certificate(match host.as_str() {
+            "app.example.com" => CertificateState::Valid,
+            "slow.example.com" => CertificateState::Unreachable,
+            name if name.starts_with("down.") => return Err(ProxyDown),
+            _ => CertificateState::Missing,
+        }))
+    }
+}
+
 #[derive(Default)]
 struct FakeCaddy {
     refuse: Mutex<bool>,
@@ -297,6 +317,7 @@ pub(super) fn fixture_full(
         locks: AppLocks::default(),
         releases,
         connections: Arc::new(crate::deploy::connections::ProcNetCounter),
+        certificates: Arc::new(FakeCertificates),
     };
     let manager = Manager::new(ManagerDeps {
         db: memory_db(),
@@ -855,6 +876,82 @@ fn a_finding_or_a_check_that_cannot_run_refuses_the_deploy_in_block() {
         "the migration never ran"
     );
     assert_eq!(current_of(&fx).as_deref(), Some("1"));
+}
+
+#[test]
+fn a_host_that_does_not_answer_does_not_hide_the_next_ones() {
+    let fx = fixture();
+    let root = caller("cli:root");
+    let set = |host: &str| DomainRequest {
+        domain: host.to_string(),
+    };
+    fx.manager
+        .set_domain(&root, "loja", &set("slow.example.com"))
+        .unwrap();
+    fx.manager
+        .add_alias(&root, "loja", &set("app.example.com"))
+        .unwrap();
+    let states: Vec<CertificateState> = fx
+        .manager
+        .list_domains(&root)
+        .unwrap()
+        .domains
+        .iter()
+        .map(|domain| domain.certificate.state)
+        .collect();
+    assert_eq!(
+        states,
+        [CertificateState::Unreachable, CertificateState::Valid]
+    );
+}
+
+#[test]
+fn domains_come_with_their_certificates_and_only_for_who_can_read_the_app() {
+    let fx = fixture();
+    let root = caller("cli:root");
+    assert!(fx.manager.list_domains(&root).unwrap().domains.is_empty());
+    let set = |host: &str| DomainRequest {
+        domain: host.to_string(),
+    };
+    fx.manager
+        .set_domain(&root, "loja", &set("app.example.com"))
+        .unwrap();
+    for alias in ["new.example.com", "down.example.com", "zz.example.com"] {
+        fx.manager.add_alias(&root, "loja", &set(alias)).unwrap();
+    }
+    let found = fx.manager.list_domains(&root).unwrap().domains;
+    let states: Vec<(bool, CertificateState)> = found
+        .iter()
+        .map(|domain| (domain.primary, domain.certificate.state))
+        .collect();
+    assert_eq!(states.first(), Some(&(true, CertificateState::Valid)));
+    // After a host with no answer the proxy is not asked again.
+    let silent = found
+        .iter()
+        .position(|domain| domain.host == "down.example.com")
+        .unwrap();
+    assert!(
+        states[silent..]
+            .iter()
+            .all(|(primary, state)| !primary && *state == CertificateState::Unreachable)
+    );
+    assert_eq!(
+        fx.manager.app_domains(&root, "loja").unwrap().domains,
+        found
+    );
+
+    let stranger = caller("cli:estranho");
+    assert!(
+        fx.manager
+            .list_domains(&stranger)
+            .unwrap()
+            .domains
+            .is_empty()
+    );
+    assert!(matches!(
+        fx.manager.app_domains(&stranger, "loja"),
+        Err(CoreError::NotFound)
+    ));
 }
 
 #[test]

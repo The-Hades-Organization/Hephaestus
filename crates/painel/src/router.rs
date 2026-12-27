@@ -13,6 +13,7 @@ use axum::routing::{get, post};
 
 use crate::auth::{cookie_token, csrf_guard, login, login_form, logout, select_host};
 use crate::declarative_screens;
+use crate::domain_screens;
 use crate::env_history_screens;
 use crate::error::{ActiveTab, ErrorKind, ErrorText, PanelError};
 use crate::hosts_screens;
@@ -90,6 +91,7 @@ pub fn router(state: PanelState) -> Router {
         )
         .route("/apps/{name}/rollback", post(ops_screens::rollback))
         .route("/apps/{name}/domain", post(ops_screens::domain))
+        .route("/apps/{name}/domains", get(domain_screens::app_domains))
         .route(
             "/apps/{name}/env",
             get(ops_screens::env).post(ops_screens::env_edit),
@@ -104,6 +106,7 @@ pub fn router(state: PanelState) -> Router {
         )
         .route("/apps/{name}/scale", post(app_screens::scale))
         .route("/apps/{name}/{action}", post(screens::control))
+        .route("/domains", get(domain_screens::domains))
         .route("/bancos", get(global_screens::banks))
         .route("/acessos", get(global_screens::access))
         .route("/sistema", get(global_screens::system))
@@ -151,11 +154,18 @@ fn peer_serves(method: &axum::http::Method, path: &str) -> bool {
     match (method, parts.as_slice()) {
         (&Method::POST, ["host"] | ["logout"]) => true,
         (&Method::POST, ["apps", _, "start" | "stop" | "restart"]) => true,
-        (&Method::GET, [""] | ["sistema" | "auditoria" | "hosts" | "bancos"]) => true,
+        (&Method::GET, [""] | ["sistema" | "auditoria" | "hosts" | "bancos" | "domains"]) => true,
         (&Method::GET, ["auditoria", "exportar"]) => true,
         (&Method::GET, ["auditoria", id]) => id.chars().all(|c| c.is_ascii_digit()),
         (&Method::GET, ["apps", name]) => *name != "nova",
-        (&Method::GET, ["apps", _, "metricas" | "saude" | "eventos" | "banco"]) => true,
+        (
+            &Method::GET,
+            [
+                "apps",
+                _,
+                "metricas" | "saude" | "eventos" | "banco" | "domains",
+            ],
+        ) => true,
         _ => false,
     }
 }
@@ -172,6 +182,7 @@ async fn logged_errors(
         .and_then(|token| state.sessions.lookup(&token, std::time::Instant::now()));
     let path = request.uri().path();
     let tab = [
+        ("/domains", ActiveTab::Domains),
         ("/bancos", ActiveTab::Banks),
         ("/auditoria", ActiveTab::Audit),
         ("/acessos", ActiveTab::Access),

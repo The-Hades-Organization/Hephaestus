@@ -35,6 +35,7 @@ minisign-verify = "0.3"
 ureq = { version = "3.5", default-features = false, features = ["rustls"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 clap = { version = "4", features = ["derive"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 rustix = { version = "1", default-features = false, features = ["std", "fs", "event"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
@@ -45,6 +46,7 @@ tokio = { version = "1", default-features = false, features = ["rt", "net", "mac
 toml = { version = "1.2", default-features = false, features = ["parse", "serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json", "std"] }
+webpki-roots = "1"
 zbus = { version = "6", default-features = false, features = ["tokio"] }
 strig = "1.0"
 thiserror = "2"

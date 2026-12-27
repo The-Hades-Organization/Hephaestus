@@ -2,6 +2,7 @@
 //! uma mensagem que diz o que consertar; não há valor padrão para segredo.
 
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ use hephaestus_core::postgres::backups::RetentionPolicy;
 use serde::Deserialize;
 
 use crate::auth::{TokenKind, parse_digest};
+use crate::certificate_probe::TlsProbe;
 use crate::github_client::{HttpsReleaseSource, Timeouts};
 
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/hephaestus/config.toml";
@@ -646,6 +648,8 @@ pub struct DeployConfig {
     pub caddy_admin_url: String,
     pub caddy_server: String,
     pub caddy_timeout_secs: u64,
+    /// Where Caddy answers TLS on this machine, to read the certificate of each domain.
+    pub caddy_tls_addr: SocketAddr,
     /// Tempo que a release antiga segue de pé depois da troca da rota (azul/verde).
     pub drain_secs: u64,
     /// Quanto a release nova é vigiada depois da troca; se a saúde cai, a rota volta.
@@ -675,6 +679,7 @@ impl Default for DeployConfig {
             caddy_admin_url: "http://127.0.0.1:2019".to_string(),
             caddy_server: "srv0".to_string(),
             caddy_timeout_secs: 5,
+            caddy_tls_addr: SocketAddr::from(([127, 0, 0, 1], 443)),
             drain_secs: 10,
             switch_watch_secs: 5,
             queue_wait_secs: hephaestus_core::deploy::DEFAULT_QUEUE_WAIT.as_secs(),
@@ -868,6 +873,11 @@ impl DeployConfig {
         )?;
         require_range("deploy.queue_max", self.queue_max, &QUEUE_MAX_RANGE)?;
         self.caddy()?;
+        if !self.caddy_tls_addr.ip().is_loopback() || self.caddy_tls_addr.port() == 0 {
+            return Err(ConfigError::Invalid(
+                "deploy.caddy_tls_addr must be a loopback address with a port".to_string(),
+            ));
+        }
         for (name, app) in &self.apps {
             AppName::parse(name).map_err(|_| {
                 ConfigError::Invalid(format!("deploy.apps: nome de app inválido: {name:?}"))
@@ -1099,6 +1109,10 @@ impl Config {
                 download: Duration::from_secs(deploy.github_download_timeout_secs),
             })),
             connections: Arc::new(hephaestus_core::deploy::connections::ProcNetCounter),
+            certificates: Arc::new(
+                TlsProbe::new(deploy.caddy_tls_addr)
+                    .map_err(|error| ConfigError::Invalid(error.to_string()))?,
+            ),
         }))
     }
 }
@@ -1391,6 +1405,21 @@ mod tests {
             );
         }
         assert!(Config::parse("[deploy]\neugene_path = \"eugene\"").is_err());
+    }
+
+    #[test]
+    fn the_tls_address_of_the_proxy_stays_on_loopback() {
+        for ok in ["127.0.0.1:8443", "[::1]:443"] {
+            assert!(Config::parse(&format!("[deploy]\ncaddy_tls_addr = \"{ok}\"")).is_ok());
+        }
+        for bad in [
+            "10.0.0.1:443",
+            "example.com:443",
+            "127.0.0.1",
+            "127.0.0.1:0",
+        ] {
+            assert!(Config::parse(&format!("[deploy]\ncaddy_tls_addr = \"{bad}\"")).is_err());
+        }
     }
 
     #[test]

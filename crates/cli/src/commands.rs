@@ -12,13 +12,13 @@ use hephaestus_api::{
     AppList, AppView, ApplyReport, AuditPage, AvailabilityRange, AvailabilityReport, BackupList,
     BackupView, ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOption,
     DeployOptionsRequest, DeployOptionsView, DeployOutcome, DeployReport, DeployStrategy,
-    DeployStrategyRequest, DeployStrategyView, DomainRequest, EffectView, EnvChange, EnvDiffView,
-    EnvHistoryView, EnvRollbackRequest, EnvRollbackView, EnvView, EventKind, EventPage, ExportView,
-    GithubOptions, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, HEADER_ARCH,
-    HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health, LimitsRequest, LogLine,
-    LogPage, PlanReport, PullReleaseRequest, ReleaseList, RemoteReleaseList, RemoveAppReport,
-    RemoveAppRequest, RestoreRequest, RestoreView, RollbackRequest, ScaleRequest, StepStatus,
-    VerifyReport, WhoAmI,
+    DeployStrategyRequest, DeployStrategyView, DomainList, DomainRequest, EffectView, EnvChange,
+    EnvDiffView, EnvHistoryView, EnvRollbackRequest, EnvRollbackView, EnvView, EventKind,
+    EventPage, ExportView, GithubOptions, GrantChange, GrantList, GrantSubject, GrantTarget,
+    GrantView, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest, Health,
+    LimitsRequest, LogLine, LogPage, PlanReport, PullReleaseRequest, ReleaseList,
+    RemoteReleaseList, RemoveAppReport, RemoveAppRequest, RestoreRequest, RestoreView,
+    RollbackRequest, ScaleRequest, StepStatus, VerifyReport, WhoAmI,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -825,6 +825,13 @@ fn domain(
     printer: &mut Printer<'_>,
 ) -> Result<(), CliError> {
     let view: AppView = match command {
+        DomainCommand::List { app } => {
+            let list: DomainList = match app {
+                Some(app) => client.get(&app_path(app, "/domains"))?,
+                None => client.get("/v1/domains")?,
+            };
+            return printer.show(&list, &render::domain_list(&list));
+        }
         DomainCommand::Set { app, host } => {
             let request = DomainRequest {
                 domain: host.clone(),

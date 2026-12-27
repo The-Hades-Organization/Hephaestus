@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 
 - `migration_sql` and `migration_lint`: before running an app's migration, the daemon can hand the pending SQL to [Eugene](https://github.com/kaaveland/eugene) and report or refuse the statements that would block a table. Findings come back in `migration_check`.
+- Domains page in the panel, and `hephaestus domain list` (`GET /v1/domains`): the state, end of validity and issuer of the TLS certificate that Caddy serves for each host. The address is `caddy_tls_addr`, `127.0.0.1:443` by default.
 - `migration_lock_timeout_ms`, for all apps or for one: how long a statement of the migration may wait for a lock. Off by default.
 
 ## [0.2.0] - 2026-12-27
