@@ -12,6 +12,8 @@ pub enum CertificateState {
     /// Still in date, but the renewal is late: less than a fifth of its lifetime is left.
     Expiring,
     Expired,
+    /// Its validity has not started. The clock of the server is probably behind.
+    NotYetValid,
     /// The proxy has no certificate for the host.
     Missing,
     /// The proxy answered with a certificate for another host.
@@ -28,6 +30,7 @@ impl CertificateState {
             Self::Valid => "valid",
             Self::Expiring => "expiring",
             Self::Expired => "expired",
+            Self::NotYetValid => "not_yet_valid",
             Self::Missing => "missing",
             Self::WrongHost => "wrong_host",
             Self::Untrusted => "untrusted",

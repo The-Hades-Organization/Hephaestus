@@ -3,6 +3,7 @@
 {% block title %}Sistema · Hephaestus{% endblock %}
 {% block content %}
 <h1>Sistema</h1>
+<p class="legend"><a href="/domains">Domínios e certificados</a></p>
 <h2>Host</h2>
 <dl class="facts">{% for fact in host %}<dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd>{% endfor %}</dl>
 <h2>Daemon</h2>

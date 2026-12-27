@@ -4,7 +4,7 @@
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::response::Html;
-use hephaestus_api::{CertificateState, DomainList, DomainView};
+use hephaestus_api::{CertificateState, DomainList, DomainView, ErrorCode};
 use hephaestus_core::CoreError;
 
 use crate::auth::Session;
@@ -51,6 +51,11 @@ const fn state_text(state: CertificateState) -> (&'static str, &'static str, &'s
             "pill-err",
             "Vencido",
             "O Caddy não conseguiu renovar: veja o log dele.",
+        ),
+        CertificateState::NotYetValid => (
+            "pill-err",
+            "Ainda não vale",
+            "A validade começa no futuro: confira o relógio do servidor.",
         ),
         CertificateState::Missing => (
             "pill-err",
@@ -117,8 +122,7 @@ pub async fn domains(
             .read(&session, move |backend| {
                 match backend.list_domains(&caller) {
                     Ok(list) => Ok(Some(list)),
-                    // A peer from before this route answers 404.
-                    Err(CoreError::Unavailable(_) | CoreError::NotFound) => Ok(None),
+                    Err(error) if no_domains_here(&error) => Ok(None),
                     Err(error) => Err(error),
                 }
             })
@@ -128,6 +132,16 @@ pub async fn domains(
         chrome: state.chrome(&session.info),
         rows: found.map(rows),
     })
+}
+
+/// A peer from before this route answers 404, and one without a proxy says that it is unavailable.
+const fn no_domains_here(error: &CoreError) -> bool {
+    matches!(
+        error,
+        CoreError::Unavailable(_)
+            | CoreError::NotFound
+            | CoreError::Source(ErrorCode::SystemdUnavailable, _)
+    )
 }
 
 /// The block of one app. An app that the caller cannot read is a 404, as on every screen.
@@ -147,7 +161,7 @@ pub async fn app_domains(
                 backend.get_app(&caller, &name)?;
                 match backend.app_domains(&caller, &name) {
                     Ok(list) => Ok(Some(list)),
-                    Err(CoreError::Unavailable(_) | CoreError::NotFound) => Ok(None),
+                    Err(error) if no_domains_here(&error) => Ok(None),
                     Err(error) => Err(error),
                 }
             })

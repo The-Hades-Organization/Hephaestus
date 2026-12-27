@@ -21,21 +21,27 @@ const MAX_ISSUER_CHARS: usize = 120;
 pub enum Verdict {
     Trusted,
     Expired,
+    NotYetValid,
     WrongHost,
     Untrusted,
 }
 
 /// Behind a trait to test without a proxy.
 pub trait CertificateProbe: Send + Sync {
-    fn probe(&self, host: &Domain, timeout: Duration) -> CertificateView;
+    /// An answer about one host, even if that is "no certificate", is `Ok`.
+    fn probe(&self, host: &Domain, timeout: Duration) -> Result<CertificateView, ProxyDown>;
 }
+
+/// Nothing accepts connections at the proxy's address, whatever the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProxyDown;
 
 /// For a runtime with no proxy: every host is unreachable.
 pub struct NoCertificateProbe;
 
 impl CertificateProbe for NoCertificateProbe {
-    fn probe(&self, _host: &Domain, _timeout: Duration) -> CertificateView {
-        without_certificate(CertificateState::Unreachable)
+    fn probe(&self, _host: &Domain, _timeout: Duration) -> Result<CertificateView, ProxyDown> {
+        Err(ProxyDown)
     }
 }
 
@@ -56,10 +62,14 @@ pub fn describe(der: &[u8], verdict: Verdict, now_ms: i64) -> CertificateView {
         }
         Verdict::Trusted => CertificateState::Valid,
         Verdict::Expired => CertificateState::Expired,
+        Verdict::NotYetValid => CertificateState::NotYetValid,
         Verdict::WrongHost => CertificateState::WrongHost,
         // The chain is checked before the dates, so an expired private certificate gets here.
         Verdict::Untrusted if facts.as_ref().is_some_and(|f| f.not_after_ms <= now_ms) => {
             CertificateState::Expired
+        }
+        Verdict::Untrusted if facts.as_ref().is_some_and(|f| f.not_before_ms > now_ms) => {
+            CertificateState::NotYetValid
         }
         Verdict::Untrusted => CertificateState::Untrusted,
     };
@@ -221,6 +231,14 @@ mod tests {
         assert_eq!(view.issuer.as_deref(), Some("Test Authority, Test CA"));
         assert!(view.not_after.unwrap().starts_with("2026-04-01T00:00:00"));
         assert_eq!(view.state, CertificateState::Valid);
+    }
+
+    #[test]
+    fn a_certificate_from_the_future_says_so_whoever_issued_it() {
+        for verdict in [Verdict::NotYetValid, Verdict::Untrusted] {
+            assert_eq!(on_day(-1, verdict), CertificateState::NotYetValid);
+        }
+        assert_eq!(on_day(1, Verdict::Untrusted), CertificateState::Untrusted);
     }
 
     #[test]

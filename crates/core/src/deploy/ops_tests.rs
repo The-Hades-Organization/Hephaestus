@@ -24,7 +24,7 @@ use crate::actor::{Actor, Caller};
 use crate::app::{Arch, LinuxUser};
 use crate::authz::ROLE_READER;
 use crate::caddy::CaddyAdmin;
-use crate::certificates::{CertificateProbe, without_certificate};
+use crate::certificates::{CertificateProbe, ProxyDown, without_certificate};
 use crate::error::CoreError;
 use crate::host::UserProvisioner;
 use crate::layout::AppsRoot;
@@ -180,16 +180,22 @@ impl MigrationRunner for FakeMigration {
     }
 }
 
-/// Knows `app.example.com`; `down.` hosts do not answer and the others have no certificate.
+/// Knows `app.example.com`. At a `down.` host the proxy is gone, `slow.` runs out of time and the others
+/// have no certificate.
 struct FakeCertificates;
 
 impl CertificateProbe for FakeCertificates {
-    fn probe(&self, host: &crate::app::Domain, _timeout: Duration) -> CertificateView {
-        without_certificate(match host.as_str() {
+    fn probe(
+        &self,
+        host: &crate::app::Domain,
+        _timeout: Duration,
+    ) -> Result<CertificateView, ProxyDown> {
+        Ok(without_certificate(match host.as_str() {
             "app.example.com" => CertificateState::Valid,
-            name if name.starts_with("down.") => CertificateState::Unreachable,
+            "slow.example.com" => CertificateState::Unreachable,
+            name if name.starts_with("down.") => return Err(ProxyDown),
             _ => CertificateState::Missing,
-        })
+        }))
     }
 }
 
@@ -870,6 +876,33 @@ fn a_finding_or_a_check_that_cannot_run_refuses_the_deploy_in_block() {
         "the migration never ran"
     );
     assert_eq!(current_of(&fx).as_deref(), Some("1"));
+}
+
+#[test]
+fn a_host_that_does_not_answer_does_not_hide_the_next_ones() {
+    let fx = fixture();
+    let root = caller("cli:root");
+    let set = |host: &str| DomainRequest {
+        domain: host.to_string(),
+    };
+    fx.manager
+        .set_domain(&root, "loja", &set("slow.example.com"))
+        .unwrap();
+    fx.manager
+        .add_alias(&root, "loja", &set("app.example.com"))
+        .unwrap();
+    let states: Vec<CertificateState> = fx
+        .manager
+        .list_domains(&root)
+        .unwrap()
+        .domains
+        .iter()
+        .map(|domain| domain.certificate.state)
+        .collect();
+    assert_eq!(
+        states,
+        [CertificateState::Unreachable, CertificateState::Valid]
+    );
 }
 
 #[test]

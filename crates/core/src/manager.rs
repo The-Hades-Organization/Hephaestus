@@ -101,6 +101,8 @@ pub struct Manager {
     /// Portas temporárias do deploy azul/verde em uso agora; fora do banco porque só existem durante
     /// o deploy.
     pub(crate) staging_ports: Arc<Mutex<HashSet<u16>>>,
+    /// Certificate checks in progress.
+    certificate_checks: std::sync::atomic::AtomicUsize,
 }
 
 /// O que acontece com quem não passa na checagem.
@@ -149,6 +151,7 @@ impl Manager {
             ),
             instance_limits: crate::instances::InstanceLimits::default(),
             staging_ports: Arc::default(),
+            certificate_checks: std::sync::atomic::AtomicUsize::default(),
             daemon_info: DaemonInfo {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 pid: std::process::id(),

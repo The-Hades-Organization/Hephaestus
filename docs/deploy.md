@@ -223,15 +223,16 @@ Caddy issues and renews the certificates. `GET /v1/domains` (every app that the 
 `GET .../domains` (one app) say what it serves for each host, and so do `hephaestus domain list [app]` and the
 Domains page of the panel. The admin API of Caddy does not list certificates, so on each request the daemon does
 a TLS handshake with `caddy_tls_addr` per host and reads the certificate that comes back. It sends nothing else,
-keeps nothing, and spends at most 8 s in total.
+keeps nothing, and spends at most 4 s in total.
 
 | State | Meaning |
 |---|---|
 | `valid` | From a public authority, for the host, in date |
 | `expiring` | In date, with less than a fifth of its lifetime left. Caddy renews when a third is left, so the renewal is late |
 | `expired` | Out of date |
+| `not_yet_valid` | Its validity starts in the future, so the clock of the server is probably behind |
 | `missing` | Caddy has no certificate for the host. The usual causes are DNS that does not point to the server and closed ports 80 and 443 |
-| `wrong_host` | Caddy answered with the certificate of another host |
+| `wrong_host` | Caddy answered with the certificate of another host, whatever else is wrong with it |
 | `untrusted` | From an authority that browsers do not know, such as the internal one of Caddy or a CDN's origin certificate |
 | `unreachable` | Nothing answered TLS at `caddy_tls_addr`, or the time ran out |
 
