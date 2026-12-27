@@ -50,7 +50,7 @@ troca_binario() {
     || falha "o daemon não está na versão instalada"
 }
 
-# A unit é a desta versão desde o setup: com a da 0.1.0 (`User=root`) nenhum `migrate` roda no systemd 255.
+# The unit file is the new one since the setup; the guide says that it also works with the previous version.
 passo "estado criado pela versão anterior ($(versao_do "${HEPH_ANTIGO}"))"
 [[ "$(versao_do "${HEPH_ANTIGO}")" != "$(versao_do "${HEPH_NOVO}")" ]] || falha "as duas versões são iguais"
 [[ "$(versao_do hephaestus)" == "$(versao_do "${HEPH_ANTIGO}")" ]] || falha "o setup não instalou a versão anterior"
@@ -85,11 +85,6 @@ hephaestus grants remove role panel:revogado admin
 trilha_integra
 PID="$(pid_do_app)"
 
-passo "o guia acha na trilha a saída que a migração imprimiu"
-hephaestus audit export --format jsonl | grep migration_output | grep "${SEGREDO}" >/dev/null \
-  || falha "o comando do guia não achou a saída da migração"
-printf 'ok: saída da migração localizada\n'
-
 passo "cópia com o daemon parado e troca do binário"
 systemctl stop hephaestus.service
 http_imediato "${PORTA}" "segunda v2"
@@ -110,6 +105,15 @@ hephaestus grants add role cli:caio operador
 hephaestus grants remove role cli:caio operador
 printf 'ok: role names\n'
 
+passo "version and language of the installed binary"
+[[ "$(hephaestus --version)" == "hephaestus $(versao_do "${HEPH_NOVO}")" ]] || falha "--version differs from the version"
+hephaestus --help | grep 'Audit trail' >/dev/null || falha "the help is not in English"
+HEPHAESTUS_LANG=pt-BR hephaestus --help | grep 'Trilha de auditoria' >/dev/null || falha "the help is not in Portuguese"
+curl -sS --max-time 10 http://127.0.0.1:8787/login | grep '<html lang="en">' >/dev/null || falha "the panel is not in English"
+[[ "$(curl -sS --max-time 10 -o /dev/null --write-out '%{redirect_url}' http://127.0.0.1:8787/auditoria)" \
+  == http://127.0.0.1:8787/audit ]] || falha "a former address of the panel did not redirect"
+printf 'ok: version, language and panel address\n'
+
 passo "o login do painel aceita o hash antigo"
 [[ "$(login password)" == 303 ]] || falha "a senha certa não entrou"
 [[ "$(login errada)" != 303 ]] || falha "a senha errada entrou"
@@ -121,8 +125,20 @@ http_imediato "${PORTA}" "primeira v2"
 hephaestus env set "${APP}" MENSAGEM=segunda --restart
 PID="$(pid_do_app)"
 
+passo "language in the config of the daemon"
+sed -i '1i language = "pt-BR"' /etc/hephaestus/config.toml
+systemctl restart hephaestus.service
+no_ar
+curl -sS --max-time 10 http://127.0.0.1:8787/login | grep '<html lang="pt-BR">' >/dev/null || falha "the panel is not in Portuguese"
+printf 'ok: panel in Portuguese\n'
+
 passo "volta para a versão anterior com a cópia"
 systemctl stop hephaestus.service
+# Without the copy there is no way back: the previous version refuses the database of the new one.
+recusa="$(timeout 20 "${COPIA}/hephaestus" daemon --config "${COPIA}/config/config.toml" 2>&1)" \
+  && falha "the previous version opened the new database"
+grep 'mais nova que este binário' <<<"${recusa}" >/dev/null || falha "the previous version failed for another reason: ${recusa}"
+printf 'ok: the previous version refuses the new database\n'
 rm -rf /var/lib/hephaestus /etc/hephaestus
 cp -a "${COPIA}/state" /var/lib/hephaestus
 cp -a "${COPIA}/config" /etc/hephaestus
@@ -135,13 +151,15 @@ troca_binario "${HEPH_NOVO}"
 confere_estado reader
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v3
 http_imediato "${PORTA}" "segunda v1"
-[[ "$(hephaestus audit export --format jsonl | grep -c migration_output)" == 2 ]] \
-  || falha "a versão nova gravou a saída da migração na trilha"
+trilha="$(hephaestus audit export --format jsonl)"
+grep 'deploy.release' <<<"${trilha}" >/dev/null || falha "the exported trail has no deploy"
+if grep "${SEGREDO}" <<<"${trilha}" >/dev/null; then falha "the trail holds a secret"; fi
+unset trilha
 # Backup feito pela versão anterior, restaurado pela nova.
 sql 'INSERT INTO e2e VALUES (2);'
 hephaestus db restore "${APP}" "${backup_antigo}" --confirm "${APP}"
 [[ "$(sql 'SELECT count(*) FROM e2e')" == 1 ]] || falha "o backup da versão anterior não voltou"
-# Troca da senha do banco, como o guia ensina.
+# New database password, with the steps of the 0.2.0 guide.
 url_velha="$(url_do_app)"
 hephaestus env unset "${APP}" DATABASE_URL
 hephaestus db provision "${APP}"

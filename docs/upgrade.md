@@ -1,12 +1,16 @@
-# Upgrading from 0.1.0 to 0.2.0
+# Upgrading from 0.2.0 to 0.3.0
 
 The upgrade replaces the binary and the daemon's unit file, and restarts the daemon. The apps keep running: each has
 its own systemd unit, and the daemon's restart does not touch it. While the daemon is stopped there is no CLI, panel,
 MCP, webhook or health check.
 
-There is no data migration. The database schema and the config file format are the same as in 0.1.0, and roles,
-grants, password hashes, env history and the audit trail stay valid. The CI upgrades a 0.1.0 install in every
-end-to-end run ([e2e.md](e2e.md)).
+On its first start, 0.3.0 changes the database (schema migration 18, which renames two roles). **0.2.0 refuses to open
+the changed database, so the copy in step 2 is the only way back.** The config file of 0.2.0 works as it is. The CI
+upgrades a 0.2.0 install, and goes back with the copy, in every end-to-end run ([e2e.md](e2e.md)).
+
+Coming from 0.1.0, read the
+[guide of 0.2.0](https://github.com/The-Hades-Organization/Hephaestus/blob/v0.2.0/docs/upgrade.md) first: its security
+checks and its changes of behavior apply to you too.
 
 ## Before you start
 
@@ -14,11 +18,13 @@ end-to-end run ([e2e.md](e2e.md)).
 - The copy below includes the database dumps in `/var/lib/hephaestus/backups`. Check that the disk has room.
 - If `state_db`, `key_file` or `backup_dir` point somewhere else in your config, copy those paths too, and restore them
   too if you go back.
+- If a script reads the text output of the CLI, see [What behaves differently](#what-behaves-differently): the default
+  language is now English.
 
 ## Steps
 
 1. Download the binary for your architecture and `SHA256SUMS` from the
-   [0.2.0 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.2.0), and check it:
+   [0.3.0 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.0), and check it:
 
    ```sh
    sha256sum --check --ignore-missing SHA256SUMS
@@ -27,7 +33,7 @@ end-to-end run ([e2e.md](e2e.md)).
    Then get the unit file of the same version:
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.2.0/packaging/hephaestus.service
+   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.0/packaging/hephaestus.service
    ```
 
 2. Stop the daemon and copy its state, config and binary. Stopping first matters: a copy of a SQLite file in use
@@ -36,157 +42,107 @@ end-to-end run ([e2e.md](e2e.md)).
 
    ```sh
    sudo systemctl stop hephaestus.service
-   sudo mkdir -m 0700 /root/hephaestus-0.1.0 &&
-   sudo cp -a /var/lib/hephaestus /root/hephaestus-0.1.0/state &&
-   sudo cp -a /etc/hephaestus /root/hephaestus-0.1.0/config &&
-   sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.1.0/hephaestus &&
-   sudo cp -a /etc/systemd/system/hephaestus.service /root/hephaestus-0.1.0/hephaestus.service
+   sudo mkdir -m 0700 /root/hephaestus-0.2.0 &&
+   sudo cp -a /var/lib/hephaestus /root/hephaestus-0.2.0/state &&
+   sudo cp -a /etc/hephaestus /root/hephaestus-0.2.0/config &&
+   sudo cp -a /usr/local/bin/hephaestus /root/hephaestus-0.2.0/hephaestus &&
+   sudo cp -a /etc/systemd/system/hephaestus.service /root/hephaestus-0.2.0/hephaestus.service
    ```
 
    Do not go on if any of the copies failed.
 
 3. If you edited the unit file, move your changes to a drop-in with `sudo systemctl edit hephaestus.service` before
    replacing it. The usual case is an extra path in `ReadWritePaths`: without it, a daemon whose `state_db` is
-   somewhere else does not start. Leave `User=root` out: on systemd 255 and later (Ubuntu 24.04, for example) that line
-   made every deploy of an app with `migrate` fail. To see the differences:
+   somewhere else does not start. To see the differences:
 
    ```sh
    diff /etc/systemd/system/hephaestus.service hephaestus.service
    ```
 
-   Then install the new binary and unit, and start the daemon. On ARM, use the `aarch64` file.
+   Then install the new binary and unit. On ARM, use the `aarch64` file.
 
    ```sh
    sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
    sudo install -m 0644 hephaestus.service /etc/systemd/system/hephaestus.service
-   sudo systemctl daemon-reload
-   sudo systemctl start hephaestus.service
+   hephaestus --version          # hephaestus 0.3.0
    ```
 
-4. Check the result:
+   `--version` is new: an answer with "unexpected argument" means that the old binary is still the installed one.
+
+4. To keep the API messages, the panel and MCP over HTTP in Brazilian Portuguese, add this line to
+   `/etc/hephaestus/config.toml`, above the first `[section]`:
+
+   ```toml
+   language = "pt-BR"
+   ```
+
+   The CLI and an agent that starts `hephaestus mcp` have their own choice: `HEPHAESTUS_LANG=pt-BR` in the environment,
+   or `--lang pt-BR`, as in `hephaestus --lang pt-BR mcp`. `sudo` usually drops the variable, so use
+   `sudo hephaestus --lang pt-BR status`, or `sudo HEPHAESTUS_LANG=pt-BR hephaestus status`.
+
+5. Start the daemon and check the result:
 
    ```sh
-   sudo hephaestus status         # the daemon block shows 0.2.0
+   sudo systemctl daemon-reload
+   sudo systemctl start hephaestus.service
+   sudo hephaestus status         # the daemon block shows 0.3.0
    sudo hephaestus apps list
+   sudo hephaestus grants list    # the roles are admin, operator and reader
    sudo hephaestus audit verify
    ```
 
-5. Do the checks in the next section, once.
-
 Panel users have to log in again, because sessions live in memory. Restart any `hephaestus mcp` process that an
-agent keeps open, so that it uses the new binary. With several hosts, repeat the steps on each one; the API
-between them did not change.
-
-## Security checks
-
-0.2.0 closes the holes, but it cannot undo what happened before it.
-
-### Panel users who should not be admin
-
-In 0.1.0, a panel user whose last role was revoked became `admin` again when the daemon restarted. The upgrade
-keeps the roles it finds.
-
-```sh
-sudo hephaestus grants list
-sudo hephaestus grants remove role panel:<user> admin   # for each user who should not have it
-```
-
-In 0.2.0 the revoked role stays revoked. To see everything such a user did, export the whole trail for that actor
-(`audit list` shows only the latest 50 records by default):
-
-```sh
-sudo hephaestus audit export --format jsonl --actor panel:<user>
-```
-
-### Secrets that a migration printed
-
-0.1.0 stored the last 1 KiB or so of the output of each successful migration in the audit trail, which every role can read. The
-trail is append-only, so the text stays there. Look for it:
-
-```sh
-sudo hephaestus audit export --format jsonl | grep migration_output
-```
-
-If a password, token or URL with credentials shows up, change it where it was issued, then store the new value and
-restart the app. Exported copies of the trail hold the same text. The command below reads `NAME=new-value` from the
-keyboard, so that the value does not stay in the shell history: press Enter after it, then Ctrl-D.
-
-```sh
-sudo hephaestus env set <app> --stdin --restart
-```
-
-If it is the `DATABASE_URL` of a database that Hephaestus manages, have the daemon issue a new password. The app
-cannot open new database connections from the second command until the restart.
-
-```sh
-sudo hephaestus env unset <app> DATABASE_URL
-sudo hephaestus db provision <app>    # the role exists and the URL does not, so it gets a new password
-sudo hephaestus restart <app>
-```
-
-### Releases installed by the webhook
-
-This applies only to apps with `webhook_workflow_run = true`. In 0.1.0 a pull request from a fork could choose
-which published release was installed. Compare the current release with the one you expect:
-
-```sh
-sudo hephaestus releases <app>
-sudo hephaestus audit export --format jsonl --actor github:<owner>/<repo>
-```
-
-### Databases restored with 0.1.0
-
-A restore ran code from the app's own database as the PostgreSQL superuser. If you restored a database whose app
-you do not fully trust, list the superusers:
-
-```sh
-sudo psql -U hephaestus -d postgres -c 'SELECT rolname FROM pg_roles WHERE rolsuper'
-```
-
-Expect only `postgres`, the daemon's `admin_user` (`hephaestus` by default) and roles you made superuser yourself. An
-app's role (`app_<name>`) in this list means the hole was used. A clean list does not prove the opposite: code that ran
-as superuser could have changed other databases or run commands as the `postgres` system user.
+agent keeps open, so that it uses the new binary. With several hosts, repeat the steps on each one, in any order: a
+0.3.0 host and a 0.2.0 host can read each other, but the Domains page needs 0.3.0 on both sides.
 
 ## What behaves differently
 
-- **Database restore** now connects with a temporary role and a password, so it needs the `scram-sha-256` line of
-  `pg_hba.conf` from the [host setup](postgres.md#host-setup-ubuntu-2404). It answers `409` when the database has
-  privileges granted by a role that does not own the object; [postgres.md](postgres.md#limitations) says what to do.
-- **Webhook.** With `webhook_workflow_run = true`, only runs of the configured repository triggered by `push`,
-  `release` or `workflow_dispatch` install a release. A release workflow that runs on a schedule, for example, no
-  longer does. See [deploy.md](deploy.md).
-- **`apps create --linux-user`** refuses an account that already exists or that starts with `hph-`. Removing an app
-  keeps the account chosen this way, so remove it by hand if you no longer need it.
-- **Migration output** comes back in the deploy result with the app's env values masked (values shorter than 6
-  characters are not), and no longer enters the audit trail. When a migration fails, its output is in the daemon's log:
-  `journalctl -u hephaestus.service`.
-- **Panel login** limits attempts by user name and by source address: see [panel.md](panel.md#login-limits-and-visibility).
+- **Language.** The CLI, the API messages, the panel and the MCP tools are in English by default; step 4 says how to
+  keep Portuguese. Error codes, exit codes and the fields of `--json` did not change, so read those in scripts instead
+  of the text. Events and audit records written before the upgrade keep their words.
+- **Logs.** The daemon's journal is in English, also with `language = "pt-BR"`. Update an alert that matches its text.
+- **Roles.** `operador` is now `operator` and `leitor` is now `reader`, and the ids of the initial grants follow
+  (`seed-leitor-app.read` is now `seed-reader-app.read`). The old names still work where you type them: `grants add`,
+  `grants remove`, the API, and `role` of a peer token in the config. What Hephaestus prints, `--json` included, has the
+  new names: update a script that compares them. A host still on 0.2.0 only knows the old names in its config.
+- **Panel addresses** are in English, such as `/audit` instead of `/auditoria`. The old ones redirect.
+- **Audit.** The CSV that the panel exports has the columns `id,when,who,action,object,result`, which were in
+  Portuguese. The files are now `audit.csv` and `audit.json`, instead of `auditoria.csv` and `auditoria.json`. A login
+  attempt with an invalid name is now recorded as `panel:unknown`, instead of `panel:desconhecido`.
+- **Off-site copy.** The placeholders of `offsite_command` are now `{file}` and `{name}`. `{arquivo}` and `{nome}` still
+  work.
+- **Memory.** The new unit file has `OOMPolicy=continue`: when a check or a migration that the daemon started runs out
+  of memory, systemd no longer stops the whole daemon because of it.
+- **Deploy.** The CLI waits up to 10 minutes for a deploy, instead of 5.
 
-## Going back to 0.1.0
+New and off until you configure them: the check of the pending SQL before a migration and the lock timeout
+([deploy.md](deploy.md)). The Domains page of the panel and `hephaestus domain list` read the certificates from Caddy at
+`127.0.0.1:443`; set `caddy_tls_addr` if yours listens somewhere else.
 
-Going back brings the security problems above back too, and drops every change made in Hephaestus since the copy:
-roles, audit records, domains, releases and backups. The apps' files under `/srv/apps`, their databases, their systemd
-units and the routes in Caddy are not in the copy and stay as they are. The daemon would then disagree with the host, so
-go back only if, since the copy, you did not create, remove, deploy, roll back, start or stop an app and did not change
-domains, headers, instances, limits or the deploy strategy. Undo what you can with 0.2.0 first; a removal or a deploy
-cannot be fully undone.
+## Going back to 0.2.0
+
+Going back drops every change made in Hephaestus since the copy: roles, audit records, domains, releases and backups.
+The apps' files under `/srv/apps`, their databases, their systemd units and the routes in Caddy are not in the copy and
+stay as they are. The daemon would then disagree with the host, so go back only if, since the copy, you did not create,
+remove, deploy (by the GitHub webhook too), roll back, start or stop an app and did not
+change domains, headers, instances, limits or the deploy strategy. Undo what you can with 0.3.0 first; a removal or a
+deploy cannot be fully undone.
 
 Environment variables keep their current values, because they live in `/srv/apps`. Only the history loses the versions
-made since the copy. If you changed a leaked secret, do not roll the environment back to a version from before the
-change.
+made since the copy.
 
 ```sh
-sudo test -d /root/hephaestus-0.1.0/state &&
+sudo test -d /root/hephaestus-0.2.0/state &&
 sudo systemctl stop hephaestus.service &&
-sudo mv /var/lib/hephaestus /root/hephaestus-0.2.0-state &&
-sudo mv /etc/hephaestus /root/hephaestus-0.2.0-config &&
-sudo cp -a /root/hephaestus-0.1.0/state /var/lib/hephaestus &&
-sudo cp -a /root/hephaestus-0.1.0/config /etc/hephaestus &&
-sudo install -m 0755 /root/hephaestus-0.1.0/hephaestus /usr/local/bin/hephaestus &&
+sudo mv /var/lib/hephaestus /root/hephaestus-0.3.0-state &&
+sudo mv /etc/hephaestus /root/hephaestus-0.3.0-config &&
+sudo cp -a /root/hephaestus-0.2.0/state /var/lib/hephaestus &&
+sudo cp -a /root/hephaestus-0.2.0/config /etc/hephaestus &&
+sudo install -m 0755 /root/hephaestus-0.2.0/hephaestus /usr/local/bin/hephaestus &&
 sudo systemctl start hephaestus.service
 ```
 
-The new unit file also works with 0.1.0, so it can stay. Before you upgrade again, rename or delete the copies under
-`/root`.
+The new unit file also works with 0.2.0, so it can stay. The config comes back too, because 0.2.0 refuses keys that it
+does not know, such as `language`. Before you upgrade again, rename or delete the copies under `/root`.
 
-Once 0.2.0 has run well for a while, delete `/root/hephaestus-0.1.0`: it holds secrets.
+Once 0.3.0 has run well for a while, delete `/root/hephaestus-0.2.0`: it holds secrets.

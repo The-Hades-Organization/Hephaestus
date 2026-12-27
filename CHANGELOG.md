@@ -4,17 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-27
+
+The interface speaks English, and the panel shows the domains with their certificates. The database schema changed: read [the upgrade guide](docs/upgrade.md) and make the copy first, because 0.2.0 does not open the new schema.
+
 ### Added
 
 - `migration_sql` and `migration_lint`: before running an app's migration, the daemon can hand the pending SQL to [Eugene](https://github.com/kaaveland/eugene) and report or refuse the statements that would block a table. Findings come back in `migration_check`.
 - Domains page in the panel, and `hephaestus domain list` (`GET /v1/domains`): the state, end of validity and issuer of the TLS certificate that Caddy serves for each host. The address is `caddy_tls_addr`, `127.0.0.1:443` by default.
 - `hephaestus --version`, next to the `version` command that already existed.
-- `language` in the daemon config, and `--lang` or `HEPHAESTUS_LANG` for the CLI: `en` or `pt-BR`.
+- `language` in the daemon config, and `--lang` or `HEPHAESTUS_LANG` for the CLI and `hephaestus mcp`: `en` or `pt-BR`.
 - `migration_lock_timeout_ms`, for all apps or for one: how long a statement of the migration may wait for a lock. Off by default.
 
 ### Changed
 
-- The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI (with `sudo`, use `--lang pt-BR`, because `sudo` usually drops the variable). Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
+- The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI and for `hephaestus mcp` over stdio (with `sudo`, use `--lang pt-BR`, because `sudo` usually drops the variable). Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
 - The columns of the audit CSV that the panel exports are `id,when,who,action,object,result`, in both languages. They were in Portuguese. The exported files are now `audit.csv` and `audit.json`, instead of `auditoria.csv` and `auditoria.json`.
 - A login attempt with a name that is not valid is recorded as `panel:unknown`, instead of `panel:desconhecido`.
 - `offsite_command` takes `{file}` and `{name}`. The former `{arquivo}` and `{nome}` are still accepted.
@@ -29,7 +33,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [0.2.0] - 2026-12-27
 
-Security fixes and dependency updates. The database schema and the config file format did not change. Read [the upgrade guide](docs/upgrade.md) first: the unit file changed, and some of the fixes need you to check roles and rotate secrets.
+Security fixes and dependency updates. The database schema and the config file format did not change. Read [the upgrade guide of that version](https://github.com/The-Hades-Organization/Hephaestus/blob/v0.2.0/docs/upgrade.md) first: the unit file changed, and some of the fixes need you to check roles and rotate secrets.
 
 ### Added
 
@@ -82,6 +86,7 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0

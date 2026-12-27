@@ -24,12 +24,13 @@ that:
 
 - the app keeps its process while the daemon is replaced, and the state and the trail survive;
 - the revoked role does not come back, and the panel still accepts the old password hash;
-- env versions and database backups of the previous release can be restored, and the database password can be changed
-  the way the guide says;
+- env versions and database backups of the previous release can be restored, and the database password can be changed;
+- `--version`, the language (default and `pt-BR`) and a former panel address answer the way the guide says;
+- the previous release refuses the database of the new one;
 - restoring the copy brings the previous release back.
 
-`run.sh` then runs on the upgraded install. The unit file is the new one from the start: under the 0.1.0 unit,
-`migrate` does not run on systemd 255.
+`run.sh` then runs on the upgraded install. The unit file is the new one from the start, because the
+guide says that it also works with the previous version. Replacing the unit file of an older install is not tested.
 
 ### Script
 
