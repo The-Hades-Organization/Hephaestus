@@ -345,7 +345,7 @@ impl Manager {
         change: &EnvChange,
     ) -> Result<EnvView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_ENV)?;
-        let app = self.load_app(&name)?;
+        self.load_app(&name)?;
         let params = serde_json::json!({
             "app": name.as_str(),
             "set": change.set.keys().collect::<Vec<_>>(),
@@ -359,6 +359,8 @@ impl Manager {
             Operation::AppEnvSet,
             params,
             |stages| {
+                // Before the file: a busy app refuses the whole change instead of leaving it half done.
+                let lock = change.restart.then(|| self.lock_app(&name)).transpose()?;
                 let view = {
                     let _guard = lock_writes()?;
                     let before = read_text(&layout.env_file)?;
@@ -374,8 +376,15 @@ impl Manager {
                     )?;
                     view_of(&lines)
                 };
-                if change.restart {
-                    self.apply_to_instances_staged(caller, &app, ControlAction::Restart, stages)?;
+                if let Some(lock) = &lock {
+                    let app = self.load_app(&name)?;
+                    self.apply_to_instances_staged(
+                        caller,
+                        lock,
+                        &app,
+                        ControlAction::Restart,
+                        stages,
+                    )?;
                 }
                 Ok(view)
             },
@@ -520,7 +529,7 @@ impl Manager {
         request: &EnvRollbackRequest,
     ) -> Result<EnvRollbackView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_ENV)?;
-        let app = self.load_app(&name)?;
+        self.load_app(&name)?;
         let history = self.history()?;
         let current = history
             .latest_version(&self.db, name.as_str())?
@@ -546,6 +555,7 @@ impl Manager {
                         "confirmação não confere: informe o nome do app",
                     )));
                 }
+                let lock = request.restart.then(|| self.lock_app(&name)).transpose()?;
                 let restored = history.open_text(&self.db, name.as_str(), request.version)?;
                 let (before_version, version) = {
                     let _guard = lock_writes()?;
@@ -566,8 +576,15 @@ impl Manager {
                         history.latest_version(&self.db, name.as_str())?,
                     )
                 };
-                if request.restart {
-                    self.apply_to_instances_staged(caller, &app, ControlAction::Restart, stages)?;
+                if let Some(lock) = &lock {
+                    let app = self.load_app(&name)?;
+                    self.apply_to_instances_staged(
+                        caller,
+                        lock,
+                        &app,
+                        ControlAction::Restart,
+                        stages,
+                    )?;
                 }
                 // No version is created without a change in the text: the env already was that version's.
                 let before_version = before_version.unwrap_or(current);

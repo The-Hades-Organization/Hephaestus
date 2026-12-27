@@ -69,6 +69,7 @@ impl Manager {
             Operation::DomainHeaderSet,
             params,
             || {
+                let _lock = self.lock_app(&name)?;
                 let app = self.load_app(&name)?;
                 let host = owned_host(&app, &request.host)?;
                 let header = ResponseHeader::parse(host, &request.name, request.value.as_deref())?;
@@ -95,6 +96,7 @@ impl Manager {
             Operation::DomainHeaderUnset,
             params,
             || {
+                let _lock = self.lock_app(&name)?;
                 let app = self.load_app(&name)?;
                 let host = owned_host(&app, host)?;
                 let header = parse_name(header)?;
@@ -136,10 +138,7 @@ impl Manager {
     /// when there is nothing to send: the app is gone or has no domain, or Caddy is not configured.
     /// `Conflict` while a deploy of the app is running: the deploy may be about to change the route.
     pub fn rebuild_route(&self, name: &AppName) -> Result<bool, CoreError> {
-        let _guard = match &self.deploy {
-            Some(runtime) => Some(runtime.locks.acquire(name)?),
-            None => None,
-        };
+        let _lock = self.lock_app(name)?;
         let has_caddy = self.deploy.as_ref().is_some_and(|d| d.caddy.is_some());
         match self.db.get_app(name)? {
             Some(app) if has_caddy && app.domain.is_some() => self.sync_route(&app).map(|()| true),
@@ -148,7 +147,7 @@ impl Manager {
     }
 
     /// Applies `write` to the database, rebuilds the route and, if Caddy refuses, restores the
-    /// headers.
+    /// headers. The caller holds the app's lock.
     fn change_headers(
         &self,
         app: &App,

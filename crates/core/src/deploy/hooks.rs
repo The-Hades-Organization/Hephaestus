@@ -9,6 +9,7 @@ use rusqlite::params;
 use strig::Effect;
 
 use super::github::Secret;
+use super::pull::Prereleases;
 use crate::actor::{Actor, Caller};
 use crate::app::AppName;
 use crate::authz::{PERM_APP_DEPLOY, app_resource, override_decision};
@@ -102,6 +103,17 @@ impl Manager {
         })
     }
 
+    /// At startup nothing is running: a delivery still marked as such was cut by the end of the previous process.
+    /// As failed, a redelivery from GitHub triggers it again. Returns how many there were.
+    pub fn fail_interrupted_deliveries(&self) -> Result<usize, CoreError> {
+        self.db.with(|conn| {
+            Ok(conn.execute(
+                "UPDATE webhook_deliveries SET state = 'failed' WHERE state = 'running'",
+                [],
+            )?)
+        })
+    }
+
     pub fn finish_delivery(&self, delivery: &str, success: bool) -> Result<(), CoreError> {
         let state = if success { "done" } else { "failed" };
         self.db.with(|conn| {
@@ -133,6 +145,7 @@ impl Manager {
             .explain(PERM_APP_DEPLOY, &app_resource(name.as_str()));
         explanation.decision =
             override_decision(explanation.decision, Effect::Allow, HOOK_OVERRIDE);
-        self.pull_authorized(&caller, &explanation, &name, tag)
+        // A `workflow_run` does not say whether the release is a pre-release: the source does.
+        self.pull_authorized(&caller, &explanation, &name, tag, Prereleases::Refuse)
     }
 }

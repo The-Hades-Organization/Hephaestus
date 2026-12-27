@@ -674,7 +674,8 @@ const MIGRATION_LOCK_TIMEOUT_MS_RANGE: std::ops::RangeInclusive<u64> = 0..=600_0
 const GITHUB_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
 const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
 /// Draining of the old release and watch of the new one after the route switch (blue/green).
-const DRAIN_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=300;
+const DRAIN_SECS_RANGE: std::ops::RangeInclusive<u64> =
+    0..=hephaestus_core::deploy::overrides::MAX_DRAIN_SECS;
 const SWITCH_WATCH_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=120;
 const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 /// Wait in an app's deploy queue; 0 turns the queue off (the second deploy gets 409 at once).

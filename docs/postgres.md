@@ -70,7 +70,7 @@ All routes sit under `/v1/apps/{name}/database` and use the same authorization a
 
 | Route | Effect |
 | --- | --- |
-| `POST /database` | Creates the role and the database and writes `DATABASE_URL`. `201` if it created anything, `200` if everything was already in place (the password does not change). |
+| `POST /database` | Creates the role and the database and writes `DATABASE_URL`. `201` if it created anything, `200` if everything was already in place (the password does not change). `409` if the app's role or database is missing and the env has a `DATABASE_URL` of another database: remove it first. |
 | `GET /database` | Name, role, size, and last backup. Never returns the password. |
 | `GET /database/backups` | The app's backups, newest first. |
 | `POST /database/backups` | Manual backup. `201`. |
@@ -113,13 +113,14 @@ Set up the `offsite` remote with `rclone config`, as the daemon's user.
 1. `GET /database/backups` and pick the id.
 2. `POST /database/restore` with the id and a `confirm` equal to the app's name. Any other `confirm` gives
    `400`, changes nothing, and is recorded in the audit trail.
-3. The daemon then, in order: stops the app (if it was running), takes a safety dump (`pre-restore`),
-   restores the chosen backup, starts the app, and waits for it to answer on `127.0.0.1:<port>`.
+3. The daemon then, in order: stops the app and waits for its process to end, takes a safety dump
+   (`pre-restore`), restores the chosen backup, starts the app, and waits for it to answer on `127.0.0.1:<port>`.
 4. If the restore or the health check fails, the daemon restores the safety dump and starts the app again.
    The response is `409` and the previous state stays in the database. If the rollback itself fails, the
-   response is `500` and the safety dump stays in `backup_dir` for a manual restore.
+   response is `500`, the app stays stopped, and the safety dump stays in `backup_dir` for a manual restore.
 5. On success the response has the restored backup, the safety dump, and `healthy`. An app that was
-   stopped stays stopped.
+   stopped stays stopped, and nobody checks it. One that keeps crashing counts as running: it is started and checked, and if it still
+   does not answer, the database goes back. To restore without that check, run `hephaestus stop <app>` first.
 
 `pg_restore` does not connect as the administrative superuser, because a dump can carry code the app wrote. Each
 restore creates the role `restore_<app role>` with a random password and no privilege beyond membership in the
@@ -128,12 +129,14 @@ app's role. This needs the `scram-sha-256` line of
 `pg_hba.conf` from the host setup. If the role is left owning something in the database, it stays without login
 and goes away with the database.
 
-Only one database operation per app runs at a time. A concurrent one gets `409`.
+Only one database operation per app runs at a time. A concurrent one gets `409`. A restore also gets `409` during a
+deploy of the app, and holds the app's lock until it ends ([deploy.md](deploy.md#one-operation-at-a-time)).
 
 ## Limitations
 
 - The HTTP request has a 15 s cap, but a long dump or restore is not cancelled by it. The operation keeps
-  running on the server, finishes, and is audited as usual, even if the client already got a timeout. The
+  running on the server, finishes, and is audited as usual, even if the client already got a timeout. Do not
+  repeat a restore that timed out: wait for its `database.restore` record in `hephaestus audit list`. The
   real limit is `command_timeout_secs`.
 - A restore overwrites the current database. The safety dump is the only safety net.
 - The API tests use a fake `PgAdmin`. Only the e2e run talks to a real PostgreSQL.

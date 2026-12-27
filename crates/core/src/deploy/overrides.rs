@@ -78,7 +78,8 @@ impl DeployOverrides {
     }
 
     /// The file's config with what the API stored on top. The stored GitHub source replaces repo, pattern and
-    /// checksums and keeps the token, webhook secret and minisign key from the file.
+    /// checksums and keeps the webhook secret and minisign key from the file. The token too, but only for the
+    /// repository that the file names: whoever can change the options must not choose where it is sent.
     pub fn over(&self, mut file: AppDeployConfig) -> Result<AppDeployConfig, CoreError> {
         if let Some(url) = &self.health_url {
             file.health_url = Some(LoopbackUrl::parse(url)?);
@@ -94,7 +95,9 @@ impl DeployOverrides {
             )?;
             if let Some(base) = file.github.take() {
                 source.minisign_key = base.minisign_key;
-                source.token = base.token;
+                if base.repo.eq_ignore_ascii_case(&source.repo) {
+                    source.token = base.token;
+                }
                 source.webhook_secret = base.webhook_secret;
                 source.webhook_workflow_run = base.webhook_workflow_run;
             }
@@ -211,7 +214,7 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::deploy::github::GithubSource;
+    use crate::deploy::github::{GithubSource, Secret};
 
     fn request() -> DeployOptionsRequest {
         DeployOptionsRequest::default()
@@ -273,6 +276,7 @@ mod tests {
     fn github_override_keeps_the_secrets_of_the_file() {
         let mut base = GithubSource::new("a/b", "x-{arch}", None).unwrap();
         base.webhook_workflow_run = true;
+        base.token = Some(Secret::new("token".to_string()));
         let file = AppDeployConfig {
             github: Some(base),
             ..AppDeployConfig::default()
@@ -290,6 +294,27 @@ mod tests {
         let github = merged.github.unwrap();
         assert_eq!(github.repo, "c/d");
         assert!(github.webhook_workflow_run);
+        assert!(github.token.is_none(), "the token is for a/b only");
         assert_eq!(merged.drain, Some(Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_stored_source_of_the_same_repository_keeps_the_token() {
+        let mut base = GithubSource::new("a/b", "x-{arch}", None).unwrap();
+        base.token = Some(Secret::new("token".to_string()));
+        let file = AppDeployConfig {
+            github: Some(base),
+            ..AppDeployConfig::default()
+        };
+        let overrides = DeployOverrides {
+            github: Some(GithubOptions {
+                repo: "A/B".to_string(),
+                asset_pattern: "y-{arch}".to_string(),
+                checksums_name: None,
+            }),
+            ..DeployOverrides::default()
+        };
+        let github = overrides.over(file).unwrap().github.unwrap();
+        assert!(github.token.is_some());
     }
 }

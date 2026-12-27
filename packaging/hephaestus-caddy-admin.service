@@ -1,0 +1,18 @@
+[Unit]
+Description=Keep the apps away from Caddy's admin API
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+# The stock /etc/nftables.conf empties the whole firewall, so the rule goes in after it.
+After=local-fs.target nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/hephaestus/caddy-admin.nft
+ExecReload=/usr/sbin/nft -f /etc/hephaestus/caddy-admin.nft
+ExecStop=/usr/sbin/nft delete table inet hephaestus_caddy_admin
+
+[Install]
+WantedBy=multi-user.target

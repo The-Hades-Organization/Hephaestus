@@ -27,6 +27,13 @@ use crate::manager::Manager;
 
 const PART_SUFFIX: &str = ".part";
 
+/// Whether a release marked as a pre-release can be deployed: a person can ask for one, a webhook cannot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Prereleases {
+    Accept,
+    Refuse,
+}
+
 /// Result of the download: what ended up on disk, with the asset name and the resolved tag.
 struct Fetched {
     version: Version,
@@ -62,9 +69,10 @@ impl Write for SessionSink {
 }
 
 impl Manager {
+    /// The source in effect: the one stored through the API, or the one in the file. The webhook compares the
+    /// repository of a delivery with the same source.
     fn github_of(&self, name: &AppName) -> Result<GithubSource, CoreError> {
-        let runtime = self.deploy_runtime()?;
-        runtime.settings.app(name).github.ok_or_else(|| {
+        self.deploy_config(name)?.github.ok_or_else(|| {
             CoreError::invalid(tr(
                 "the app has no github source configured",
                 "a app não tem fonte github configurada",
@@ -115,7 +123,13 @@ impl Manager {
         request: &PullReleaseRequest,
     ) -> Result<DeployReport, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_DEPLOY)?;
-        self.pull_authorized(caller, &allowed.explanation, &name, &request.release)
+        self.pull_authorized(
+            caller,
+            &allowed.explanation,
+            &name,
+            &request.release,
+            Prereleases::Accept,
+        )
     }
 
     /// With the access already decided (Strig or the webhook's signature): downloads, checks and activates.
@@ -125,6 +139,7 @@ impl Manager {
         explanation: &Explanation,
         name: &AppName,
         tag: &str,
+        prereleases: Prereleases,
     ) -> Result<DeployReport, CoreError> {
         let started = Instant::now();
         let runtime = self.deploy_runtime()?.clone();
@@ -133,7 +148,7 @@ impl Manager {
         let guard = runtime.locks.acquire_queued(name, runtime.settings.queue)?;
         let layout = self.apps_root.layout(name)?;
         let fetched = self
-            .fetch_release(&runtime, &github, name, tag, &layout)
+            .fetch_release(&runtime, &github, name, tag, prereleases)
             .inspect_err(|error| {
                 let params = serde_json::json!({
                     "app": name.as_str(),
@@ -172,12 +187,22 @@ impl Manager {
         github: &GithubSource,
         name: &AppName,
         tag: &str,
-        layout: &crate::layout::AppLayout,
+        prereleases: Prereleases,
     ) -> Result<Fetched, CoreError> {
+        let layout = &self.apps_root.layout(name)?;
         if tag != LATEST {
             Version::parse(tag)?;
         }
         let release = runtime.releases.resolve(github, tag)?;
+        if release.prerelease && prereleases == Prereleases::Refuse {
+            return Err(CoreError::Conflict(
+                tr(
+                    "the webhook does not deploy a pre-release",
+                    "o webhook não publica uma pre-release",
+                )
+                .to_string(),
+            ));
+        }
         let version = Version::parse(&release.tag)?;
         if layout.release_dir(&version)?.exists() {
             return Err(CoreError::Conflict(

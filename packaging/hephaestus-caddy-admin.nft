@@ -1,0 +1,11 @@
+# Only root (the daemon) and Caddy's own account reach Caddy's admin API, which has no login.
+# Change the port if caddy_admin_url uses another one, and "caddy" if Caddy runs as another account.
+# The table is only for this rule: the rest of the firewall stays as it is.
+table inet hephaestus_caddy_admin
+delete table inet hephaestus_caddy_admin
+table inet hephaestus_caddy_admin {
+	chain output {
+		type filter hook output priority filter; policy accept;
+		oifname "lo" tcp dport 2019 meta skuid != { "root", "caddy" } reject with tcp reset
+	}
+}

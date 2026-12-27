@@ -43,6 +43,7 @@ The latest stable release receives security fixes. While 1.0.0 is a release cand
 
 ## Known limits
 
+- **An app can reach Caddy's admin API**, which listens on loopback and has no login. Code that runs as one app, from whoever has `app.deploy` on it or from whoever broke into it, can change the routes of every app, and the audit trail does not show it. Hephaestus does not close this by itself: [install the firewall rule](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api) that leaves the API to root and Caddy, above all if someone deploys to only some of the apps.
 - **An operator can take a host that Caddy serves for something else.** Hephaestus refuses a domain that another of its apps uses, but it does not look at the routes you wrote in Caddy yourself. Someone with `app.manage` on one app can give it a domain such as the panel's own public host, and Caddy may then answer it from that app. Give `operator` only to people you would let change those hosts, and check `hephaestus domain list`.
 - **Live logs have few places**: 4 pages in the panel, at most 3 for one user, and 3 `logs --follow` in the API, at most 2 for one caller. Callers with `app.logs` who keep reading can hold them.
 
@@ -101,6 +102,7 @@ A última release estável recebe correções de segurança. Enquanto a 1.0.0 é
 
 ## Limites conhecidos
 
+- **Um app alcança a API de administração do Caddy**, que escuta no loopback e não tem login. Código que roda como um app, de quem tem `app.deploy` nele ou de quem o invadiu, pode mudar as rotas de todos os apps, e a trilha de auditoria não mostra. O Hephaestus não fecha isso sozinho: [instale a regra de firewall](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api) que deixa a API só para o root e o Caddy, principalmente se alguém publica só em alguns dos apps.
 - **Um operator pode tomar um host que o Caddy serve para outra coisa.** O Hephaestus recusa um domínio que outro app dele usa, mas não olha as rotas que você mesmo escreveu no Caddy. Quem tem `app.manage` num app pode dar a ele um domínio como o host público do próprio painel, e o Caddy pode passar a responder por esse app. Dê `operator` só a quem você deixaria mudar esses hosts, e confira o `hephaestus domain list`.
 - **Os logs ao vivo têm poucas vagas**: 4 telas no painel, no máximo 3 por usuário, e 3 `logs --follow` na API, no máximo 2 por quem chama. Quem tem `app.logs` e continua lendo pode ocupá-las.
 

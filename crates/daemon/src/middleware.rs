@@ -40,12 +40,16 @@ impl Timeouts {
     /// uses the default.
     fn for_request(&self, method: &Method, path: &str) -> Duration {
         let is_deploy = method == Method::POST
-            && path.strip_prefix("/v1/apps/").is_some_and(|rest| {
-                matches!(
-                    rest.split_once('/').map(|(_, tail)| tail),
-                    Some("releases" | "releases/pull" | "rollback")
-                )
-            });
+            && path
+                .strip_prefix("/peer")
+                .unwrap_or(path)
+                .strip_prefix("/v1/apps/")
+                .is_some_and(|rest| {
+                    matches!(
+                        rest.split_once('/').map(|(_, tail)| tail),
+                        Some("releases" | "releases/pull" | "rollback")
+                    )
+                });
         if is_deploy { self.deploy } else { self.default }
     }
 }
@@ -102,6 +106,8 @@ mod tests {
         assert!(long(Method::POST, "/v1/apps/api/releases"));
         assert!(long(Method::POST, "/v1/apps/api/releases/pull"));
         assert!(long(Method::POST, "/v1/apps/api/rollback"));
+        assert!(long(Method::POST, "/peer/v1/apps/api/rollback"));
+        assert!(!long(Method::POST, "/peer/v1/apps/api/restart"));
         assert!(!long(Method::GET, "/v1/apps/api/releases"));
         assert!(!long(Method::POST, "/v1/apps/api/restart"));
         assert!(!long(Method::POST, "/v1/apps"));

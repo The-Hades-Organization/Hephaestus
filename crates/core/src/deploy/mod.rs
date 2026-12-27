@@ -17,6 +17,8 @@ mod ops_tests;
 mod pull;
 #[cfg(test)]
 mod pull_tests;
+#[cfg(test)]
+mod restore_tests;
 mod staged;
 pub(crate) use staged::Stage;
 pub mod overrides;
@@ -227,8 +229,8 @@ impl AppLocks {
         if state.busy.contains(app.as_str()) || state.queues.contains_key(app.as_str()) {
             return Err(CoreError::Conflict(
                 tr(
-                    "there is already a deploy in progress for this app",
-                    "já há um deploy em andamento nesta app",
+                    "another operation is in progress on this app, such as a deploy: try again when it ends",
+                    "há outra operação em andamento nesta app, como um deploy: tente de novo quando ela terminar",
                 )
                 .to_string(),
             ));

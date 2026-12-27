@@ -131,6 +131,14 @@ fn unsupported_version_is_refused() {
 }
 
 #[test]
+fn drain_has_the_limit_of_the_deploy_options() {
+    assert_eq!(crate::deploy::overrides::MAX_DRAIN_SECS, 300);
+    assert!(Spec::parse(&FULL.replace("drain_secs = 10", "drain_secs = 300")).is_ok());
+    let error = Spec::parse(&FULL.replace("drain_secs = 10", "drain_secs = 301")).unwrap_err();
+    assert_eq!(error.field.as_deref(), Some("deploy.drain_secs"));
+}
+
+#[test]
 fn header_outside_the_allowed_list_is_refused() {
     let text = "version = 1\n[app]\nname = \"vps-a\"\n[domains]\nprimary = \"a.example.com\"\n\
                 [domains.headers.\"a.example.com\"]\nset-cookie = \"x=1\"\n";
