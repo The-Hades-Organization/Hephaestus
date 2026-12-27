@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- [Strig](https://github.com/The-Hades-Organization/Strig) 1.1.0. What each role can do is the same.
+
 ## [0.3.2] - 2026-12-27
 
 The daemon now starts on a new machine. Upgrading from 0.3.0 or 0.3.1 replaces the binary and the unit file; the database schema and the config file did not change. [The upgrade guide](docs/upgrade.md) has the steps.
