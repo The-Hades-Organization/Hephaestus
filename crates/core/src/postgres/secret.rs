@@ -97,6 +97,22 @@ pub fn database_url(role: &str, password: &Password, database: &str, socket_dir:
     )
 }
 
+/// `true` if the URL is one that this daemon writes, or wrote in the old form, for the app: the role and the database
+/// have the app's `name`, and the host is the socket. The name has only `[a-z0-9_]`, so there is nothing to decode.
+/// The env file can have the value in quotes.
+pub fn is_managed_url(url: &str, name: &str) -> bool {
+    let url = url.trim_matches(['"', '\'']);
+    let address = url.split('?').next().unwrap_or_default();
+    address
+        .strip_prefix("postgresql://")
+        .and_then(|rest| rest.split_once(':'))
+        .filter(|(user, _)| *user == name)
+        .and_then(|(_, rest)| rest.rsplit_once('/'))
+        .is_some_and(|(host, database)| {
+            database == name && (host.contains("@%2F") || host.ends_with("@localhost"))
+        })
+}
+
 /// Converts the old form (`@localhost/<database>?host=<socket>`) to the current one, keeping user and
 /// password. `None` if the URL is already in the current form or is not the old form.
 pub fn upgrade_legacy_url(url: &str) -> Option<String> {
@@ -151,6 +167,25 @@ pub mod tests {
                 *byte = if index % 2 == 0 { 255 } else { 3 };
             }
             Ok(())
+        }
+    }
+
+    #[test]
+    fn only_the_urls_of_the_app_itself_are_managed() {
+        for managed in [
+            "postgresql://app_loja:pw@%2Fvar%2Frun%2Fpostgresql/app_loja",
+            "\"postgresql://app_loja:pw@localhost/app_loja?host=%2Fvar%2Frun%2Fpostgresql\"",
+        ] {
+            assert!(is_managed_url(managed, "app_loja"), "{managed}");
+        }
+        for foreign in [
+            "postgresql://app_loja:pw@localhost/other",
+            "postgresql://app_loja:pw@db.example.com/app_loja",
+            "postgresql://shop:pw@%2Fvar%2Frun%2Fpostgresql/app_loja",
+            "mysql://app_loja:pw@localhost/app_loja",
+            "",
+        ] {
+            assert!(!is_managed_url(foreign, "app_loja"), "{foreign}");
         }
     }
 

@@ -496,7 +496,8 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
 - **Override in SQLite** (migration 17, `app_deploy_overrides`): `health_url`, `drain_secs` and the GitHub
   source's repo, pattern and checksums. SQLite wins over `config.toml`, like the strategy. The token, the
   webhook secret and the minisign key never enter the database: the override swaps only the source and
-  inherits the secret from the file.
+  inherits the secrets from the file. The token is inherited only for the repository that the file names, because
+  whoever can change the options must not choose where it is sent.
 - **A stored `health_url` turns on blue/green**, and the health monitor consults it before the file.
 - **`DeployOption` is exhaustive** (no `#[non_exhaustive]`): a new field breaks the build of whoever handles
   it, instead of falling into a generic arm.

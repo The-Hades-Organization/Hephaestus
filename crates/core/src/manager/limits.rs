@@ -4,7 +4,7 @@
 use hephaestus_api::tr;
 use hephaestus_api::{AppView, ControlAction, DesiredState, LimitsRequest};
 
-use super::Manager;
+use super::{AppLock, Manager};
 use crate::actor::Caller;
 use crate::app::Limits;
 use crate::audit::Operation;
@@ -25,6 +25,19 @@ impl Manager {
                 "informe memory_max_mb, cpu_quota_percent ou os dois",
             )));
         }
+        let lock = match self.lock_app(&name) {
+            Ok(lock) => lock,
+            Err(error) => {
+                let params = serde_json::json!({ "app": name.as_str() });
+                return self.run_mutation(
+                    caller,
+                    &allowed.explanation,
+                    Operation::AppLimitsSet,
+                    params,
+                    || Err(error),
+                );
+            }
+        };
         let app = self.load_app(&name)?;
         let limits = Limits::new(
             request.memory_max_mb.unwrap_or(app.limits.memory_max_mb),
@@ -53,7 +66,7 @@ impl Manager {
             &allowed.explanation,
             Operation::AppLimitsSet,
             params,
-            |stages| self.apply_limits(caller, &app, limits, stages),
+            |stages| self.apply_limits(caller, &lock, &app, limits, stages),
         )?;
         Ok(self.view(&self.load_app(&name)?))
     }
@@ -63,6 +76,7 @@ impl Manager {
     fn apply_limits(
         &self,
         caller: &Caller,
+        lock: &AppLock,
         app: &crate::app::App,
         limits: Limits,
         stages: &mut Vec<String>,
@@ -73,7 +87,7 @@ impl Manager {
         let updated = self.load_app(&app.name)?;
         self.reinstall_units(&updated)?;
         if updated.desired == DesiredState::Running {
-            self.apply_to_instances_staged(caller, &updated, ControlAction::Restart, stages)?;
+            self.apply_to_instances_staged(caller, lock, &updated, ControlAction::Restart, stages)?;
         }
         Ok(())
     }

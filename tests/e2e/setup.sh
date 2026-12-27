@@ -17,7 +17,7 @@ trap 'rm -f /usr/sbin/policy-rc.d' EXIT
 systemctl stop postgresql 2>/dev/null || true
 systemctl mask caddy.service
 DEBIAN_FRONTEND=noninteractive apt-get update -q
-DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-16 postgresql-client-16 caddy
+DEBIAN_FRONTEND=noninteractive apt-get install -y -q postgresql-16 postgresql-client-16 caddy nftables
 rm -f /usr/sbin/policy-rc.d
 
 # 2. Postgres over a socket only, admin role by peer of root.

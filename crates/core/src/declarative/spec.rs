@@ -11,6 +11,7 @@ use toml::Spanned;
 
 use crate::app::{AppName, CPU_QUOTA_PERCENT_RANGE, Domain, MEMORY_MAX_MB_RANGE};
 use crate::deploy::github::{GithubSource, valid_repo};
+use crate::deploy::overrides::MAX_DRAIN_SECS;
 use crate::env::valid_key;
 use crate::error::CoreError;
 use crate::headers::{parse_name, parse_value};
@@ -19,7 +20,6 @@ use crate::headers::{parse_name, parse_value};
 pub const MAX_SPEC_BYTES: usize = 64 * 1024;
 const MAX_ENV_NAMES: usize = 256;
 const MAX_ALIASES: usize = 8;
-const MAX_DRAIN_SECS: u64 = 3600;
 
 /// Error reading the file, with the position of what caused it.
 #[derive(Debug, Clone, PartialEq, Eq)]

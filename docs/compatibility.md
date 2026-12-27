@@ -33,7 +33,7 @@ Not covered: the Rust crates of this repository, which are not published, the te
 ## State database
 
 The daemon keeps its state in SQLite (`state_db`) and brings the schema up to date when it starts. Each version has a list
-of numbered migrations, and 1.0.0-rc.1 is at migration 18, the same as 0.3.x.
+of numbered migrations, and 1.0.0-rc.2 is at migration 18, the same as 0.3.x.
 
 - **Forward:** a new version opens the database of every earlier one, without skipping steps. The end-to-end test starts
   from a real 0.2.0 install.
@@ -90,5 +90,9 @@ They keep working in every 1.x version. The earliest version that can remove the
 | 0.3.1 | Response headers with `{` or `}` in the value | [Check the response headers](upgrade.md#after-the-upgrade-check-the-response-headers) |
 | 0.3.2 | Scripts that expect exit code 9 when a host answers `rate_limited`: it is 8 now | [cli.md](cli.md) |
 | 0.3.2 | A `logs --follow` whose client reads too slowly: fewer than 64 lines in 10 s while it is behind | [cli.md](cli.md) |
-| 1.0.0-rc.1 | Nothing | |
+| 0.3.3 | During a deploy of an app, these answer 409: starting and stopping it, limits, domains, aliases, headers, deploy options, creating its database and a restore | [One operation at a time](deploy.md#one-operation-at-a-time) |
+| 1.0.0-rc.2 | A declarative file with `drain_secs` over 300, which `apply` already refused | Lower it |
+| 1.0.0-rc.2 | Pulling from the repository of the config file when another one is stored with `deploy-options`: the stored one is used, without the token of the file | [deploy.md](deploy.md#deploy-pulled-from-github-releases) |
+| 1.0.0-rc.2 | A webhook with `webhook_workflow_run` that deployed pre-releases | Deploy them with `--from-release` |
+| 1.0.0-rc.2 | `db provision` over a `DATABASE_URL` of another database | Remove the variable first |
 | 2.0.0, at the earliest | The former names above | Use the current names |

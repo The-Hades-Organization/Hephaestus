@@ -200,6 +200,22 @@ if the requested one is already current or there is no previous one, and 404 if 
 Unlike deploy, manual rollback **does not undo** the switch when health fails. It returns `health_ok: false`
 and `reason`, and the caller decides what to do.
 
+## One operation at a time
+
+A deploy or a rollback of a busy app waits in the queue. The other operations that touch the app's units or its route do
+not wait: they answer 409, change nothing, and can be repeated when the deploy ends. They are start, stop and restart,
+limits, scaling, `env` with a restart, domains, aliases, response headers, deploy options, creating the database, a
+restore, and removing the app. An `env` change without a restart is accepted at any time.
+
+The lock covers the whole deploy, from the upload to the drain, and the time limit of the deploy routes ends an upload
+that stalls. To stop an app at once without waiting, stop its units on the host, with the extra instances:
+
+```sh
+sudo systemctl stop hephaestus-<app>.service hephaestus-<app>-b.service 'hephaestus-<app>@*.service'
+```
+
+The deploy in progress can still start its new release: when it ends, run `hephaestus stop <app>`.
+
 ## Domains
 
 `PUT .../domain` writes the domain to the database and creates the route in Caddy through the admin API. The
@@ -457,12 +473,13 @@ On each release, under the same tag that becomes the version:
 1. The binary, named as `asset_pattern` produces it (`{tag}`, `{arch}` = `x86_64`/`aarch64`, `{target}` =
    `x86_64-unknown-linux-musl`/`aarch64-unknown-linux-musl`). Example: `loja-{tag}-{arch}`.
 2. `SHA256SUMS` (the name is configurable), in `sha256sum` format: `<hex>  <asset name>` per line. Required.
-3. With a minisign key configured: `<asset>.minisig`, signing the binary. The signature then becomes required.
+3. With a minisign key configured: `SHA256SUMS.minisig`, the signature of the checksums file. It then becomes
+   required.
 
 ```sh
 sha256sum loja-v1.2.0-x86_64 loja-v1.2.0-aarch64 > SHA256SUMS
-minisign -Sm loja-v1.2.0-x86_64 loja-v1.2.0-aarch64      # optional, produces the .minisig files
-gh release create v1.2.0 loja-v1.2.0-* SHA256SUMS loja-v1.2.0-*.minisig
+minisign -Sm SHA256SUMS      # optional, produces SHA256SUMS.minisig
+gh release create v1.2.0 loja-v1.2.0-* SHA256SUMS*
 ```
 
 ### Source configuration
@@ -486,6 +503,11 @@ webhook_workflow_run = false             # also accepts a completed workflow_run
 refuses to start if the file has any group or other access. Secrets never go in the TOML and never appear in a
 log, the audit trail or a response.
 
+A repository, pattern or checksums name stored through the API (`hephaestus deploy-options`, `apply` or the MCP server) wins over the file, for
+pulls, for the list of releases and for the webhook. The minisign key and the webhook secret always come from the file.
+The token does too, but it goes only to the repository that the file names: to pull from another private repository,
+change the file.
+
 ### Calls and limits
 
 - `hephaestus deploy loja --from-release v1.2.0` (or `latest`), `hephaestus releases loja --remote`, the MCP
@@ -506,13 +528,17 @@ Authentication is the `X-Hub-Signature-256` signature (HMAC-SHA256 of the body w
 in constant time). Without a valid signature the response is 401 and nothing runs.
 
 - **Events:** `release` with `action: published` (drafts and pre-releases are ignored) and, if
-  `webhook_workflow_run = true`, a `workflow_run` completed successfully on a branch or tag that is a version. The run must come from the
-  configured repository itself and be triggered by `push`, `release` or `workflow_dispatch`: runs of pull
-  requests, including those from forks, are ignored.
+  `webhook_workflow_run = true`, a `workflow_run` completed successfully on a branch or tag that is a version. The
+  run must come from the configured repository itself and be triggered by `push`, `release` or
+  `workflow_dispatch`: runs of pull requests, including those from forks, are ignored. A run does not say whether its
+  release is a pre-release, so the daemon asks GitHub and refuses it then, with a record in the trail. To deploy a
+  pre-release, ask for it with `hephaestus deploy <app> --from-release <tag>`.
   `ping` answers `pong`.
 - **Repository:** `repository.full_name` must be the configured `repo`; any other repository gets 403.
 - **Idempotency:** by `X-GitHub-Delivery`, stored in SQLite (7 days, up to 5000 rows). A repeated delivery
-  answers `duplicate`; one that failed can be redelivered.
+  answers `duplicate`; one that failed, or that a restart of the daemon cut, can be redelivered. If the cut came after the release was installed, the redelivery answers 409 in the trail:
+  check `hephaestus releases <app>` and use `rollback` to go to it. A rollback runs no
+  migration: if the app has one, check that it finished first, or publish the release under a new tag.
 - **Response:** 202 immediately. The deploy runs in the background, with the actor `github:<repo>` in the
   trail.
 - **Limits:** body up to 1 MiB, and 60 deliveries with a valid signature per minute per app. The daemon reads at
@@ -665,6 +691,35 @@ memory_ceiling_mb = 640
   detail). Per-instance state exists only live (`AppView.instances`); events carry "instance N" in the
   detail. Live logs cover instance 0 only. A database restore is refused with more than one instance.
 - **A stalled upload holds the app's lock** until the request timeout.
+
+## Keep the apps away from Caddy's admin API
+
+Caddy's admin API has no login, and any process of the machine can open a connection to it, apps included. With it, one
+app can change the routes of the others. This nftables rule refuses the port to every account but root, which the daemon
+runs as, and `caddy`. It needs the `nft` command (package `nftables`). It goes in a table of its own and does not touch
+the rest of the firewall.
+
+Get [the rule](../packaging/hephaestus-caddy-admin.nft) and [the unit that loads it at boot](../packaging/hephaestus-caddy-admin.service).
+Check the port and the account in the rule, and that `nft` is at `/usr/sbin/nft`. Then:
+
+```sh
+sudo install -m 0644 hephaestus-caddy-admin.nft /etc/hephaestus/caddy-admin.nft
+sudo install -m 0644 hephaestus-caddy-admin.service /etc/systemd/system/hephaestus-caddy-admin.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now hephaestus-caddy-admin.service
+```
+
+Check it. The first command must fail to connect, and the second must print the server's routes:
+
+```sh
+sudo -u nobody curl -sS http://127.0.0.1:2019/config/
+sudo curl -sS http://127.0.0.1:2019/config/apps/http/servers/srv0/routes
+```
+
+Repeat the check after the next reboot. Whoever runs `caddy reload` or `curl` against the API then needs `sudo`. To undo it, run
+`sudo systemctl disable --now hephaestus-caddy-admin.service`. Something that empties the whole firewall, such as
+`nft flush ruleset` or a reload of `nftables.service` with the stock `/etc/nftables.conf`, removes the rule too: load it
+again with `sudo systemctl reload hephaestus-caddy-admin.service`.
 
 ## Second VPS
 

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use hephaestus_api::{ErrorCode, PullReleaseRequest};
+use hephaestus_api::{DeployOptionsRequest, ErrorCode, GithubOptions, PullReleaseRequest};
 
 use super::github::{
     GithubSource, ReleaseSource, RemoteAsset, RemoteRelease, Secret, parse_minisign_key,
@@ -23,9 +23,18 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
 struct FakeReleases {
     releases: Mutex<Vec<RemoteRelease>>,
     files: Mutex<HashMap<String, Vec<u8>>>,
+    /// Repository of each query, and whether the token went with it.
+    asked: Mutex<Vec<(String, bool)>>,
 }
 
 impl FakeReleases {
+    fn seen(&self, source: &GithubSource) {
+        self.asked
+            .lock()
+            .unwrap()
+            .push((source.repo.clone(), source.token.is_some()));
+    }
+
     fn publish(&self, tag: &str, files: &[(&str, Vec<u8>)]) {
         let assets = files
             .iter()
@@ -54,7 +63,8 @@ impl FakeReleases {
 }
 
 impl ReleaseSource for FakeReleases {
-    fn list(&self, _: &GithubSource, limit: usize) -> Result<Vec<RemoteRelease>, CoreError> {
+    fn list(&self, source: &GithubSource, limit: usize) -> Result<Vec<RemoteRelease>, CoreError> {
+        self.seen(source);
         Ok(self
             .releases
             .lock()
@@ -65,7 +75,8 @@ impl ReleaseSource for FakeReleases {
             .collect())
     }
 
-    fn resolve(&self, _: &GithubSource, tag: &str) -> Result<RemoteRelease, CoreError> {
+    fn resolve(&self, source: &GithubSource, tag: &str) -> Result<RemoteRelease, CoreError> {
+        self.seen(source);
         let releases = self.releases.lock().unwrap();
         let found = if tag == super::github::LATEST {
             releases.first()
@@ -348,5 +359,71 @@ fn a_delivery_is_deduplicated_but_a_failed_one_can_be_retried() {
     assert_eq!(
         manager.begin_delivery("loja", "d1").unwrap(),
         Delivery::Duplicate
+    );
+}
+
+#[test]
+fn a_delivery_cut_by_a_restart_can_be_retried() {
+    use super::hooks::Delivery;
+    let s = hook_setup();
+    let manager = &s.fx.manager;
+    manager.begin_delivery("loja", "cut").unwrap();
+    manager.begin_delivery("loja", "ended").unwrap();
+    manager.finish_delivery("ended", true).unwrap();
+    assert_eq!(manager.fail_interrupted_deliveries().unwrap(), 1);
+    assert_eq!(
+        manager.begin_delivery("loja", "cut").unwrap(),
+        Delivery::Fresh
+    );
+    assert_eq!(
+        manager.begin_delivery("loja", "ended").unwrap(),
+        Delivery::Duplicate
+    );
+}
+
+#[test]
+fn the_webhook_refuses_a_prerelease_and_a_person_can_pull_it() {
+    let s = hook_setup();
+    publish_good(&s, "v2.0.0-rc.1");
+    s.releases.releases.lock().unwrap()[0].prerelease = true;
+    let refused = s.fx.manager.pull_from_hook("loja", "d1", "v2.0.0-rc.1");
+    assert!(
+        matches!(refused, Err(CoreError::Conflict(_))),
+        "{refused:?}"
+    );
+    pull(&s, "v2.0.0-rc.1").unwrap();
+}
+
+#[test]
+fn a_stored_source_is_the_one_asked_and_never_gets_the_token_of_the_file() {
+    let s = setup_with(
+        |github| github.token = Some(Secret::new("token".to_string())),
+        None,
+    );
+    publish_good(&s, "v1.0.0");
+    publish_good(&s, "v1.1.0");
+    pull(&s, "v1.0.0").unwrap();
+    let options = DeployOptionsRequest {
+        github: Some(GithubOptions {
+            repo: "acme/outra".to_string(),
+            asset_pattern: "loja-{tag}-{arch}".to_string(),
+            checksums_name: None,
+        }),
+        ..DeployOptionsRequest::default()
+    };
+    let manager = &s.fx.manager;
+    manager
+        .set_deploy_options(&root(), "loja", &options)
+        .unwrap();
+    pull(&s, "v1.1.0").unwrap();
+    let list = manager.list_remote_releases(&root(), "loja").unwrap();
+    assert_eq!(list.repo, "acme/outra");
+    assert_eq!(
+        *s.releases.asked.lock().unwrap(),
+        [
+            ("acme/loja".to_string(), true),
+            ("acme/outra".to_string(), false),
+            ("acme/outra".to_string(), false),
+        ]
     );
 }

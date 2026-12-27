@@ -205,6 +205,13 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
             "env history started with the current version"
         );
     }
+    let interrupted = manager.fail_interrupted_deliveries()?;
+    if interrupted > 0 {
+        tracing::warn!(
+            deliveries = interrupted,
+            "webhook deploys were cut by the last stop; redeliver them from GitHub if the release is missing"
+        );
+    }
     let postgres_enabled = config.postgres.enabled;
     if postgres_enabled {
         let postgres = PostgresService::system(config.postgres.settings())?;

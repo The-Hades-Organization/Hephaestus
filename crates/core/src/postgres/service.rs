@@ -7,6 +7,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use hephaestus_api::BackupKind;
 use hephaestus_api::tr;
@@ -19,11 +20,16 @@ use super::backups::{BackupEntry, BackupId, BackupStore, expired, is_due};
 use super::envfile::{read_key, upsert_key};
 use super::offsite::{OffsiteCommand, OffsiteOutcome};
 use super::runner::{CommandRunner, ProcessRunner};
-use super::secret::{OsRandom, Password, RandomSource, database_url, upgrade_legacy_url};
+use super::secret::{
+    OsRandom, Password, RandomSource, database_url, is_managed_url, upgrade_legacy_url,
+};
 use super::{CliPgAdmin, DbIdent, DbStatus, HealthProbe, PgAdmin, PostgresSettings, TcpHealth};
 
 /// Key of the app's env that receives the connection.
 pub const DATABASE_URL_KEY: &str = "DATABASE_URL";
+
+/// Step between two looks at a unit that is stopping.
+const STOP_POLL: Duration = Duration::from_millis(100);
 
 /// The dump carries the app's data: only the owner reads it.
 const BACKUP_FILE_MODE: u32 = 0o600;
@@ -55,6 +61,12 @@ pub struct RestoreTarget<'a> {
     pub name: &'a AppName,
     pub port: u16,
     pub unit: &'a str,
+    /// Unit of the slot that is not in use. A release that a deploy refused can still be ending there, or serving.
+    pub other_slot: Option<&'a str>,
+    /// Whether the app is meant to be up: one that keeps crashing, or that systemd gave up on, is not a stopped app.
+    pub wanted_up: bool,
+    /// Longest wait for the unit to end after it was asked to stop.
+    pub stop_timeout: Duration,
 }
 
 #[derive(Debug)]
@@ -170,6 +182,19 @@ impl PostgresService {
                 upsert_key(env_file, DATABASE_URL_KEY, &upgraded)?;
             }
             return Ok(false);
+        }
+        // Someone else's database: writing over it would lose the address and the password.
+        if current_url
+            .as_deref()
+            .is_some_and(|url| !is_managed_url(url, ident.role()))
+        {
+            return Err(CoreError::Conflict(
+                tr(
+                    "the app already has a DATABASE_URL that Hephaestus did not write: remove it from the env first",
+                    "a app já tem uma DATABASE_URL que o Hephaestus não gravou: tire-a do env antes",
+                )
+                .to_string(),
+            ));
         }
         let password = Password::generate(self.random.as_ref())?;
         self.admin.provision(&ident, &status, &password)?;
@@ -312,8 +337,8 @@ impl PostgresService {
         Ok(doomed)
     }
 
-    /// Restores `backup` over the app's database. If the app was running, it stops before and
-    /// starts after; any failure takes the database back to the safety dump made at the beginning.
+    /// Restores `backup` over the app's database, with no process of the app left. If the app was up, or meant to
+    /// be, it starts after; any failure takes the database back to the safety dump made at the beginning.
     pub fn restore(
         &self,
         target: RestoreTarget<'_>,
@@ -327,13 +352,26 @@ impl PostgresService {
         let source = self.store.find(target.name, backup)?;
         let source_path = self.store.path_of(target.name, source.id)?;
         self.admin.check_restorable(&ident)?;
-        let was_running = observed_from(&services.status(target.unit)?) == ObservedState::Running;
+        let state = observed_from(&services.status(target.unit)?);
+        let was_running = state == ObservedState::Running
+            || (matches!(state, ObservedState::Transitioning | ObservedState::Failed)
+                && target.wanted_up);
+        let other_slot = match target.other_slot {
+            Some(unit) if is_busy(observed_from(&services.status(unit)?)) => Some(unit),
+            _ => None,
+        };
 
         let safety_path = self
             .store
             .path_of(target.name, BackupId::new(now_ms, BackupKind::PreRestore))?;
-        if was_running {
-            services.stop(target.unit)?;
+        let mut busy = other_slot
+            .into_iter()
+            .chain(is_busy(state).then_some(target.unit));
+        if let Err(error) =
+            busy.try_for_each(|unit| stop_and_wait(services, unit, target.stop_timeout))
+        {
+            self.start_if(was_running, services, target.unit);
+            return Err(error);
         }
         let safety = match self.dump_to_store(target.name, &ident, BackupKind::PreRestore, now_ms) {
             Ok(entry) => entry,
@@ -378,14 +416,14 @@ impl PostgresService {
         if !was_running {
             return Ok(true);
         }
-        services.start(target.unit)?;
+        start(services, target.unit)?;
         Ok(self
             .health
             .wait_healthy(target.port, self.settings.health_attempts))
     }
 
     fn start_if(&self, was_running: bool, services: &dyn ServiceManager, unit: &str) {
-        if was_running && let Err(error) = services.start(unit) {
+        if was_running && let Err(error) = start(services, unit) {
             tracing::error!(unit, %error, "the app did not come back up");
         }
     }
@@ -402,11 +440,11 @@ impl PostgresService {
     ) -> CoreError {
         let outcome = (|| {
             if was_running {
-                services.stop(target.unit)?;
+                stop_and_wait(services, target.unit, target.stop_timeout)?;
             }
             self.admin.restore(ident, safety)?;
             if was_running {
-                services.start(target.unit)?;
+                start(services, target.unit)?;
             }
             Ok::<(), CoreError>(())
         })();
@@ -444,6 +482,41 @@ impl PostgresService {
         }
         attempts.insert(name.as_str().to_string(), now_ms);
         Ok(true)
+    }
+}
+
+/// Clears the count of failed starts first: systemd refuses to start an app that crashed too many times in a row.
+fn start(services: &dyn ServiceManager, unit: &str) -> Result<(), CoreError> {
+    if let Err(error) = services.reset_failed(unit) {
+        tracing::warn!(unit, %error, "could not clear the failed state");
+    }
+    services.start(unit)
+}
+
+/// The unit has a process, or can have one in a moment: systemd is starting it, stopping it or about to try again.
+fn is_busy(state: ObservedState) -> bool {
+    matches!(state, ObservedState::Running | ObservedState::Transitioning)
+}
+
+/// `StopUnit` returns with the job queued. Until the process ends it can still write to the database, and what it
+/// writes after the safety dump would be lost.
+fn stop_and_wait(
+    services: &dyn ServiceManager,
+    unit: &str,
+    timeout: Duration,
+) -> Result<(), CoreError> {
+    services.stop(unit)?;
+    let deadline = Instant::now() + timeout;
+    loop {
+        if !is_busy(observed_from(&services.status(unit)?)) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(CoreError::Unavailable(
+                tr("the unit did not stop in time", "a unit não parou a tempo").to_string(),
+            ));
+        }
+        std::thread::sleep(STOP_POLL);
     }
 }
 
@@ -700,6 +773,29 @@ mod tests {
     }
 
     #[test]
+    fn provision_does_not_write_over_the_url_of_another_database() {
+        let rig = rig("foreign", None, true, true);
+        *lock(&rig.admin.state) = DbStatus::default();
+        fs::create_dir_all(&rig.dir).unwrap();
+        let env = rig.dir.join("env");
+        let before = "DATABASE_URL=postgresql://shop:s3cret@db.example.com/shop\n";
+        fs::write(&env, before).unwrap();
+
+        let error = rig.service.provision(&app(), &env).unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)), "{error:?}");
+        assert_eq!(fs::read_to_string(&env).unwrap(), before);
+        assert_eq!(rig.admin.provisions.load(Ordering::SeqCst), 0);
+
+        // Its own URL, with the database gone: creates it again.
+        fs::write(
+            &env,
+            "DATABASE_URL=postgresql://app_loja:old@%2Fvar%2Frun%2Fpostgresql/app_loja\n",
+        )
+        .unwrap();
+        assert!(rig.service.provision(&app(), &env).unwrap());
+    }
+
+    #[test]
     fn backup_file_is_readable_only_by_its_owner() {
         let rig = rig("mode", None, true, true);
         rig.service.backup(&app(), BackupKind::Manual, T0).unwrap();
@@ -727,7 +823,10 @@ mod tests {
         let target = RestoreTarget {
             name: &name,
             unit: "hephaestus-loja",
+            other_slot: None,
+            wanted_up: true,
             port: 8080,
+            stop_timeout: Duration::from_secs(5),
         };
         let refused = rig.service.restore(target, &services, backup, T0 + DAY);
         assert!(matches!(refused, Err(CoreError::Conflict(_))));
@@ -784,6 +883,9 @@ mod tests {
             name,
             port: 8080,
             unit: "hephaestus-loja.service",
+            other_slot: None,
+            wanted_up: true,
+            stop_timeout: Duration::from_secs(5),
         }
     }
 

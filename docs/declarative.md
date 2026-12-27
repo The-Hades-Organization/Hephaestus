@@ -110,6 +110,8 @@ Rules for specific sections:
   `drain_secs` and the GitHub source are stored per app in SQLite and win over `[deploy.apps.<app>]` in
   `config.toml`. The token, the webhook secret and the minisign key stay in the file only. Setting
   `health_url` this way turns on automatic blue/green.
+- **An external database blocks `provision = true`.** With a `DATABASE_URL` of another database in the env, `plan` still
+  shows the creation and `apply` stops there with 409. Remove the variable, or set `provision = false`.
 - **A database is never removed.** `provision = false` on an app that already has a database shows up as a
   warning, not a removal.
 - **Env by name only.** The file does not create or change variables; use `env set` or `env import`.

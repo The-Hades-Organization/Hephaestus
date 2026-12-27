@@ -15,10 +15,10 @@ not part of the test.
 
 ### Upgrade from the stable release, and back
 
-`tests/e2e/from_stable.sh` runs next, on the same clean machine. It installs 0.3.2, downloaded and checked against a fixed
+`tests/e2e/from_stable.sh` runs next, on the same clean machine. It installs 0.3.3, downloaded and checked against a fixed
 SHA-256, with an app, an env value and two roles. Then it replaces only the binary with the build under test, deploys, and
-puts 0.3.2 back without a copy. After each change of version the app keeps its process, the roles and grants are the same
-and the trail verifies. At the end, 0.3.2 rolls back the release that the new version made.
+puts 0.3.3 back without a copy. After each change of version the app keeps its process, the roles and grants are the same
+and the trail verifies. At the end, 0.3.3 rolls back the release that the new version made.
 
 ### Setup
 
@@ -68,9 +68,14 @@ that:
 
 ### Scenarios
 
+- **Caddy's admin API.** Without the firewall rule of `packaging/` the app's account reaches it. With the rule it does
+  not, while Caddy and the daemon still do: the scenarios below change routes with the rule loaded.
 - **Zero downtime.** A second app (`zd`, with a domain and `deploy-strategy blue_green`) receives a `curl`
   loop through Caddy during deploy, `restart` and `rollback`. No request may fail (502 or timeout), and each
   response carries the expected version after every switch.
+- **Restore in slot b.** The same app, left in slot `b`, gets a database and a restore: the process of that slot is
+  replaced and the other slot stays stopped.
+- **Domains during a deploy.** An alias added while a slow deploy runs is refused, and accepted once it ends.
 - **Restart burst.** Seven `restart`s in a row, with no pause, go past systemd's start limit (5 in 10 s).
   The next restart must work and the unit must end `active`.
 - **Boot.** The app's unit is `enabled` while the app is `running`, and carries `After=`/`Wants=` on
