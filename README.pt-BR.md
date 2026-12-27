@@ -19,8 +19,8 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 > [!NOTE]
 > O Hephaestus está antes da 1.0. A release mais recente é a [v0.2.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.2.0), e nada garante estabilidade da API ainda. Quem vem da 0.1.0 segue o [guia de atualização](docs/upgrade.md).
 >
-> - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta com systemd de verdade.
-> - **Em aberto:** domínios e TLS por app no painel (os domínios se definem pela CLI, pelo MCP ou pelo arquivo de config) e métricas além dos 7 dias de amostras que o daemon guarda.
+> - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem do SQL pendente antes de uma migração, com o [Eugene](https://github.com/kaaveland/eugene); os domínios com o estado do certificado TLS de cada um; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta com systemd de verdade.
+> - **Em aberto:** métricas além dos 7 dias de amostras que o daemon guarda.
 
 ## Instalação
 
@@ -85,7 +85,7 @@ As três chamam a mesma API `/v1`. O daemon decide o acesso e grava o registro d
 
 - **CLI.** Todas as operações, com `--json` para saída de máquina e `--host` para agir num par configurado. Veja [cli.md](docs/cli.md).
 - **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Veja [mcp.md](docs/mcp.md).
-- **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
+- **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, domínios e certificados, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
 
 ## Trilha de auditoria
 
@@ -112,7 +112,7 @@ Os papéis são `admin`, `operator` (operador) e `reader` (leitor). Um recurso q
 | [Teste ponta a ponta](docs/e2e.md) | A execução do CI com systemd de verdade |
 | [Decisões](docs/decisions.md) | Por que o desenho é como é |
 
-A documentação em `docs/` está em inglês. A CLI, o painel, as descrições das ferramentas MCP e os comentários do código continuam em português do Brasil.
+A documentação em `docs/` está em inglês. A CLI, o painel e o MCP falam inglês por padrão e português do Brasil se você escolher: `language = "pt-BR"` no `config.toml` para o daemon e o painel, `HEPHAESTUS_LANG=pt-BR` para a CLI.
 
 ## Contribuindo
 

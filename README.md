@@ -19,8 +19,8 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 > [!NOTE]
 > Hephaestus is pre-1.0. The latest release is [v0.2.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.2.0), and nothing promises API stability yet. Coming from 0.1.0, follow the [upgrade guide](docs/upgrade.md).
 >
-> - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; continuous health checks; the event timeline. CI also runs an end-to-end test against real systemd.
-> - **Still open:** per-app domains and TLS in the panel (domains are set through the CLI, MCP or the config file), and metrics beyond the 7 days of samples that the daemon keeps.
+> - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; a check of the pending SQL before a migration, with [Eugene](https://github.com/kaaveland/eugene); domains with the state of their TLS certificates; continuous health checks; the event timeline. CI also runs an end-to-end test against real systemd.
+> - **Still open:** metrics beyond the 7 days of samples that the daemon keeps.
 
 ## Install
 
@@ -85,7 +85,7 @@ All three call the same `/v1` API. The daemon decides access and writes the audi
 
 - **CLI.** Every operation, with `--json` for machine output and `--host` to act on a configured peer host. See [cli.md](docs/cli.md).
 - **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. See [mcp.md](docs/mcp.md).
-- **Panel.** Server-rendered HTML with htmx, embedded in the binary, with no JavaScript build. It lists the fleet and shows per-app state, logs, metrics, health, events, environment, releases, databases and the audit trail. It listens only on loopback; reach it from elsewhere through an SSH tunnel. See [panel.md](docs/panel.md).
+- **Panel.** Server-rendered HTML with htmx, embedded in the binary, with no JavaScript build. It lists the fleet and shows per-app state, domains and certificates, logs, metrics, health, events, environment, releases, databases and the audit trail. It listens only on loopback; reach it from elsewhere through an SSH tunnel. See [panel.md](docs/panel.md).
 
 ## Audit trail
 
@@ -112,7 +112,7 @@ Roles are `admin`, `operator` and `reader`. A resource the caller cannot see ans
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |
 
-The documentation under `docs/` is written in English. The CLI, the panel, the MCP tool descriptions and the code comments are still in Brazilian Portuguese.
+The documentation, the CLI, the panel and the MCP tools are in English. The CLI, the panel and MCP also speak Brazilian Portuguese: `language = "pt-BR"` in `config.toml` for the daemon and the panel, `HEPHAESTUS_LANG=pt-BR` for the CLI.
 
 ## Contributing
 

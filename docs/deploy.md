@@ -42,7 +42,7 @@ Order matters:
    that differs from the machine's and a version already published (409), and takes the app's lock. An app has
    one deploy or rollback at a time. The next one waits in the app's queue (FIFO) for up to `queue_wait_secs`
    (default 60 s), with at most `queue_max` (default 4) waiting. A full queue or an expired wait is 409 with
-   the position in the message. The position is logged (`deploy na fila`).
+   the position in the message. The position is logged (`deploy queued`).
 2. **Cap.** If `Content-Length` exceeds `max_release_bytes`, the response is 413 without reading anything. With
    no `Content-Length`, or a lying one, the body is cut at the cap and also answers 413. Nothing of the binary
    stays in memory: chunks go through a short channel to a task that writes `.incoming/<version>.part` (0600)

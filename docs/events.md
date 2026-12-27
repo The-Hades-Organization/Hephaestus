@@ -58,8 +58,8 @@ restart bursts.
   own shape (triangle, diamond, circle, square, cross) and a filled or hollow outline. Color only
   reinforces. The strip has an accessible label with the count, each marker carries "label · time" in its
   `<title>`, and the legend lists only the types present. Detail never goes into the SVG.
-- **App overview:** the 10 latest events, with a link to the Eventos tab (the full, paginated list).
-- **Frota:** a "Último evento" column per app, with the label and the time.
+- **App overview:** the 10 latest events, with a link to the Events tab (the full, paginated list).
+- **Fleet:** a "Last event" column per app, with the label and the time.
 
 ## Retention
 

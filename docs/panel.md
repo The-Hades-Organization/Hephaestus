@@ -12,6 +12,7 @@ Set these in the daemon's configuration file:
 panel_secure_cookie = true      # false only behind plain HTTP on loopback
 panel_session_ttl_secs = 28800  # 8 hours
 panel_demo = false              # true serves fake, read-only data (see Demo mode)
+language = "en"                 # or "pt-BR"; also the language of the API messages and of MCP over HTTP
 
 [[panel_users]]
 name = "ana"                    # becomes the actor panel:ana
@@ -48,7 +49,7 @@ An invalid hash, or a name that cannot serve as an actor, stops the daemon from 
 
 ## Screens
 
-Route names are in Portuguese, as in the product.
+Some route names are in Portuguese; they do not change with the language.
 
 ### Fleet and apps
 
@@ -57,9 +58,9 @@ Route names are in Portuguese, as in the product.
 | `/` | Fleet: the list (with each app's availability state: glyph, label, and 24 h %), a focus panel for the app with a problem, and an audit strip. |
 | `/apps/{nome}` | State; start/stop/restart actions; domain, aliases, and per-domain response headers (set, remove from the response, or drop the rule); and a danger zone (remove the app by typing its name; the database goes only if its box is checked). |
 | `/apps/nova` | Create an app (name, port ≥ 1024, memory 16–16384 MB, CPU 5–800 %, optional domain). Admin only. |
-| `/apps/{nome}/scale` | `POST` of the Scale form on the app screen (instances; type the name to scale down). The Fleet shows `n/m saudáveis` and the app screen shows the instance table. A peer does not serve this route; in demo mode it is read-only. |
-| `/apps/{nome}/deploy-options` and `/apps/{nome}/limites` | `POST` of the "Opções de deploy" form (health URL, drain, GitHub source; an empty field deletes the choice and falls back to the daemon file; needs `app.deploy`) and the "Limites" form (memory and CPU; restarts the app; needs `app.limits`, admin only) on the Visão tab. Both are hidden on a remote host and in demo mode. |
-| `/apps/{nome}/deploy-strategy` | `POST` of the "Estratégia de deploy" form on the Visão tab (blue/green, restart, or the daemon default). It shows the chosen strategy, its origin, what applies now, and the reason when blue/green will not run. The result of a deploy, rollback, or restart shows the drain. Needs `app.deploy`. A peer does not serve this route and the section is hidden on a remote host. In demo mode the section appears and saving returns 501. |
+| `/apps/{nome}/scale` | `POST` of the Scale form on the app screen (instances; type the name to scale down). The Fleet shows `n/m healthy` and the app screen shows the instance table. A peer does not serve this route; in demo mode it is read-only. |
+| `/apps/{nome}/deploy-options` and `/apps/{nome}/limites` | `POST` of the "Deploy options" form (health URL, drain, GitHub source; an empty field deletes the choice and falls back to the daemon file; needs `app.deploy`) and the "Limits" form (memory and CPU; restarts the app; needs `app.limits`, admin only) on the Overview tab. Both are hidden on a remote host and in demo mode. |
+| `/apps/{nome}/deploy-strategy` | `POST` of the "Deploy strategy" form on the Overview tab (blue/green, restart, or the daemon default). It shows the chosen strategy, its origin, what applies now, and the reason when blue/green will not run. The result of a deploy, rollback, or restart shows the drain. Needs `app.deploy`. A peer does not serve this route and the section is hidden on a remote host. In demo mode the section appears and saving returns 501. |
 
 ### Data and configuration
 
@@ -67,10 +68,10 @@ Route names are in Portuguese, as in the product.
 | --- | --- |
 | `/apps/{nome}/banco` | The app's database: create, back up now, backups, and restore (type the app name). |
 | `/domains` | Hosts of all apps with the TLS certificate that Caddy serves for each one: state, end of validity, issuer, and what to check when something is wrong. Also read through a peer; a peer older than 0.3.0 shows as unavailable. |
-| `/apps/{nome}/domains` | The same for one app, as the fragment that the "Domínio e aliases" section loads when it is opened. |
+| `/apps/{nome}/domains` | The same for one app, as the fragment that the "Domain and aliases" section loads when it is opened. |
 | `/bancos`, `/acessos` | Databases of all apps; who I am and grants (read-only). |
-| `/apps/{nome}/env` | Variables (values always redacted) and a Versões section: a list with time, actor, origin, and changed names. |
-| `/apps/{nome}/env/versoes/{n}` | Name diff of version `n` against the current one, and a Voltar button. `POST /apps/{nome}/env/voltar` proceeds only with the app name typed and `app.env`. Read-only in demo mode (501). |
+| `/apps/{nome}/env` | Variables (values always redacted) and a Versions section: a list with time, actor, origin, and changed names. |
+| `/apps/{nome}/env/versoes/{n}` | Name diff of version `n` against the current one, and a button to go back to it. `POST /apps/{nome}/env/voltar` proceeds only with the app name typed and `app.env`. Read-only in demo mode (501). |
 | `/apps/{nome}/config` | Config tab: the `hephaestus.toml` of the current state (env with names only), downloadable at `/apps/{nome}/config/hephaestus.toml`. In demo mode it shows a sample file. |
 | `/declarativo` | Paste a `hephaestus.toml`, compare (`POST /declarativo/plan`), and apply (`POST /declarativo/aplicar`, with a confirmation box for anything that takes something offline). Both routes accept a body of up to 64,000 characters. In demo mode the `POST` returns 501. See [declarative.md](declarative.md). |
 | `/apps/{nome}/releases` | Releases and rollback. The browser does not upload the binary: use the CLI or `POST /v1/apps/{nome}/releases` (the panel's body limit is 16 KB). |
@@ -83,7 +84,7 @@ Route names are in Portuguese, as in the product.
 | `/apps/{nome}/logs` | Live logs over SSE. |
 | `/apps/{nome}/metricas?range=1h\|24h\|7d` | SVG charts of memory, CPU, and health. |
 | `/apps/{nome}/saude?range=24h\|7d\|30d` | Availability: state with label and glyph, 24 h/7 d/30 d percentages, hourly bars, mean latency, incidents, and the latest checks. |
-| `/apps/{nome}/eventos` | The app's timeline (paginated). The Visão tab shows the last 10; the Métricas and Saúde tabs have the marker strip, and the Fleet shows the latest relevant event. See [events.md](events.md). |
+| `/apps/{nome}/eventos` | The app's timeline (paginated). The Overview tab shows the last 10; the Metrics and Health tabs have the marker strip, and the Fleet shows the latest relevant event. See [events.md](events.md). |
 | `/auditoria` | Records, filter, and chain seal; also `/auditoria/{id}` and `/auditoria/exportar`. |
 
 The audit filter acts on the loaded page (50 records). Filtering on the server would require changing the core's pagination.
@@ -94,7 +95,7 @@ Env, logs, releases, rollback, and domain belong to the `cli` and `deploy` units
 
 The daemon attaches `ManagerOps` (`crates/painel/src/manager_ops.rs`). Releases (`app.read`), rollback (`app.deploy`), and domain (`app.manage`) call the `Manager`, which decides access and audits with the actor `panel:<user>`.
 
-The Releases tab also lists releases published on GitHub (`list_remote_releases`) and has a "Fazer deploy" button (`POST /apps/{nome}/releases/pull`, `app.deploy`). The section appears only if the app has a source configured, and a network failure becomes a notice on the tab itself. In demo mode the list is a sample and the button returns 501.
+The Releases tab also lists releases published on GitHub (`list_remote_releases`) and has a "Deploy" button (`POST /apps/{nome}/releases/pull`, `app.deploy`). The section appears only if the app has a source configured, and a network failure becomes a notice on the tab itself. In demo mode the list is a sample and the button returns 501.
 
 Env and logs stay "unavailable in this version" until the `cli` unit lands.
 
@@ -106,7 +107,7 @@ A reading session writes one `app.logs` row (actor `panel:<user>`): the one for 
 
 ## Demo mode
 
-`panel_demo = true` serves the sketch's apps, audit, and metrics from fake in-memory data, with a "dados de exemplo" mark in the header. It is read-only: actions answer "indisponível no modo demonstração". Use it to show the panel without real apps, and leave it off in production.
+`panel_demo = true` serves the sketch's apps, audit, and metrics from fake in-memory data, with a "example data" mark in the header. It is read-only: actions answer "unavailable in demo mode". Use it to show the panel without real apps, and leave it off in production.
 
 To run it locally, see "Demo screenshots" below.
 
@@ -116,7 +117,7 @@ To run it locally, see "Demo screenshots" below.
 
 ## Error pages
 
-An error on a whole page (403, 404, 500...) uses the panel layout. With a valid session the header is the logged-in one (active tab, Sair); without a session, the anonymous one. htmx requests receive only the message text.
+An error on a whole page (403, 404, 500...) uses the panel layout. With a valid session the header is the logged-in one (active tab, Log out); without a session, the anonymous one. htmx requests receive only the message text.
 
 ## Fleet metrics summary
 
@@ -132,7 +133,7 @@ With `[[peers]]` configured, the bar gains a host selector and the `/hosts` rout
 
 ### Databases through a peer
 
-Databases (the list and an app's Banco tab) are read through the peer. The remote daemon decides by the role of the peer token (`reader` can only read). With a peer selected, the tab shows "Host remoto: só leitura" and offers no backup, restore, or database creation. Those actions stay in the host's own panel.
+Databases (the list and an app's Database tab) are read through the peer. The remote daemon decides by the role of the peer token (`reader` can only read). With a peer selected, the tab shows "Remote host: read-only" and offers no backup, restore, or database creation. Those actions stay in the host's own panel.
 
 ### Local host only
 
