@@ -10,7 +10,8 @@ The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with
 
 `tests/e2e/clean_install.sh` runs first, on a machine without any Hephaestus file: it takes the install commands and the
 `config.toml` from the README, runs them as they are, and deploys an app. Nothing else in the test creates `/srv/apps`
-at that point.
+at that point. It also checks that both READMEs download the unit file of the version under test. The download itself is
+not part of the test.
 
 ### Setup
 

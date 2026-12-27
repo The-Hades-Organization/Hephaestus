@@ -25,9 +25,11 @@ block() {
 }
 commands() { block "$1" 'systemctl enable --now hephaestus.service'; }
 
+[[ "$(id -u)" == 0 ]] || falha "run it as root, on a disposable VM"
 passo "first install, by the README"
 # With one of these in place the test would prove nothing.
-for path in /srv/apps /var/lib/hephaestus /run/hephaestus /etc/hephaestus /etc/systemd/system/hephaestus.service; do
+for path in /srv/apps /var/lib/hephaestus /run/hephaestus /etc/hephaestus /etc/systemd/system/hephaestus.service \
+  /usr/local/bin/hephaestus; do
   [[ ! -e "${path}" ]] || falha "${path} exists before the install (invalid test)"
 done
 commands "${ROOT}/README.md" >"${WORK}/install.sh" || falha "the README has no install commands"
@@ -36,6 +38,12 @@ diff <(grep -v '^#' "${WORK}/install.sh") <(commands "${ROOT}/README.pt-BR.md" |
   || falha "the install commands of the two READMEs differ"
 install -D -m 0644 "${HEPH_UNIT}" "${WORK}/packaging/hephaestus.service"
 install -m 0755 "${HEPH_BIN}" /usr/local/bin/hephaestus
+# Outside a clone, the README downloads the unit file: it has to be the one of this version.
+version="$(hephaestus --version | cut -d' ' -f2)"
+for readme in README.md README.pt-BR.md; do
+  grep -F "/Hephaestus/v${version}/packaging/hephaestus.service" "${ROOT}/${readme}" >/dev/null \
+    || falha "${readme} does not download the unit file of ${version}"
+done
 # `systemctl enable --now` can leave with 0 when the unit fails (systemd 255), so what counts is the state.
 (cd "${WORK}" && bash -e install.sh) || falha "an install command failed"
 if ! espera_ate 10 hephaestus status || ! systemctl is-active --quiet hephaestus.service; then
