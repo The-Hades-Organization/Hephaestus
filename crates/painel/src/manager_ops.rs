@@ -16,6 +16,7 @@ use crate::ops::{
     AppOps, ENV_MASK, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, RemoteReleaseRow,
     RemoteReleases,
 };
+use crate::screens::parse_time;
 
 pub struct ManagerOps {
     manager: Arc<Manager>,
@@ -178,12 +179,44 @@ fn log_query(lines: usize, since: Option<&str>) -> Result<LogQuery, OpsError> {
 
 /// O journal filtra por segundo: a linha do cursor volta junto. Fica só o que é mais novo.
 fn rows_after(page: LogPage, since: Option<&str>) -> Vec<LogRow> {
+    // As instants, not as text: the final zeros are left out, and `.18Z` sorts after `.183Z`.
+    let cursor = since.and_then(parse_time);
     page.lines
         .into_iter()
-        .filter(|line| since.is_none_or(|cursor| line.at.as_str() > cursor))
+        .filter(|line| {
+            cursor.is_none_or(|cursor| parse_time(&line.at).is_none_or(|at| at > cursor))
+        })
         .map(|line| LogRow {
             at: line.at,
             message: line.message,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use hephaestus_api::LogLine;
+
+    use super::*;
+
+    #[test]
+    fn the_cursor_compares_instants_whatever_the_number_of_decimals() {
+        let after = |cursor: &str| -> Vec<String> {
+            let lines = ["16.18Z", "16.183Z", "17Z", "17.1Z"]
+                .map(|end| LogLine {
+                    at: format!("2026-12-27T07:58:{end}"),
+                    message: end.to_string(),
+                })
+                .to_vec();
+            let page = LogPage { lines };
+            rows_after(page, Some(&format!("2026-12-27T07:58:{cursor}")))
+                .into_iter()
+                .map(|row| row.message)
+                .collect()
+        };
+        assert_eq!(after("16.18Z"), ["16.183Z", "17Z", "17.1Z"]);
+        assert_eq!(after("16.183Z"), ["17Z", "17.1Z"]);
+        assert_eq!(after("17Z"), ["17.1Z"]);
+        assert!(after("17.1Z").is_empty());
+    }
 }
