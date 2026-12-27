@@ -65,18 +65,37 @@ impl ServiceManager for FakeServices {
     }
 }
 
-/// Três linhas de journal fixas; respeita só o `lines` do pedido.
-struct FakeLogs;
+/// Três linhas de journal fixas; respeita só o `lines` do pedido. The app `noisy` has as many
+/// lines as asked for. `on_open` runs once, at the next reading.
+#[derive(Default)]
+struct FakeLogs {
+    on_open: OnOpen,
+}
+
+type OnOpen = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
 struct FakeStream(std::collections::VecDeque<LogLine>);
 
 impl LogSource for FakeLogs {
     fn open(
         &self,
-        _unit: &str,
+        unit: &str,
         query: &LogQuery,
         _now_ms: i64,
     ) -> Result<Box<dyn LogStream>, CoreError> {
+        let hook = self.on_open.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
+        if unit.contains("noisy") {
+            let line = |n: usize| LogLine {
+                at: format!("2023-11-14T22:14:{:02}.{:03}Z", n / 1_000, n % 1_000),
+                message: format!("line {n}"),
+            };
+            return Ok(Box::new(FakeStream(
+                (0..query.lines).rev().map(line).collect(),
+            )));
+        }
         let all = [
             ("2023-11-14T22:13:20.000Z", "subiu"),
             ("2023-11-14T22:13:21.000Z", "pronto"),
@@ -117,6 +136,7 @@ struct Harness {
     app: Router,
     manager: Arc<Manager>,
     dir: PathBuf,
+    on_log_open: OnOpen,
 }
 
 impl Drop for Harness {
@@ -188,6 +208,7 @@ fn build_harness_with_peers(
     ));
     std::fs::create_dir_all(&dir).unwrap();
     let clock: Clock = Arc::new(|| 1_700_000_000_000);
+    let on_log_open = OnOpen::default();
     let mut manager = Manager::new(ManagerDeps {
         db: Db::open_in_memory(&clock).unwrap(),
         clock,
@@ -197,7 +218,9 @@ fn build_harness_with_peers(
         reserved_ports: vec![8787],
     })
     .unwrap()
-    .with_log_source(Arc::new(FakeLogs));
+    .with_log_source(Arc::new(FakeLogs {
+        on_open: Arc::clone(&on_log_open),
+    }));
     if history {
         let key = EnvHistoryKey::load_or_create(&dir.join("env-history.key")).unwrap();
         manager = manager.with_env_history(Arc::new(EnvHistory::new(key, 50).unwrap()));
@@ -245,6 +268,7 @@ fn build_harness_with_peers(
         app: hephaestus_painel::router(state),
         manager,
         dir,
+        on_log_open,
     }
 }
 
@@ -785,42 +809,129 @@ async fn logs_page_and_stream_read_through_the_manager() {
     assert!(seen.contains("subiu") && seen.contains("pronto"), "{seen}");
 }
 
+async fn open_logs(h: &Harness, cookie: &str, app: &str) -> axum::response::Response {
+    h.app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/apps/{app}/logs/stream"))
+                .header(COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+/// The task of an ended page notices it on its next turn, so the place takes a moment to be free.
+async fn opens_soon(h: &Harness, cookie: &str, app: &str) -> bool {
+    for _ in 0..50 {
+        if open_logs(h, cookie, app).await.status() == StatusCode::OK {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
 #[tokio::test]
 async fn live_logs_have_a_limit_and_closing_one_frees_its_place() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
-    let cookie = session(&h, "ana").await;
-    let open = || {
-        h.app.clone().oneshot(
-            Request::builder()
-                .uri("/apps/loja/logs/stream")
-                .header(COOKIE, &cookie)
-                .body(Body::empty())
-                .unwrap(),
-        )
-    };
+    let (ana, adm) = (session(&h, "ana").await, session(&h, "adm").await);
     let mut streams = Vec::new();
-    for _ in 0..4 {
-        let response = open().await.unwrap();
+    for _ in 0..3 {
+        let response = open_logs(&h, &ana, "loja").await;
         assert_eq!(response.status(), StatusCode::OK);
         streams.push(response);
     }
     let before = logs_audit_rows(&h);
-    let refused = open().await.unwrap();
-    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let fourth = open_logs(&h, &ana, "loja").await;
+    assert_eq!(fourth.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(logs_audit_rows(&h), before);
 
+    // One user cannot take every place, and there are four in total.
+    let other = open_logs(&h, &adm, "loja").await;
+    assert_eq!(other.status(), StatusCode::OK);
+    let fifth = open_logs(&h, &adm, "loja").await;
+    assert_eq!(fifth.status(), StatusCode::SERVICE_UNAVAILABLE);
+
     streams.pop();
-    let mut status = StatusCode::SERVICE_UNAVAILABLE;
-    for _ in 0..50 {
-        // The task of the closed stream notices it on its next turn.
-        tokio::time::sleep(Duration::from_millis(20)).await;
-        status = open().await.unwrap().status();
-        if status == StatusCode::OK {
-            break;
-        }
+    assert!(opens_soon(&h, &ana, "loja").await);
+}
+
+#[tokio::test]
+async fn a_live_log_page_that_stops_reading_loses_its_place() {
+    let h = default_harness();
+    create_app(&h, "noisy", 3001);
+    let cookie = session(&h, "ana").await;
+    let mut unread = Vec::new();
+    for _ in 0..3 {
+        let response = open_logs(&h, &cookie, "noisy").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        unread.push(response);
     }
-    assert_eq!(status, StatusCode::OK);
+    let refused = open_logs(&h, &cookie, "noisy").await;
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+    // The pages fill their buffer and wait; past the send limit their places are free.
+    tokio::time::pause();
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    tokio::time::advance(Duration::from_secs(11)).await;
+    tokio::time::resume();
+    assert!(opens_soon(&h, &cookie, "noisy").await);
+    drop(unread);
+}
+
+#[tokio::test]
+async fn a_live_log_page_ends_with_the_session() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let csrf = csrf_of(&h, &cookie).await;
+    let (left, stays) = (
+        open_logs(&h, &cookie, "loja").await,
+        open_logs(&h, &session(&h, "ana").await, "loja").await,
+    );
+    let out = post(&h, &cookie, Some(&csrf), "/logout").await;
+    assert_eq!(out.status, StatusCode::SEE_OTHER);
+    let read_to_end = |response: axum::response::Response| {
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            axum::body::to_bytes(response.into_body(), usize::MAX),
+        )
+    };
+    assert!(
+        read_to_end(left).await.is_ok(),
+        "the page outlived its session"
+    );
+    // Another session of the same user goes on.
+    assert!(read_to_end(stays).await.is_err());
+}
+
+#[test]
+fn losing_access_during_a_slow_reading_returns_no_lines() {
+    use hephaestus_painel::AppOps;
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let ops = ManagerOps::new(Arc::clone(&h.manager));
+    let ana = panel_caller("ana");
+    assert_eq!(ops.poll_logs(&ana, "loja", 10, None).unwrap().len(), 3);
+    let manager = Arc::clone(&h.manager);
+    *h.on_log_open.lock().unwrap() = Some(Box::new(move || {
+        manager
+            .change_grants(
+                &root(),
+                &GrantChange::RevokeRole {
+                    subject: "panel:ana".into(),
+                    role: "operator".into(),
+                },
+            )
+            .unwrap();
+    }));
+    assert!(ops.poll_logs(&ana, "loja", 10, None).is_err());
 }
 
 #[tokio::test]

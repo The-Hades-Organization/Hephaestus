@@ -45,7 +45,7 @@ pub use deploy::{
     DeployStrategy, DeployStrategyRequest, DeployStrategyView, DomainRequest, DrainReport,
     GithubOptions, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION, HeaderList, HeaderRequest,
     HeaderView, OptionValue, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList,
-    RemoteReleaseView, RollbackRequest, StrategySource,
+    RemoteReleaseView, RollbackRequest, StrategySource, header_value_has_braces,
 };
 pub use domains::{CertificateState, CertificateView, DomainList, DomainView};
 pub use env::{

@@ -277,9 +277,13 @@ pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
             [
                 header.host.clone(),
                 header.name.clone(),
-                header.value.clone().unwrap_or_else(|| {
-                    tr("(removed from the response)", "(removido da resposta)").to_string()
-                }),
+                match &header.value {
+                    Some(value) if header.is_ignored() => {
+                        tr!("{value} (not applied)", "{value} (não aplicado)")
+                    }
+                    Some(value) => value.clone(),
+                    None => tr("(removed from the response)", "(removido da resposta)").to_string(),
+                },
             ]
         })
         .collect();

@@ -48,6 +48,8 @@ use crate::systemd_dbus::DbusServiceManager;
 /// Teto da espera pela porta do app depois de `restart` e de deploy sem `health_url`.
 const PORT_WAIT: Duration = Duration::from_secs(30);
 const LOGS_REQUEST_MARGIN: Duration = Duration::from_secs(5);
+/// Wait before asking Caddy again for a route that it did not accept.
+const ROUTE_RETRY: Duration = Duration::from_secs(30);
 const BLOCKING_THREADS: usize = 4;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 const STATE_DIR_MODE: u32 = 0o700;
@@ -208,6 +210,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         manager = manager.with_postgres(Arc::new(postgres));
     }
     let state = AppState::new(manager);
+    // Before the reconciliation, which can take long when an app does not start.
+    let routes_task = tokio::spawn(rebuild_routes_with_ignored_headers(state.clone()));
     reconcile_apps(&state).await;
     let scheduler_state = state.clone();
     let limits = Limits {
@@ -319,6 +323,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         }
     }
     sampler_task.abort();
+    routes_task.abort();
     if let Some(task) = &watchdog_task {
         task.abort();
     }
@@ -337,6 +342,52 @@ async fn reconcile_apps(state: &AppState) {
     match state.blocking(|manager| manager.reconcile_desired()).await {
         Ok(started) => tracing::info!(apps = ?started, "startup reconciliation done"),
         Err(error) => tracing::error!(error = ?error, "startup reconciliation failed"),
+    }
+}
+
+/// Caddy keeps the route it has until someone changes it, so the routes of apps with rules that are
+/// no longer applied are sent again, until Caddy accepts them all.
+async fn rebuild_routes_with_ignored_headers(state: AppState) {
+    let mut pending = loop {
+        match state.blocking(|manager| manager.ignored_headers()).await {
+            Ok(found) => break found,
+            Err(error) => {
+                tracing::error!(error = ?error, "could not read the response headers yet");
+                tokio::time::sleep(ROUTE_RETRY).await;
+            }
+        }
+    };
+    for (app, headers) in &pending {
+        tracing::warn!(
+            app = %app,
+            ?headers,
+            "response headers with {{ or }} in the value are not applied; set them again or remove them"
+        );
+    }
+    while !pending.is_empty() {
+        let mut left = Vec::new();
+        for (app, headers) in pending {
+            let name = app.clone();
+            match state
+                .blocking(move |manager| manager.rebuild_route(&name))
+                .await
+            {
+                Ok(true) => {
+                    tracing::info!(app = %app, "route rebuilt without the ignored headers");
+                }
+                Ok(false) => {
+                    tracing::warn!(app = %app, "no route rebuilt: no domain, or Caddy is not configured");
+                }
+                Err(error) => {
+                    tracing::warn!(app = %app, error = ?error, "could not rebuild the route yet");
+                    left.push((app, headers));
+                }
+            }
+        }
+        pending = left;
+        if !pending.is_empty() {
+            tokio::time::sleep(ROUTE_RETRY).await;
+        }
     }
 }
 

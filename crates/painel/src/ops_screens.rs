@@ -3,7 +3,6 @@
 //! app inexistente); a operação em si é decidida de novo pela implementação do `AppOps`.
 
 use std::convert::Infallible;
-use std::sync::Arc;
 use std::time::Duration;
 
 use askama::Template;
@@ -30,6 +29,8 @@ const LOG_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// A conexão se encerra sozinha; o navegador reconecta e a sessão é conferida de novo.
 const LOG_STREAM_MAX_AGE: Duration = Duration::from_secs(30 * 60);
 const LOG_STREAM_BUFFER: usize = 64;
+/// How long a page may take to accept one line before it loses its place.
+const LOG_SEND_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ENV_VALUE_BYTES: usize = 8 * 1024;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
@@ -411,9 +412,78 @@ fn single_line(row: LogRow) -> LogRow {
     }
 }
 
+/// What feeds one live log page.
+struct LogFeed {
+    state: PanelState,
+    /// Of the session that opened the page: the feed ends with it.
+    token: String,
+    caller: Caller,
+    name: String,
+    tx: tokio::sync::mpsc::Sender<Result<Event, Infallible>>,
+}
+
+impl LogFeed {
+    async fn run(self, backlog: Vec<LogRow>) {
+        let mut cursor = backlog.last().map(|row| row.at.clone());
+        let mut rows = backlog;
+        loop {
+            for row in rows {
+                cursor = Some(row.at.clone());
+                if !self.send(row).await {
+                    return;
+                }
+            }
+            tokio::select! {
+                () = self.tx.closed() => return,
+                () = tokio::time::sleep(LOG_POLL_INTERVAL) => {}
+            }
+            if !self.has_session() {
+                return;
+            }
+            let since = cursor.clone();
+            let polled = with_app(
+                &self.state,
+                self.caller.clone(),
+                self.name.clone(),
+                move |ops, caller, app| {
+                    ops.poll_logs(caller, app, LOG_POLL_LINES, since.as_deref())
+                },
+            )
+            .await;
+            let Ok((_, Some(polled))) = polled else {
+                tracing::warn!(app = %self.name, "reading logs ended the stream");
+                return;
+            };
+            rows = polled;
+        }
+    }
+
+    /// `false` ends the feed: the session is over, or the browser left or stopped reading.
+    async fn send(&self, row: LogRow) -> bool {
+        if !self.has_session() {
+            return false;
+        }
+        let event = Event::default()
+            .event("log")
+            .data(log_fragment(&single_line(row)));
+        self.tx
+            .send_timeout(Ok(event), LOG_SEND_TIMEOUT)
+            .await
+            .is_ok()
+    }
+
+    fn has_session(&self) -> bool {
+        self.state
+            .sessions
+            .lookup(&self.token, std::time::Instant::now())
+            .is_some()
+    }
+}
+
 /// `GET /apps/{name}/logs/stream`: SSE. O backlog sai antes de abrir o fluxo, então erro de acesso
 /// ou "indisponível" chega como status HTTP. A tarefa de continuação é dona do canal: termina
-/// quando o navegador desconecta, quando passa de `LOG_STREAM_MAX_AGE` ou quando a leitura falha.
+/// quando o navegador desconecta ou para de ler, quando a sessão acaba, quando passa de
+/// `LOG_STREAM_MAX_AGE` ou quando a leitura falha.
 pub async fn logs_stream(
     State(state): State<PanelState>,
     session: Session,
@@ -421,9 +491,10 @@ pub async fn logs_stream(
 ) -> Result<Response, PanelError> {
     let caller = session.caller()?;
     // Before any read, so that a refused page that keeps retrying costs nothing.
-    let slot = Arc::clone(&state.log_streams)
-        .try_acquire_owned()
-        .map_err(|_| PanelError::Unavailable)?;
+    let slot = state
+        .log_streams
+        .take(&session.info.user)
+        .ok_or(PanelError::Unavailable)?;
     let (_, backlog) = with_app(&state, caller.clone(), name.clone(), |ops, caller, app| {
         ops.logs(caller, app, LOG_BACKLOG_LINES, None)
     })
@@ -431,51 +502,20 @@ pub async fn logs_stream(
     let backlog = backlog.ok_or(PanelError::NotInstalled)?;
 
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, Infallible>>(LOG_STREAM_BUFFER);
-    let mut cursor = backlog.last().map(|row| row.at.clone());
-    let first = backlog
-        .into_iter()
-        .map(single_line)
-        .map(|row| Event::default().event("log").data(log_fragment(&row)))
-        .collect::<Vec<_>>();
-    let poll_state = state.clone();
+    let feed = LogFeed {
+        state,
+        token: session.token().to_string(),
+        caller,
+        name,
+        tx,
+    };
     tokio::spawn(async move {
         let _slot = slot;
-        for event in first {
-            if tx.send(Ok(event)).await.is_err() {
-                return;
-            }
-        }
-        let deadline = tokio::time::Instant::now() + LOG_STREAM_MAX_AGE;
-        loop {
-            tokio::select! {
-                () = tx.closed() => return,
-                () = tokio::time::sleep(LOG_POLL_INTERVAL) => {}
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return;
-            }
-            let since = cursor.clone();
-            let rows = with_app(
-                &poll_state,
-                caller.clone(),
-                name.clone(),
-                move |ops, caller, app| {
-                    ops.poll_logs(caller, app, LOG_POLL_LINES, since.as_deref())
-                },
-            )
-            .await;
-            let Ok((_, Some(rows))) = rows else {
-                tracing::warn!(app = %name, "reading logs ended the stream");
-                return;
-            };
-            for row in rows {
-                cursor = Some(row.at.clone());
-                let row = single_line(row);
-                let event = Event::default().event("log").data(log_fragment(&row));
-                if tx.send(Ok(event)).await.is_err() {
-                    return;
-                }
-            }
+        if tokio::time::timeout(LOG_STREAM_MAX_AGE, feed.run(backlog))
+            .await
+            .is_err()
+        {
+            tracing::debug!("a live log page reached its maximum age");
         }
     });
     Ok(Sse::new(ReceiverStream::new(rx))

@@ -112,6 +112,39 @@ impl Manager {
         self.list_headers(caller, name.as_str())
     }
 
+    /// Apps with stored rules that are no longer applied, each with its `host: header` list.
+    pub fn ignored_headers(&self) -> Result<Vec<(AppName, Vec<String>)>, CoreError> {
+        let mut found = Vec::new();
+        for app in self.db.list_apps()? {
+            let rules: Vec<String> = self
+                .db
+                .list_headers(&app.name)?
+                .iter()
+                .filter(|rule| rule.is_ignored())
+                .map(|rule| format!("{}: {}", rule.host, rule.name))
+                .collect();
+            if !rules.is_empty() {
+                found.push((app.name, rules));
+            }
+        }
+        Ok(found)
+    }
+
+    /// Sends the current route of the app to Caddy, which otherwise keeps the one it has. `false`
+    /// when there is nothing to send: the app is gone or has no domain, or Caddy is not configured.
+    /// `Conflict` while a deploy of the app is running: the deploy may be about to change the route.
+    pub fn rebuild_route(&self, name: &AppName) -> Result<bool, CoreError> {
+        let _guard = match &self.deploy {
+            Some(runtime) => Some(runtime.locks.acquire(name)?),
+            None => None,
+        };
+        let has_caddy = self.deploy.as_ref().is_some_and(|d| d.caddy.is_some());
+        match self.db.get_app(name)? {
+            Some(app) if has_caddy && app.domain.is_some() => self.sync_route(&app).map(|()| true),
+            _ => Ok(false),
+        }
+    }
+
     /// Aplica `write` no banco, refaz a rota e, se o Caddy recusa, restaura os cabeçalhos.
     fn change_headers(
         &self,

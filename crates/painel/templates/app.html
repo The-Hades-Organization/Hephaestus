@@ -105,7 +105,7 @@
 <h3 class="mono grupo-host">{{ group.host }}</h3>
 {% if group.rules.is_empty() %}<p class="legend">{{ crate::tr("No rules: the response goes out as the app sends it.", "Nenhuma regra: a resposta sai como a app a envia.") }}</p>{% else %}
 <ul class="lista">
-{% for rule in group.rules %}<li class="regra"><span class="mono">{{ rule.name }}</span>{% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% else %}<span class="mut">{{ crate::tr("removed from the response", "removido da resposta") }}</span>{% endif %}
+{% for rule in group.rules %}<li class="regra"><span class="mono">{{ rule.name }}</span>{% if let Some(value) = rule.value %}<span class="mono">{{ value }}</span>{% if rule.ignored %} <span class="mut">{{ crate::tr("not applied: { and } are not accepted", "não aplicado: { e } não são aceitos") }}</span>{% endif %}{% else %}<span class="mut">{{ crate::tr("removed from the response", "removido da resposta") }}</span>{% endif %}
 <form hx-post="/apps/{{ name }}/headers/remove" class="inline"><input type="hidden" name="host" value="{{ group.host }}"><input type="hidden" name="name" value="{{ rule.name }}"><button class="btn" type="submit" hx-confirm="{{ crate::tr!("Drop the rule {} of {}?", "Tirar a regra {} de {}?", rule.name, group.host) }}">{{ crate::tr("Drop", "Tirar") }}<span class="sr-only">{{ crate::tr!(" {} of {}", " {} de {}", rule.name, group.host) }}</span></button></form></li>
 {% endfor %}</ul>{% endif %}
 <form hx-post="/apps/{{ name }}/headers">
