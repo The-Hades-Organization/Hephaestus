@@ -1113,7 +1113,20 @@ fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(
             }
         },
     )?;
-    failure.map_or(Ok(()), Err)
+    match failure {
+        Some(error) => Err(error),
+        None => {
+            // Ctrl+C ends the process, so only the daemon gets here.
+            eprintln!(
+                "{}",
+                hephaestus_api::tr(
+                    "the daemon ended the log stream",
+                    "o daemon encerrou o fluxo de logs"
+                )
+            );
+            Ok(())
+        }
+    }
 }
 
 fn follow_line(data: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {

@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The API accepts 3 `logs --follow` at a time, at most 2 for one caller (a peer host counts as one); before, 2 in total. A client that is behind has to catch up or take 64 lines every 10 seconds to keep the stream.
+- `logs --follow` says on stderr when the daemon ends the stream. The exit code is still 0.
+
 ## [0.3.1] - 2026-12-27
 
 Security release. Upgrade now, above all if someone you do not fully trust has `app.manage` on an app, which the `operator` role includes. The database schema and the config file did not change. [The upgrade guide](docs/upgrade.md) says what to check afterwards.

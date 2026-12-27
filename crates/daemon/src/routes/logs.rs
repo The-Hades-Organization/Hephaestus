@@ -1,10 +1,11 @@
-//! `GET /v1/apps/{nome}/logs`: últimas linhas em JSON, ou fluxo SSE com `follow=true`.
+//! `GET /v1/apps/{name}/logs`: the last lines in JSON, or an SSE stream with `follow=true`.
 //!
-//! O fluxo ocupa uma das threads de bloqueio enquanto durar, então o número de acompanhamentos
-//! simultâneos tem teto. A thread para quando o cliente sai (o canal fecha) ou o journal acaba.
+//! The stream takes one of the blocking threads while it lasts, so the number of simultaneous follows
+//! is capped, in total and per caller. The thread stops when the client leaves (the channel closes),
+//! falls behind or loses access, or when the journal ends.
 
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,7 @@ use futures_core::Stream;
 use hephaestus_api::ErrorCode;
 use hephaestus_api::tr;
 use hephaestus_core::CoreError;
+use hephaestus_core::actor::Actor;
 use hephaestus_core::logs::{self, LogQuery, Next, OpenedLogs};
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -26,19 +28,23 @@ use crate::error::ApiError;
 use crate::extract::{ApiQuery, Authed};
 use crate::state::AppState;
 
-/// Acompanhamentos simultâneos: cada um segura uma das quatro threads de bloqueio do daemon.
-pub const MAX_FOLLOWERS: usize = 2;
+/// Simultaneous follows: each one holds one of the five blocking threads of the daemon.
+pub const MAX_FOLLOWERS: usize = 3;
+/// Follows of one caller, so that one caller never takes every place.
+pub const MAX_FOLLOWERS_PER_CALLER: usize = 2;
 const IDLE_TICK: Duration = Duration::from_secs(1);
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const CHANNEL_DEPTH: usize = 64;
-/// A client that takes longer than this to accept a line loses the stream and gives its slot back.
+/// A client that is behind has this long to catch up or to take a whole queue of lines
+/// ([`CHANNEL_DEPTH`]). If it does neither, the stream ends.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause between two tries to hand over a line while the client is behind.
 const FULL_WAIT: Duration = Duration::from_millis(20);
 /// How often a stream checks that the caller still has access.
 const ACCESS_INTERVAL: Duration = Duration::from_secs(2);
 
-static FOLLOWERS: AtomicUsize = AtomicUsize::new(0);
+/// The caller of each open follow.
+static FOLLOWERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 pub fn routes() -> Router<AppState> {
     Router::new().route("/v1/apps/{name}/logs", get(read))
@@ -74,7 +80,7 @@ async fn read(
             .await?;
         return Ok(Json(page).into_response());
     }
-    let slot = FollowSlot::take()?;
+    let slot = FollowSlot::take(&follower_name(&caller.actor))?;
     let manager = state.manager();
     let (viewer, app) = (caller.clone(), name.clone());
     let opened = state
@@ -84,30 +90,41 @@ async fn read(
     Ok(sse(opened, slot, allowed).into_response())
 }
 
-/// Vaga de acompanhamento; devolvida ao soltar.
-struct FollowSlot;
+/// The name that the limit per caller counts. For a peer, the host.
+fn follower_name(actor: &Actor) -> String {
+    match actor {
+        Actor::Peer { host, .. } => format!("peer:{host}"),
+        other => other.to_string(),
+    }
+}
+
+/// A place to follow logs, given back on drop. Holds the name of the caller.
+struct FollowSlot(String);
 
 impl FollowSlot {
-    fn take() -> Result<Self, ApiError> {
-        let taken = FOLLOWERS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < MAX_FOLLOWERS).then_some(n + 1)
-        });
-        match taken {
-            Ok(_) => Ok(Self),
-            Err(_) => Err(ApiError::new(
+    fn take(caller: &str) -> Result<Self, ApiError> {
+        let mut open = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = open.iter().filter(|name| *name == caller).count();
+        if open.len() >= MAX_FOLLOWERS || own >= MAX_FOLLOWERS_PER_CALLER {
+            return Err(ApiError::new(
                 ErrorCode::Conflict,
                 tr(
                     "too many log follows open; try again in a moment",
                     "acompanhamentos de log demais abertos; tente de novo em instantes",
                 ),
-            )),
+            ));
         }
+        open.push(caller.to_string());
+        Ok(Self(caller.to_string()))
     }
 }
 
 impl Drop for FollowSlot {
     fn drop(&mut self) {
-        FOLLOWERS.fetch_sub(1, Ordering::AcqRel);
+        let mut open = FOLLOWERS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(index) = open.iter().position(|name| *name == self.0) {
+            open.swap_remove(index);
+        }
     }
 }
 
@@ -136,8 +153,8 @@ fn sse(
     Sse::new(Receiving(receiver)).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
 }
 
-/// Passa as linhas do journal para o canal até o cliente sair (canal fechado), parar de ler,
-/// perder o acesso ou o fluxo acabar. Roda numa thread de bloqueio do runtime.
+/// Hands the lines of the journal to the channel until the client leaves (channel closed), falls
+/// behind or loses access, or the stream ends. Runs on a blocking thread of the runtime.
 fn pump(
     mut opened: OpenedLogs,
     sender: &mpsc::Sender<Line>,
@@ -146,6 +163,7 @@ fn pump(
     allowed: impl Fn() -> bool,
 ) {
     let mut checked = Instant::now();
+    let mut pace = Pace::new(send_timeout);
     while !sender.is_closed() {
         let next = opened.next(IDLE_TICK);
         if checked.elapsed() >= access_interval {
@@ -159,7 +177,7 @@ fn pump(
                 let Ok(event) = Event::default().json_data(&line) else {
                     break;
                 };
-                if !send_within(sender, Ok(event), send_timeout) {
+                if !pace.send(sender, Ok(event)) {
                     break;
                 }
             }
@@ -173,18 +191,48 @@ fn pump(
     }
 }
 
-/// `false` if the client left or did not make room for the line in time.
-fn send_within(sender: &mpsc::Sender<Line>, line: Line, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    let mut line = line;
-    loop {
-        match sender.try_send(line) {
-            Ok(()) => return true,
-            Err(TrySendError::Full(back)) if Instant::now() < deadline => {
-                line = back;
-                std::thread::sleep(FULL_WAIT);
+/// Watches a client that is behind, that is, one that let the queue fill up.
+struct Pace {
+    limit: Duration,
+    /// When the current period started, and the lines that the client took in it.
+    behind: Option<(Instant, usize)>,
+}
+
+impl Pace {
+    fn new(limit: Duration) -> Self {
+        Self {
+            limit,
+            behind: None,
+        }
+    }
+
+    /// `false` if the client left, or is behind and did not take a whole queue of lines in time.
+    fn send(&mut self, sender: &mpsc::Sender<Line>, line: Line) -> bool {
+        let mut line = line;
+        loop {
+            match sender.try_send(line) {
+                Ok(()) => {
+                    let depth = sender.max_capacity();
+                    if sender.capacity() >= depth.div_ceil(2) {
+                        self.behind = None;
+                    } else if let Some((_, taken)) = &mut self.behind {
+                        *taken += 1;
+                        if *taken >= depth {
+                            self.behind = Some((Instant::now(), 0));
+                        }
+                    }
+                    return true;
+                }
+                Err(TrySendError::Full(back)) => {
+                    let (since, _) = *self.behind.get_or_insert_with(|| (Instant::now(), 0));
+                    if since.elapsed() >= self.limit {
+                        return false;
+                    }
+                    line = back;
+                    std::thread::sleep(FULL_WAIT);
+                }
+                Err(TrySendError::Closed(_)) => return false,
             }
-            Err(_) => return false,
         }
     }
 }
@@ -253,6 +301,36 @@ mod tests {
         assert!(receiver.try_recv().is_err());
     }
 
+    /// Runs `pump` over an endless journal and takes one line every `every`, up to `lines`.
+    /// Gives how many lines arrived.
+    fn read_slowly(every: Duration, lines: usize, limit: Duration) -> usize {
+        let (sender, mut receiver) = mpsc::channel(4);
+        let hour = Duration::from_secs(3_600);
+        let pumping = std::thread::spawn(move || pump(endless(), &sender, limit, hour, || true));
+        let mut taken = 0;
+        while taken < lines && receiver.blocking_recv().is_some() {
+            taken += 1;
+            std::thread::sleep(every);
+        }
+        drop(receiver);
+        pumping.join().unwrap();
+        taken
+    }
+
+    #[test]
+    fn a_client_below_the_minimum_pace_loses_the_stream() {
+        // Each line comes well before the limit, but the queue of 4 does not empty within it.
+        let taken = read_slowly(Duration::from_millis(100), 100, Duration::from_millis(250));
+        assert!(taken < 100, "the client kept the stream");
+    }
+
+    #[test]
+    fn a_client_that_is_behind_but_keeps_reading_stays() {
+        // Slower than FULL_WAIT, so that the queue stays full for longer than the limit.
+        let taken = read_slowly(Duration::from_millis(50), 40, Duration::from_secs(1));
+        assert_eq!(taken, 40);
+    }
+
     #[test]
     fn a_caller_who_lost_access_gets_no_more_lines() {
         let (sender, mut receiver) = mpsc::channel(2);
@@ -262,12 +340,26 @@ mod tests {
     }
 
     #[test]
-    fn follow_slots_are_capped_and_returned() {
-        let first = FollowSlot::take().unwrap();
-        let second = FollowSlot::take().unwrap();
-        assert!(FollowSlot::take().is_err());
+    fn users_of_one_peer_count_as_one_caller() {
+        let role = hephaestus_core::actor::PeerRole::Operator;
+        let ana = Actor::peer("vps2", "ana", role).unwrap();
+        let bia = Actor::peer("vps2", "bia", role).unwrap();
+        let other = Actor::peer("vps3", "ana", role).unwrap();
+        assert_eq!(follower_name(&ana), follower_name(&bia));
+        assert_ne!(follower_name(&ana), follower_name(&other));
+        assert_eq!(follower_name(&Actor::cli("ana").unwrap()), "cli:ana");
+    }
+
+    #[test]
+    fn follow_slots_are_capped_in_total_and_per_caller_and_returned() {
+        let first = FollowSlot::take("cli:ana").unwrap();
+        let second = FollowSlot::take("cli:ana").unwrap();
+        assert!(FollowSlot::take("cli:ana").is_err());
+        let other = FollowSlot::take("mcp:bot").unwrap();
+        assert!(FollowSlot::take("mcp:other").is_err());
         drop(first);
-        let third = FollowSlot::take().unwrap();
-        drop((second, third));
+        let third = FollowSlot::take("cli:ana").unwrap();
+        drop((second, third, other));
+        assert!(FOLLOWERS.lock().unwrap().is_empty());
     }
 }
