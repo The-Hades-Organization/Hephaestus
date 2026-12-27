@@ -238,8 +238,8 @@ const HELP: &[(&str, &str)] = &[
         "Padrão do asset da release para esta máquina",
     ),
     (
-        "Name of the checksums file (default `checksums.txt`)",
-        "Nome do arquivo de checksums (padrão `checksums.txt`)",
+        "Name of the checksums file (default `SHA256SUMS`)",
+        "Nome do arquivo de checksums (padrão `SHA256SUMS`)",
     ),
     (
         "Deletes the stored choice and goes back to the daemon's file (`health_url`, `drain_secs`, `github`)",

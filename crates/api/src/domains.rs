@@ -22,6 +22,9 @@ pub enum CertificateState {
     Untrusted,
     /// Nothing answered TLS at the configured address.
     Unreachable,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl CertificateState {
@@ -35,6 +38,7 @@ impl CertificateState {
             Self::WrongHost => "wrong_host",
             Self::Untrusted => "untrusted",
             Self::Unreachable => "unreachable",
+            Self::Unknown => "unknown",
         }
     }
 }

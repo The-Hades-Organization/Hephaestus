@@ -229,7 +229,8 @@ pub async fn apply(
             status: match step.status {
                 StepStatus::Applied => tr("applied", "aplicado"),
                 StepStatus::Failed => tr("failed", "falhou"),
-                _ => tr("skipped", "pulado"),
+                StepStatus::Skipped => tr("skipped", "pulado"),
+                _ => tr("unknown", "desconhecido"),
             },
             detail: step.detail.unwrap_or_default(),
         })

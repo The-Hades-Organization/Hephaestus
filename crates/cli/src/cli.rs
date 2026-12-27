@@ -201,7 +201,7 @@ pub struct DeployOptionsArgs {
     /// Pattern of the release asset for this machine.
     #[arg(long, requires = "github_repo")]
     pub asset_pattern: Option<String>,
-    /// Name of the checksums file (default `checksums.txt`).
+    /// Name of the checksums file (default `SHA256SUMS`).
     #[arg(long, requires = "github_repo")]
     pub checksums_name: Option<String>,
     /// Deletes the stored choice and goes back to the daemon's file (`health_url`, `drain_secs`,

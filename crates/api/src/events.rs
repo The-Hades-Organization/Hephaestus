@@ -41,6 +41,9 @@ pub enum EventKind {
     /// Blue/green deploy: the old release was drained and stopped; the port of the new one is now
     /// the app's port.
     DeployDrained,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl EventKind {
@@ -81,6 +84,7 @@ impl EventKind {
             Self::DeployStaged => "deploy_staged",
             Self::DeploySwitched => "deploy_switched",
             Self::DeployDrained => "deploy_drained",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -105,7 +109,8 @@ impl EventKind {
             | Self::EnvChanged
             | Self::DeployStaged
             | Self::DeploySwitched
-            | Self::DeployDrained => false,
+            | Self::DeployDrained
+            | Self::Unknown => false,
         }
     }
 }

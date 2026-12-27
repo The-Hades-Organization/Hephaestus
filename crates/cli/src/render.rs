@@ -586,7 +586,8 @@ pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
     let source = match view.source {
         StrategySource::Chosen => tr("chosen", "escolhida"),
         StrategySource::Config => tr("from the configuration file", "do arquivo de configuração"),
-        _ => tr("default", "padrão"),
+        StrategySource::Default => tr("default", "padrão"),
+        _ => tr("unknown", "desconhecida"),
     };
     let mut text = tr!(
         "deploy strategy: {} ({source})",
@@ -614,14 +615,15 @@ pub fn deploy_options_view(view: &hephaestus_api::DeployOptionsView) -> String {
     let source = |source: StrategySource| match source {
         StrategySource::Chosen => tr("chosen", "escolhida"),
         StrategySource::Config => tr("from the configuration file", "do arquivo de configuração"),
-        _ => tr("default", "padrão"),
+        StrategySource::Default => tr("default", "padrão"),
+        _ => tr("unknown", "desconhecida"),
     };
     let github = match &view.github.value {
         Some(github) => format!(
             "{} ({}, checksums {})",
             github.repo,
             github.asset_pattern,
-            github.checksums_name.as_deref().unwrap_or("checksums.txt")
+            github.checksums_name.as_deref().unwrap_or("SHA256SUMS")
         ),
         None => tr("not set", "não definida").to_string(),
     };

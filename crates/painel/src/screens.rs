@@ -77,6 +77,8 @@ enum RowClass {
     NearLimit,
     Active,
     Stopped,
+    /// The state could not be read, or comes from a newer host.
+    Unknown,
 }
 
 impl RowClass {
@@ -87,6 +89,7 @@ impl RowClass {
             Self::NearLimit => "warn",
             Self::Active => "ok",
             Self::Stopped => "idle",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -239,8 +242,9 @@ fn row_class(app: &AppView) -> RowClass {
         ObservedState::Failed => RowClass::Failed,
         ObservedState::Transitioning => RowClass::Restarting,
         ObservedState::Stopped => RowClass::Stopped,
-        _ if near_limit(app) => RowClass::NearLimit,
-        _ => RowClass::Active,
+        ObservedState::Running if near_limit(app) => RowClass::NearLimit,
+        ObservedState::Running => RowClass::Active,
+        _ => RowClass::Unknown,
     }
 }
 
@@ -759,14 +763,15 @@ pub async fn fleet(
         count,
         current: key == wanted,
     });
-    // Order: failed, restarting, near the limit, active, stopped (stable inside each group).
+    // Order: failed, restarting, near the limit, unknown, active, stopped (stable inside each group).
     let mut ordered: Vec<(RowClass, &AppView)> = classes.iter().copied().zip(apps.iter()).collect();
     ordered.sort_by_key(|(class, _)| match class {
         RowClass::Failed => 0,
         RowClass::Restarting => 1,
         RowClass::NearLimit => 2,
-        RowClass::Active => 3,
-        RowClass::Stopped => 4,
+        RowClass::Unknown => 3,
+        RowClass::Active => 4,
+        RowClass::Stopped => 5,
     });
     let rows = ordered
         .into_iter()
@@ -984,7 +989,8 @@ async fn strategy_panel(
         hephaestus_api::StrategySource::Config => {
             tr("from the configuration file", "do arquivo de configuração")
         }
-        _ => tr("default", "padrão"),
+        hephaestus_api::StrategySource::Default => tr("default", "padrão"),
+        _ => tr("unknown", "desconhecida"),
     };
     let fallback = view
         .effective
@@ -1017,7 +1023,8 @@ fn source_label(source: hephaestus_api::StrategySource) -> &'static str {
         hephaestus_api::StrategySource::Config => {
             tr("from the configuration file", "do arquivo de configuração")
         }
-        _ => tr("default", "padrão"),
+        hephaestus_api::StrategySource::Default => tr("default", "padrão"),
+        _ => tr("unknown", "desconhecida"),
     }
 }
 
@@ -1497,6 +1504,23 @@ mod tests {
     fn instance_summary_is_empty_for_a_single_instance() {
         assert_eq!(instance_summary(&app_with(&[ObservedState::Running])), "");
         assert_eq!(instance_summary(&app_with(&[])), "");
+    }
+
+    #[test]
+    fn an_unknown_state_is_not_shown_as_a_healthy_row() {
+        let mut app = app_with(&[]);
+        app.memory_bytes = None;
+        app.observed_state = ObservedState::Running;
+        assert_eq!(row_class(&app).css(), "ok");
+        app.observed_state = ObservedState::Unknown;
+        assert_eq!(row_class(&app).css(), "unknown");
+    }
+
+    #[test]
+    fn an_unknown_strategy_source_is_not_shown_as_the_default() {
+        use hephaestus_api::StrategySource;
+        assert_eq!(source_label(StrategySource::Default), "default");
+        assert_eq!(source_label(StrategySource::Unknown), "unknown");
     }
 
     #[test]

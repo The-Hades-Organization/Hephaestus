@@ -17,6 +17,7 @@ pub enum AvailabilityState {
     /// The desired state is stopped: there is nothing to check and it does not count as downtime.
     Stopped,
     /// No check recorded yet.
+    #[serde(other)]
     Unknown,
 }
 
@@ -53,6 +54,9 @@ pub enum ProbeKind {
     Tcp,
     /// Did not get to check: the unit was not active.
     Unit,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ProbeKind {
@@ -61,6 +65,7 @@ impl ProbeKind {
             Self::Http => "http",
             Self::Tcp => "tcp",
             Self::Unit => "unit",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -84,6 +89,9 @@ pub enum CheckResult {
     Failed,
     /// The app was meant to be stopped: no check, not counted in the availability.
     Stopped,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl CheckResult {
@@ -92,6 +100,7 @@ impl CheckResult {
             Self::Ok => "ok",
             Self::Failed => "failed",
             Self::Stopped => "stopped",
+            Self::Unknown => "unknown",
         }
     }
 

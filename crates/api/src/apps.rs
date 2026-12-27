@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 pub enum DesiredState {
     Running,
     Stopped,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// State read from systemd. `Unknown` when the unit does not exist or systemd did not answer.
@@ -17,6 +20,7 @@ pub enum ObservedState {
     Stopped,
     Failed,
     Transitioning,
+    #[serde(other)]
     Unknown,
 }
 

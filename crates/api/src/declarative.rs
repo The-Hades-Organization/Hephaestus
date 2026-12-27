@@ -21,6 +21,9 @@ pub enum ChangeAction {
     Remove,
     /// Already as the file describes.
     Unchanged,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ChangeAction {
@@ -30,6 +33,7 @@ impl ChangeAction {
             Self::Change => "change",
             Self::Remove => "remove",
             Self::Unchanged => "unchanged",
+            Self::Unknown => "unknown",
         }
     }
 
@@ -98,6 +102,9 @@ pub enum StepStatus {
     /// Not applicable through the API (see `FieldChange::note`) or stopped by an earlier step.
     Skipped,
     Failed,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -151,7 +151,10 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
         Some(ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid) => EXIT_VERIFICATION_FAILED,
         Some(ErrorCode::Conflict | ErrorCode::GrantRejected) => EXIT_CONFLICT,
         Some(
-            ErrorCode::Timeout | ErrorCode::SystemdUnavailable | ErrorCode::UpstreamUnavailable,
+            ErrorCode::Timeout
+            | ErrorCode::SystemdUnavailable
+            | ErrorCode::UpstreamUnavailable
+            | ErrorCode::RateLimited,
         ) => EXIT_UNAVAILABLE,
         Some(ErrorCode::StartLimitHit) => EXIT_START_LIMIT,
         Some(ErrorCode::Internal) => EXIT_INTERNAL,
@@ -162,7 +165,7 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
             401 | 403 => EXIT_DENIED,
             404 => EXIT_NOT_FOUND,
             409 => EXIT_CONFLICT,
-            408 | 503 => EXIT_UNAVAILABLE,
+            408 | 429 | 503 => EXIT_UNAVAILABLE,
             _ => EXIT_INTERNAL,
         },
     }
@@ -226,6 +229,7 @@ mod tests {
             ("checksum_mismatch", EXIT_VERIFICATION_FAILED),
             ("signature_invalid", EXIT_VERIFICATION_FAILED),
             ("upstream_unavailable", EXIT_UNAVAILABLE),
+            ("rate_limited", EXIT_UNAVAILABLE),
             ("header_not_allowed", EXIT_INVALID_REQUEST),
             ("header_value_invalid", EXIT_INVALID_REQUEST),
         ];
@@ -273,6 +277,7 @@ mod tests {
     fn unknown_code_from_a_newer_daemon_falls_back_to_the_status() {
         assert_eq!(server(404, "novo_codigo").exit_code(), EXIT_NOT_FOUND);
         assert_eq!(server(409, "novo_codigo").exit_code(), EXIT_CONFLICT);
+        assert_eq!(server(429, "novo_codigo").exit_code(), EXIT_UNAVAILABLE);
         assert_eq!(server(502, "novo_codigo").exit_code(), EXIT_INTERNAL);
     }
 

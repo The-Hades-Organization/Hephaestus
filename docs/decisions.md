@@ -144,9 +144,10 @@ routes, so authorization, the 404 for hidden apps and auditing are the same as o
 
 - **Actor.** Over stdio (`hephaestus mcp`) the gateway talks through the unix socket and the actor is the
   socket's (`cli:`). Over HTTP (`/mcp`) the actor is `mcp:<token-name>`; a panel token gets 403 on `/mcp`.
-- **Confirmation.** `stop_app` and `restart_app` require `confirm` equal to the app name. Without it, the MCP
-  calls `POST /v1/mcp/refusals`, which records the refusal with the attempted operation and `result`
-  `invalid_request` (there is no `Operation` of its own for a refusal) and returns a tool error to the agent.
+- **Confirmation.** `stop_app` and `restart_app` require `confirm` equal to the app name. Without it,
+  the agent gets a tool error. Over HTTP, the MCP also calls `POST /v1/mcp/refusals`, which records the refusal
+  with the attempted operation and `result` `invalid_request` (there is no `Operation` of its own for a refusal).
+  Over stdio nothing is recorded: that route only takes an `mcp:` actor.
 - **Stateless.** The HTTP transport keeps no session (`NeverSessionManager`, JSON responses). Each request is
   independent and authenticated by its Bearer token.
 - **`list_audit` filters** (`actor`, `operation`, `outcome`) apply to the returned page; the API only has

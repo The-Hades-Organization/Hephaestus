@@ -1,8 +1,12 @@
 //! Hephaestus HTTP contract, version `/v1`.
 //!
-//! Evolution rules (`docs/architecture.md`): a new field is optional (`#[serde(default)]`), an enum
-//! only gains variants, and removing something or changing its meaning requires `/v2`. The types do
-//! not depend on the domain: the daemon converts.
+//! Evolution rules (`docs/compatibility.md`): a new field is optional (`#[serde(default)]`), an enum
+//! only gains variants, and removing something or changing its meaning requires a major version. An
+//! enum that only comes in responses reads a value it does not know as `Unknown`, so that a client can
+//! talk to a newer daemon. One that a request also carries has no such variant: the daemon refuses it.
+//! Of those, the ones that responses also carry (`DeployStrategy`, `EffectView`, `GrantSubject`) gain no
+//! variant within a major version.
+//! The types do not depend on the domain: the daemon converts.
 
 mod apps;
 mod audit;
@@ -64,3 +68,44 @@ pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequ
 
 /// Prefix of all routes of this version.
 pub const API_PREFIX: &str = "/v1";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_response_value_from_a_newer_version_is_read_as_unknown() {
+        macro_rules! unknown {
+            ($($name:ident),+ $(,)?) => {
+                $(assert_eq!(
+                    serde_json::from_str::<$name>("\"from_the_future\"").unwrap(),
+                    $name::Unknown,
+                    stringify!($name)
+                );)+
+            };
+        }
+        unknown!(
+            AvailabilityState,
+            BackupKind,
+            CertificateState,
+            ChangeAction,
+            CheckResult,
+            DeployOutcome,
+            DesiredState,
+            EnvOrigin,
+            ErrorCode,
+            EventKind,
+            HealthResult,
+            ObservedState,
+            ProbeKind,
+            StepStatus,
+            StrategySource,
+        );
+    }
+
+    #[test]
+    fn a_request_value_that_does_not_exist_is_refused() {
+        assert!(serde_json::from_str::<ControlAction>("\"from_the_future\"").is_err());
+        assert!(serde_json::from_str::<DeployStrategy>("\"from_the_future\"").is_err());
+    }
+}
