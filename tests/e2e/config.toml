@@ -1,4 +1,4 @@
-# Config do daemon no e2e: root pelo socket, Caddy e Postgres locais, sem painel.
+# Daemon config of the e2e: root over the socket, local Caddy and Postgres, no panel users.
 socket_allowed_uids = [0]
 http_port = 8787
 panel_secure_cookie = false

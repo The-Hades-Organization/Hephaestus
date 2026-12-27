@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Cliente MCP mínimo do e2e: `hephaestus mcp` por stdio, uma ferramenta de leitura e duas de escrita.
+"""Minimal MCP client of the e2e: `hephaestus mcp` over stdio, one read tool and two writes.
 
-Uso: mcp.py <app>. Sai com 1 na primeira asserção que falhar.
+Usage: mcp.py <app>. Exits with 1 at the first assertion that fails. mcp_tools.py calls every tool.
 """
 import json
 import subprocess

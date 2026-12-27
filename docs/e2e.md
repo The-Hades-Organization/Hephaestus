@@ -1,7 +1,7 @@
 # End-to-end test
 
-The workflow `.github/workflows/e2e.yml` installs Hephaestus on an `ubuntu-24.04` runner (systemd and root)
-and walks through the life cycle of a real app. It runs on `pull_request`, on `push` to `main`, and on demand
+The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with systemd and root,
+`ubuntu-24.04` (x86_64) and `ubuntu-24.04-arm` (aarch64), and walks through the life cycle of a real app. It runs on `pull_request`, on `push` to `main`, and on demand
 (`workflow_dispatch`). The target is to finish in about 8 minutes.
 
 ## What it covers
@@ -9,12 +9,13 @@ and walks through the life cycle of a real app. It runs on `pull_request`, on `p
 ### Setup
 
 - **Install:** the previous release's binary, downloaded and checked against a fixed SHA-256, then upgraded to the
-  build under test (see "Upgrade" below); the unit from `packaging/hephaestus.service` (with `MemoryMax=64M`),
+  build under test (see "Upgrade" below); the unit file of that release (with `MemoryMax=64M`),
   Postgres 16 over a socket only (role `hephaestus` SUPERUSER, `root` mapped by peer), and Caddy with a JSON
-  config (admin on `127.0.0.1:2019`, server on `:18080`, no TLS).
+  config (admin on `127.0.0.1:2019`, server on `:18080` without TLS, server on `127.0.0.1:18443` with a
+  certificate of its internal authority).
 - **Test app** (`tests/e2e/app/ola.rs`, standard library only): answers `<MESSAGE> <version>` on `PORT`. The
-  version and a wait before the port opens are compiled in. The script uses `v1`, `v2` and a variant that
-  waits 5 s.
+  version and a wait before the port opens are compiled in. The scripts use `v1`, `v2`, a variant that
+  waits 5 s and one that exits at startup. It logs the path of each request.
 
 ### Upgrade
 
@@ -22,6 +23,7 @@ and walks through the life cycle of a real app. It runs on `pull_request`, on `p
 releases, a database with a backup, env history, a role, a grant, a revoked panel user and the audit trail. It checks
 that:
 
+- the unit file of 0.2.0 is replaced by the new one, which is then in use;
 - the app keeps its process while the daemon is replaced, and the state and the trail survive;
 - the revoked role does not come back, and the panel still accepts the old password hash;
 - env versions and database backups of the previous release can be restored, and the database password can be changed;
@@ -29,10 +31,9 @@ that:
 - a response header value with braces, stored by the previous release, leaves the Caddy route and is named in the
   journal;
 - the previous release refuses the database of the new one;
-- restoring the copy brings the previous release back.
+- restoring the copy brings the previous release back, with the new unit file and with its own.
 
-`run.sh` then runs on the upgraded install. The unit file is the new one from the start, because the
-guide says that it also works with the previous version. Replacing the unit file of an older install is not tested.
+`run.sh` then runs on the upgraded install.
 
 ### Script
 
@@ -75,8 +76,26 @@ guide says that it also works with the previous version. Replacing the unit file
   `untrusted`, with the issuer, and `missing`.
 - **Safe migration.** With `migration_lint = "block"`, a real Eugene refuses an index without `CONCURRENTLY` and
   accepts the same index with it, and `migration_lock_timeout_ms` shows up in Postgres as `lock_timeout`.
-- **On failure**, the artifact `e2e-diagnostico` carries the journal of the daemon, Caddy and the apps, and the
+- **On failure**, the artifact `e2e-diagnostico-<arch>` carries the journal of the daemon, Caddy and the apps, and the
   audit trail (`tests/e2e/coleta.sh`).
+
+### Proofs that need a real host
+
+`tests/e2e/proofs.sh` runs last:
+
+- **Activation by systemd.** Each deploy is a new instance of the unit, running the binary of the new release with the
+  app's account. A release that exits at startup is rolled back, and a killed process comes back.
+- **Env history.** No value is on disk in the clear, in the database or its journal, with the daemon running or stopped.
+  Another key does not open a version, and neither does the content of one version put in the place of another.
+- **journald.** `logs` has the lines of that app only, `--since` cuts, and a line that another process forged with the
+  name of the unit stays out. `--follow` delivers new lines, refuses a third stream of one caller and gives the place
+  back.
+- **TLS.** The app answers over HTTPS with a certificate from Caddy's internal authority, which `curl` checks against
+  that authority and refuses without it. `domain list` gives the expiry of the certificate that is served.
+- **Database restore.** Rows, a view, indexes, a sequence and the owner come back from a backup. A cut backup file
+  changes nothing, and the app comes back.
+- **MCP.** `tests/e2e/mcp_tools.py` calls every tool over stdio, and checks that the list matches [mcp.md](mcp.md). The
+  two GitHub tools are only called on an app without a source, which they refuse.
 
 ## Running locally
 
@@ -89,11 +108,15 @@ mkdir -p target/e2e-apps
 E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
 E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
 E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento
-# To skip the upgrade, set HEPH_BIN to target/release/hephaestus and leave upgrade.sh out.
-sudo HEPH_BIN="$PWD/target/hephaestus-previous" tests/e2e/setup.sh   # the previous release's binary
+E2E_VERSAO=broken E2E_BROKEN=1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-broken
+git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
+# To skip the upgrade, set HEPH_BIN to target/release/hephaestus and leave HEPH_UNIT and upgrade.sh out.
+sudo HEPH_BIN="$PWD/target/hephaestus-previous" HEPH_UNIT="$PWD/target/hephaestus-previous.service" \
+  tests/e2e/setup.sh   # the binary and the unit file of 0.2.0
 sudo HEPH_ANTIGO="$PWD/target/hephaestus-previous" HEPH_NOVO="$PWD/target/release/hephaestus" \
   APPS_DIR="$PWD/target/e2e-apps" tests/e2e/upgrade.sh
 sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/run.sh
+sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/proofs.sh
 ```
 
 It needs `jq`, `curl` and `python3`. The setup is not idempotent: recreate the VM to run it again.

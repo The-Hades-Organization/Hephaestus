@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Teste do env do app em tools/migracao (apply_app_env) contra o hephaestus REAL: daemon e app de teste
-# reais. Roda como root, depois do setup.sh. Nenhum valor de variável é impresso.
+# Test of the app env in tools/migracao (apply_app_env) against the REAL hephaestus: a real daemon and test
+# app. Runs as root, after setup.sh. No value of a variable is printed.
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,7 +16,7 @@ limpa() {
 }
 trap limpa EXIT
 
-# O APPS_DIR do roteiro do e2e é outro (binários de teste): aqui é o diretório dos apps do daemon.
+# The APPS_DIR of the e2e script is another one (test binaries): here it is the apps directory of the daemon.
 export APPS_DIR=/srv/apps WORK_DIR="${TMP}/work" APP APP_PORT="${PORTA}" HPH=hephaestus
 mkdir -p "${WORK_DIR}"
 # shellcheck source=../../tools/migracao/lib.sh
