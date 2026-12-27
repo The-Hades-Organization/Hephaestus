@@ -68,6 +68,8 @@ that:
   - The trail has `app.remove` and `audit verify` stays green.
 - **App migration.** An app with `migrate` in the daemon's config is deployed, and the command runs as the app's
   user under the packaged unit.
+- **Safe migration.** With `migration_lint = "block"`, a real Eugene refuses an index without `CONCURRENTLY` and
+  accepts the same index with it, and `migration_lock_timeout_ms` shows up in Postgres as `lock_timeout`.
 - **On failure**, the artifact `e2e-diagnostico` carries the journal of the daemon, Caddy and the apps, and the
   audit trail (`tests/e2e/coleta.sh`).
 

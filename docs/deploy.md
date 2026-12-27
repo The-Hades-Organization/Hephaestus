@@ -324,6 +324,8 @@ health_timeout_secs = 5         # 1 to 60, per attempt
 health_attempts = 10            # 1 to 120
 health_interval_secs = 1        # 1 to 30
 migration_timeout_secs = 120    # 1 to 3600
+migration_lock_timeout_ms = 0   # 0 to 600000; 0 sets no lock_timeout
+eugene_path = "/usr/local/bin/eugene"   # used only by apps with migration_sql
 queue_wait_secs = 60            # 0 to 600; 0 turns the queue off (immediate 409)
 queue_max = 4                   # 0 to 16 deploys waiting per app
 caddy_admin_url = "http://127.0.0.1:2019"   # loopback only
@@ -341,6 +343,10 @@ strategy = "blue_green"         # or "restart"; without it, blue_green with a he
 drain_secs = 10                 # overrides [deploy] drain_secs for this app
 migrate = ["./migrar", "up"]    # argv, no shell; cannot be empty
 migration_timeout_secs = 300
+migration_lock_timeout_ms = 2000            # overrides [deploy]; 0 turns it off for this app
+migration_sql = ["./migrar", "--print"]     # prints the pending SQL, for Eugene to check
+migration_lint = "block"                    # or "warn", the default with migration_sql
+migration_lint_ignore = ["W12"]             # Eugene hint ids
 ```
 
 An app's `health_url`, `drain_secs` and GitHub source can also be chosen at runtime:
@@ -365,6 +371,51 @@ When the migration itself fails there is no deploy report, and the output goes t
 
 Once the migration's process exits, the daemon waits at most 1 s for the rest of the output. A background
 process that the migration leaves behind does not hold the deploy, and loses its stdout and stderr.
+
+#### Lock timeout
+
+A schema change that waits for a lock also holds up every query that arrives after it. With
+`migration_lock_timeout_ms`, Postgres cancels the statement that waits longer than that, the migration fails and
+the deploy is refused with the old release still in the air. The daemon passes the limit in two variables:
+
+- `PGOPTIONS`, with `-c lock_timeout=<ms>` after whatever the app's `env` already has there. `psql` and the
+  clients based on libpq read it. An `options=` inside `DATABASE_URL` replaces it.
+- `HEPHAESTUS_LOCK_TIMEOUT_MS`, for a migration whose driver ignores `PGOPTIONS`. In that case the migration has
+  to run `SET lock_timeout` itself.
+
+The limit is off by default, because a connection pooler can refuse a client that sends startup options.
+
+#### Check with Eugene
+
+[Eugene](https://github.com/kaaveland/eugene) reads SQL and points out statements that block a table in
+production, such as an index created without `CONCURRENTLY`. Install its binary at `eugene_path`; the daemon does
+not download it. The tests use version 0.8.5.
+
+A release is one binary, so the daemon cannot see the SQL inside it. `migration_sql` is a command that prints the
+SQL that `migrate` is about to run. It runs before the migration, with the same account, `env`, directory and
+timeout, and must not change anything. Its output is limited to 1 MiB. Printing nothing means that no migration
+is pending, and there is nothing to check. Eugene receives that SQL on stdin, with the
+account of the app and an empty environment.
+
+| `migration_lint` | A finding | A check that could not run |
+|---|---|---|
+| `warn` (default) | The deploy goes on; the finding comes back in `migration_check` | The same, with the reason |
+| `block` | The deploy is refused before the migration | The deploy is refused before the migration |
+
+A check that could not run is a missing Eugene, a command that failed, or SQL that Eugene could not parse. The
+details of the last two are in the daemon's log. Eugene reads every `${name}` in the SQL as a placeholder and fails
+when it finds one.
+
+To accept a hint, list it in `migration_lint_ignore`. A comment such as `-- eugene: ignore E6` in the SQL also works,
+but it applies to all the pending SQL, not to one statement, and Eugene reads only the first of these comments. A
+comment in one migration can therefore hide a finding in another one that runs in the same deploy.
+
+With a lock timeout configured, hint E9 (dangerous lock without a timeout) is ignored. Make sure that your migration
+tool honors the timeout, as explained above. A lock timeout can also cancel `CREATE INDEX CONCURRENTLY` and leave an
+invalid index behind: drop it before you run the migration again, because `IF NOT EXISTS` would keep it.
+
+Eugene does not know the size of the tables and reads the SQL without a database. No findings does not mean that
+the migration is safe.
 
 ## Deploy pulled from GitHub Releases
 

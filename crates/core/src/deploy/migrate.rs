@@ -2,7 +2,7 @@
 //! Sem shell (argv direto), com timeout e saída capturada com teto.
 
 use std::fs::File;
-use std::io::{ErrorKind, Read};
+use std::io::{ErrorKind, Read, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -18,12 +18,22 @@ use crate::error::CoreError;
 /// Teto do que é lido de cada fluxo e do resumo que volta para quem pediu o deploy.
 const CAPTURE_CAP: usize = 16 * 1024;
 const SUMMARY_CAP: usize = 1024;
+/// SQL larger than this is not checked: the text and Eugene count against the daemon's `MemoryMax`.
+const SQL_CAP: usize = 1024 * 1024;
+/// Eugene needs no more than this to parse the SQL; the whole migration timeout still applies.
+const LINT_TIMEOUT: Duration = Duration::from_secs(60);
+/// Findings kept from one check; a migration with more than this is read in Eugene itself.
+const MAX_FINDINGS: usize = 50;
+/// Eugene's hint for a dangerous lock without a timeout. The daemon already sets the timeout.
+const HINT_NO_LOCK_TIMEOUT: &str = "E9";
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const POLL_INTERVAL_NS: i64 = 25_000_000;
 /// Quanto esperar pelo fim da saída depois que o processo da migração terminou.
 const DRAIN_GRACE: Duration = Duration::from_secs(1);
 /// Valor do `env` com menos que isto não é tratado como segredo na saída.
 const MIN_SECRET_LEN: usize = 6;
+/// Lock timeout in milliseconds, for a migration whose driver ignores `PGOPTIONS`.
+const ENV_LOCK_TIMEOUT: &str = "HEPHAESTUS_LOCK_TIMEOUT_MS";
 
 pub struct MigrationRun {
     /// `argv[0]` relativo é resolvido dentro da release; absoluto vale como está.
@@ -34,6 +44,26 @@ pub struct MigrationRun {
     pub timeout: Duration,
     /// `(uid, gid)` da app: a migração roda com a conta dela, não com a do daemon.
     pub run_as: Option<(u32, u32)>,
+    /// How long a statement may wait for a lock before Postgres cancels it.
+    pub lock_timeout: Option<Duration>,
+}
+
+/// The check that runs before the migration: `sql` prints the pending SQL and Eugene reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationCheck {
+    /// Command that prints the pending SQL, resolved like the migration's `argv`.
+    pub sql: Vec<String>,
+    pub eugene: PathBuf,
+    /// Eugene hint ids that do not count as findings.
+    pub ignore: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckOutcome {
+    /// Eugene read the SQL. An empty list means that it found nothing.
+    Checked(Vec<String>),
+    /// The SQL could not be checked, and why.
+    Failed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,56 +77,26 @@ pub struct MigrationReport {
 /// Atrás de trait para testar sem processos.
 pub trait MigrationRunner: Send + Sync {
     fn run(&self, run: &MigrationRun) -> Result<MigrationReport, CoreError>;
+
+    /// Checks the pending SQL without running the migration. `run` gives the context (release,
+    /// account, `env`, timeout); its `argv` is not used.
+    fn check(&self, run: &MigrationRun, check: &MigrationCheck) -> CheckOutcome;
 }
 
 pub struct CommandMigration;
 
 impl MigrationRunner for CommandMigration {
     fn run(&self, run: &MigrationRun) -> Result<MigrationReport, CoreError> {
-        let (program, args) = run
-            .argv
-            .split_first()
-            .ok_or_else(|| CoreError::invalid("comando de migração vazio"))?;
-        let program = resolve_program(&run.release_dir, program);
         let env = read_env_file(&run.env_file);
-        let mut command = Command::new(&program);
-        command
-            .args(args)
-            .current_dir(&run.release_dir)
-            .env_clear()
-            .envs(env.iter().map(|(key, value)| (key, value)))
-            .env("PORT", run.port.to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
-        if let Some((uid, gid)) = run.run_as {
-            // `gid` antes de `uid`: depois de largar o root o processo não poderia mais trocar o grupo.
-            command.gid(gid).uid(uid);
-        }
-        let mut child = command.spawn().map_err(|error| {
-            CoreError::Conflict(format!("não consegui iniciar a migração: {error}"))
-        })?;
-        let mut streams: Vec<Capture> = [
-            child.stdout.take().map(OwnedFd::from),
-            child.stderr.take().map(OwnedFd::from),
-        ]
-        .into_iter()
-        .flatten()
-        .map(Capture::new)
-        .collect();
-
-        let outcome = supervise(&mut child, &mut streams, run.timeout);
-        if outcome.is_err() {
-            // Sem isto a migração seguiria rodando com a trava da app já solta.
-            stop(&mut child);
-        }
-        let status = outcome?;
-        let captured: Vec<String> = streams
-            .into_iter()
-            .map(|s| redact(&String::from_utf8_lossy(&s.kept), &env, s.truncated))
-            .collect();
-        let output = summarize(&captured.concat());
+        let mut command = app_command(run, &run.argv, &env)?;
+        let (status, streams) =
+            execute(&mut command, None, run.timeout, CAPTURE_CAP).map_err(|error| match error {
+                ExecError::Spawn(error) => {
+                    CoreError::Conflict(format!("não consegui iniciar a migração: {error}"))
+                }
+                ExecError::Io(error) => error,
+            })?;
+        let output = captured_text(&streams, &env);
         let (success, reason) = match status {
             Some(status) if status.success() => (true, None),
             Some(status) => (false, Some(format!("a migração saiu com {status}"))),
@@ -114,6 +114,209 @@ impl MigrationRunner for CommandMigration {
             reason,
         })
     }
+
+    fn check(&self, run: &MigrationRun, check: &MigrationCheck) -> CheckOutcome {
+        match pending_sql(run, check).and_then(|sql| lint(run, check, sql)) {
+            Ok(findings) => CheckOutcome::Checked(findings),
+            Err(reason) => CheckOutcome::Failed(reason),
+        }
+    }
+}
+
+/// Command of the release with the app's account and `env`, and nothing else from the daemon.
+fn app_command(
+    run: &MigrationRun,
+    argv: &[String],
+    env: &[(String, String)],
+) -> Result<Command, CoreError> {
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| CoreError::invalid("comando de migração vazio"))?;
+    let mut command = Command::new(resolve_program(&run.release_dir, program));
+    command
+        .args(args)
+        .current_dir(&run.release_dir)
+        .env_clear()
+        .envs(env.iter().map(|(key, value)| (key, value)))
+        .env("PORT", run.port.to_string());
+    if let Some(limit) = run.lock_timeout {
+        let ms = limit.as_millis();
+        // libpq and most drivers read `PGOPTIONS`; the last `-c` of a setting is the one that counts.
+        let own = env.iter().rev().find(|(key, _)| key == "PGOPTIONS");
+        let own = own.map_or("", |(_, value)| value.as_str());
+        let options = format!("{own} -c lock_timeout={ms}");
+        command
+            .env("PGOPTIONS", options.trim_start())
+            .env(ENV_LOCK_TIMEOUT, ms.to_string());
+    }
+    drop_privileges(&mut command, run.run_as);
+    Ok(command)
+}
+
+fn drop_privileges(command: &mut Command, run_as: Option<(u32, u32)>) {
+    if let Some((uid, gid)) = run_as {
+        // `gid` antes de `uid`: depois de largar o root o processo não poderia mais trocar o grupo.
+        command.gid(gid).uid(uid);
+    }
+}
+
+enum ExecError {
+    Spawn(std::io::Error),
+    Io(CoreError),
+}
+
+/// Runs the command in its own process group and returns the status (`None` is a timeout) and
+/// what came out of stdout and stderr, in this order.
+fn execute(
+    command: &mut Command,
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    stdout_cap: usize,
+) -> Result<(Option<ExitStatus>, Vec<Capture>), ExecError> {
+    command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
+    let mut child = command.spawn().map_err(ExecError::Spawn)?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // In a thread, so that a child that writes before reading does not block the daemon. The
+        // write ends with an error when the child exits, so the thread never outlives it.
+        thread::spawn(move || {
+            if let Err(error) = stdin.write_all(&input) {
+                tracing::debug!(error = %error, "the child closed its input early");
+            }
+        });
+    }
+    let mut streams: Vec<Capture> = [
+        child
+            .stdout
+            .take()
+            .map(|s| Capture::new(s.into(), stdout_cap)),
+        child
+            .stderr
+            .take()
+            .map(|s| Capture::new(s.into(), CAPTURE_CAP)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let outcome = supervise(&mut child, &mut streams, timeout);
+    if outcome.is_err() {
+        // Sem isto a migração seguiria rodando com a trava da app já solta.
+        stop(&mut child);
+    }
+    let status = outcome.map_err(ExecError::Io)?;
+    Ok((status, streams))
+}
+
+/// What the streams captured, without the values of the app's `env`, cut to the summary size.
+fn captured_text(streams: &[Capture], env: &[(String, String)]) -> String {
+    let texts: Vec<String> = streams
+        .iter()
+        .map(|s| redact(&String::from_utf8_lossy(&s.kept), env, s.truncated))
+        .collect();
+    summarize(&texts.concat())
+}
+
+fn pending_sql(run: &MigrationRun, check: &MigrationCheck) -> Result<Vec<u8>, String> {
+    let env = read_env_file(&run.env_file);
+    let mut command = app_command(run, &check.sql, &env).map_err(|error| error.to_string())?;
+    let (status, streams) = execute(&mut command, None, run.timeout, SQL_CAP)
+        .map_err(|error| exec_reason("migration_sql", &error))?;
+    let mut streams = streams.into_iter();
+    let sql = streams.next();
+    let rest: Vec<Capture> = streams.collect();
+    match status {
+        Some(status) if status.success() => {}
+        Some(status) => {
+            // Its stderr stays in the daemon's log, like the output of a failed migration.
+            tracing::warn!(output = %captured_text(&rest, &env), "migration_sql failed");
+            return Err(format!("migration_sql ended with {status}"));
+        }
+        None => return Err(timed_out("migration_sql", run.timeout)),
+    }
+    match sql {
+        Some(sql) if sql.truncated => Err(format!(
+            "migration_sql printed more than {} MiB",
+            SQL_CAP / 1024 / 1024
+        )),
+        Some(sql) => Ok(sql.kept),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Eugene gets the SQL on stdin, with an empty environment: it needs neither the `env` of the app
+/// nor the database.
+fn lint(run: &MigrationRun, check: &MigrationCheck, sql: Vec<u8>) -> Result<Vec<String>, String> {
+    let timeout = LINT_TIMEOUT.min(run.timeout);
+    let mut command = Command::new(&check.eugene);
+    // With `--accept-failures` a failure status means that Eugene could not read the SQL.
+    command.args(["lint", "--accept-failures", "--format", "plain"]);
+    for id in &check.ignore {
+        command.args(["--ignore", id]);
+    }
+    if run.lock_timeout.is_some() && !check.ignore.iter().any(|id| id == HINT_NO_LOCK_TIMEOUT) {
+        command.args(["--ignore", HINT_NO_LOCK_TIMEOUT]);
+    }
+    command.arg("-").current_dir("/").env_clear();
+    drop_privileges(&mut command, run.run_as);
+    let (status, streams) = execute(&mut command, Some(sql), timeout, CAPTURE_CAP)
+        .map_err(|error| exec_reason("eugene", &error))?;
+    match status {
+        Some(status) if status.success() => {}
+        Some(status) => {
+            // The message can quote the SQL, so it goes only to the log.
+            let env = read_env_file(&run.env_file);
+            tracing::warn!(output = %captured_text(&streams, &env), "eugene could not read the SQL");
+            return Err(format!("eugene ended with {status}"));
+        }
+        None => return Err(timed_out("eugene", timeout)),
+    }
+    Ok(streams.first().map_or_else(Vec::new, |s| {
+        findings(&String::from_utf8_lossy(&s.kept), s.truncated)
+    }))
+}
+
+fn exec_reason(what: &str, error: &ExecError) -> String {
+    match error {
+        ExecError::Spawn(error) => format!("could not start {what}: {error}"),
+        ExecError::Io(error) => format!("could not read {what}: {error}"),
+    }
+}
+
+fn timed_out(what: &str, limit: Duration) -> String {
+    format!("{what} took more than {}s and was stopped", limit.as_secs())
+}
+
+/// One finding per line, `stdin:<line> <id> <text> <url>` in Eugene and `line <line>: ...` here.
+/// `cut` says that the start of the output was lost, so its first line is only part of one.
+fn findings(plain: &str, cut: bool) -> Vec<String> {
+    let mut lines = plain
+        .lines()
+        .skip(usize::from(cut))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| match line.strip_prefix("stdin:") {
+            Some(rest) => match rest.split_once(' ') {
+                Some((number, text)) => format!("line {number}: {text}"),
+                None => rest.to_string(),
+            },
+            None => line.to_string(),
+        });
+    let mut found: Vec<String> = lines.by_ref().take(MAX_FINDINGS).collect();
+    let more = lines.count();
+    if more > 0 {
+        found.push(format!("and {more} more"));
+    }
+    if cut {
+        found.insert(0, "the first findings were too many to keep".to_string());
+    }
+    found
 }
 
 /// Lê a saída até o processo terminar ou o prazo vencer; `None` é prazo vencido.
@@ -179,15 +382,18 @@ struct Capture {
     open: bool,
     /// O começo da saída já foi descartado?
     truncated: bool,
+    /// How many bytes to keep, from the end.
+    cap: usize,
 }
 
 impl Capture {
-    fn new(fd: OwnedFd) -> Self {
+    fn new(fd: OwnedFd, cap: usize) -> Self {
         Self {
             stream: File::from(fd),
             kept: Vec::new(),
             open: true,
             truncated: false,
+            cap,
         }
     }
 
@@ -199,7 +405,7 @@ impl Capture {
             Ok(n) => {
                 self.kept.extend_from_slice(&chunk[..n]);
                 // Guarda o fim da saída: é nele que o erro da migração costuma aparecer.
-                let excess = self.kept.len().saturating_sub(CAPTURE_CAP);
+                let excess = self.kept.len().saturating_sub(self.cap);
                 self.truncated |= excess > 0;
                 self.kept.drain(..excess);
             }
@@ -371,6 +577,7 @@ mod tests {
             port: 4100,
             timeout,
             run_as: None,
+            lock_timeout: None,
         };
         CommandMigration.run(&run).unwrap()
     }
@@ -433,6 +640,7 @@ mod tests {
             port: 4100,
             timeout: Duration::from_secs(5),
             run_as: None,
+            lock_timeout: None,
         };
         let report = CommandMigration.run(&run).unwrap();
         std::fs::remove_file(&env_file).ok();
@@ -483,6 +691,7 @@ mod tests {
             port: 4100,
             timeout: Duration::from_secs(5),
             run_as: Some((own.uid(), own.gid())),
+            lock_timeout: None,
         };
         let report = CommandMigration.run(&run).unwrap();
         assert_eq!(report.output.trim(), format!("{}:{}", own.uid(), own.gid()));
@@ -497,6 +706,7 @@ mod tests {
             port: 4100,
             timeout: Duration::from_secs(1),
             run_as: None,
+            lock_timeout: None,
         };
         assert!(matches!(
             CommandMigration.run(&run),
@@ -511,6 +721,154 @@ mod tests {
             Duration::from_secs(5),
         );
         assert!(report.output.ends_with("FIM-DA-SAIDA"));
+    }
+
+    /// Runs the check with a script in the place of Eugene; it gets the same arguments and stdin.
+    fn check_with(
+        sql: &str,
+        eugene: &str,
+        lock_timeout: Option<Duration>,
+        ignore: &[&str],
+    ) -> CheckOutcome {
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "hph-check-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sql_file = dir.join("pending.sql");
+        std::fs::write(&sql_file, sql).unwrap();
+        let script = dir.join("eugene.sh");
+        std::fs::write(&script, eugene).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let run = MigrationRun {
+            argv: Vec::new(),
+            release_dir: dir.clone(),
+            env_file: dir.join("env"),
+            port: 4100,
+            timeout: Duration::from_secs(10),
+            run_as: None,
+            lock_timeout,
+        };
+        let check = MigrationCheck {
+            sql: vec!["/bin/cat".into(), "pending.sql".into()],
+            eugene: script,
+            ignore: ignore.iter().map(ToString::to_string).collect(),
+        };
+        let outcome = CommandMigration.check(&run, &check);
+        std::fs::remove_dir_all(&dir).ok();
+        outcome
+    }
+
+    #[test]
+    fn the_check_feeds_the_pending_sql_to_eugene_and_lists_its_findings() {
+        let outcome = check_with(
+            "select 1;\n",
+            "#!/bin/sh\nread sql\necho \"stdin:3 E6 $sql\"\necho \"stdin:4 E9 args $*\"\n",
+            None,
+            &["E4"],
+        );
+        assert_eq!(
+            outcome,
+            CheckOutcome::Checked(vec![
+                "line 3: E6 select 1;".to_string(),
+                "line 4: E9 args lint --accept-failures --format plain --ignore E4 -".to_string(),
+            ])
+        );
+    }
+
+    #[test]
+    fn a_configured_lock_timeout_silences_the_hint_about_it() {
+        let outcome = check_with(
+            "select 1;\n",
+            "#!/bin/sh\ncat >/dev/null\necho \"stdin:1 X $*\"\n",
+            Some(Duration::from_secs(5)),
+            &[],
+        );
+        let CheckOutcome::Checked(found) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(found[0].contains("--ignore E9"), "{found:?}");
+    }
+
+    #[test]
+    fn a_check_that_cannot_run_is_a_failure_and_never_a_pass() {
+        let failing = check_with("x\n", "#!/bin/sh\ncat >/dev/null\nexit 1\n", None, &[]);
+        assert!(matches!(failing, CheckOutcome::Failed(_)), "{failing:?}");
+        let run = MigrationRun {
+            argv: Vec::new(),
+            release_dir: std::env::temp_dir(),
+            env_file: PathBuf::from("/nonexistent"),
+            port: 4100,
+            timeout: Duration::from_secs(5),
+            run_as: None,
+            lock_timeout: None,
+        };
+        let check = |sql: &[&str], eugene: &str| {
+            CommandMigration.check(
+                &run,
+                &MigrationCheck {
+                    sql: sql.iter().map(ToString::to_string).collect(),
+                    eugene: PathBuf::from(eugene),
+                    ignore: Vec::new(),
+                },
+            )
+        };
+        for outcome in [
+            check(&["/bin/echo", "select 1"], "/nonexistent/eugene"),
+            check(&["./missing"], "/bin/true"),
+            check(&["/bin/sh", "-c", "echo 'select 1'; exit 3"], "/bin/true"),
+            check(&["/bin/sh", "-c", "yes x | head -c 5000000"], "/bin/true"),
+        ] {
+            assert!(matches!(outcome, CheckOutcome::Failed(_)), "{outcome:?}");
+        }
+        // Eugene that exits without reading a large input does not hang the check.
+        let outcome = check(&["/bin/sh", "-c", "yes x | head -c 1000000"], "/bin/true");
+        assert_eq!(outcome, CheckOutcome::Checked(Vec::new()));
+    }
+
+    #[test]
+    fn a_long_list_of_findings_is_cut() {
+        let plain: String = (0..MAX_FINDINGS + 3)
+            .map(|n| format!("stdin:{n} E6 text\n"))
+            .collect();
+        let found = findings(&plain, false);
+        assert_eq!(found.len(), MAX_FINDINGS + 1);
+        assert_eq!(found.last().map(String::as_str), Some("and 3 more"));
+    }
+
+    #[test]
+    fn the_lock_timeout_reaches_the_migration_after_the_options_of_the_app() {
+        let env_file = std::env::temp_dir().join(format!("hph-lock-{}", std::process::id()));
+        std::fs::write(&env_file, "PGOPTIONS=-c lock_timeout=0\n").unwrap();
+        let mut run = MigrationRun {
+            argv: [
+                "/bin/sh",
+                "-c",
+                "echo \"o=$PGOPTIONS ms=$HEPHAESTUS_LOCK_TIMEOUT_MS\"",
+            ]
+            .map(ToString::to_string)
+            .to_vec(),
+            release_dir: std::env::temp_dir(),
+            env_file: PathBuf::from("/nonexistent"),
+            port: 4100,
+            timeout: Duration::from_secs(5),
+            run_as: None,
+            lock_timeout: Some(Duration::from_millis(1500)),
+        };
+        let alone = CommandMigration.run(&run).unwrap().output;
+        assert_eq!(alone, "o=-c lock_timeout=1500 ms=1500");
+        // The value of the app's `env` is masked in the output, and ours comes after it.
+        run.env_file.clone_from(&env_file);
+        let merged = CommandMigration.run(&run).unwrap().output;
+        assert_eq!(merged, "o=*** -c lock_timeout=1500 ms=1500");
+        run.lock_timeout = None;
+        let none = CommandMigration.run(&run).unwrap().output;
+        std::fs::remove_file(&env_file).ok();
+        assert_eq!(none, "o=*** ms=");
     }
 
     #[test]

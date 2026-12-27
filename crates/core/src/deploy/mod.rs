@@ -33,7 +33,7 @@ use crate::error::CoreError;
 use self::connections::ConnectionCounter;
 use self::github::{GithubSource, ReleaseSource};
 use self::http::{HealthProbe, LoopbackUrl};
-use self::migrate::MigrationRunner;
+use self::migrate::{MigrationCheck, MigrationRunner};
 
 pub const DEFAULT_MAX_RELEASE_BYTES: u64 = 128 * 1024 * 1024;
 pub const DEFAULT_RETAIN_RELEASES: usize = 5;
@@ -74,6 +74,10 @@ pub struct AppDeployConfig {
     /// Comando de migração (argv, sem shell); relativo é resolvido dentro da release.
     pub migrate: Option<Vec<String>>,
     pub migration_timeout: Option<Duration>,
+    /// `lock_timeout` of the migration; zero turns off the one in `[deploy]`.
+    pub migration_lock_timeout: Option<Duration>,
+    /// Check of the pending SQL, before the migration.
+    pub migration_lint: Option<MigrationLint>,
     /// Fonte GitHub para `deploy --from-release` e para o webhook.
     pub github: Option<GithubSource>,
     /// Política de balanceamento do Caddy entre as instâncias (padrão `round_robin`).
@@ -84,6 +88,13 @@ pub struct AppDeployConfig {
     pub drain: Option<Duration>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationLint {
+    pub check: MigrationCheck,
+    /// A finding, or a check that could not run, refuses the deploy instead of only being reported.
+    pub block: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct DeploySettings {
     pub max_release_bytes: u64,
@@ -92,6 +103,8 @@ pub struct DeploySettings {
     pub host_arch: Arch,
     pub health: HealthPolicy,
     pub migration_timeout: Duration,
+    /// Default `lock_timeout` of the migrations; zero leaves the one of the database.
+    pub migration_lock_timeout: Duration,
     /// Drenagem padrão da release antiga (azul/verde).
     pub drain: Duration,
     /// Vigia da release nova depois da troca da rota (azul/verde).
@@ -109,6 +122,7 @@ impl DeploySettings {
             host_arch,
             health: HealthPolicy::default(),
             migration_timeout: Duration::from_secs(120),
+            migration_lock_timeout: Duration::ZERO,
             drain: DEFAULT_DRAIN,
             switch_watch: DEFAULT_SWITCH_WATCH,
             queue: QueuePolicy {
@@ -133,6 +147,13 @@ impl DeploySettings {
 
     pub fn migration_timeout_for(&self, config: &AppDeployConfig) -> Duration {
         config.migration_timeout.unwrap_or(self.migration_timeout)
+    }
+
+    pub fn migration_lock_timeout_for(&self, config: &AppDeployConfig) -> Option<Duration> {
+        let limit = config
+            .migration_lock_timeout
+            .unwrap_or(self.migration_lock_timeout);
+        (!limit.is_zero()).then_some(limit)
     }
 }
 

@@ -13,9 +13,10 @@ use hephaestus_core::app::AppName;
 use hephaestus_core::caddy::HttpCaddy;
 use hephaestus_core::deploy::github::{GithubSource, Secret, parse_minisign_key};
 use hephaestus_core::deploy::http::{HttpProbe, LoopbackUrl};
-use hephaestus_core::deploy::migrate::CommandMigration;
+use hephaestus_core::deploy::migrate::{CommandMigration, MigrationCheck};
 use hephaestus_core::deploy::{
-    AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, QueuePolicy, host_arch,
+    AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy, MigrationLint,
+    QueuePolicy, host_arch,
 };
 use hephaestus_core::logs::DEFAULT_READ_TIMEOUT_SECS;
 use hephaestus_core::postgres::PostgresSettings;
@@ -615,6 +616,8 @@ const HEALTH_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 const HEALTH_ATTEMPTS_RANGE: std::ops::RangeInclusive<u32> = 1..=120;
 const HEALTH_INTERVAL_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=30;
 const MIGRATION_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
+/// 0 leaves the `lock_timeout` of the database, which by default waits forever.
+const MIGRATION_LOCK_TIMEOUT_MS_RANGE: std::ops::RangeInclusive<u64> = 0..=600_000;
 const GITHUB_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
 const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
 /// Drenagem da release antiga e vigia da nova depois da troca da rota (azul/verde).
@@ -636,6 +639,10 @@ pub struct DeployConfig {
     pub health_attempts: u32,
     pub health_interval_secs: u64,
     pub migration_timeout_secs: u64,
+    /// Default `lock_timeout` of the migrations, in milliseconds; 0 sets none.
+    pub migration_lock_timeout_ms: u64,
+    /// Eugene binary, used by the apps that declare `migration_sql`.
+    pub eugene_path: PathBuf,
     pub caddy_admin_url: String,
     pub caddy_server: String,
     pub caddy_timeout_secs: u64,
@@ -663,6 +670,8 @@ impl Default for DeployConfig {
             health_attempts: 10,
             health_interval_secs: 1,
             migration_timeout_secs: 120,
+            migration_lock_timeout_ms: 0,
+            eugene_path: PathBuf::from("/usr/local/bin/eugene"),
             caddy_admin_url: "http://127.0.0.1:2019".to_string(),
             caddy_server: "srv0".to_string(),
             caddy_timeout_secs: 5,
@@ -686,6 +695,14 @@ pub struct AppDeployFile {
     /// Comando de migração (argv, sem shell).
     pub migrate: Option<Vec<String>>,
     pub migration_timeout_secs: Option<u64>,
+    /// `lock_timeout` of this app's migration, in milliseconds; 0 turns off the default.
+    pub migration_lock_timeout_ms: Option<u64>,
+    /// Command (argv, no shell) that prints the pending SQL, for Eugene to check before `migrate`.
+    pub migration_sql: Option<Vec<String>>,
+    /// What a finding does: `warn` (default) reports it, `block` refuses the deploy.
+    pub migration_lint: Option<String>,
+    /// Eugene hint ids to ignore, such as `E4`.
+    pub migration_lint_ignore: Vec<String>,
     /// `[deploy.apps.<nome>.github]`: de onde puxar as releases.
     pub github: Option<GithubFile>,
     /// Balanceamento no Caddy entre as instâncias: `round_robin` (padrão), `least_conn`, `random`,
@@ -818,6 +835,12 @@ impl DeployConfig {
             &MIGRATION_TIMEOUT_SECS_RANGE,
         )?;
         require_range(
+            "deploy.migration_lock_timeout_ms",
+            self.migration_lock_timeout_ms,
+            &MIGRATION_LOCK_TIMEOUT_MS_RANGE,
+        )?;
+        require_absolute("deploy.eugene_path", &self.eugene_path)?;
+        require_range(
             "deploy.github_api_timeout_secs",
             self.github_api_timeout_secs,
             &GITHUB_TIMEOUT_SECS_RANGE,
@@ -879,6 +902,52 @@ impl DeployConfig {
             .collect()
     }
 
+    /// The check of the pending SQL. A `migration_lint` with nothing to read, or a `migration_sql`
+    /// without `migrate`, is a mistake: the operator would believe that the check is on.
+    fn migration_lint(
+        &self,
+        name: &str,
+        file: &AppDeployFile,
+    ) -> Result<Option<MigrationLint>, ConfigError> {
+        let field = |what: &str, why: &str| {
+            ConfigError::Invalid(format!("deploy.apps.{name}.{what}: {why}"))
+        };
+        let Some(sql) = &file.migration_sql else {
+            if file.migration_lint.is_some() || !file.migration_lint_ignore.is_empty() {
+                return Err(field("migration_lint", "needs migration_sql"));
+            }
+            return Ok(None);
+        };
+        if sql.first().is_none_or(String::is_empty) {
+            return Err(field("migration_sql", "cannot be empty"));
+        }
+        if file.migrate.is_none() {
+            return Err(field("migration_sql", "needs migrate"));
+        }
+        let block = match file.migration_lint.as_deref() {
+            None | Some("warn") => false,
+            Some("block") => true,
+            Some(_) => return Err(field("migration_lint", "must be warn or block")),
+        };
+        for id in &file.migration_lint_ignore {
+            let number = id.strip_prefix(['E', 'W']).unwrap_or_default();
+            if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(field(
+                    "migration_lint_ignore",
+                    "takes hint ids such as E4 or W12",
+                ));
+            }
+        }
+        Ok(Some(MigrationLint {
+            check: MigrationCheck {
+                sql: sql.clone(),
+                eugene: self.eugene_path.clone(),
+                ignore: file.migration_lint_ignore.clone(),
+            },
+            block,
+        }))
+    }
+
     fn app_settings(
         &self,
         name: &str,
@@ -921,6 +990,13 @@ impl DeployConfig {
         {
             return Err(invalid("migrate"));
         }
+        if let Some(ms) = file.migration_lock_timeout_ms {
+            require_range(
+                &format!("deploy.apps.{name}.migration_lock_timeout_ms"),
+                ms,
+                &MIGRATION_LOCK_TIMEOUT_MS_RANGE,
+            )?;
+        }
         if let Some(secs) = file.drain_secs {
             require_range(
                 &format!("deploy.apps.{name}.drain_secs"),
@@ -958,6 +1034,8 @@ impl DeployConfig {
             health,
             migrate: file.migrate.clone(),
             migration_timeout: file.migration_timeout_secs.map(Duration::from_secs),
+            migration_lock_timeout: file.migration_lock_timeout_ms.map(Duration::from_millis),
+            migration_lint: self.migration_lint(name, file)?,
             github: file
                 .github
                 .as_ref()
@@ -998,6 +1076,7 @@ impl Config {
             interval: Duration::from_secs(deploy.health_interval_secs),
         };
         settings.migration_timeout = Duration::from_secs(deploy.migration_timeout_secs);
+        settings.migration_lock_timeout = Duration::from_millis(deploy.migration_lock_timeout_ms);
         settings.drain = Duration::from_secs(deploy.drain_secs);
         settings.switch_watch = Duration::from_secs(deploy.switch_watch_secs);
         settings.queue = QueuePolicy {
@@ -1266,6 +1345,52 @@ mod tests {
         assert!(Config::parse("[deploy.apps.loja]\nmigrate = []").is_err());
         assert!(Config::parse("[deploy.apps.loja]\nmigrate = [\"\"]").is_err());
         assert!(Config::parse("[deploy.apps.loja]\nmigrate = [\"./migrar\", \"up\"]").is_ok());
+    }
+
+    #[test]
+    fn the_migration_check_is_read_per_app() {
+        let config = Config::parse(
+            "[deploy]\nmigration_lock_timeout_ms = 2000\neugene_path = \"/opt/eugene\"\n\
+             [deploy.apps.loja]\nmigrate = [\"m\"]\nmigration_sql = [\"m\", \"--print\"]\n\
+             migration_lint = \"block\"\nmigration_lint_ignore = [\"E4\"]\n\
+             [deploy.apps.blog]\nmigrate = [\"m\"]\nmigration_sql = [\"m\"]\n\
+             migration_lock_timeout_ms = 0",
+        )
+        .unwrap();
+        let settings = config.deploy_runtime().unwrap().settings.clone();
+        let app = |name: &str| settings.app(&AppName::parse(name).unwrap());
+        let loja = app("loja");
+        let lint = loja.migration_lint.clone().unwrap();
+        assert!(lint.block);
+        assert_eq!(lint.check.eugene, PathBuf::from("/opt/eugene"));
+        assert_eq!(lint.check.ignore, ["E4"]);
+        assert_eq!(
+            settings.migration_lock_timeout_for(&loja),
+            Some(Duration::from_secs(2))
+        );
+        let blog = app("blog");
+        assert!(!blog.migration_lint.clone().unwrap().block);
+        assert_eq!(settings.migration_lock_timeout_for(&blog), None);
+        assert_eq!(app("outra").migration_lint, None);
+    }
+
+    #[test]
+    fn a_migration_check_that_would_never_run_is_refused() {
+        for text in [
+            "migrate = [\"m\"]\nmigration_lint = \"block\"",
+            "migrate = [\"m\"]\nmigration_lint_ignore = [\"E4\"]",
+            "migration_sql = [\"m\"]",
+            "migrate = [\"m\"]\nmigration_sql = []",
+            "migrate = [\"m\"]\nmigration_sql = [\"m\"]\nmigration_lint = \"off\"",
+            "migrate = [\"m\"]\nmigration_sql = [\"m\"]\nmigration_lint_ignore = [\"--help\"]",
+            "migrate = [\"m\"]\nmigration_lock_timeout_ms = 600001",
+        ] {
+            assert!(
+                Config::parse(&format!("[deploy.apps.loja]\n{text}")).is_err(),
+                "{text}"
+            );
+        }
+        assert!(Config::parse("[deploy]\neugene_path = \"eugene\"").is_err());
     }
 
     #[test]
