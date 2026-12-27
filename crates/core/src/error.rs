@@ -12,7 +12,7 @@ pub enum CoreError {
     Forbidden,
     #[error("{}", hephaestus_api::tr!("conflict: {}", "conflito: {}", .0))]
     Conflict(String),
-    #[error("{}", hephaestus_api::tr!("systemd unavailable: {}", "systemd indisponível: {}", .0))]
+    #[error("{}", hephaestus_api::tr!("unavailable: {}", "indisponível: {}", .0))]
     Unavailable(String),
     #[error(
         "{}",

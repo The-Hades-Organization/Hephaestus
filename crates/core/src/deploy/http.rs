@@ -137,22 +137,55 @@ pub fn exchange(
         ));
     }
     head.push_str("\r\n");
-    stream.write_all(head.as_bytes())?;
-    if let Some(payload) = body {
-        stream.write_all(payload)?;
+    let mut request = head.into_bytes();
+    request.extend_from_slice(body.unwrap_or_default());
+    // The server can answer and close without reading the body, as Caddy does with a 404. The reply is
+    // there to be read even when the write fails.
+    let sent = stream.write_all(&request);
+    let mut raw = Vec::new();
+    let read = read_capped(&mut stream, deadline, &mut raw);
+    match sent.and(read) {
+        Ok(()) => parse_reply(&raw),
+        Err(error) if closed_by_server(&error) && is_complete(&raw) => parse_reply(&raw),
+        Err(error) => Err(error),
     }
-    let raw = read_capped(&mut stream, deadline)?;
-    parse_reply(&raw)
 }
 
-fn read_capped(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<u8>> {
+fn closed_by_server(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::BrokenPipe
+    )
+}
+
+/// Whether `raw` has the headers and all the bytes that `Content-Length` promises. Without that header the
+/// end of the body is the end of the connection, and a reset does not say if it was all there.
+fn is_complete(raw: &[u8]) -> bool {
+    let Some(head_end) = raw.windows(4).position(|window| window == b"\r\n\r\n") else {
+        return false;
+    };
+    let length = String::from_utf8_lossy(&raw[..head_end])
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())?
+        });
+    length.is_some_and(|length| raw.len() - (head_end + 4) >= length)
+}
+
+/// Reads into `raw`, which keeps what came before an error.
+fn read_capped(
+    stream: &mut TcpStream,
+    deadline: Instant,
+    raw: &mut Vec<u8>,
+) -> std::io::Result<()> {
     let timed_out = || {
         std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             tr("timed out", tr("timed out", "tempo esgotado")),
         )
     };
-    let mut raw = Vec::new();
     let mut chunk = [0_u8; READ_CHUNK];
     loop {
         let remaining = deadline
@@ -162,7 +195,7 @@ fn read_capped(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec
         stream.set_read_timeout(Some(remaining))?;
         let read = stream.read(&mut chunk)?;
         if read == 0 || raw.len() >= RESPONSE_CAP {
-            return Ok(raw);
+            return Ok(());
         }
         raw.extend_from_slice(&chunk[..read]);
     }
@@ -286,6 +319,51 @@ mod tests {
         assert_eq!(reply.status, 204);
         let request = server.join().unwrap();
         assert!(request.starts_with("GET /health HTTP/1.1\r\n"), "{request}");
+    }
+
+    /// Answers `reply` after reading only the headers. Closing with the body unread makes the kernel send a
+    /// reset instead of a normal end.
+    fn answer_without_reading_the_body(reply: &'static [u8]) -> std::io::Result<HttpReply> {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0_u8; 1];
+            while !head.ends_with(b"\r\n\r\n") {
+                socket.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            // The first byte of the body is there: it arrived, and stays unread.
+            socket.peek(&mut byte).unwrap();
+            socket.write_all(reply).unwrap();
+        });
+        let url = LoopbackUrl::parse(&format!("http://127.0.0.1:{port}/id/x")).unwrap();
+        let outcome = exchange(&url, "PATCH", Some(b"{\"a\":1}"), Duration::from_secs(2));
+        server.join().unwrap();
+        outcome
+    }
+
+    #[test]
+    fn a_reply_that_comes_before_the_body_is_read_is_not_lost() {
+        let reply = answer_without_reading_the_body(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\n{}",
+        )
+        .unwrap();
+        assert_eq!(reply.status, 404);
+        assert_eq!(reply.body, b"{}");
+    }
+
+    #[test]
+    fn a_reply_cut_by_a_reset_is_an_error() {
+        for cut in [
+            &b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n{}"[..],
+            b"HTTP/1.1 200 OK\r\n\r\n{}",
+            b"HTTP/1.1 200 OK\r\nContent-",
+        ] {
+            let error = answer_without_reading_the_body(cut).unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::ConnectionReset);
+        }
     }
 
     #[test]
