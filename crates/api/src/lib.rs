@@ -11,6 +11,7 @@ mod availability;
 mod daemon;
 mod declarative;
 mod deploy;
+mod domains;
 mod env;
 mod error;
 mod events;
@@ -45,6 +46,7 @@ pub use deploy::{
     HeaderView, OptionValue, PullReleaseRequest, ReleaseList, ReleaseView, RemoteReleaseList,
     RemoteReleaseView, RollbackRequest, StrategySource,
 };
+pub use domains::{CertificateState, CertificateView, DomainList, DomainView};
 pub use env::{
     ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin, EnvRollbackRequest,
     EnvRollbackView, EnvVarView, EnvVersionView, EnvView,

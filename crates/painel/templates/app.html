@@ -94,6 +94,8 @@
 <label>Novo alias <input name="host" required maxlength="253" placeholder="www.exemplo.com" inputmode="url" autocapitalize="none"></label>
 <button class="btn" type="submit">Acrescentar</button>
 </form>
+<h3>Certificados TLS</h3>
+<div hx-get="/apps/{{ name }}/domains" hx-trigger="toggle from:closest details once" hx-target="this"><p class="legend">Lendo do Caddy.</p></div>
 {% else %}<p class="legend">Defina o domínio principal para acrescentar aliases.</p>{% endif %}
 </div></details>
 {% if !header_hosts.is_empty() %}

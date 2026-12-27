@@ -4,6 +4,7 @@
 //! o daemon fica em poucos MB de RSS em repouso.
 
 pub mod auth;
+pub mod certificate_probe;
 pub mod config;
 pub mod error;
 pub mod extract;

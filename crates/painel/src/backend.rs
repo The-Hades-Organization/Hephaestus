@@ -6,8 +6,8 @@
 
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, AvailabilitySummary,
-    BackupList, ControlAction, DaemonStatus, DatabaseView, ErrorCode, EventPage, EventSummary,
-    MetricsRange, MetricsSeries, MetricsSummary, ObservedState, VerifyReport, WhoAmI,
+    BackupList, ControlAction, DaemonStatus, DatabaseView, DomainList, ErrorCode, EventPage,
+    EventSummary, MetricsRange, MetricsSeries, MetricsSummary, ObservedState, VerifyReport, WhoAmI,
 };
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
@@ -65,6 +65,8 @@ pub trait Backend: Send + Sync {
     ) -> Result<Vec<(&'static str, ObservedState)>, CoreError>;
     fn get_database(&self, caller: &Caller, name: &str) -> Result<DatabaseView, CoreError>;
     fn list_backups(&self, caller: &Caller, name: &str) -> Result<BackupList, CoreError>;
+    fn list_domains(&self, caller: &Caller) -> Result<DomainList, CoreError>;
+    fn app_domains(&self, caller: &Caller, name: &str) -> Result<DomainList, CoreError>;
 }
 
 impl Backend for Manager {
@@ -147,6 +149,12 @@ impl Backend for Manager {
     }
     fn list_backups(&self, caller: &Caller, name: &str) -> Result<BackupList, CoreError> {
         Manager::list_backups(self, caller, name)
+    }
+    fn list_domains(&self, caller: &Caller) -> Result<DomainList, CoreError> {
+        Manager::list_domains(self, caller)
+    }
+    fn app_domains(&self, caller: &Caller, name: &str) -> Result<DomainList, CoreError> {
+        Manager::app_domains(self, caller, name)
     }
 }
 
@@ -362,6 +370,12 @@ impl Backend for PeerBackend {
             caller,
             &format!("/v1/apps/{}/database/backups", segment(name)?),
         )
+    }
+    fn list_domains(&self, caller: &Caller) -> Result<DomainList, CoreError> {
+        self.get(caller, "/v1/domains")
+    }
+    fn app_domains(&self, caller: &Caller, name: &str) -> Result<DomainList, CoreError> {
+        self.get(caller, &format!("/v1/apps/{}/domains", segment(name)?))
     }
 }
 

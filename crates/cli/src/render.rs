@@ -238,6 +238,30 @@ pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
     table(["HOST", "CABEÇALHO", "VALOR"], &rows)
 }
 
+pub fn domain_list(list: &hephaestus_api::DomainList) -> String {
+    if list.domains.is_empty() {
+        return "nenhum domínio".to_string();
+    }
+    let rows: Vec<[String; 5]> = list
+        .domains
+        .iter()
+        .map(|domain| {
+            let certificate = &domain.certificate;
+            [
+                domain.host.clone(),
+                domain.app.clone(),
+                certificate.state.as_str().to_string(),
+                dash(certificate.not_after.as_deref()).to_string(),
+                dash(certificate.issuer.as_deref()).to_string(),
+            ]
+        })
+        .collect();
+    table(
+        ["HOST", "APP", "CERTIFICADO", "VÁLIDO ATÉ", "EMISSOR"],
+        &rows,
+    )
+}
+
 pub fn app_detail(app: &AppView) -> String {
     let mut lines = vec![
         format!("nome: {}", app.name),

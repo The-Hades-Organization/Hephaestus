@@ -348,6 +348,28 @@ TOML
     || falha "unexpected deploy report: ${out}"
   hephaestus apps remove "${app}" --confirm "${app}" --drop-database
 }
+step_certificates() {
+  local app=cert list
+  # Key that the previous version refuses, so it only enters the config here.
+  sed -i 's/^\[deploy\]$/[deploy]\ncaddy_tls_addr = "127.0.0.1:18443"/' /etc/hephaestus/config.toml
+  systemctl restart hephaestus.service
+  espera_ate 30 hephaestus status || falha "the daemon did not come back with caddy_tls_addr"
+  hephaestus apps create "${app}" --port 19006
+  hephaestus domain set "${app}" cert.e2e.test
+  hephaestus domain alias-add "${app}" none.e2e.test
+  hephaestus domain list
+  list="$(hephaestus --json domain list "${app}")"
+  jq -e '.domains[] | select(.host == "cert.e2e.test") | .certificate
+    | .state == "untrusted" and (.issuer | test("Caddy")) and (.not_after | length > 0)' <<<"${list}" >/dev/null \
+    || falha "the certificate of cert.e2e.test was not read: ${list}"
+  jq -e '.domains[] | select(.host == "none.e2e.test") | .certificate.state == "missing" and .primary == false' \
+    <<<"${list}" >/dev/null || falha "none.e2e.test should have no certificate: ${list}"
+  hephaestus apps remove "${app}" --confirm "${app}"
+}
+passo "certificates read from Caddy"
+step_certificates
+printf 'ok: certificates\n'
+
 passo "Eugene checks the migration, and the lock timeout reaches Postgres"
 step_safe_migration
 printf 'ok: safe migration\n'

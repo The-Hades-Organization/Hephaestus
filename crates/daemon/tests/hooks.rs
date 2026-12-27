@@ -200,6 +200,7 @@ fn harness(with_secret: bool, workflow_run: bool) -> Harness {
         locks: AppLocks::default(),
         releases: Arc::new(OneRelease::new("v1.0.0")),
         connections: Arc::new(hephaestus_core::deploy::connections::ProcNetCounter),
+        certificates: Arc::new(hephaestus_core::certificates::NoCertificateProbe),
     };
     let manager = Manager::new(ManagerDeps {
         db: Db::open_in_memory(&clock).unwrap(),

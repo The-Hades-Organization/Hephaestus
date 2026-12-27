@@ -43,6 +43,7 @@ const RECONCILE_OVERRIDE: &str = "hephaestus-reconcile";
 
 mod declarative;
 mod deploy_options;
+mod domains;
 mod events;
 mod headers;
 mod instances;

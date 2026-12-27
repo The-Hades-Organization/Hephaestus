@@ -714,6 +714,7 @@ dependencies = [
  "hephaestus-peer",
  "hmac",
  "http-body-util",
+ "rustls",
  "serde",
  "serde_json",
  "sha2",
@@ -725,6 +726,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "webpki-roots",
  "zbus",
 ]
 

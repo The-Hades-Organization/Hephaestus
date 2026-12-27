@@ -311,6 +311,8 @@ pub struct EnvUnsetArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DomainCommand {
+    /// Lista os domínios com o estado do certificado TLS de cada um; sem app, os de todos.
+    List { app: Option<String> },
     /// Define o domínio do app.
     Set {
         app: String,
@@ -686,6 +688,8 @@ mod tests {
         assert!(parse(&["domain", "set", "blog"]).is_err());
         assert!(parse(&["domain", "unset", "blog"]).is_ok());
         assert!(parse(&["domain", "unset"]).is_err());
+        assert!(parse(&["domain", "list"]).is_ok());
+        assert!(parse(&["domain", "list", "blog"]).is_ok());
     }
 
     #[test]

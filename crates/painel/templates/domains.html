@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+{% block nav_domains %} aria-current="page"{% endblock %}
+{% block title %}Domínios · Hephaestus{% endblock %}
+{% block content %}
+<h1>Domínios</h1>
+{% if let Some(rows) = rows %}
+{% if rows.is_empty() %}
+<div class="vazio">Nenhuma app tem domínio ainda. Abra uma app e defina o domínio principal em Configuração.</div>
+{% else %}
+<div class="rolagem">
+<table class="tab-dom"><thead><tr><th>Domínio</th><th>App</th><th>Certificado</th><th>Válido até</th><th>Emissor</th></tr></thead><tbody>
+{% for row in rows %}<tr><td><a href="https://{{ row.host }}"><b>{{ row.host }}</b></a>{% if !row.primary %} <span class="mut">alias</span>{% endif %}</td><td><a href="/apps/{{ row.app }}">{{ row.app }}</a></td><td><span class="pill {{ row.pill_class }}"><i></i>{{ row.label }}</span>{% if !row.hint.is_empty() %}<span class="mut dica">{{ row.hint }}</span>{% endif %}</td><td>{{ row.not_after }}</td><td>{{ row.issuer }}</td></tr>
+{% endfor %}</tbody></table>
+</div>
+<p class="legend">Lido agora do Caddy, que emite e renova os certificados.</p>
+{% endif %}
+{% else %}
+{% include "unavailable.html" %}
+{% endif %}
+{% endblock %}

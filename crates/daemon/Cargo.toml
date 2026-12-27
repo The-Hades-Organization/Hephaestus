@@ -21,6 +21,7 @@ hephaestus-painel.workspace = true
 http-body-util.workspace = true
 hephaestus-mcp.workspace = true
 hephaestus-peer.workspace = true
+rustls.workspace = true
 serde.workspace = true
 ureq.workspace = true
 serde_json.workspace = true
@@ -31,6 +32,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tower.workspace = true
+webpki-roots.workspace = true
 zbus.workspace = true
 
 [dev-dependencies]

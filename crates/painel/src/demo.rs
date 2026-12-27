@@ -4,10 +4,11 @@
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityPercent, AvailabilityPoint, AvailabilityRange,
     AvailabilityReport, AvailabilityState, AvailabilitySummaryRow, BackupKind, BackupView,
-    CheckResult, CheckView, DatabaseView, DesiredState, EffectView, EventKind, EventSummary,
-    EventSummaryRow, EventView, GrantList, GrantSubject, GrantTarget, GrantView, HealthResult,
-    Incident, InstanceView, MetricPoint, MetricsRange, MetricsSeries, ObservedState, ProbeKind,
-    RoleAssignmentView, VerifyReport, WhoAmI,
+    CertificateState, CertificateView, CheckResult, CheckView, DatabaseView, DesiredState,
+    DomainList, DomainView, EffectView, EventKind, EventSummary, EventSummaryRow, EventView,
+    GrantList, GrantSubject, GrantTarget, GrantView, HealthResult, Incident, InstanceView,
+    MetricPoint, MetricsRange, MetricsSeries, ObservedState, ProbeKind, RoleAssignmentView,
+    VerifyReport, WhoAmI,
 };
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
@@ -405,6 +406,37 @@ pub fn backups(database: &DatabaseView) -> Vec<BackupView> {
         older(1, BackupKind::Scheduled),
         older(2, BackupKind::Manual),
     ]
+}
+
+/// One host per app with a domain, plus an alias: enough states to see the screen.
+pub fn domains() -> DomainList {
+    let now = OffsetDateTime::now_utc();
+    let certificate = |state: CertificateState, days: Option<i64>| CertificateView {
+        state,
+        not_after: days.map(|days| iso(now + Duration::days(days))),
+        issuer: days.map(|_| "Let's Encrypt, R11".to_string()),
+    };
+    let entry = |app: &str, host: &str, primary: bool, certificate: CertificateView| DomainView {
+        app: app.to_string(),
+        host: host.to_string(),
+        primary,
+        certificate,
+    };
+    let mut domains = Vec::new();
+    for seed in &SEEDS {
+        let Some(host) = seed.domain else { continue };
+        let view = match seed.name {
+            "docs" => certificate(CertificateState::Expiring, Some(6)),
+            "assessor" => certificate(CertificateState::Missing, None),
+            _ => certificate(CertificateState::Valid, Some(61)),
+        };
+        domains.push(entry(seed.name, host, true, view));
+        if seed.name == "vps-a" {
+            let view = certificate(CertificateState::Valid, Some(61));
+            domains.push(entry(seed.name, "www.example.com", false, view));
+        }
+    }
+    DomainList { domains }
 }
 
 pub fn whoami() -> WhoAmI {
