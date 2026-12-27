@@ -97,13 +97,13 @@ override, `hephaestus-scheduler`.
 
 ### Off-site copy with rclone
 
-`offsite_command` is a command run without a shell. It takes the placeholders `{arquivo}` (required,
-the dump file), `{app}`, and `{nome}` (the backup file's name):
+`offsite_command` is a command run without a shell. It takes the placeholders `{file}` (required,
+the dump file), `{app}`, and `{name}` (the backup file's name):
 
 ```toml
 [postgres]
 enabled = true
-offsite_command = "rclone copyto {arquivo} offsite:hephaestus/{app}/{nome}"
+offsite_command = "rclone copyto {file} offsite:hephaestus/{app}/{name}"
 ```
 
 Set up the `offsite` remote with `rclone config`, as the daemon's user.

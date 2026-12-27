@@ -220,7 +220,7 @@ fn export_says_when_env_names_were_left_out() {
     let mut state = state();
     state.env_names = None;
     let text = export(&state);
-    assert!(text.contains("# [env] omitido"), "{text}");
+    assert!(text.contains("# [env] left out"), "{text}");
     assert!(Spec::parse(&text).is_ok());
 }
 
@@ -370,7 +370,7 @@ fn missing_env_names_become_warnings_not_changes() {
     let warnings = env_warnings(&spec, Some(&current));
     assert_eq!(
         warnings,
-        ["variável de env declarada e ausente: SESSION_SECRET"]
+        ["env variable declared and missing: SESSION_SECRET"]
     );
     assert!(
         diff(&spec, Some(&current))

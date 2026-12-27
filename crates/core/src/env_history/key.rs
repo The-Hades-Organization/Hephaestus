@@ -22,6 +22,7 @@ use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 pub(crate) const MASTER_BYTES: usize = 32;
 pub const NONCE_BYTES: usize = 24;
@@ -41,13 +42,20 @@ pub struct EnvHistoryKey {
 
 impl fmt::Debug for EnvHistoryKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("EnvHistoryKey(<oculta>)")
+        f.write_str(tr("EnvHistoryKey(<hidden>)", "EnvHistoryKey(<oculta>)"))
     }
 }
 
 fn derive(master: &[u8; MASTER_BYTES], label: &[u8]) -> Result<[u8; MASTER_BYTES], CoreError> {
-    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(master)
-        .map_err(|_| CoreError::Internal("chave do histórico com tamanho inválido".to_string()))?;
+    let mut mac = <HmacSha256 as KeyInit>::new_from_slice(master).map_err(|_| {
+        CoreError::Internal(
+            tr(
+                "history key with an invalid size",
+                "chave do histórico com tamanho inválido",
+            )
+            .to_string(),
+        )
+    })?;
     mac.update(label);
     Ok(mac.finalize().into_bytes().into())
 }
@@ -73,8 +81,15 @@ fn unhex(text: &str) -> Option<[u8; MASTER_BYTES]> {
 
 fn random<const N: usize>() -> Result<[u8; N], CoreError> {
     let mut bytes = [0_u8; N];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| CoreError::Internal("sem fonte de aleatoriedade do sistema".to_string()))?;
+    getrandom::fill(&mut bytes).map_err(|_| {
+        CoreError::Internal(
+            tr(
+                "no source of randomness in the system",
+                "sem fonte de aleatoriedade do sistema",
+            )
+            .to_string(),
+        )
+    })?;
     Ok(bytes)
 }
 
@@ -123,7 +138,7 @@ impl EnvHistoryKey {
         let linked = fs::hard_link(&tmp, path);
         fs::remove_file(&tmp).ok(); // o temporário só serviu de ponte; sobrar um não abre a chave
         match linked {
-            Ok(()) => tracing::info!(path = %path.display(), "chave do histórico de env criada"),
+            Ok(()) => tracing::info!(path = %path.display(), "env history key created"),
             // Outra subida publicou antes: usa a dela.
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
             Err(error) => return Err(key_error(path, &error.to_string())),
@@ -134,20 +149,33 @@ impl EnvHistoryKey {
     fn load(path: &Path) -> Result<Self, CoreError> {
         let meta = fs::symlink_metadata(path).map_err(|e| key_error(path, &e.to_string()))?;
         if !meta.file_type().is_file() {
-            return Err(key_error(path, "não é um arquivo comum"));
+            return Err(key_error(
+                path,
+                tr("not a regular file", "não é um arquivo comum"),
+            ));
         }
         if meta.mode() & 0o077 != 0 {
             return Err(key_error(
                 path,
-                "permissão aberta demais: use chmod 600 (grupo e outros não podem ler)",
+                tr(
+                    "permissions too open: use chmod 600 (group and others cannot read it)",
+                    "permissão aberta demais: use chmod 600 (grupo e outros não podem ler)",
+                ),
             ));
         }
         let mut text = String::new();
         fs::File::open(path)
             .and_then(|file| file.take(MASTER_BYTES as u64 * 4).read_to_string(&mut text))
             .map_err(|e| key_error(path, &e.to_string()))?;
-        let master = unhex(text.trim())
-            .ok_or_else(|| key_error(path, "esperava 64 caracteres hexadecimais"))?;
+        let master = unhex(text.trim()).ok_or_else(|| {
+            key_error(
+                path,
+                tr(
+                    "expected 64 hexadecimal characters",
+                    "esperava 64 caracteres hexadecimais",
+                ),
+            )
+        })?;
         Self::from_master(&master)
     }
 
@@ -169,7 +197,15 @@ impl EnvHistoryKey {
                     aad: &aad(app, version),
                 },
             )
-            .map_err(|_| CoreError::Internal("falha ao cifrar a versão do env".to_string()))?;
+            .map_err(|_| {
+                CoreError::Internal(
+                    tr(
+                        "could not encrypt the env version",
+                        "falha ao cifrar a versão do env",
+                    )
+                    .to_string(),
+                )
+            })?;
         Ok((nonce, sealed))
     }
 
@@ -180,8 +216,11 @@ impl EnvHistoryKey {
         nonce: &[u8],
         sealed: &[u8],
     ) -> Result<Vec<u8>, CoreError> {
-        let nonce = <[u8; NONCE_BYTES]>::try_from(nonce)
-            .map_err(|_| CoreError::Internal("nonce do histórico inválido".to_string()))?;
+        let nonce = <[u8; NONCE_BYTES]>::try_from(nonce).map_err(|_| {
+            CoreError::Internal(
+                tr("invalid history nonce", "nonce do histórico inválido").to_string(),
+            )
+        })?;
         let cipher = XChaCha20Poly1305::new(&Key::from(self.aead));
         cipher
             .decrypt(
@@ -193,7 +232,7 @@ impl EnvHistoryKey {
             )
             .map_err(|_| {
                 CoreError::Conflict(
-                    "não consegui decifrar esta versão: a chave do histórico mudou ou o dado foi alterado"
+                    tr("could not decrypt this version: the history key changed or the data was altered", "não consegui decifrar esta versão: a chave do histórico mudou ou o dado foi alterado")
                         .to_string(),
                 )
             })
@@ -202,8 +241,11 @@ impl EnvHistoryKey {
     /// Impressão do valor de uma variável: HMAC com a subchave, ligado ao app e ao nome. Serve só
     /// para dizer "mudou ou não"; sem a chave, não dá para testar palpites de valor contra ela.
     pub fn fingerprint(&self, app: &str, name: &str, value: &str) -> Result<String, CoreError> {
-        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&self.fingerprint)
-            .map_err(|_| CoreError::Internal("chave do histórico inválida".to_string()))?;
+        let mut mac = <HmacSha256 as KeyInit>::new_from_slice(&self.fingerprint).map_err(|_| {
+            CoreError::Internal(
+                tr("invalid history key", "chave do histórico inválida").to_string(),
+            )
+        })?;
         for part in [app, name, value] {
             mac.update(&(part.len() as u64).to_be_bytes());
             mac.update(part.as_bytes());
@@ -214,7 +256,8 @@ impl EnvHistoryKey {
 
 /// O texto do erro nomeia o arquivo e o conserto, nunca o conteúdo.
 fn key_error(path: &Path, reason: &str) -> CoreError {
-    CoreError::Internal(format!(
+    CoreError::Internal(tr!(
+        "env history key ({}): {reason}",
         "chave do histórico de env ({}): {reason}",
         path.display()
     ))
@@ -285,7 +328,7 @@ mod tests {
 
     #[test]
     fn debug_never_prints_key_material() {
-        assert_eq!(format!("{:?}", key()), "EnvHistoryKey(<oculta>)");
+        assert_eq!(format!("{:?}", key()), "EnvHistoryKey(<hidden>)");
     }
 
     #[test]

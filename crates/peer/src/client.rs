@@ -8,6 +8,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 use std::time::Instant;
 
+use hephaestus_api::tr;
 use hephaestus_api::{DaemonStatus, ErrorBody};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -137,7 +138,9 @@ impl PeerClient {
 
     fn url(&self, path: &str) -> Result<String, PeerError> {
         if !path.starts_with("/v1/") {
-            return Err(PeerError::Protocol("caminho fora de /v1".into()));
+            return Err(PeerError::Protocol(
+                tr("path outside /v1", "caminho fora de /v1").into(),
+            ));
         }
         Ok(format!("{}{PEER_PREFIX}{path}", self.base))
     }
@@ -154,8 +157,9 @@ impl PeerClient {
         request: ureq::RequestBuilder<ureq::typestate::WithBody>,
         body: &B,
     ) -> Result<T, PeerError> {
-        let bytes = serde_json::to_vec(body)
-            .map_err(|error| PeerError::Protocol(format!("corpo inválido: {error}")))?;
+        let bytes = serde_json::to_vec(body).map_err(|error| {
+            PeerError::Protocol(tr!("invalid body: {error}", "corpo inválido: {error}"))
+        })?;
         let response = self
             .decorate(request)
             .header("Content-Type", "application/json")
@@ -174,7 +178,12 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
         .limit(MAX_RESPONSE_BYTES)
         .reader()
         .read_to_end(&mut raw)
-        .map_err(|error| PeerError::Protocol(format!("leitura da resposta: {error}")))?;
+        .map_err(|error| {
+            PeerError::Protocol(tr!(
+                "reading the response: {error}",
+                "leitura da resposta: {error}"
+            ))
+        })?;
     if (200..300).contains(&status) {
         // Corpo vazio (204) vira `null` para tipos como `()`.
         let raw = if raw.is_empty() {
@@ -182,8 +191,9 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
         } else {
             raw
         };
-        return serde_json::from_slice(&raw)
-            .map_err(|error| PeerError::Protocol(format!("JSON inesperado: {error}")));
+        return serde_json::from_slice(&raw).map_err(|error| {
+            PeerError::Protocol(tr!("unexpected JSON: {error}", "JSON inesperado: {error}"))
+        });
     }
     Err(match serde_json::from_slice::<ErrorBody>(&raw) {
         Ok(body) => PeerError::Api {
@@ -194,7 +204,7 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
         Err(_) => PeerError::Api {
             status,
             code: None,
-            message: format!("o par respondeu {status}"),
+            message: tr!("the peer answered {status}", "o par respondeu {status}"),
         },
     })
 }
@@ -203,46 +213,64 @@ fn finish<T: DeserializeOwned>(response: ureq::http::Response<ureq::Body>) -> Re
 fn transport(error: ureq::Error) -> PeerError {
     match error {
         ureq::Error::Timeout(_) => PeerError::Timeout,
-        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => {
-            PeerError::Unreachable("falha TLS (certificado do par não confere)".into())
-        }
+        ureq::Error::Tls(_) | ureq::Error::Rustls(_) => PeerError::Unreachable(
+            tr(
+                "TLS failure (the peer's certificate does not match)",
+                "falha TLS (certificado do par não confere)",
+            )
+            .into(),
+        ),
         ureq::Error::Io(_) | ureq::Error::ConnectionFailed | ureq::Error::HostNotFound => {
-            PeerError::Unreachable("conexão recusada ou host não encontrado".into())
+            PeerError::Unreachable(
+                tr(
+                    "connection refused or host not found",
+                    "conexão recusada ou host não encontrado",
+                )
+                .into(),
+            )
         }
-        ureq::Error::BodyExceedsLimit(_) => PeerError::Protocol("resposta acima do teto".into()),
-        _ => PeerError::Unreachable("falha de rede".into()),
+        ureq::Error::BodyExceedsLimit(_) => {
+            PeerError::Protocol(tr("response over the limit", "resposta acima do teto").into())
+        }
+        _ => PeerError::Unreachable(tr("network failure", "falha de rede").into()),
     }
 }
 
 fn read_token(path: &Path, peer: &str) -> Result<String, PeerError> {
     let bad = |why: &str| PeerError::Config(format!("{peer}: token_file {why}"));
-    let meta = std::fs::metadata(path).map_err(|_| bad("não pôde ser lido"))?;
+    let meta =
+        std::fs::metadata(path).map_err(|_| bad(tr("could not be read", "não pôde ser lido")))?;
     if !meta.is_file() || meta.len() > MAX_SECRET_FILE {
-        return Err(bad("não é um arquivo pequeno"));
+        return Err(bad(tr("is not a small file", "não é um arquivo pequeno")));
     }
     if meta.permissions().mode() & 0o077 != 0 {
-        return Err(bad("precisa ter modo 0600"));
+        return Err(bad(tr("must have mode 0600", "precisa ter modo 0600")));
     }
     // O uid vem da syscall, não de `/proc`: sem `/proc` a checagem continua valendo (fecha, não abre).
     let own = rustix::process::geteuid().as_raw();
     if meta.uid() != own && meta.uid() != 0 {
-        return Err(bad("precisa ser do dono do processo ou do root"));
+        return Err(bad(tr(
+            "must belong to the process owner or to root",
+            "precisa ser do dono do processo ou do root",
+        )));
     }
-    let text = std::fs::read_to_string(path).map_err(|_| bad("não pôde ser lido"))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|_| bad(tr("could not be read", "não pôde ser lido")))?;
     let token = text.trim();
     if token.is_empty() || token.contains(['\n', '\r', ' ']) {
-        return Err(bad("está vazio ou malformado"));
+        return Err(bad(tr("is empty or malformed", "está vazio ou malformado")));
     }
     Ok(token.to_string())
 }
 
 fn pinned_tls(path: &Path, peer: &str) -> Result<TlsConfig, PeerError> {
     let bad = |why: &str| PeerError::Config(format!("{peer}: ca_file {why}"));
-    let meta = std::fs::metadata(path).map_err(|_| bad("não pôde ser lido"))?;
+    let meta =
+        std::fs::metadata(path).map_err(|_| bad(tr("could not be read", "não pôde ser lido")))?;
     if !meta.is_file() || meta.len() > MAX_SECRET_FILE {
-        return Err(bad("não é um arquivo pequeno"));
+        return Err(bad(tr("is not a small file", "não é um arquivo pequeno")));
     }
-    let pem = std::fs::read(path).map_err(|_| bad("não pôde ser lido"))?;
+    let pem = std::fs::read(path).map_err(|_| bad(tr("could not be read", "não pôde ser lido")))?;
     let mut certs: Vec<Certificate<'static>> = Vec::new();
     for item in parse_pem(&pem) {
         if let Ok(ureq::tls::PemItem::Certificate(cert)) = item {
@@ -250,7 +278,7 @@ fn pinned_tls(path: &Path, peer: &str) -> Result<TlsConfig, PeerError> {
         }
     }
     if certs.is_empty() {
-        return Err(bad("não tem certificado PEM"));
+        return Err(bad(tr("has no PEM certificate", "não tem certificado PEM")));
     }
     Ok(TlsConfig::builder()
         .root_certs(RootCerts::new_with_certs(&certs))

@@ -16,7 +16,7 @@ pub async fn run(state: AppState, mut stopped: watch::Receiver<bool>) {
         tokio::select! {
             _ = ticker.tick() => {
                 if let Err(error) = state.blocking(|manager| manager.run_scheduled_backups()).await {
-                    tracing::warn!(error = ?error, "passada de backups agendados falhou");
+                    tracing::warn!(error = ?error, "scheduled backup pass failed");
                 }
             }
             changed = stopped.changed() => {

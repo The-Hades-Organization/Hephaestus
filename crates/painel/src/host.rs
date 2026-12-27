@@ -1,6 +1,7 @@
 //! O host no cabeçalho: nome, RAM e disco da raiz. Tudo lido na hora, sem cache, e qualquer
 //! leitura que falhe só some do texto.
 
+use hephaestus_api::tr;
 use std::path::Path;
 
 const MB: u64 = 1024 * 1024;
@@ -33,7 +34,7 @@ impl HostInfo {
             parts.push(format!("RAM {used}/{total} MB"));
         }
         if let Some((used, total)) = self.disk_gb {
-            parts.push(format!("disco {used}/{total} GB"));
+            parts.push(tr!("disk {used}/{total} GB", "disco {used}/{total} GB"));
         }
         parts.join(" · ")
     }

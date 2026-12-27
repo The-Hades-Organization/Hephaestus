@@ -13,6 +13,7 @@ use tokio::sync::watch;
 
 use crate::DaemonError;
 use crate::auth::PeerUid;
+use hephaestus_api::tr;
 
 const SOCKET_MODE: u32 = 0o600;
 const SOCKET_DIR_MODE: u32 = 0o755;
@@ -27,7 +28,8 @@ impl Connected<IncomingStream<'_, UnixListener>> for PeerUid {
 pub fn bind_http(port: u16) -> Result<TcpListener, DaemonError> {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
     let listener = std::net::TcpListener::bind(address).map_err(|error| {
-        DaemonError::Io(format!(
+        DaemonError::Io(tr!(
+            "could not open 127.0.0.1:{port}: {error} (port in use?)",
             "não consegui abrir 127.0.0.1:{port}: {error} (porta ocupada?)"
         ))
     })?;
@@ -44,42 +46,79 @@ pub fn bind_unix(path: &Path) -> Result<UnixListener, DaemonError> {
         // O modo só é fixado num diretório que o daemon criou: um pai que já existia (`/run`,
         // `/tmp`) não é dele para mudar.
         let created = !parent.exists();
-        std::fs::create_dir_all(parent)
-            .map_err(|error| io_error("criar o diretório do socket", parent, &error))?;
+        std::fs::create_dir_all(parent).map_err(|error| {
+            io_error(
+                tr("create the socket directory", "criar o diretório do socket"),
+                parent,
+                &error,
+            )
+        })?;
         if created {
             std::fs::set_permissions(parent, std::fs::Permissions::from_mode(SOCKET_DIR_MODE))
-                .map_err(|error| io_error("ajustar o diretório do socket", parent, &error))?;
+                .map_err(|error| {
+                    io_error(
+                        tr(
+                            "adjust the socket directory",
+                            "ajustar o diretório do socket",
+                        ),
+                        parent,
+                        &error,
+                    )
+                })?;
         }
     }
     match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_socket() => {
-            std::fs::remove_file(path)
-                .map_err(|error| io_error("remover o socket antigo", path, &error))?;
+            std::fs::remove_file(path).map_err(|error| {
+                io_error(
+                    tr("remove the old socket", "remover o socket antigo"),
+                    path,
+                    &error,
+                )
+            })?;
         }
         Ok(_) => {
-            return Err(DaemonError::Io(format!(
+            return Err(DaemonError::Io(tr!(
+                "{} exists and is not a socket; remove it or change socket_path",
                 "{} existe e não é um socket; remova-o ou mude socket_path",
                 path.display()
             )));
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(io_error("inspecionar o socket", path, &error)),
+        Err(error) => {
+            return Err(io_error(
+                tr("inspect the socket", "inspecionar o socket"),
+                path,
+                &error,
+            ));
+        }
     }
-    let listener =
-        UnixListener::bind(path).map_err(|error| io_error("abrir o socket", path, &error))?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))
-        .map_err(|error| io_error("fixar o modo do socket", path, &error))?;
+    let listener = UnixListener::bind(path)
+        .map_err(|error| io_error(tr("open the socket", "abrir o socket"), path, &error))?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE)).map_err(
+        |error| {
+            io_error(
+                tr("set the socket mode", "fixar o modo do socket"),
+                path,
+                &error,
+            )
+        },
+    )?;
     Ok(listener)
 }
 
 fn io_error(action: &str, path: &Path, error: &std::io::Error) -> DaemonError {
-    DaemonError::Io(format!("não consegui {action} {}: {error}", path.display()))
+    DaemonError::Io(tr!(
+        "could not {action} {}: {error}",
+        "não consegui {action} {}: {error}",
+        path.display()
+    ))
 }
 
 async fn wait_for_shutdown(mut signal: watch::Receiver<bool>) {
     // Se o emissor sumir, o processo está caindo: encerrar é o certo.
     if signal.wait_for(|stop| *stop).await.is_err() {
-        tracing::debug!("canal de desligamento fechado");
+        tracing::debug!("shutdown channel closed");
     }
 }
 
@@ -157,6 +196,6 @@ mod tests {
         let first = bind_http(0).unwrap();
         let port = first.local_addr().unwrap().port();
         let error = bind_http(port).unwrap_err();
-        assert!(error.to_string().contains("ocupada"), "{error}");
+        assert!(error.to_string().contains("port in use"), "{error}");
     }
 }

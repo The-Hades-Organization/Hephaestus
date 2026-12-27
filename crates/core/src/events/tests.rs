@@ -86,13 +86,13 @@ fn manual_and_automatic_rollback_are_told_apart_by_detail() {
     let manual = json!({"app": "loja", "from": "v4", "to": "v3"});
     let event = from_operation(&audited(Operation::DeployRollback, &manual, Ok(()))).unwrap();
     assert_eq!(event.kind, EventKind::Rollback);
-    assert_eq!(event.detail.as_deref(), Some("de v4 para v3"));
+    assert_eq!(event.detail.as_deref(), Some("from v4 to v3"));
     assert_eq!(event.release.as_deref(), Some("v3"));
 
     let auto = json!({"app": "loja", "restored": "v3", "reason": "saúde"});
     let event = from_operation(&audited(Operation::DeployAutoRollback, &auto, Ok(()))).unwrap();
     assert_eq!(event.kind, EventKind::Rollback);
-    assert!(event.detail.unwrap().starts_with("automático"));
+    assert!(event.detail.unwrap().starts_with("automatic"));
 }
 
 #[test]
@@ -182,13 +182,7 @@ fn failure_is_a_crash_with_exit_code_once() {
     let (events, next) = diff(&app("loja"), Some(&before), &now, T0);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, EventKind::Crash);
-    assert!(
-        events[0]
-            .detail
-            .as_deref()
-            .unwrap()
-            .contains("código de saída 1")
-    );
+    assert!(events[0].detail.as_deref().unwrap().contains("exit code 1"));
     let (again, _) = diff(&app("loja"), Some(&next), &now, T0 + 1);
     assert!(again.is_empty());
 }

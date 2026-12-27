@@ -6,6 +6,7 @@ use askama::Template;
 use axum::extract::{Form, Path, State};
 use axum::http::header;
 use axum::response::{Html, IntoResponse, Response};
+use hephaestus_api::tr;
 use hephaestus_api::{ApplyReport, PlanReport, StepStatus};
 use hephaestus_core::actor::Caller;
 use serde::Deserialize;
@@ -20,7 +21,7 @@ const MAX_CONFIG_CHARS: usize = 64 * 1024;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }
@@ -226,9 +227,9 @@ pub async fn apply(
         .map(|step| StepRow {
             field: step.field,
             status: match step.status {
-                StepStatus::Applied => "aplicado",
-                StepStatus::Failed => "falhou",
-                _ => "pulado",
+                StepStatus::Applied => tr("applied", "aplicado"),
+                StepStatus::Failed => tr("failed", "falhou"),
+                _ => tr("skipped", "pulado"),
             },
             detail: step.detail.unwrap_or_default(),
         })

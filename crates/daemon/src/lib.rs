@@ -27,6 +27,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hephaestus_api::tr;
 use hephaestus_core::env_history::{EnvHistory, EnvHistoryKey};
 use hephaestus_core::layout::AppsRoot;
 use hephaestus_core::manager::{Manager, ManagerDeps};
@@ -58,19 +59,28 @@ pub enum DaemonError {
     Config(#[from] ConfigError),
     #[error("{0}")]
     Io(String),
-    #[error("falha ao iniciar o núcleo: {0}")]
+    #[error("{}", hephaestus_api::tr!("could not start the core: {}", "falha ao iniciar o núcleo: {}", .0))]
     Core(#[from] CoreError),
 }
 
 /// Sobe o daemon e só volta quando ele termina (sinal) ou falha na subida.
 pub fn run(config_path: &Path) -> Result<(), DaemonError> {
-    let config = Config::load(config_path)?;
+    let config = Config::read(config_path)?;
+    if let Some(language) = config.language {
+        hephaestus_api::set_lang(language);
+    }
+    config.validate()?;
     init_logging();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .max_blocking_threads(BLOCKING_THREADS)
         .build()
-        .map_err(|error| DaemonError::Io(format!("não consegui criar o runtime: {error}")))?;
+        .map_err(|error| {
+            DaemonError::Io(tr!(
+                "could not create the runtime: {error}",
+                "não consegui criar o runtime: {error}"
+            ))
+        })?;
     runtime.block_on(serve(config))
 }
 
@@ -83,18 +93,23 @@ fn init_logging() {
         .try_init()
         .is_err()
     {
-        tracing::debug!("subscriber de log já instalado");
+        tracing::debug!("log subscriber already installed");
     }
 }
 
 fn open_state(config: &Config) -> Result<Db, DaemonError> {
     if let Some(parent) = config.state_db.parent() {
         std::fs::create_dir_all(parent).map_err(|error| {
-            DaemonError::Io(format!("não consegui criar {}: {error}", parent.display()))
+            DaemonError::Io(tr!(
+                "could not create {}: {error}",
+                "não consegui criar {}: {error}",
+                parent.display()
+            ))
         })?;
         std::fs::set_permissions(parent, std::fs::Permissions::from_mode(STATE_DIR_MODE)).map_err(
             |error| {
-                DaemonError::Io(format!(
+                DaemonError::Io(tr!(
+                    "could not protect {}: {error}",
                     "não consegui proteger {}: {error}",
                     parent.display()
                 ))
@@ -107,7 +122,8 @@ fn open_state(config: &Config) -> Result<Db, DaemonError> {
         std::fs::Permissions::from_mode(STATE_FILE_MODE),
     )
     .map_err(|error| {
-        DaemonError::Io(format!(
+        DaemonError::Io(tr!(
+            "could not protect {}: {error}",
             "não consegui proteger {}: {error}",
             config.state_db.display()
         ))
@@ -132,7 +148,7 @@ fn panel_router(
         .collect();
     let names: Vec<String> = config.panel_users.iter().map(|u| u.name.clone()).collect();
     for name in manager.ensure_panel_roles(&names)? {
-        tracing::info!(user = %name, "usuário do painel sem papel recebeu admin");
+        tracing::info!(user = %name, "panel user without a role got admin");
     }
     let ops = Arc::new(hephaestus_painel::ManagerOps::new(Arc::clone(&manager)));
     let state = hephaestus_painel::PanelState::with_ops(
@@ -183,7 +199,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     if seeded > 0 {
         tracing::info!(
             apps = seeded,
-            "histórico de env iniciado com a versão atual"
+            "env history started with the current version"
         );
     }
     let postgres_enabled = config.postgres.enabled;
@@ -235,7 +251,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         socket = %config.socket_path.display(),
         http_port = config.http_port,
         tokens = config.tokens.len(),
-        "daemon no ar"
+        "daemon up"
     );
 
     let (stop, stopped) = watch::channel(false);
@@ -245,10 +261,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     let watchdog_task = notify::watchdog_interval_from_env()
         .filter(|_| notifier.is_enabled())
         .map(|interval| {
-            tracing::info!(
-                interval_secs = interval.as_secs(),
-                "watchdog do systemd ligado"
-            );
+            tracing::info!(interval_secs = interval.as_secs(), "systemd watchdog on");
             tokio::spawn(notify::watchdog(
                 notifier.clone(),
                 interval,
@@ -282,10 +295,10 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     let mut scheduler_task =
         postgres_enabled.then(|| tokio::spawn(scheduler::run(scheduler_state, stopped)));
     wait_for_signal().await?;
-    tracing::info!("desligando");
+    tracing::info!("shutting down");
     notifier.send_logged("STOPPING=1");
     if stop.send(true).is_err() {
-        tracing::debug!("nenhum listener ouvindo o desligamento");
+        tracing::debug!("no listener waiting for the shutdown");
     }
     let drained = tokio::time::timeout(SHUTDOWN_GRACE, async {
         let scheduler = async {
@@ -298,7 +311,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     })
     .await;
     if drained.is_err() {
-        tracing::warn!("conexões abertas após o prazo de desligamento; encerrando");
+        tracing::warn!("connections open after the shutdown limit; closing them");
         http_task.abort();
         unix_task.abort();
         if let Some(task) = &scheduler_task {
@@ -313,7 +326,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
         task.abort();
     }
     if let Err(error) = std::fs::remove_file(&config.socket_path) {
-        tracing::debug!(error = %error, "socket já removido");
+        tracing::debug!(error = %error, "socket already removed");
     }
     Ok(())
 }
@@ -322,14 +335,19 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
 /// cada app que não subiu já está no log.
 async fn reconcile_apps(state: &AppState) {
     match state.blocking(|manager| manager.reconcile_desired()).await {
-        Ok(started) => tracing::info!(apps = ?started, "reconciliação na subida concluída"),
-        Err(error) => tracing::error!(error = ?error, "reconciliação na subida falhou"),
+        Ok(started) => tracing::info!(apps = ?started, "startup reconciliation done"),
+        Err(error) => tracing::error!(error = ?error, "startup reconciliation failed"),
     }
 }
 
 async fn wait_for_signal() -> Result<(), DaemonError> {
     use tokio::signal::unix::{SignalKind, signal};
-    let io = |error: std::io::Error| DaemonError::Io(format!("não consegui ouvir sinais: {error}"));
+    let io = |error: std::io::Error| {
+        DaemonError::Io(tr!(
+            "could not listen for signals: {error}",
+            "não consegui ouvir sinais: {error}"
+        ))
+    };
     let mut terminate = signal(SignalKind::terminate()).map_err(io)?;
     let mut interrupt = signal(SignalKind::interrupt()).map_err(io)?;
     tokio::select! {

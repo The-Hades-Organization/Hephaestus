@@ -30,6 +30,7 @@ use crate::app::{AppName, Arch};
 use crate::caddy::CaddyAdmin;
 use crate::certificates::CertificateProbe;
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 use self::connections::ConnectionCounter;
 use self::github::{GithubSource, ReleaseSource};
@@ -225,7 +226,11 @@ impl AppLocks {
         let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.busy.contains(app.as_str()) || state.queues.contains_key(app.as_str()) {
             return Err(CoreError::Conflict(
-                "já há um deploy em andamento nesta app".to_string(),
+                tr(
+                    "there is already a deploy in progress for this app",
+                    "já há um deploy em andamento nesta app",
+                )
+                .to_string(),
             ));
         }
         state.busy.insert(app.as_str().to_string());
@@ -247,7 +252,9 @@ impl AppLocks {
             return Ok(self.guard(app));
         }
         if queued >= policy.max_waiting {
-            return Err(CoreError::Conflict(format!(
+            return Err(CoreError::Conflict(tr!(
+                "there is already a deploy in progress for this app and the queue is full \
+                 ({queued} waiting)",
                 "já há um deploy em andamento nesta app e a fila está cheia ({queued} esperando)"
             )));
         }
@@ -258,7 +265,7 @@ impl AppLocks {
             .entry(key.to_string())
             .or_default()
             .push_back(ticket);
-        tracing::info!(app = key, position = queued + 1, "deploy na fila");
+        tracing::info!(app = key, position = queued + 1, "deploy queued");
         let deadline = Instant::now() + policy.max_wait;
         while !state.is_my_turn(key, ticket) {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -271,7 +278,8 @@ impl AppLocks {
                 state.leave_queue(key, ticket);
                 // A saída pode ter deixado outro bilhete na frente de uma trava livre.
                 self.0.released.notify_all();
-                return Err(CoreError::Conflict(format!(
+                return Err(CoreError::Conflict(tr!(
+                    "the deploy queue did not move in {}s (position {position})",
                     "a fila de deploy não andou em {}s (posição {position})",
                     policy.max_wait.as_secs()
                 )));
@@ -390,7 +398,7 @@ mod tests {
         let Err(CoreError::Conflict(message)) = locks.acquire_queued(&app, policy(300, 1)) else {
             panic!("a fila cheia deve recusar");
         };
-        assert!(message.contains("1 esperando"), "{message}");
+        assert!(message.contains("1 waiting"), "{message}");
         assert!(matches!(
             waiter.join().unwrap(),
             Err(CoreError::Conflict(_))
@@ -405,7 +413,7 @@ mod tests {
         let Err(CoreError::Conflict(message)) = locks.acquire_queued(&app, policy(20, 2)) else {
             panic!("a espera deve estourar");
         };
-        assert!(message.contains("posição 1"), "{message}");
+        assert!(message.contains("position 1"), "{message}");
         assert_eq!(locks.waiting(&app), 0);
     }
 

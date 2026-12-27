@@ -1,6 +1,7 @@
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{AuditPage, VerifyReport};
 use hephaestus_core::audit::{AuditFilter, MAX_PAGE};
 use serde::Deserialize;
@@ -36,7 +37,10 @@ fn filter_of(params: &PageParams) -> Result<AuditFilter, ApiError> {
         .flatten()
     {
         if value.is_empty() || value.len() > MAX_FILTER_LEN || value.chars().any(char::is_control) {
-            return Err(ApiError::invalid("filtro de auditoria inválido"));
+            return Err(ApiError::invalid(tr(
+                "invalid audit filter",
+                "filtro de auditoria inválido",
+            )));
         }
     }
     Ok(AuditFilter {
@@ -52,7 +56,8 @@ fn page_size(requested: Option<usize>) -> Result<usize, ApiError> {
     if (1..=MAX_PAGE).contains(&limit) {
         Ok(limit)
     } else {
-        Err(ApiError::invalid(format!(
+        Err(ApiError::invalid(tr!(
+            "limit must be between 1 and {MAX_PAGE}",
             "limit deve estar entre 1 e {MAX_PAGE}"
         )))
     }

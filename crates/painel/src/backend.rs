@@ -4,6 +4,7 @@
 //! `control_app`. Telas que precisam de mais (env, logs, releases) e as ações destrutivas de banco
 //! seguem no host local e dizem isso quando o host selecionado é um par. Quem decide o acesso é sempre o daemon dono dos dados.
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppList, AppView, AuditPage, AvailabilityRange, AvailabilityReport, AvailabilitySummary,
     BackupList, ControlAction, DaemonStatus, DatabaseView, DomainList, ErrorCode, EventPage,
@@ -223,7 +224,9 @@ impl PeerBackend {
     }
 }
 
-const NOT_VIA_PEER: &str = "não disponível via par";
+fn not_via_peer() -> &'static str {
+    tr("not available through a peer", "não disponível via par")
+}
 
 /// Erro do par vira o `CoreError` de mesmo código; o resto vira falha de origem externa.
 /// Os códigos que têm variante própria voltam a ela: um `not_found` do par é "não encontrado"
@@ -321,7 +324,7 @@ impl Backend for PeerBackend {
             Some(Since::Ago(window)) => {
                 path.push_str(&format!("since={}s&", window.as_secs().max(1)));
             }
-            Some(Since::At(_)) => return Err(CoreError::invalid(NOT_VIA_PEER)),
+            Some(Since::At(_)) => return Err(CoreError::invalid(not_via_peer())),
         }
         if !query.kinds.is_empty() {
             let kinds: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
@@ -349,7 +352,7 @@ impl Backend for PeerBackend {
             ControlAction::Start => "start",
             ControlAction::Stop => "stop",
             ControlAction::Restart => "restart",
-            _ => return Err(CoreError::invalid(NOT_VIA_PEER)),
+            _ => return Err(CoreError::invalid(not_via_peer())),
         };
         let path = format!("/v1/apps/{}/{verb}", segment(name)?);
         self.client(caller)?
@@ -360,7 +363,7 @@ impl Backend for PeerBackend {
         &self,
         _caller: &Caller,
     ) -> Result<Vec<(&'static str, ObservedState)>, CoreError> {
-        Err(CoreError::invalid(NOT_VIA_PEER))
+        Err(CoreError::invalid(not_via_peer()))
     }
     fn get_database(&self, caller: &Caller, name: &str) -> Result<DatabaseView, CoreError> {
         self.get(caller, &format!("/v1/apps/{}/database", segment(name)?))
@@ -391,7 +394,7 @@ fn segment(name: &str) -> Result<&str, CoreError> {
     } else {
         Err(CoreError::source(
             ErrorCode::InvalidRequest,
-            "nome de app inválido",
+            tr("invalid app name", "nome de app inválido"),
         ))
     }
 }

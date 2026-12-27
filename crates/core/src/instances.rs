@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::ops::RangeInclusive;
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 /// Teto padrão de instâncias por app.
 pub const DEFAULT_MAX_INSTANCES: u8 = 8;
@@ -39,7 +40,8 @@ impl InstanceLimits {
         if (1..=self.max_instances).contains(&wanted) {
             Ok(())
         } else {
-            Err(CoreError::invalid(format!(
+            Err(CoreError::invalid(tr!(
+                "instances: 1 to {}",
                 "instâncias: de 1 a {}",
                 self.max_instances
             )))
@@ -59,7 +61,8 @@ impl InstanceLimits {
         if total <= u64::from(self.memory_ceiling_mb) {
             Ok(())
         } else {
-            Err(CoreError::Conflict(format!(
+            Err(CoreError::Conflict(tr!(
+                "the total reserved memory ({total} MiB) would go over the limit of {} MiB",
                 "memória total reservada ({total} MiB) passaria do teto de {} MiB",
                 self.memory_ceiling_mb
             )))
@@ -79,7 +82,11 @@ impl InstanceLimits {
             Ok(free)
         } else {
             Err(CoreError::Conflict(
-                "sem portas livres na faixa de instâncias".to_string(),
+                tr(
+                    "no free ports in the instance range",
+                    "sem portas livres na faixa de instâncias",
+                )
+                .to_string(),
             ))
         }
     }

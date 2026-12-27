@@ -9,6 +9,7 @@ use crate::app::{AppName, Version};
 use crate::error::CoreError;
 use crate::layout::AppLayout;
 use crate::store::Db;
+use hephaestus_api::tr;
 
 /// Link para a release que estava no ar antes da atual; é o alvo do rollback sem versão.
 pub const PREVIOUS_LINK: &str = "previous";
@@ -74,7 +75,9 @@ pub fn install_release(
     match fs::create_dir(&dir) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(CoreError::Conflict("versão já publicada".to_string()));
+            return Err(CoreError::Conflict(
+                tr("version already published", "versão já publicada").to_string(),
+            ));
         }
         Err(error) => return Err(error.into()),
     }
@@ -88,7 +91,7 @@ pub fn install_release(
     };
     if let Err(error) = populate() {
         if let Err(cleanup) = fs::remove_dir_all(&dir) {
-            tracing::warn!(error = %cleanup, "não consegui limpar a release incompleta");
+            tracing::warn!(error = %cleanup, "could not clean up the incomplete release");
         }
         return Err(error);
     }
@@ -117,13 +120,14 @@ pub fn read_meta(layout: &AppLayout, app: &AppName, version: &Version) -> Releas
 
 /// Aponta `link` para `target` de forma atômica: cria um link temporário e o renomeia por cima.
 pub fn swap_link(link: &Path, target: &Path) -> Result<(), CoreError> {
-    let parent = link
-        .parent()
-        .ok_or_else(|| CoreError::Internal("link sem diretório pai".to_string()))?;
-    let name = link
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| CoreError::Internal("link sem nome".to_string()))?;
+    let parent = link.parent().ok_or_else(|| {
+        CoreError::Internal(
+            tr("link without a parent directory", "link sem diretório pai").to_string(),
+        )
+    })?;
+    let name = link.file_name().and_then(|n| n.to_str()).ok_or_else(|| {
+        CoreError::Internal(tr("link without a name", "link sem nome").to_string())
+    })?;
     let temp = parent.join(format!(".{name}.tmp"));
     match fs::remove_file(&temp) {
         Ok(()) => {}
@@ -133,7 +137,7 @@ pub fn swap_link(link: &Path, target: &Path) -> Result<(), CoreError> {
     symlink(target, &temp)?;
     if let Err(error) = fs::rename(&temp, link) {
         if let Err(cleanup) = fs::remove_file(&temp) {
-            tracing::warn!(error = %cleanup, "não consegui apagar o link temporário");
+            tracing::warn!(error = %cleanup, "could not delete the temporary link");
         }
         return Err(error.into());
     }

@@ -10,6 +10,7 @@ use axum::http::header::CONTENT_LENGTH;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, DeployOptionsRequest, DeployOptionsView, DeployReport, DeployStrategyRequest,
     DeployStrategyView, DomainRequest, ErrorCode, HEADER_ARCH, HEADER_SHA256, HEADER_VERSION,
@@ -236,11 +237,12 @@ async fn abort(state: &AppState, ticket: UploadTicket, code: ErrorCode) -> ApiEr
         return error;
     }
     match code {
-        ErrorCode::PayloadTooLarge => {
-            ApiError::new(ErrorCode::PayloadTooLarge, "release maior que o teto")
-        }
-        ErrorCode::InvalidRequest => ApiError::invalid("corpo incompleto"),
-        other => ApiError::new(other, "upload recusado"),
+        ErrorCode::PayloadTooLarge => ApiError::new(
+            ErrorCode::PayloadTooLarge,
+            tr("release larger than the limit", "release maior que o teto"),
+        ),
+        ErrorCode::InvalidRequest => ApiError::invalid(tr("incomplete body", "corpo incompleto")),
+        other => ApiError::new(other, tr("upload refused", "upload recusado")),
     }
 }
 
@@ -302,7 +304,7 @@ async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
     }
     // Sem `End` a tarefa devolve `Incomplete`; falha de envio aqui também é a tarefa já parada.
     if complete && sender.send(Chunk::End).await.is_err() {
-        tracing::warn!("a gravação do upload parou antes do fim do corpo");
+        tracing::warn!("the upload stopped being written before the end of the body");
     }
     drop(sender);
     match writer.await {
@@ -311,8 +313,10 @@ async fn receive(path: PathBuf, max_bytes: u64, mut body: Body) -> BodyOutcome {
         Ok(Err(UploadError::TooLarge)) => BodyOutcome::TooLarge,
         Ok(Err(UploadError::Core(error))) => BodyOutcome::Failed(error),
         Err(error) => {
-            tracing::error!(error = %error, "tarefa de gravação do upload terminou sem resultado");
-            BodyOutcome::Failed(CoreError::Internal("gravação do upload".to_string()))
+            tracing::error!(error = %error, "the task that writes the upload ended without a result");
+            BodyOutcome::Failed(CoreError::Internal(
+                tr("writing the upload", "gravação do upload").to_string(),
+            ))
         }
     }
 }

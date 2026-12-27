@@ -1,6 +1,7 @@
 //! Modo demonstração (`panel_demo = true`): as apps, a auditoria e as métricas do esboço, em memória.
 //! Só leitura: nada disto toca o `Manager`, o systemd nem o banco.
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityPercent, AvailabilityPoint, AvailabilityRange,
     AvailabilityReport, AvailabilityState, AvailabilitySummaryRow, BackupKind, BackupView,
@@ -14,7 +15,12 @@ use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
 
 /// Resposta de toda ação no modo demonstração.
-pub const UNAVAILABLE: &str = "Indisponível no modo demonstração.";
+pub fn unavailable() -> &'static str {
+    tr(
+        "Unavailable in demo mode.",
+        "Indisponível no modo demonstração.",
+    )
+}
 
 fn iso(at: OffsetDateTime) -> String {
     at.format(&Rfc3339).unwrap_or_default()
@@ -264,7 +270,7 @@ pub fn audit() -> Vec<AuditEntryView> {
             12,
             "cli:root",
             "env",
-            "faturas, 2 chaves",
+            tr("faturas, 2 keys", "faturas, 2 chaves"),
             "applied",
             "app.env",
         ),
@@ -274,7 +280,7 @@ pub fn audit() -> Vec<AuditEntryView> {
             58,
             "panel:ana",
             "grant",
-            "operator para ci",
+            "operator to ci",
             "applied",
             "grant.change",
         ),
@@ -551,7 +557,13 @@ pub fn availability(name: &str, range: AvailabilityRange) -> Option<Availability
             started_at: iso(now - Duration::hours(2)),
             ended_at: None,
             duration_secs: 7200,
-            detail: Some("sem resposta (ConnectionRefused)".into()),
+            detail: Some(
+                tr(
+                    "no answer (ConnectionRefused)",
+                    "sem resposta (ConnectionRefused)",
+                )
+                .into(),
+            ),
         }]
     } else {
         Vec::new()
@@ -567,8 +579,13 @@ pub fn availability(name: &str, range: AvailabilityRange) -> Option<Availability
             probe: ProbeKind::Http,
             latency_ms: (state == AvailabilityState::Healthy).then_some(18),
             http_status: (state == AvailabilityState::Healthy).then_some(200),
-            detail: (state == AvailabilityState::Unhealthy)
-                .then(|| "sem resposta (ConnectionRefused)".to_string()),
+            detail: (state == AvailabilityState::Unhealthy).then(|| {
+                tr(
+                    "no answer (ConnectionRefused)",
+                    "sem resposta (ConnectionRefused)",
+                )
+                .to_string()
+            }),
         })
         .collect();
     Some(AvailabilityReport {
@@ -651,13 +668,20 @@ pub fn events(name: &str) -> Vec<EventView> {
     };
     match name {
         "api-rust" => vec![
-            event(9, EventKind::Crash, 8, None, Some("saída 101"), None),
+            event(
+                9,
+                EventKind::Crash,
+                8,
+                None,
+                Some(tr("exit 101", "saída 101")),
+                None,
+            ),
             event(
                 8,
                 EventKind::RestartBurst,
                 9,
                 None,
-                Some("5 reinícios em 1 min"),
+                Some(tr("5 restarts in 1 min", "5 reinícios em 1 min")),
                 None,
             ),
             event(
@@ -665,7 +689,7 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::HealthDown,
                 12,
                 None,
-                Some("conexão recusada"),
+                Some(tr("connection refused", "conexão recusada")),
                 None,
             ),
             event(
@@ -673,7 +697,10 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::OomKill,
                 31,
                 None,
-                Some("1 processo morto pela falta de memória"),
+                Some(tr(
+                    "1 process killed for lack of memory",
+                    "1 processo morto pela falta de memória",
+                )),
                 None,
             ),
             event(5, EventKind::Restart, 95, Some("panel:ana"), None, None),
@@ -682,7 +709,10 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::DeployFailed,
                 190,
                 Some("cli:ana"),
-                Some("a checagem de saúde não passou"),
+                Some(tr(
+                    "the health check did not pass",
+                    "a checagem de saúde não passou",
+                )),
                 Some("r8"),
             ),
             event(
@@ -690,7 +720,7 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::Rollback,
                 188,
                 None,
-                Some("de r8 para r7"),
+                Some(tr("from r8 to r7", "de r8 para r7")),
                 Some("r7"),
             ),
         ],
@@ -700,7 +730,10 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::DeployDrained,
                 20,
                 Some("cli:ana"),
-                Some("a release antiga foi drenada (10s) e parada"),
+                Some(tr(
+                    "the old release was drained (10s) and stopped",
+                    "a release antiga foi drenada (10s) e parada",
+                )),
                 Some("r10"),
             ),
             event(
@@ -708,7 +741,10 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::DeploySwitched,
                 21,
                 Some("cli:ana"),
-                Some("a rota passou para a release nova"),
+                Some(tr(
+                    "the route moved to the new release",
+                    "a rota passou para a release nova",
+                )),
                 Some("r10"),
             ),
             event(
@@ -716,7 +752,10 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::DeployStaged,
                 22,
                 Some("cli:ana"),
-                Some("subiu na porta temporária 8201 e passou na saúde"),
+                Some(tr(
+                    "started on temporary port 8201 and passed the health check",
+                    "subiu na porta temporária 8201 e passou na saúde",
+                )),
                 Some("r10"),
             ),
             event(3, EventKind::Stop, 360, Some("panel:ana"), None, None),
@@ -736,7 +775,7 @@ pub fn events(name: &str) -> Vec<EventView> {
                 EventKind::HealthDown,
                 44,
                 None,
-                Some("tempo esgotado"),
+                Some(tr("timed out", "tempo esgotado")),
                 None,
             ),
             event(

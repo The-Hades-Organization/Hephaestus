@@ -14,6 +14,7 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use hephaestus_api::tr;
 use hephaestus_core::actor::Caller;
 use hephaestus_core::net::client_ip;
 use hephaestus_core::panel::SessionEvent;
@@ -79,7 +80,7 @@ async fn try_login(
     if form.user.len() > MAX_FIELD_LEN || form.password.len() > MAX_FIELD_LEN {
         return Err(failed_page(
             StatusCode::BAD_REQUEST,
-            "Usuário ou senha inválidos.",
+            tr("Wrong user or password.", "Usuário ou senha inválidos."),
         ));
     }
     let attempt = match state.throttle.begin(&form.user, address, Instant::now()) {
@@ -87,7 +88,10 @@ async fn try_login(
         Err(wait) => {
             let mut response = failed_page(
                 StatusCode::TOO_MANY_REQUESTS,
-                "Muitas tentativas. Espere um pouco e tente de novo.",
+                tr(
+                    "Too many attempts. Wait a little and try again.",
+                    "Muitas tentativas. Espere um pouco e tente de novo.",
+                ),
             );
             let secs = wait.as_secs().max(1).to_string();
             if let Ok(value) = HeaderValue::from_str(&secs) {
@@ -102,7 +106,7 @@ async fn try_login(
         tokio::time::sleep(FAILURE_DELAY).await;
         return Err(failed_page(
             StatusCode::UNAUTHORIZED,
-            "Usuário ou senha inválidos.",
+            tr("Wrong user or password.", "Usuário ou senha inválidos."),
         ));
     }
     state.throttle.succeed(&attempt);
@@ -146,7 +150,7 @@ async fn record_event(
 /// Falha ao gravar uma falha de login só vai para o log: a resposta ao cliente não muda.
 async fn record(state: &PanelState, user: &str, event: SessionEvent, request_id: &str) {
     if let Err(error) = record_event(state, user, event, request_id).await {
-        tracing::error!(?error, "não consegui gravar o evento de sessão");
+        tracing::error!(?error, "could not write the session event");
     }
 }
 

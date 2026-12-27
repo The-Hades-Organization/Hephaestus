@@ -8,6 +8,7 @@ use askama::Template;
 use axum::extract::State;
 use axum::response::Html;
 use hephaestus_api::AppView;
+use hephaestus_api::tr;
 use hephaestus_core::actor::Caller;
 use hephaestus_peer::PeerStatus;
 use tokio::sync::Semaphore;
@@ -69,11 +70,15 @@ async fn local_row(state: &PanelState, caller: &Caller) -> HostRow {
     let (reachable, error, apps) = match apps {
         Ok(Ok(apps)) => (true, String::new(), apps),
         Ok(Err(error)) => (false, error.to_string(), Vec::new()),
-        Err(_) => (false, "tarefa interrompida".to_string(), Vec::new()),
+        Err(_) => (
+            false,
+            tr("task interrupted", "tarefa interrompida").to_string(),
+            Vec::new(),
+        ),
     };
     HostRow {
         value: String::new(),
-        label: "Este host".to_string(),
+        label: tr("This host", "Este host").to_string(),
         reachable,
         latency: "local".to_string(),
         version: format!("v{}", env!("CARGO_PKG_VERSION")),
@@ -92,7 +97,10 @@ async fn peer_rows(state: &PanelState, caller: &Caller) -> Vec<HostRow> {
         let gate = Arc::clone(&gate);
         tasks.spawn(async move {
             let Ok(_permit) = gate.acquire().await else {
-                return (index, unavailable(backend.name(), "fila fechada"));
+                return (
+                    index,
+                    unavailable(backend.name(), tr("queue closed", "fila fechada")),
+                );
             };
             (index, survey_with_deadline(backend, caller).await)
         });
@@ -101,7 +109,7 @@ async fn peer_rows(state: &PanelState, caller: &Caller) -> Vec<HostRow> {
     while let Some(done) = tasks.join_next().await {
         match done {
             Ok(row) => rows.push(row),
-            Err(error) => tracing::error!(error = %error, "consulta de par terminou sem resultado"),
+            Err(error) => tracing::error!(error = %error, "peer query ended without a result"),
         }
     }
     rows.sort_by_key(|(index, _)| *index);
@@ -114,8 +122,8 @@ async fn survey_with_deadline(backend: Arc<PeerBackend>, caller: Caller) -> Host
     let work = tokio::task::spawn_blocking(move || backend.survey(&caller));
     match tokio::time::timeout(budget, work).await {
         Ok(Ok((status, apps))) => peer_row(&status, &apps),
-        Ok(Err(_)) => unavailable(&name, "consulta interrompida"),
-        Err(_) => unavailable(&name, "tempo esgotado"),
+        Ok(Err(_)) => unavailable(&name, tr("query interrupted", "consulta interrompida")),
+        Err(_) => unavailable(&name, tr("timed out", tr("timed out", "tempo esgotado"))),
     }
 }
 
@@ -169,9 +177,9 @@ mod tests {
 
     #[test]
     fn unreachable_peer_row_keeps_short_error_and_no_apps() {
-        let row = unavailable("vps2", "tempo esgotado");
+        let row = unavailable("vps2", "timed out");
         assert!(!row.reachable);
-        assert_eq!(row.error, "tempo esgotado");
+        assert_eq!(row.error, "timed out");
         assert!(row.apps.is_empty());
     }
 }

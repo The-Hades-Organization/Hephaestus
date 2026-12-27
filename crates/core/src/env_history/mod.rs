@@ -9,6 +9,7 @@ pub mod key;
 
 use std::collections::BTreeMap;
 
+use hephaestus_api::tr;
 use hephaestus_api::{EnvDiffView, EnvOrigin, EnvVersionView};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -103,13 +104,21 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredRow> {
 }
 
 fn names(json: &str) -> Result<Vec<String>, CoreError> {
-    serde_json::from_str(json)
-        .map_err(|e| CoreError::Internal(format!("lista de nomes do histórico ilegível: {e}")))
+    serde_json::from_str(json).map_err(|e| {
+        CoreError::Internal(tr!(
+            "unreadable list of names in the history: {e}",
+            "lista de nomes do histórico ilegível: {e}"
+        ))
+    })
 }
 
 fn view_of(row: StoredRow) -> Result<EnvVersionView, CoreError> {
     let origin = EnvOrigin::parse(&row.origin).ok_or_else(|| {
-        CoreError::Internal(format!("origem desconhecida no histórico: {}", row.origin))
+        CoreError::Internal(tr!(
+            "unknown origin in the history: {}",
+            "origem desconhecida no histórico: {}",
+            row.origin
+        ))
     })?;
     Ok(EnvVersionView {
         version: row.version,
@@ -125,8 +134,12 @@ fn view_of(row: StoredRow) -> Result<EnvVersionView, CoreError> {
 }
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<String, CoreError> {
-    serde_json::to_string(value)
-        .map_err(|e| CoreError::Internal(format!("não consegui serializar o histórico: {e}")))
+    serde_json::to_string(value).map_err(|e| {
+        CoreError::Internal(tr!(
+            "could not serialize the history: {e}",
+            "não consegui serializar o histórico: {e}"
+        ))
+    })
 }
 
 fn latest(conn: &Connection, app: &str) -> Result<Option<u32>, CoreError> {
@@ -150,8 +163,12 @@ fn stored_fingerprints(
         )
         .optional()?;
     let json = json.ok_or(CoreError::NotFound)?;
-    serde_json::from_str(&json)
-        .map_err(|e| CoreError::Internal(format!("impressões do histórico ilegíveis: {e}")))
+    serde_json::from_str(&json).map_err(|e| {
+        CoreError::Internal(tr!(
+            "unreadable fingerprints in the history: {e}",
+            "impressões do histórico ilegíveis: {e}"
+        ))
+    })
 }
 
 pub struct EnvHistory {
@@ -163,7 +180,8 @@ impl EnvHistory {
     /// `retention` fora de `1..=MAX_RETENTION` é erro de configuração, não um valor ajustado em silêncio.
     pub fn new(key: EnvHistoryKey, retention: u32) -> Result<Self, CoreError> {
         if !(1..=MAX_RETENTION).contains(&retention) {
-            return Err(CoreError::invalid(format!(
+            return Err(CoreError::invalid(tr!(
+                "the env history retention must be between 1 and {MAX_RETENTION} versions",
                 "retenção do histórico de env deve ficar entre 1 e {MAX_RETENTION} versões"
             )));
         }
@@ -329,8 +347,15 @@ impl EnvHistory {
             .ok_or(CoreError::NotFound)
         })?;
         let plain = self.key.open(app, version, &nonce, &sealed)?;
-        String::from_utf8(plain)
-            .map_err(|_| CoreError::Internal("texto do histórico não é UTF-8".to_string()))
+        String::from_utf8(plain).map_err(|_| {
+            CoreError::Internal(
+                tr(
+                    "history text is not UTF-8",
+                    "texto do histórico não é UTF-8",
+                )
+                .to_string(),
+            )
+        })
     }
 }
 

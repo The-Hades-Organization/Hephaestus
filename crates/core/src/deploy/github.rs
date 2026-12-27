@@ -7,6 +7,7 @@ use std::fmt;
 use std::io::Write;
 
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hmac::{Hmac, KeyInit, Mac};
 use minisign_verify::{PublicKey, Signature};
 use sha2::Sha256;
@@ -92,12 +93,18 @@ impl GithubSource {
         checksums_name: Option<&str>,
     ) -> Result<Self, CoreError> {
         if !valid_repo(repo) {
-            return Err(CoreError::invalid("repo deve ser dono/nome"));
+            return Err(CoreError::invalid(tr(
+                "repo must be owner/name",
+                "repo deve ser dono/nome",
+            )));
         }
         validate_pattern(asset_pattern)?;
         let checksums_name = checksums_name.unwrap_or(DEFAULT_CHECKSUMS_NAME);
         if !plain_file_name(checksums_name) {
-            return Err(CoreError::invalid("nome do arquivo de checksums inválido"));
+            return Err(CoreError::invalid(tr(
+                "invalid checksums file name",
+                "nome do arquivo de checksums inválido",
+            )));
         }
         Ok(Self {
             repo: repo.to_string(),
@@ -128,7 +135,7 @@ fn plain_file_name(name: &str) -> bool {
 const PLACEHOLDERS: [&str; 3] = ["{arch}", "{target}", "{tag}"];
 
 fn validate_pattern(pattern: &str) -> Result<(), CoreError> {
-    let invalid = || CoreError::invalid("asset_pattern inválido");
+    let invalid = || CoreError::invalid(tr("invalid asset_pattern", "asset_pattern inválido"));
     let mut rest = pattern.to_string();
     for placeholder in PLACEHOLDERS {
         rest = rest.replace(placeholder, "x");
@@ -156,13 +163,19 @@ pub fn parse_minisign_key(text: &str) -> Result<PublicKey, CoreError> {
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty() && !line.starts_with("untrusted comment:"))
-        .ok_or_else(|| CoreError::invalid("chave minisign vazia"))?;
-    PublicKey::from_base64(line).map_err(|_| CoreError::invalid("chave minisign inválida"))
+        .ok_or_else(|| CoreError::invalid(tr("empty minisign key", "chave minisign vazia")))?;
+    PublicKey::from_base64(line)
+        .map_err(|_| CoreError::invalid(tr("invalid minisign key", "chave minisign inválida")))
 }
 
 /// Confere a assinatura minisign do arquivo de checksums. Qualquer falha é `signature_invalid`.
 pub fn verify_signature(key: &PublicKey, data: &[u8], signature: &str) -> Result<(), CoreError> {
-    let refuse = || CoreError::source(ErrorCode::SignatureInvalid, "assinatura minisign inválida");
+    let refuse = || {
+        CoreError::source(
+            ErrorCode::SignatureInvalid,
+            tr("invalid minisign signature", "assinatura minisign inválida"),
+        )
+    };
     let signature = Signature::decode(signature).map_err(|_| refuse())?;
     key.verify(data, &signature, false).map_err(|_| refuse())
 }
@@ -172,7 +185,10 @@ pub fn parse_checksums(text: &str) -> Result<HashMap<String, String>, CoreError>
     let malformed = || {
         CoreError::source(
             ErrorCode::ChecksumMismatch,
-            "arquivo de checksums malformado",
+            tr(
+                "malformed checksums file",
+                "arquivo de checksums malformado",
+            ),
         )
     };
     let mut sums = HashMap::new();
@@ -204,7 +220,10 @@ pub fn check_asset_sum(
     let expected = sums.get(asset).ok_or_else(|| {
         CoreError::source(
             ErrorCode::ChecksumMismatch,
-            "o arquivo de checksums não lista o asset",
+            tr(
+                "the checksums file does not list the asset",
+                "o arquivo de checksums não lista o asset",
+            ),
         )
     })?;
     if bool::from(expected.as_bytes().ct_eq(actual.as_bytes())) {
@@ -212,7 +231,10 @@ pub fn check_asset_sum(
     } else {
         Err(CoreError::source(
             ErrorCode::ChecksumMismatch,
-            "sha256 do asset diverge do arquivo de checksums",
+            tr(
+                "the asset's sha256 differs from the checksums file",
+                "sha256 do asset diverge do arquivo de checksums",
+            ),
         ))
     }
 }
@@ -285,7 +307,7 @@ impl ReleaseSource for NoReleaseSource {
     fn resolve(&self, _: &GithubSource, _: &str) -> Result<RemoteRelease, CoreError> {
         Err(CoreError::source(
             ErrorCode::ReleaseNotFound,
-            "release não encontrada",
+            tr("release not found", "release não encontrada"),
         ))
     }
 
@@ -298,7 +320,7 @@ impl ReleaseSource for NoReleaseSource {
     ) -> Result<(), CoreError> {
         Err(CoreError::source(
             ErrorCode::ReleaseNotFound,
-            "asset não encontrado",
+            tr("asset not found", "asset não encontrado"),
         ))
     }
 }

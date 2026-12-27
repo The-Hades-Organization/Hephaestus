@@ -17,6 +17,7 @@ mod decide;
 mod monitor;
 mod report;
 
+use hephaestus_api::tr;
 use hephaestus_api::{AvailabilityState, CheckResult, ProbeKind};
 use rusqlite::{OptionalExtension, params};
 
@@ -68,7 +69,7 @@ impl CheckOutcome {
             probe: ProbeKind::Unit,
             latency_ms: None,
             http_status: None,
-            detail: Some("unit inativa".to_string()),
+            detail: Some(tr("inactive unit", "unit inativa").to_string()),
         }
     }
 }
@@ -127,22 +128,42 @@ pub const fn hour_start(at_ms: i64) -> i64 {
 }
 
 fn to_i64(value: u64) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|_| CoreError::Internal("valor de checagem fora da faixa".into()))
+    i64::try_from(value).map_err(|_| {
+        CoreError::Internal(
+            tr(
+                "check value out of range",
+                "valor de checagem fora da faixa",
+            )
+            .into(),
+        )
+    })
 }
 
 fn state_parse(text: &str) -> Result<AvailabilityState, CoreError> {
-    AvailabilityState::parse(text)
-        .ok_or_else(|| CoreError::Internal(format!("estado inválido no banco: {text}")))
+    AvailabilityState::parse(text).ok_or_else(|| {
+        CoreError::Internal(tr!(
+            "invalid state in the database: {text}",
+            "estado inválido no banco: {text}"
+        ))
+    })
 }
 
 fn probe_parse(text: &str) -> Result<ProbeKind, CoreError> {
-    ProbeKind::parse(text)
-        .ok_or_else(|| CoreError::Internal(format!("tipo de checagem inválido no banco: {text}")))
+    ProbeKind::parse(text).ok_or_else(|| {
+        CoreError::Internal(tr!(
+            "invalid check kind in the database: {text}",
+            "tipo de checagem inválido no banco: {text}"
+        ))
+    })
 }
 
 fn result_parse(text: &str) -> Result<CheckResult, CoreError> {
-    CheckResult::parse(text)
-        .ok_or_else(|| CoreError::Internal(format!("resultado inválido no banco: {text}")))
+    CheckResult::parse(text).ok_or_else(|| {
+        CoreError::Internal(tr!(
+            "invalid result in the database: {text}",
+            "resultado inválido no banco: {text}"
+        ))
+    })
 }
 
 fn unsigned(value: i64) -> u64 {
@@ -307,8 +328,15 @@ impl Db {
         app: &AppName,
         limit: usize,
     ) -> Result<Vec<StoredCheck>, CoreError> {
-        let limit = i64::try_from(limit)
-            .map_err(|_| CoreError::Internal("limite de checagens fora da faixa".into()))?;
+        let limit = i64::try_from(limit).map_err(|_| {
+            CoreError::Internal(
+                tr(
+                    "check limit out of range",
+                    "limite de checagens fora da faixa",
+                )
+                .into(),
+            )
+        })?;
         self.with(|conn| {
             let mut statement = conn.prepare(
                 "SELECT at_ms, result, probe, latency_ms, http_status, detail FROM health_checks \

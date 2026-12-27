@@ -8,6 +8,7 @@ use std::path::Path;
 
 use crate::error::CoreError;
 use crate::layout::ENV_FILE_MODE;
+use hephaestus_api::tr;
 
 const ENV_READ_CAP: u64 = 1024 * 1024;
 const TEMP_SUFFIX: &str = ".hephaestus-tmp";
@@ -23,7 +24,9 @@ fn read_capped(path: &Path) -> Result<String, CoreError> {
         Err(error) => return Err(error.into()),
     }
     if u64::try_from(text.len()).unwrap_or(u64::MAX) > ENV_READ_CAP {
-        return Err(CoreError::Internal("arquivo env grande demais".to_string()));
+        return Err(CoreError::Internal(
+            tr("env file too large", "arquivo env grande demais").to_string(),
+        ));
     }
     Ok(text)
 }
@@ -88,7 +91,7 @@ pub fn upsert_key(path: &Path, key: &str, value: &str) -> Result<(), CoreError> 
     })();
     if let Err(error) = written {
         if let Err(cleanup) = fs::remove_file(&temp) {
-            tracing::debug!(error = %cleanup, "arquivo temporário do env já removido");
+            tracing::debug!(error = %cleanup, "temporary env file already removed");
         }
         return Err(error.into());
     }

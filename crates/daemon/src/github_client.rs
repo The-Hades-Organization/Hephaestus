@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::CoreError;
 use hephaestus_core::deploy::github::{
     ALLOWED_HOSTS, GithubSource, LATEST, ReleaseSource, RemoteAsset, RemoteRelease,
@@ -97,9 +98,13 @@ impl HttpsReleaseSource {
         let api_host = self.base_host();
         let mut url = url.to_string();
         for _ in 0..=MAX_REDIRECTS {
-            let host = host_of(&url).ok_or_else(|| upstream("endereço inválido"))?;
+            let host = host_of(&url)
+                .ok_or_else(|| upstream(tr("invalid address", "endereço inválido")))?;
             if !self.scheme_ok(&url) || !self.allowed.contains(&host) {
-                return Err(upstream("host de download não permitido"));
+                return Err(upstream(tr(
+                    "download host not allowed",
+                    "host de download não permitido",
+                )));
             }
             let mut request = agent.get(&url).header("Accept", accept);
             if host == api_host {
@@ -110,8 +115,11 @@ impl HttpsReleaseSource {
             }
             let response = request.call().map_err(|error| {
                 // O texto do erro de transporte não carrega cabeçalhos; ainda assim só a classe sai.
-                tracing::warn!(error = %error, "falha de rede ao falar com a fonte de releases");
-                upstream("falha de rede com a fonte de releases")
+                tracing::warn!(error = %error, "network failure talking to the release source");
+                upstream(tr(
+                    "network failure with the release source",
+                    "falha de rede com a fonte de releases",
+                ))
             })?;
             let status = response.status().as_u16();
             match status {
@@ -121,21 +129,47 @@ impl HttpsReleaseSource {
                         .headers()
                         .get("location")
                         .and_then(|value| value.to_str().ok())
-                        .ok_or_else(|| upstream("redirecionamento sem destino"))?;
+                        .ok_or_else(|| {
+                            upstream(tr(
+                                "redirect without a destination",
+                                "redirecionamento sem destino",
+                            ))
+                        })?;
                     url = location.to_string();
                 }
                 404 => {
                     return Err(CoreError::source(
                         ErrorCode::ReleaseNotFound,
-                        "release ou repositório não encontrado",
+                        tr(
+                            "release or repository not found",
+                            "release ou repositório não encontrado",
+                        ),
                     ));
                 }
-                401 | 403 => return Err(upstream("a fonte recusou a credencial")),
-                429 => return Err(upstream("limite de requisições da fonte atingido")),
-                _ => return Err(upstream(format!("a fonte respondeu {status}"))),
+                401 | 403 => {
+                    return Err(upstream(tr(
+                        "the source refused the credential",
+                        "a fonte recusou a credencial",
+                    )));
+                }
+                429 => {
+                    return Err(upstream(tr(
+                        "request limit of the source reached",
+                        "limite de requisições da fonte atingido",
+                    )));
+                }
+                _ => {
+                    return Err(upstream(tr!(
+                        "the source answered {status}",
+                        "a fonte respondeu {status}"
+                    )));
+                }
             }
         }
-        Err(upstream("redirecionamentos demais"))
+        Err(upstream(tr(
+            "too many redirects",
+            "redirecionamentos demais",
+        )))
     }
 
     fn get_json<T: for<'de> Deserialize<'de>>(
@@ -151,11 +185,24 @@ impl HttpsReleaseSource {
             .into_reader()
             .take(JSON_MAX_BYTES + 1)
             .read_to_end(&mut body)
-            .map_err(|_| upstream("resposta da fonte interrompida"))?;
+            .map_err(|_| {
+                upstream(tr(
+                    "response from the source interrupted",
+                    "resposta da fonte interrompida",
+                ))
+            })?;
         if body.len() as u64 > JSON_MAX_BYTES {
-            return Err(upstream("resposta da fonte grande demais"));
+            return Err(upstream(tr(
+                "response from the source too large",
+                "resposta da fonte grande demais",
+            )));
         }
-        serde_json::from_slice(&body).map_err(|_| upstream("resposta da fonte malformada"))
+        serde_json::from_slice(&body).map_err(|_| {
+            upstream(tr(
+                "malformed response from the source",
+                "resposta da fonte malformada",
+            ))
+        })
     }
 }
 
@@ -234,7 +281,7 @@ impl ReleaseSource for HttpsReleaseSource {
         if release.draft {
             return Err(CoreError::source(
                 ErrorCode::ReleaseNotFound,
-                "release ainda é rascunho",
+                tr("the release is still a draft", "release ainda é rascunho"),
             ));
         }
         Ok(release.into_remote())
@@ -259,7 +306,7 @@ impl ReleaseSource for HttpsReleaseSource {
         loop {
             let read = reader
                 .read(&mut buffer)
-                .map_err(|_| upstream("download interrompido"))?;
+                .map_err(|_| upstream(tr("download interrupted", "download interrompido")))?;
             if read == 0 {
                 return Ok(());
             }
@@ -267,11 +314,18 @@ impl ReleaseSource for HttpsReleaseSource {
             if total > max_bytes {
                 return Err(CoreError::source(
                     ErrorCode::PayloadTooLarge,
-                    "asset maior que o teto de release",
+                    tr(
+                        "asset larger than the release limit",
+                        "asset maior que o teto de release",
+                    ),
                 ));
             }
-            sink.write_all(&buffer[..read])
-                .map_err(|error| CoreError::Internal(format!("gravação do download: {error}")))?;
+            sink.write_all(&buffer[..read]).map_err(|error| {
+                CoreError::Internal(tr!(
+                    "writing the download: {error}",
+                    "gravação do download: {error}"
+                ))
+            })?;
         }
     }
 }

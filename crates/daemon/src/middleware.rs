@@ -8,6 +8,7 @@ use axum::http::{HeaderValue, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use tracing::Instrument;
 
 use crate::error::ApiError;
@@ -65,10 +66,17 @@ pub async fn request_context(
     let mut response = async {
         let outcome = tokio::time::timeout(timeout, next.run(request)).await;
         let response = outcome.unwrap_or_else(|_| {
-            tracing::warn!("requisição estourou o tempo limite");
-            ApiError::new(ErrorCode::Timeout, "tempo limite da requisição excedido").into_response()
+            tracing::warn!("the request went over the time limit");
+            ApiError::new(
+                ErrorCode::Timeout,
+                tr(
+                    "request time limit exceeded",
+                    "tempo limite da requisição excedido",
+                ),
+            )
+            .into_response()
         });
-        tracing::info!(status = response.status().as_u16(), "requisição concluída");
+        tracing::info!(status = response.status().as_u16(), "request done");
         response
     }
     .instrument(span)

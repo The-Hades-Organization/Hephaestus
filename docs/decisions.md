@@ -90,8 +90,11 @@ binaries.
 ## 10. Docs
 
 - **Two kinds of page.** [Architecture](architecture.md) describes what exists; this file records why.
-- **English first.** The repository and `docs/` are written in English. The CLI, the panel, the MCP tools,
-  code comments and docstrings are still in Portuguese; translating them is a separate piece of work.
+- **English first.** The repository and `docs/` are written in English. So are the CLI, the panel, the API
+  messages and the MCP tools, by default. Both versions of a text sit side by side in the code
+  (`crates/api/src/lang.rs`), so a new message cannot exist in one language only. The language belongs to the
+  process: the daemon's config or the CLI's option. Logs are in English only. Older code comments are still in
+  Portuguese and change when the code around them does.
 
 ## 11. Authorization with Strig
 

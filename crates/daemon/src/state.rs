@@ -38,7 +38,7 @@ impl AppState {
         match joined {
             Ok(result) => result.map_err(ApiError::from),
             Err(error) => {
-                tracing::error!(error = %error, "tarefa do núcleo terminou sem resultado");
+                tracing::error!(error = %error, "core task ended without a result");
                 Err(ApiError::internal())
             }
         }

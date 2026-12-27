@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Extension, Json, Router};
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::app::Version;
 use hephaestus_core::deploy::github::webhook_signature_valid;
 use hephaestus_core::deploy::hooks::{Delivery, WebhookConfig};
@@ -113,10 +114,17 @@ async fn read_body(slots: &BodySlots, request: Request) -> Result<Bytes, Respons
         Ok(Ok(body)) => Ok(body),
         Ok(Err(_)) => Err(ApiError::new(
             ErrorCode::PayloadTooLarge,
-            "corpo grande demais ou interrompido",
+            tr(
+                "body too large or interrupted",
+                "corpo grande demais ou interrompido",
+            ),
         )
         .into_response()),
-        Err(_) => Err(ApiError::new(ErrorCode::Timeout, "o corpo demorou demais").into_response()),
+        Err(_) => Err(ApiError::new(
+            ErrorCode::Timeout,
+            tr("the body took too long", "o corpo demorou demais"),
+        )
+        .into_response()),
     }
 }
 
@@ -235,13 +243,16 @@ async fn handle(
         &body,
         header(headers, "x-hub-signature-256"),
     ) {
-        tracing::warn!(app = %app, "webhook com assinatura inválida");
+        tracing::warn!(app = %app, "webhook with an invalid signature");
         return Err(ApiError::unauthorized());
     }
     if !limiter.allow(&app) {
         return Err(ApiError::new(
             ErrorCode::RateLimited,
-            "muitas entregas; tente depois",
+            tr(
+                "too many deliveries; try later",
+                "muitas entregas; tente depois",
+            ),
         ));
     }
     let event = header(headers, "x-github-event");
@@ -250,10 +261,13 @@ async fn handle(
     }
     let delivery = header(headers, "x-github-delivery").to_string();
     if !delivery_id_ok(&delivery) {
-        return Err(ApiError::invalid("X-GitHub-Delivery ausente ou inválido"));
+        return Err(ApiError::invalid(tr(
+            "missing or invalid X-GitHub-Delivery",
+            "X-GitHub-Delivery ausente ou inválido",
+        )));
     }
     let payload: Payload = serde_json::from_slice(&body)
-        .map_err(|_| ApiError::invalid("corpo do webhook inválido"))?;
+        .map_err(|_| ApiError::invalid(tr("invalid webhook body", "corpo do webhook inválido")))?;
     let repo_ok = payload
         .repository
         .as_ref()
@@ -261,7 +275,10 @@ async fn handle(
     if !repo_ok {
         return Err(ApiError::new(
             ErrorCode::Forbidden,
-            "repositório diferente do configurado",
+            tr(
+                "repository different from the configured one",
+                "repositório diferente do configurado",
+            ),
         ));
     }
     let tag = match event {
@@ -269,23 +286,41 @@ async fn handle(
             (Some("published"), Some(release)) if !release.draft && !release.prerelease => {
                 release.tag_name
             }
-            _ => return Ok(ignored("release não publicada")),
+            _ => {
+                return Ok(ignored(tr(
+                    "release not published",
+                    "release não publicada",
+                )));
+            }
         },
         "workflow_run" if config.workflow_run => {
             match (payload.action.as_deref(), payload.workflow_run) {
                 (Some("completed"), Some(run)) if run.conclusion.as_deref() == Some("success") => {
                     if !run.is_trusted(&config.repo) {
-                        return Ok(ignored("a execução não veio do próprio repositório"));
+                        return Ok(ignored(tr(
+                            "the run did not come from the repository itself",
+                            "a execução não veio do próprio repositório",
+                        )));
                     }
                     match run.head_branch {
                         Some(branch) if Version::parse(&branch).is_ok() => branch,
-                        _ => return Ok(ignored("a execução não é de uma tag")),
+                        _ => {
+                            return Ok(ignored(tr(
+                                "the run is not for a tag",
+                                "a execução não é de uma tag",
+                            )));
+                        }
                     }
                 }
-                _ => return Ok(ignored("execução não concluída com sucesso")),
+                _ => {
+                    return Ok(ignored(tr(
+                        "the run did not finish successfully",
+                        "execução não concluída com sucesso",
+                    )));
+                }
             }
         }
-        _ => return Ok(ignored("evento não tratado")),
+        _ => return Ok(ignored(tr("event not handled", "evento não tratado"))),
     };
     let manager_for_begin = Arc::clone(&manager);
     let (app_for_begin, delivery_for_begin) = (app.clone(), delivery.clone());
@@ -301,12 +336,12 @@ async fn handle(
         let result = manager.pull_from_hook(&app, &delivery, &tag);
         match &result {
             Ok(report) => {
-                tracing::info!(app = %app, version = %report.release.version, "deploy do webhook concluído")
+                tracing::info!(app = %app, version = %report.release.version, "webhook deploy done")
             }
-            Err(error) => tracing::warn!(app = %app, error = %error, "deploy do webhook recusado"),
+            Err(error) => tracing::warn!(app = %app, error = %error, "webhook deploy refused"),
         }
         if let Err(error) = manager.finish_delivery(&delivery, result.is_ok()) {
-            tracing::error!(error = %error, "não consegui fechar a entrega do webhook");
+            tracing::error!(error = %error, "could not close the webhook delivery");
         }
     });
     Ok((StatusCode::ACCEPTED, Json(json!({ "status": "accepted" }))))

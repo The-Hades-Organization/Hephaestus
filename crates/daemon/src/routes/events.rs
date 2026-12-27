@@ -4,6 +4,7 @@
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{EventKind, EventPage, EventSummary};
 use hephaestus_core::logs;
 use hephaestus_core::manager::EventsQuery;
@@ -33,8 +34,12 @@ struct Params {
 fn parse_kinds(text: &str) -> Result<Vec<EventKind>, ApiError> {
     let mut kinds = Vec::new();
     for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-        let kind = EventKind::parse(part)
-            .ok_or_else(|| ApiError::invalid(format!("tipo de evento desconhecido: {part}")))?;
+        let kind = EventKind::parse(part).ok_or_else(|| {
+            ApiError::invalid(tr!(
+                "unknown event kind: {part}",
+                "tipo de evento desconhecido: {part}"
+            ))
+        })?;
         if !kinds.contains(&kind) {
             kinds.push(kind);
         }

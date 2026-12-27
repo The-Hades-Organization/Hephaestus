@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use hephaestus_api::tr;
 use hephaestus_api::{EventKind, EventView, HealthResult, MetricsSeries};
 use time::OffsetDateTime;
 
@@ -352,9 +353,21 @@ pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) 
         }
     }
     let label = match count {
-        0 => format!("Nenhum evento nos últimos {}", window_text(window_secs)),
-        1 => format!("1 evento nos últimos {}", window_text(window_secs)),
-        n => format!("{n} eventos nos últimos {}", window_text(window_secs)),
+        0 => tr!(
+            "No events in the last {}",
+            "Nenhum evento nos últimos {}",
+            window_text(window_secs)
+        ),
+        1 => tr!(
+            "1 event in the last {}",
+            "1 evento nos últimos {}",
+            window_text(window_secs)
+        ),
+        n => tr!(
+            "{n} events in the last {}",
+            "{n} eventos nos últimos {}",
+            window_text(window_secs)
+        ),
     };
     let svg =
         format!("<div class=\"chart-events\" role=\"img\" aria-label=\"{label}\">{body}</div>");
@@ -481,12 +494,29 @@ pub fn spark(series: &MetricsSeries, memory_max_mb: u64) -> Option<Spark> {
         .filter(|p| p.health == HealthResult::Unhealthy)
         .count();
     let memory_label = last_mem.map_or_else(
-        || "Memória nas últimas 24 horas: sem leitura".to_string(),
-        |mb| format!("Memória nas últimas 24 horas: agora {mb:.0} MB de {memory_max_mb}"),
+        || {
+            tr(
+                "Memory over the last 24 hours: no reading",
+                "Memória nas últimas 24 horas: sem leitura",
+            )
+            .to_string()
+        },
+        |mb| {
+            tr!(
+                "Memory over the last 24 hours: now {mb:.0} MB of {memory_max_mb}",
+                "Memória nas últimas 24 horas: agora {mb:.0} MB de {memory_max_mb}"
+            )
+        },
     );
-    let cpu_label = format!("CPU nas últimas 24 horas: pico de {peak_cpu:.0}% de um núcleo");
-    let health_label = format!(
-        "Health nas últimas 24 horas: respondeu em {up} de {count} intervalos, falhou em {down}"
+    let cpu_label = tr!(
+        "CPU over the last 24 hours: peak of {peak_cpu:.0}% of one core",
+        "CPU nas últimas 24 horas: pico de {peak_cpu:.0}% de um núcleo"
+    );
+    let health_label = tr!(
+        "Health over the last 24 hours: answered in {up} of {count} intervals, failed in \
+         {down}",
+        "Health nas últimas 24 horas: respondeu em {up} de {count} intervalos, falhou em \
+         {down}"
     );
     Some(Spark {
         memory: spark_svg(&memory, memory_top, Some(limit), "chart-mem", &memory_label),
@@ -593,11 +623,11 @@ mod tests {
         assert!(
             spark
                 .memory
-                .contains("aria-label=\"Memória nas últimas 24 horas: agora 41 MB de 256\"")
+                .contains("aria-label=\"Memory over the last 24 hours: now 41 MB of 256\"")
         );
         assert!(spark.memory.contains("chart-limit"));
-        assert!(spark.cpu.contains("pico de 9%"));
-        assert!(spark.health.contains("respondeu em 1 de 2"));
+        assert!(spark.cpu.contains("peak of 9%"));
+        assert!(spark.health.contains("answered in 1 of 2"));
         assert!(!spark.health.contains("aria-hidden"));
     }
 
@@ -718,7 +748,7 @@ mod availability_tests {
         );
         assert_eq!(strip.count, 0);
         assert!(strip.svg.is_empty());
-        assert_eq!(strip.label, "Nenhum evento nos últimos 60 min");
+        assert_eq!(strip.label, "No events in the last 60 min");
     }
 
     #[test]
@@ -732,7 +762,7 @@ mod availability_tests {
         assert!(
             strip
                 .svg
-                .contains("aria-label=\"2 eventos nos últimos 24 h\"")
+                .contains("aria-label=\"2 events in the last 24 h\"")
         );
         assert_eq!(strip.legend.len(), 2);
     }
@@ -760,6 +790,6 @@ mod availability_tests {
             noon(),
         );
         assert!(!strip.svg.contains("segredo") && !strip.svg.contains("<script"));
-        assert!(strip.svg.contains("<title>Queda · "));
+        assert!(strip.svg.contains("<title>Crash · "));
     }
 }

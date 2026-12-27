@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use hephaestus_api::ErrorBody;
+use hephaestus_api::tr;
 use hephaestus_peer::{PeerClient, PeerError, Peers};
 use serde_json::Value;
 
@@ -35,7 +36,7 @@ impl PeerHosts {
         let config = self
             .peers
             .get(name)
-            .ok_or_else(|| format!("par desconhecido: {name}"))?
+            .ok_or_else(|| tr!("unknown peer: {name}", "par desconhecido: {name}"))?
             .clone();
         Ok(PeerGateway {
             config,
@@ -58,7 +59,11 @@ impl Gateway for PeerGateway {
         request: ApiRequest,
     ) -> Result<ApiReply, String> {
         if request.method != http::Method::GET {
-            return Err("só leitura passa por um par".to_string());
+            return Err(tr(
+                "only reads go through a peer",
+                "só leitura passa por um par",
+            )
+            .to_string());
         }
         let config = self.config.clone();
         let origin_user = self.origin_user.clone();
@@ -68,7 +73,12 @@ impl Gateway for PeerGateway {
             client.get::<Value>(&path)
         })
         .await
-        .map_err(|error| format!("a chamada ao par falhou: {error}"))?;
+        .map_err(|error| {
+            tr!(
+                "the call to the peer failed: {error}",
+                "a chamada ao par falhou: {error}"
+            )
+        })?;
         match outcome {
             Ok(body) => Ok(ApiReply { status: 200, body }),
             Err(PeerError::Api {
@@ -77,8 +87,12 @@ impl Gateway for PeerGateway {
                 message,
             }) => Ok(ApiReply {
                 status,
-                body: serde_json::to_value(ErrorBody { code, message })
-                    .map_err(|error| format!("erro do par não serializa: {error}"))?,
+                body: serde_json::to_value(ErrorBody { code, message }).map_err(|error| {
+                    tr!(
+                        "the peer's error does not serialize: {error}",
+                        "erro do par não serializa: {error}"
+                    )
+                })?,
             }),
             Err(error) => Err(error.short()),
         }
@@ -93,7 +107,11 @@ pub(crate) fn take_host(args: &mut Value) -> Result<Option<String>, String> {
     match map.remove(HOST_ARGUMENT) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(name)) if !name.is_empty() => Ok(Some(name)),
-        Some(_) => Err("host deve ser o nome de um par, em texto".to_string()),
+        Some(_) => Err(tr(
+            "host must be the name of a peer, as text",
+            "host deve ser o nome de um par, em texto",
+        )
+        .to_string()),
     }
 }
 
@@ -103,7 +121,7 @@ pub(crate) fn gateway_for(
     name: &str,
 ) -> Result<PeerGateway, String> {
     hosts
-        .ok_or_else(|| format!("par desconhecido: {name}"))?
+        .ok_or_else(|| tr!("unknown peer: {name}", "par desconhecido: {name}"))?
         .gateway(name)
 }
 

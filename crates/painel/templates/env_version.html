@@ -1,31 +1,31 @@
 {% extends "layout.html" %}
 {% block nav_frota %} aria-current="page"{% endblock %}
-{% block title %}Versão {{ version }} do ambiente de {{ name }} · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr!("Version {} of the environment of {}", "Versão {} do ambiente de {}", self.version, self.name) }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 {% include "app_tabs.html" %}
-<p><a href="/apps/{{ name }}/env">← Ambiente</a></p>
-<h2>Versão {{ version }} contra a atual (v{{ latest }})</h2>
+<p><a href="/apps/{{ name }}/env">← {{ crate::tr("Environment", "Ambiente") }}</a></p>
+<h2>{{ crate::tr!("Version {} against the current one (v{})", "Versão {} contra a atual (v{})", self.version, self.latest) }}</h2>
 {% if diff.added.is_empty() && diff.removed.is_empty() && diff.changed.is_empty() %}
-<p class="notice" role="status">Esta versão tem os mesmos nomes e valores da atual.</p>
+<p class="notice" role="status">{{ crate::tr("This version has the same names and values as the current one.", "Esta versão tem os mesmos nomes e valores da atual.") }}</p>
 {% else %}
-<p class="legend">Voltar para a versão {{ version }} faz o contrário do que está listado: o que aparece como adicionado na atual sai, o que foi removido volta.</p>
+<p class="legend">{{ crate::tr!("Going back to version {} does the opposite of what is listed: what shows as added in the current one goes away, what was removed comes back.", "Voltar para a versão {} faz o contrário do que está listado: o que aparece como adicionado na atual sai, o que foi removido volta.", self.version) }}</p>
 <ul class="diff">
-{% for item in diff.added %}<li><span class="diff-sinal" aria-hidden="true">+</span><span class="sr-only">Adicionada na atual: </span><code>{{ item }}</code></li>{% endfor %}
-{% for item in diff.removed %}<li><span class="diff-sinal" aria-hidden="true">−</span><span class="sr-only">Removida na atual: </span><code>{{ item }}</code></li>{% endfor %}
-{% for item in diff.changed %}<li><span class="diff-sinal" aria-hidden="true">~</span><span class="sr-only">Valor alterado: </span><code>{{ item }}</code></li>{% endfor %}
+{% for item in diff.added %}<li><span class="diff-sinal" aria-hidden="true">+</span><span class="sr-only">{{ crate::tr("Added in the current one: ", "Adicionada na atual: ") }}</span><code>{{ item }}</code></li>{% endfor %}
+{% for item in diff.removed %}<li><span class="diff-sinal" aria-hidden="true">−</span><span class="sr-only">{{ crate::tr("Removed in the current one: ", "Removida na atual: ") }}</span><code>{{ item }}</code></li>{% endfor %}
+{% for item in diff.changed %}<li><span class="diff-sinal" aria-hidden="true">~</span><span class="sr-only">{{ crate::tr("Value changed: ", "Valor alterado: ") }}</span><code>{{ item }}</code></li>{% endfor %}
 </ul>
 {% endif %}
-<p class="legend">O diff mostra só nomes: os valores nunca voltam para a tela.</p>
+<p class="legend">{{ crate::tr("The diff shows names only: the values never come back to the screen.", "O diff mostra só nomes: os valores nunca voltam para a tela.") }}</p>
 {% if can_restore %}
 <form class="perigo" hx-post="/apps/{{ name }}/env/voltar">
-<p>Voltar <b>troca todas as variáveis</b> pelas da versão {{ version }}. O histórico não é reescrito: nasce uma versão nova.</p>
+<p>{{ crate::tr("Going back <b>replaces every variable</b> with the ones of version ", "Voltar <b>troca todas as variáveis</b> pelas da versão ")|safe }}{{ version }}{{ crate::tr(". The history is not rewritten: a new version is created.", ". O histórico não é reescrito: nasce uma versão nova.") }}</p>
 <input type="hidden" name="version" value="{{ version }}">
-<label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-<label class="flex-row! items-center"><input type="checkbox" name="restart" value="on"> Reiniciar depois</label>
-<button class="btn btn-danger" type="submit">Voltar para a versão {{ version }}</button>
+<label><span>{{ crate::tr("Type ", "Digite ") }}<b>{{ name }}</b>{{ crate::tr(" to confirm", " para confirmar") }}</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<label class="flex-row! items-center"><input type="checkbox" name="restart" value="on"> {{ crate::tr("Restart afterwards", "Reiniciar depois") }}</label>
+<button class="btn btn-danger" type="submit">{{ crate::tr!("Go back to version {}", "Voltar para a versão {}", self.version) }}</button>
 </form>
 {% else %}
-<p class="notice" role="status">Esta é a versão atual.</p>
+<p class="notice" role="status">{{ crate::tr("This is the current version.", "Esta é a versão atual.") }}</p>
 {% endif %}
 {% endblock %}

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use hephaestus_api::tr;
 use hephaestus_api::{DeployOption, DeployOptionsRequest, GithubOptions};
 use rusqlite::{OptionalExtension, params};
 
@@ -36,15 +37,19 @@ impl DeployOverrides {
             DeployOption::Github => request.github.is_some(),
         };
         if request.clear.iter().any(|option| sets(*option)) {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "a field cannot be set and cleared in the same request",
                 "um campo não pode ser definido e apagado no mesmo pedido",
-            ));
+            )));
         }
         if let Some(url) = &request.health_url {
             LoopbackUrl::parse(url)?;
         }
         if request.drain_secs.is_some_and(|secs| secs > MAX_DRAIN_SECS) {
-            return Err(CoreError::invalid("drain_secs fora de 0..=300"));
+            return Err(CoreError::invalid(tr(
+                "drain_secs out of 0..=300",
+                "drain_secs fora de 0..=300",
+            )));
         }
         if let Some(github) = &request.github {
             GithubSource::new(
@@ -121,10 +126,15 @@ impl Db {
             let Some((health_url, drain_secs, repo, pattern, checksums_name)) = row else {
                 return Ok(DeployOverrides::default());
             };
-            let drain_secs = drain_secs
-                .map(u64::try_from)
-                .transpose()
-                .map_err(|_| CoreError::Internal("drain_secs negativo no banco".to_string()))?;
+            let drain_secs = drain_secs.map(u64::try_from).transpose().map_err(|_| {
+                CoreError::Internal(
+                    tr(
+                        "negative drain_secs in the database",
+                        "drain_secs negativo no banco",
+                    )
+                    .to_string(),
+                )
+            })?;
             Ok(DeployOverrides {
                 health_url,
                 drain_secs,
@@ -167,7 +177,12 @@ impl Db {
                     .drain_secs
                     .map(i64::try_from)
                     .transpose()
-                    .map_err(|_| CoreError::invalid("drain_secs fora de 0..=300"))?;
+                    .map_err(|_| {
+                        CoreError::invalid(tr(
+                            "drain_secs out of 0..=300",
+                            "drain_secs fora de 0..=300",
+                        ))
+                    })?;
                 let github = current.github.as_ref();
                 tx.execute(
                     "INSERT INTO app_deploy_overrides (app, health_url, drain_secs, github_repo, \

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use hephaestus_api::tr;
 use hephaestus_api::{DECLARATIVE_FORMAT_VERSION, DeployStrategy};
 use serde::Deserialize;
 use toml::Spanned;
@@ -32,9 +33,18 @@ pub struct SpecError {
 
 impl std::fmt::Display for SpecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "linha {}, coluna {}", self.line, self.column)?;
+        write!(
+            f,
+            "{}",
+            tr!(
+                "line {}, column {}",
+                "linha {}, coluna {}",
+                self.line,
+                self.column
+            )
+        )?;
         if let Some(field) = &self.field {
-            write!(f, ", campo `{field}`")?;
+            write!(f, "{}", tr!(", field `{field}`", ", campo `{field}`"))?;
         }
         write!(f, ": {}", self.message)
     }
@@ -165,8 +175,13 @@ impl Reader<'_> {
         field: &str,
         what: &str,
     ) -> Result<T, SpecError> {
-        T::try_from(*value.get_ref())
-            .map_err(|_| self.fail(&value.span(), field, format!("{what} fora do intervalo")))
+        T::try_from(*value.get_ref()).map_err(|_| {
+            self.fail(
+                &value.span(),
+                field,
+                tr!("{what} out of range", "{what} fora do intervalo"),
+            )
+        })
     }
 
     fn ranged(
@@ -175,14 +190,19 @@ impl Reader<'_> {
         field: &str,
         range: &RangeInclusive32,
     ) -> Result<u32, SpecError> {
-        let number: u32 = self.number(value, field, "valor")?;
+        let number: u32 = self.number(value, field, tr("value", "valor"))?;
         if range.contains(&number) {
             Ok(number)
         } else {
             Err(self.fail(
                 &value.span(),
                 field,
-                format!("deve estar entre {} e {}", range.start(), range.end()),
+                tr!(
+                    "must be between {} and {}",
+                    "deve estar entre {} e {}",
+                    range.start(),
+                    range.end()
+                ),
             ))
         }
     }
@@ -207,7 +227,10 @@ impl Spec {
                 line: 1,
                 column: 1,
                 field: None,
-                message: format!("arquivo maior que {MAX_SPEC_BYTES} bytes"),
+                message: tr!(
+                    "file larger than {MAX_SPEC_BYTES} bytes",
+                    "arquivo maior que {MAX_SPEC_BYTES} bytes"
+                ),
             });
         }
         let raw: RawFile = toml::from_str(text).map_err(|error| {
@@ -236,7 +259,10 @@ impl Reader<'_> {
             return Err(self.fail(
                 &raw.version.span(),
                 "version",
-                format!("só entendo version = {DECLARATIVE_FORMAT_VERSION}"),
+                tr!(
+                    "only version = {DECLARATIVE_FORMAT_VERSION} is supported",
+                    "só entendo version = {DECLARATIVE_FORMAT_VERSION}"
+                ),
             ));
         }
         let app = raw.app.into_inner();
@@ -247,9 +273,13 @@ impl Reader<'_> {
         )?;
         let port = match &app.port {
             Some(port) => {
-                let value: u16 = self.number(port, "app.port", "porta")?;
+                let value: u16 = self.number(port, "app.port", tr("port", "porta"))?;
                 if value == 0 {
-                    return Err(self.fail(&port.span(), "app.port", "porta 0 não vale"));
+                    return Err(self.fail(
+                        &port.span(),
+                        "app.port",
+                        tr("port 0 is not valid", "porta 0 não vale"),
+                    ));
                 }
                 Some(value)
             }
@@ -267,9 +297,14 @@ impl Reader<'_> {
         };
         let instances = match &app.instances {
             Some(value) => {
-                let count: u8 = self.number(value, "app.instances", "instâncias")?;
+                let count: u8 =
+                    self.number(value, "app.instances", tr("instances", "instâncias"))?;
                 if count == 0 {
-                    return Err(self.fail(&value.span(), "app.instances", "no mínimo 1"));
+                    return Err(self.fail(
+                        &value.span(),
+                        "app.instances",
+                        tr("at least 1", "no mínimo 1"),
+                    ));
                 }
                 Some(count)
             }
@@ -309,19 +344,23 @@ impl Reader<'_> {
                 self.fail(
                     &text.span(),
                     "deploy.strategy",
-                    "use \"blue_green\" ou \"restart\"",
+                    tr(
+                        "use \"blue_green\" or \"restart\"",
+                        "use \"blue_green\" ou \"restart\"",
+                    ),
                 )
             })?),
             None => None,
         };
         let drain_secs = match &deploy.drain_secs {
             Some(value) => {
-                let secs: u64 = self.number(value, "deploy.drain_secs", "segundos")?;
+                let secs: u64 =
+                    self.number(value, "deploy.drain_secs", tr("seconds", "segundos"))?;
                 if secs > MAX_DRAIN_SECS {
                     return Err(self.fail(
                         &value.span(),
                         "deploy.drain_secs",
-                        format!("no máximo {MAX_DRAIN_SECS}"),
+                        tr!("at most {MAX_DRAIN_SECS}", "no máximo {MAX_DRAIN_SECS}"),
                     ));
                 }
                 Some(secs)
@@ -349,7 +388,11 @@ impl Reader<'_> {
         let span = github.span();
         let github = github.into_inner();
         if !valid_repo(github.repo.get_ref()) {
-            return Err(self.fail(&github.repo.span(), "github.repo", "use dono/nome"));
+            return Err(self.fail(
+                &github.repo.span(),
+                "github.repo",
+                tr("use owner/name", "use dono/nome"),
+            ));
         }
         let checksums = github.checksums_name.as_ref().map(|c| c.get_ref().as_str());
         let source = GithubSource::new(
@@ -374,7 +417,10 @@ impl Reader<'_> {
                 line: 1,
                 column: 1,
                 field: Some("env.expect".to_string()),
-                message: format!("no máximo {MAX_ENV_NAMES} nomes"),
+                message: tr!(
+                    "at most {MAX_ENV_NAMES} names",
+                    "no máximo {MAX_ENV_NAMES} nomes"
+                ),
             });
         }
         let mut set = BTreeSet::new();
@@ -383,7 +429,10 @@ impl Reader<'_> {
                 return Err(self.fail(
                     &name.span(),
                     "env.expect",
-                    "nome de variável inválido (letras, dígitos e _; sem valor aqui)",
+                    tr(
+                        "invalid variable name (letters, digits and _; no value here)",
+                        "nome de variável inválido (letras, dígitos e _; sem valor aqui)",
+                    ),
                 ));
             }
             set.insert(name.get_ref().clone());
@@ -405,7 +454,10 @@ impl Reader<'_> {
                     line: 1,
                     column: 1,
                     field: Some("domains.aliases".to_string()),
-                    message: format!("no máximo {MAX_ALIASES} aliases"),
+                    message: tr!(
+                        "at most {MAX_ALIASES} aliases",
+                        "no máximo {MAX_ALIASES} aliases"
+                    ),
                 });
             }
             let mut set = BTreeSet::new();
@@ -445,7 +497,11 @@ impl Reader<'_> {
                     line: 1,
                     column: 1,
                     field: Some(field),
-                    message: "o host não é o domínio principal nem um alias declarado".to_string(),
+                    message: tr(
+                        "the host is neither the primary domain nor a declared alias",
+                        "o host não é o domínio principal nem um alias declarado",
+                    )
+                    .to_string(),
                 });
             }
             let mut by_name = BTreeMap::new();
@@ -461,7 +517,10 @@ impl Reader<'_> {
                         return Err(self.fail(
                             &value.span(),
                             &field,
-                            "use um texto, ou false para remover o cabeçalho da resposta",
+                            tr(
+                                "use a text, or false to remove the header from the response",
+                                "use um texto, ou false para remover o cabeçalho da resposta",
+                            ),
                         ));
                     }
                 };

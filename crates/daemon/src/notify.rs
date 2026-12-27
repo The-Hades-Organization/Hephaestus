@@ -68,7 +68,7 @@ impl Notifier {
     /// Como `send`, mas a falha vira log: avisar o systemd nunca derruba o daemon.
     pub fn send_logged(&self, state: &str) {
         if let Err(error) = self.send(state) {
-            tracing::warn!(state, error = %error, "não avisei o systemd");
+            tracing::warn!(state, error = %error, "could not notify systemd");
         }
     }
 }

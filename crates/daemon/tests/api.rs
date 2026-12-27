@@ -1218,7 +1218,7 @@ async fn a_malformed_file_is_refused_with_the_invalid_code_and_the_position() {
         reply.code(),
         Some(error_code(ErrorCode::InvalidRequest).as_str())
     );
-    assert!(reply.body.to_string().contains("linha"), "{:?}", reply.body);
+    assert!(reply.body.to_string().contains("line"), "{:?}", reply.body);
 }
 
 #[tokio::test]

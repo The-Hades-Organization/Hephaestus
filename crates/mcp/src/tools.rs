@@ -6,6 +6,7 @@
 
 use hephaestus_api::ControlAction;
 use hephaestus_api::mcp::McpRefusal;
+use hephaestus_api::tr;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -169,130 +170,272 @@ impl Tool {
         }
     }
 
-    pub const fn description(self) -> &'static str {
+    pub fn description(self) -> &'static str {
         match self {
-            Self::ListApps => "Lista as apps que o chamador pode ver, com estado e versão atual.",
-            Self::ShowApp => {
-                "Mostra uma app: porta, limites, estado desejado e observado, release atual."
-            }
-            Self::FleetStatus => {
-                "Resume a frota: quantas apps rodam, pararam ou falharam, e o estado de cada uma."
-            }
-            Self::AppHealth => {
-                "Disponibilidade da app: estado atual, porcentagem em 24 h, 7 d e 30 d, série por hora e incidentes."
-            }
-            Self::ListEvents => {
-                "Linha do tempo de eventos (deploy, rollback, queda, falta de memória, saúde, reinícios), do mais novo ao mais antigo; de uma app ou de todas as que você lê."
-            }
-            Self::DaemonStatus => {
-                "O próprio Hephaestus: versão, uptime, memória e CPU do processo e da cgroup, picos desde a subida e aviso acima de 80% do teto."
-            }
-            Self::StartApp => "Inicia uma app parada.",
-            Self::StopApp => "Para uma app. Destrutivo: exige confirm igual ao nome da app.",
-            Self::RestartApp => "Reinicia uma app. Destrutivo: exige confirm igual ao nome da app.",
-            Self::ListAudit => {
-                "Lista a trilha de auditoria, do mais novo ao mais antigo, com filtros opcionais aplicados à página."
-            }
-            Self::VerifyAudit => {
-                "Reconfere a cadeia de hash da trilha de auditoria e acusa registro alterado ou removido."
-            }
-            Self::Whoami => "Mostra o ator e os papéis com que este servidor age.",
-            Self::SetDomain => "Define o domínio público de uma app.",
-            Self::PlanConfig => {
-                "Compara um hephaestus.toml (texto) com o estado atual de uma app, sem mudar nada. \
-                 Devolve os campos que diferem, os que a API não aplica e os avisos."
-            }
-            Self::ApplyConfig => {
-                "Aplica um hephaestus.toml na ordem segura, passo a passo, com a permissão de cada \
-                 operação. Nunca faz deploy de release. Se o plano tira algo do ar (domínio, \
-                 instância, cabeçalho), exige confirm: true."
-            }
-            Self::ExportConfig => {
-                "Devolve o hephaestus.toml do estado atual de uma app (sem segredos: env só nomes)."
-            }
-            Self::UnsetDomain => {
-                "Remove o domínio de uma app. Destrutivo: exige confirm igual ao nome da app."
-            }
-            Self::ProvisionDatabase => {
-                "Cria o banco Postgres da app, se ainda não existir. Nunca devolve a senha."
-            }
-            Self::ShowDatabase => "Mostra o banco da app: nome, papel, tamanho e último backup.",
-            Self::BackupDatabase => "Faz um backup manual do banco da app.",
-            Self::ListBackups => "Lista os backups do banco da app, do mais novo ao mais antigo.",
-            Self::RestoreDatabase => {
-                "Restaura o banco da app a partir de um backup, sobrescrevendo o estado atual (o daemon \
-                 guarda um backup de segurança antes). Destrutivo: exige confirm igual ao nome da app."
-            }
-            Self::RemoveApp => {
-                "Remove a app do servidor: unit, rota, releases, env, diretórios e usuário. O banco \
-                 fica, salvo drop_database=true (backup final antes). Destrutivo e irreversível: \
-                 exige confirm igual ao nome da app."
-            }
-            Self::ScaleApp => {
-                "Muda quantas instâncias a app roda (1 ao teto do daemon). Subir espera a saúde antes de entrar no balanceador; reduzir tira do balanceador primeiro e exige confirm igual ao nome da app."
-            }
-            Self::ListHeaders => {
-                "Lista os cabeçalhos de resposta que a rota de cada domínio da app define ou remove."
-            }
-            Self::SetHeader => {
-                "Define um cabeçalho de resposta num domínio da app (ou, sem `value`, remove o que a app enviar). Só nomes da lista permitida (Access-Control-Allow-*, Cache-Control, Content-Security-Policy, Permissions-Policy, Referrer-Policy, Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options); valor em uma linha ASCII de até 1024 bytes."
-            }
-            Self::DeployStrategy => {
-                "Mostra a estratégia de deploy da app (blue_green ou restart) e de onde ela vem: escolhida, do arquivo de configuração ou padrão. `effective` e `reason` dizem o que o próximo deploy faz de fato hoje (reinício quando falta domínio, release em execução ou memória)."
-            }
-            Self::SetDeployStrategy => {
-                "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova no outro slot (a/b) e só troca a rota do Caddy depois da saúde, depois drena a antiga com SIGTERM (vale também para restart, rollback e env set --restart; sem janela de erro; precisa de domínio, de uma instância e de memória para duas versões, senão segue pelo reinício e avisa; use `restart` em app que não tolera duas instâncias no ar); `restart` troca e reinicia. Sem `strategy`, volta ao arquivo de configuração ou ao padrão."
-            }
-            Self::DeployOptions => {
-                "Mostra `health_url`, `drain_secs` e a fonte GitHub da app e de onde cada um vem: escolhido pela API (`chosen`) ou do arquivo de configuração do daemon (`config`)."
-            }
-            Self::SetDeployOptions => {
-                "Guarda por cima do arquivo do daemon a `health_url` (loopback; liga o deploy azul/verde automático), os `drain_secs` (0 a 300) e/ou a fonte GitHub (`github`: repo, asset_pattern, checksums_name) da app. Campo ausente não muda; `clear` apaga a escolha e volta ao arquivo. Token, segredo do webhook e chave minisign continuam só no arquivo."
-            }
-            Self::SetLimits => {
-                "Muda o teto de memória (`memory_max_mb`) e/ou a quota de CPU (`cpu_quota_percent`) da app: reescreve a unit e reinicia a app. Só admin. Destrutivo: exige confirm igual ao nome da app."
-            }
-            Self::UnsetHeader => {
-                "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a sair como a app a envia."
-            }
-            Self::DeployFromRelease => {
-                "Faz o deploy de uma release publicada no GitHub da app (tag ou `latest`): o daemon \
-                 baixa o asset, confere sha256 e assinatura, e segue o fluxo normal de deploy com \
-                 rollback automático."
-            }
-            Self::ListRemoteReleases => {
-                "Lista as últimas releases publicadas no repositório GitHub configurado para a app."
-            }
-            Self::EnvHistory => {
+            Self::ListApps => tr(
+                "Lists the apps that the caller can see, with state and current version.",
+                "Lista as apps que o chamador pode ver, com estado e versão atual.",
+            ),
+            Self::ShowApp => tr(
+                "Shows an app: port, limits, desired and observed state, current release.",
+                "Mostra uma app: porta, limites, estado desejado e observado, release atual.",
+            ),
+            Self::FleetStatus => tr(
+                "Summarizes the fleet: how many apps are running, stopped or failed, and the \
+                 state of each one.",
+                "Resume a frota: quantas apps rodam, pararam ou falharam, e o estado de cada uma.",
+            ),
+            Self::AppHealth => tr(
+                "Availability of the app: current state, percentage over 24 h, 7 d and 30 d, \
+                 hourly series and incidents.",
+                "Disponibilidade da app: estado atual, porcentagem em 24 h, 7 d e 30 d, série \
+                 por hora e incidentes.",
+            ),
+            Self::ListEvents => tr(
+                "Event timeline (deploy, rollback, crash, out of memory, health, restarts), \
+                 newest first; for one app or for all the ones you can read.",
+                "Linha do tempo de eventos (deploy, rollback, queda, falta de memória, saúde, \
+                 reinícios), do mais novo ao mais antigo; de uma app ou de todas as que você lê.",
+            ),
+            Self::DaemonStatus => tr(
+                "Hephaestus itself: version, uptime, memory and CPU of the process and of the \
+                 cgroup, peaks since startup and a warning above 80% of the limit.",
+                "O próprio Hephaestus: versão, uptime, memória e CPU do processo e da cgroup, \
+                 picos desde a subida e aviso acima de 80% do teto.",
+            ),
+            Self::StartApp => tr("Starts a stopped app.", "Inicia uma app parada."),
+            Self::StopApp => tr(
+                "Stops an app. Destructive: requires confirm equal to the app name.",
+                "Para uma app. Destrutivo: exige confirm igual ao nome da app.",
+            ),
+            Self::RestartApp => tr(
+                "Restarts an app. Destructive: requires confirm equal to the app name.",
+                "Reinicia uma app. Destrutivo: exige confirm igual ao nome da app.",
+            ),
+            Self::ListAudit => tr(
+                "Lists the audit trail, newest first, with optional filters applied to the page.",
+                "Lista a trilha de auditoria, do mais novo ao mais antigo, com filtros opcionais \
+                 aplicados à página.",
+            ),
+            Self::VerifyAudit => tr(
+                "Checks the hash chain of the audit trail again and reports altered or removed \
+                 records.",
+                "Reconfere a cadeia de hash da trilha de auditoria e acusa registro alterado ou \
+                 removido.",
+            ),
+            Self::Whoami => tr(
+                "Shows the actor and the roles that this server acts with.",
+                "Mostra o ator e os papéis com que este servidor age.",
+            ),
+            Self::SetDomain => tr(
+                "Sets the public domain of an app.",
+                "Define o domínio público de uma app.",
+            ),
+            Self::PlanConfig => tr(
+                "Compares a hephaestus.toml (text) with the current state of an app, without \
+                 changing anything. Returns the fields that differ, the ones that the API does \
+                 not apply and the warnings.",
+                "Compara um hephaestus.toml (texto) com o estado atual de uma app, sem mudar \
+                 nada. Devolve os campos que diferem, os que a API não aplica e os avisos.",
+            ),
+            Self::ApplyConfig => tr(
+                "Applies a hephaestus.toml in the safe order, step by step, with the permission \
+                 of each operation. Never deploys a release. If the plan takes something offline \
+                 (domain, instance, header), it requires confirm: true.",
+                "Aplica um hephaestus.toml na ordem segura, passo a passo, com a permissão de \
+                 cada operação. Nunca faz deploy de release. Se o plano tira algo do ar \
+                 (domínio, instância, cabeçalho), exige confirm: true.",
+            ),
+            Self::ExportConfig => tr(
+                "Returns the hephaestus.toml of the current state of an app (no secrets: env has \
+                 names only).",
+                "Devolve o hephaestus.toml do estado atual de uma app (sem segredos: env só nomes).",
+            ),
+            Self::UnsetDomain => tr(
+                "Removes the domain of an app. Destructive: requires confirm equal to the app name.",
+                "Remove o domínio de uma app. Destrutivo: exige confirm igual ao nome da app.",
+            ),
+            Self::ProvisionDatabase => tr(
+                "Creates the app's Postgres database, if it does not exist yet. Never returns \
+                 the password.",
+                "Cria o banco Postgres da app, se ainda não existir. Nunca devolve a senha.",
+            ),
+            Self::ShowDatabase => tr(
+                "Shows the app's database: name, role, size and last backup.",
+                "Mostra o banco da app: nome, papel, tamanho e último backup.",
+            ),
+            Self::BackupDatabase => tr(
+                "Takes a manual backup of the app's database.",
+                "Faz um backup manual do banco da app.",
+            ),
+            Self::ListBackups => tr(
+                "Lists the backups of the app's database, newest first.",
+                "Lista os backups do banco da app, do mais novo ao mais antigo.",
+            ),
+            Self::RestoreDatabase => tr(
+                "Restores the app's database from a backup, overwriting the current state (the \
+                 daemon keeps a safety backup first). Destructive: requires confirm equal to the \
+                 app name.",
+                "Restaura o banco da app a partir de um backup, sobrescrevendo o estado atual (o \
+                 daemon guarda um backup de segurança antes). Destrutivo: exige confirm igual ao \
+                 nome da app.",
+            ),
+            Self::RemoveApp => tr(
+                "Removes the app from the server: unit, route, releases, env, directories and \
+                 user. The database stays, unless drop_database=true (final backup first). \
+                 Destructive and irreversible: requires confirm equal to the app name.",
+                "Remove a app do servidor: unit, rota, releases, env, diretórios e usuário. O \
+                 banco fica, salvo drop_database=true (backup final antes). Destrutivo e \
+                 irreversível: exige confirm igual ao nome da app.",
+            ),
+            Self::ScaleApp => tr(
+                "Changes how many instances the app runs (1 to the daemon's limit). Scaling up \
+                 waits for health before joining the load balancer; scaling down leaves the load \
+                 balancer first and requires confirm equal to the app name.",
+                "Muda quantas instâncias a app roda (1 ao teto do daemon). Subir espera a saúde \
+                 antes de entrar no balanceador; reduzir tira do balanceador primeiro e exige \
+                 confirm igual ao nome da app.",
+            ),
+            Self::ListHeaders => tr(
+                "Lists the response headers that the route of each domain of the app sets or removes.",
+                "Lista os cabeçalhos de resposta que a rota de cada domínio da app define ou remove.",
+            ),
+            Self::SetHeader => tr(
+                "Sets a response header on a domain of the app (or, without `value`, removes the \
+                 one that the app sends). Only names on the allowed list \
+                 (Access-Control-Allow-*, Cache-Control, Content-Security-Policy, \
+                 Permissions-Policy, Referrer-Policy, Strict-Transport-Security, \
+                 X-Content-Type-Options, X-Frame-Options); the value is one ASCII line of up to \
+                 1024 bytes.",
+                "Define um cabeçalho de resposta num domínio da app (ou, sem `value`, remove o \
+                 que a app enviar). Só nomes da lista permitida (Access-Control-Allow-*, \
+                 Cache-Control, Content-Security-Policy, Permissions-Policy, Referrer-Policy, \
+                 Strict-Transport-Security, X-Content-Type-Options, X-Frame-Options); valor em \
+                 uma linha ASCII de até 1024 bytes.",
+            ),
+            Self::DeployStrategy => tr(
+                "Shows the app's deploy strategy (blue_green or restart) and where it comes \
+                 from: chosen, from the configuration file or default. `effective` and `reason` \
+                 say what the next deploy really does today (a restart when a domain, a running \
+                 release or memory is missing).",
+                "Mostra a estratégia de deploy da app (blue_green ou restart) e de onde ela vem: \
+                 escolhida, do arquivo de configuração ou padrão. `effective` e `reason` dizem o \
+                 que o próximo deploy faz de fato hoje (reinício quando falta domínio, release \
+                 em execução ou memória).",
+            ),
+            Self::SetDeployStrategy => tr(
+                "Chooses the app's deploy strategy: `blue_green` starts the new release in the \
+                 other slot (a/b) and only switches the Caddy route after the health check, then \
+                 drains the old one with SIGTERM (also for restart, rollback and env set \
+                 --restart; no error window; needs a domain, a single instance and memory for \
+                 two versions, otherwise it goes on with a restart and says so; use `restart` \
+                 for an app that does not tolerate two running instances); `restart` switches \
+                 and restarts. Without `strategy`, goes back to the configuration file or the \
+                 default.",
+                "Escolhe a estratégia de deploy da app: `blue_green` sobe a release nova no \
+                 outro slot (a/b) e só troca a rota do Caddy depois da saúde, depois drena a \
+                 antiga com SIGTERM (vale também para restart, rollback e env set --restart; sem \
+                 janela de erro; precisa de domínio, de uma instância e de memória para duas \
+                 versões, senão segue pelo reinício e avisa; use `restart` em app que não tolera \
+                 duas instâncias no ar); `restart` troca e reinicia. Sem `strategy`, volta ao \
+                 arquivo de configuração ou ao padrão.",
+            ),
+            Self::DeployOptions => tr(
+                "Shows the app's `health_url`, `drain_secs` and GitHub source and where each one \
+                 comes from: chosen through the API (`chosen`) or from the daemon's \
+                 configuration file (`config`).",
+                "Mostra `health_url`, `drain_secs` e a fonte GitHub da app e de onde cada um \
+                 vem: escolhido pela API (`chosen`) ou do arquivo de configuração do daemon \
+                 (`config`).",
+            ),
+            Self::SetDeployOptions => tr(
+                "Stores over the daemon's file the app's `health_url` (loopback; turns on \
+                 automatic blue/green deploys), `drain_secs` (0 to 300) and/or GitHub source \
+                 (`github`: repo, asset_pattern, checksums_name). A missing field does not \
+                 change; `clear` deletes the choice and goes back to the file. Token, webhook \
+                 secret and minisign key stay only in the file.",
+                "Guarda por cima do arquivo do daemon a `health_url` (loopback; liga o deploy \
+                 azul/verde automático), os `drain_secs` (0 a 300) e/ou a fonte GitHub \
+                 (`github`: repo, asset_pattern, checksums_name) da app. Campo ausente não muda; \
+                 `clear` apaga a escolha e volta ao arquivo. Token, segredo do webhook e chave \
+                 minisign continuam só no arquivo.",
+            ),
+            Self::SetLimits => tr(
+                "Changes the app's memory limit (`memory_max_mb`) and/or CPU quota \
+                 (`cpu_quota_percent`): rewrites the unit and restarts the app. Admin only. \
+                 Destructive: requires confirm equal to the app name.",
+                "Muda o teto de memória (`memory_max_mb`) e/ou a quota de CPU \
+                 (`cpu_quota_percent`) da app: reescreve a unit e reinicia a app. Só admin. \
+                 Destrutivo: exige confirm igual ao nome da app.",
+            ),
+            Self::UnsetHeader => tr(
+                "Drops the rule of a response header of the app's domain; the response goes out \
+                 as the app sends it again.",
+                "Tira a regra de um cabeçalho de resposta do domínio da app; a resposta volta a \
+                 sair como a app a envia.",
+            ),
+            Self::DeployFromRelease => tr(
+                "Deploys a release published on the app's GitHub (a tag or `latest`): the daemon \
+                 downloads the asset, checks sha256 and signature, and follows the normal deploy \
+                 flow with automatic rollback.",
+                "Faz o deploy de uma release publicada no GitHub da app (tag ou `latest`): o \
+                 daemon baixa o asset, confere sha256 e assinatura, e segue o fluxo normal de \
+                 deploy com rollback automático.",
+            ),
+            Self::ListRemoteReleases => tr(
+                "Lists the last releases published in the GitHub repository configured for the app.",
+                "Lista as últimas releases publicadas no repositório GitHub configurado para a app.",
+            ),
+            Self::EnvHistory => tr(
+                "Lists the versions of the app's env (instant, actor, interface, origin and the \
+                 names added, removed and changed). Never returns values.",
                 "Lista as versões do env da app (instante, ator, interface, origem e nomes \
-                 adicionados, removidos e alterados). Nunca devolve valores."
-            }
-            Self::EnvDiff => {
-                "Compara duas versões do env da app e devolve só os nomes adicionados, removidos e \
-                 alterados; sem `to`, compara com a mais recente. Nunca devolve valores."
-            }
-            Self::EnvRollback => {
+                 adicionados, removidos e alterados). Nunca devolve valores.",
+            ),
+            Self::EnvDiff => tr(
+                "Compares two versions of the app's env and returns only the names added, \
+                 removed and changed; without `to`, compares with the latest one. Never returns \
+                 values.",
+                "Compara duas versões do env da app e devolve só os nomes adicionados, removidos \
+                 e alterados; sem `to`, compara com a mais recente. Nunca devolve valores.",
+            ),
+            Self::EnvRollback => tr(
+                "Takes the app's env back to a version of the history, writing a new version \
+                 (the history is not rewritten). Replaces every variable. Destructive: requires \
+                 confirm equal to the app name.",
                 "Volta o env da app para uma versão do histórico, gravando uma versão nova (o \
                  histórico não é reescrito). Troca todas as variáveis. Destrutivo: exige confirm \
-                 igual ao nome da app."
-            }
-            Self::ListEnv => {
-                "Lista os nomes das variáveis de env da app. O valor sai sempre como `***`."
-            }
-            Self::SetEnv => {
-                "Grava (`set`) e/ou remove (`unset`) variáveis de env da app, com `restart` opcional. \
-                 Os valores viajam nos argumentos desta chamada; a trilha de auditoria os omite. \
-                 Chave fora dos dois campos fica como está."
-            }
-            Self::ListReleases => "Lista as releases instaladas da app; a atual vem marcada.",
-            Self::RollbackRelease => {
-                "Volta a app para a release dada (`release`) ou para a anterior, com a checagem de \
-                 saúde do fluxo normal. Destrutivo: exige confirm igual ao nome da app."
-            }
-            Self::ReadLogs => {
-                "Últimas linhas do journal da unit da app (`lines`, de 1 a 1000, padrão 100; `since` \
-                 como RFC 3339 ou `90s`, `10m`, `2h`, `1d`). Sem acompanhamento."
-            }
+                 igual ao nome da app.",
+            ),
+            Self::ListEnv => tr(
+                "Lists the names of the app's env variables. The value always comes out as `***`.",
+                "Lista os nomes das variáveis de env da app. O valor sai sempre como `***`.",
+            ),
+            Self::SetEnv => tr(
+                "Writes (`set`) and/or removes (`unset`) env variables of the app, with an \
+                 optional `restart`. The values travel in the arguments of this call; the audit \
+                 trail leaves them out. A key outside both fields stays as it is.",
+                "Grava (`set`) e/ou remove (`unset`) variáveis de env da app, com `restart` \
+                 opcional. Os valores viajam nos argumentos desta chamada; a trilha de auditoria \
+                 os omite. Chave fora dos dois campos fica como está.",
+            ),
+            Self::ListReleases => tr(
+                "Lists the installed releases of the app; the current one is marked.",
+                "Lista as releases instaladas da app; a atual vem marcada.",
+            ),
+            Self::RollbackRelease => tr(
+                "Takes the app back to the given release (`release`) or to the previous one, \
+                 with the health check of the normal flow. Destructive: requires confirm equal \
+                 to the app name.",
+                "Volta a app para a release dada (`release`) ou para a anterior, com a checagem \
+                 de saúde do fluxo normal. Destrutivo: exige confirm igual ao nome da app.",
+            ),
+            Self::ReadLogs => tr(
+                "Last lines of the journal of the app's unit (`lines`, 1 to 1000, default 100; \
+                 `since` as RFC 3339 or `90s`, `10m`, `2h`, `1d`). No following.",
+                "Últimas linhas do journal da unit da app (`lines`, de 1 a 1000, padrão 100; \
+                 `since` como RFC 3339 ou `90s`, `10m`, `2h`, `1d`). Sem acompanhamento.",
+            ),
         }
     }
 
@@ -395,10 +538,224 @@ fn schema_of<T: JsonSchema>() -> Map<String, Value> {
     };
     schema.remove("$schema");
     schema.remove("title");
+    if hephaestus_api::lang() == hephaestus_api::Lang::PtBr {
+        schema.values_mut().for_each(translate_descriptions);
+        translate(&mut schema);
+    }
     schema
 }
 
-/// Esta ferramenta não recebe argumentos.
+/// The descriptions come from the doc comments of the arguments, in English.
+fn translate_descriptions(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.values_mut().for_each(translate_descriptions);
+            translate(map);
+        }
+        Value::Array(items) => items.iter_mut().for_each(translate_descriptions),
+        _ => {}
+    }
+}
+
+fn translate(schema: &mut Map<String, Value>) {
+    if let Some(Value::String(text)) = schema.get_mut("description")
+        && let Some((_, pt)) = ARGUMENT_TEXTS.iter().find(|(en, _)| en == text)
+    {
+        *text = (*pt).to_string();
+    }
+}
+
+const ARGUMENT_TEXTS: &[(&str, &str)] = &[
+    (
+        "This tool takes no arguments.",
+        "Esta ferramenta não recebe argumentos.",
+    ),
+    ("Name of the app.", "Nome da app."),
+    (
+        "Window of the series and of the incidents: `24h` (default), `7d` or `30d`.",
+        "Janela da série e dos incidentes: `24h` (padrão), `7d` ou `30d`.",
+    ),
+    (
+        "Name of the app; without it, the feed of every app that the caller can read.",
+        "Nome da app; sem ele, o feed de todas as apps que o chamador lê.",
+    ),
+    (
+        "Since when: RFC 3339 instant in UTC (`2026-01-02T03:04:05Z`) or window (`90s`, `10m`, `2h`, `1d`).",
+        "Desde quando: instante RFC 3339 em UTC (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).",
+    ),
+    (
+        "Only these types: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst, deploy_staged, deploy_switched, deploy_drained.",
+        "Só estes tipos: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst, deploy_staged, deploy_switched, deploy_drained.",
+    ),
+    (
+        "How many events (1 to 200; default 50).",
+        "Quantos eventos (1 a 200; padrão 50).",
+    ),
+    (
+        "Next page: the `next_before_id` of the previous answer.",
+        "Página seguinte: o `next_before_id` da resposta anterior.",
+    ),
+    (
+        "Window of the series: `1h` (default), `24h` or `7d`.",
+        "Janela da série: `1h` (padrão), `24h` ou `7d`.",
+    ),
+    (
+        "Confirmation: repeat the app name here. Without it the action is refused.",
+        "Confirmação: repita aqui o nome da app. Sem ela a ação é recusada.",
+    ),
+    (
+        "Public domain, such as `blog.example.com`.",
+        "Domínio público, como `blog.exemplo.com`.",
+    ),
+    (
+        "Id of a backup from `list_backups`.",
+        "Id de um backup de `list_backups`.",
+    ),
+    (
+        "Confirmation: repeat the app name here. Without it the restore is refused.",
+        "Confirmação: repita aqui o nome da app. Sem ela a restauração é recusada.",
+    ),
+    (
+        "Version to compare from, from `env_history`.",
+        "Versão de origem, de `env_history`.",
+    ),
+    (
+        "Version to compare to; without it, the latest.",
+        "Versão de destino; sem ela, a mais recente.",
+    ),
+    (
+        "Version from `env_history` to go back to.",
+        "Versão de `env_history` para a qual voltar.",
+    ),
+    (
+        "Confirmation: repeat the app name here. Without it the rollback is refused.",
+        "Confirmação: repita aqui o nome da app. Sem ela o rollback é recusado.",
+    ),
+    (
+        "Restarts the app after writing.",
+        "Reinicia a app depois de gravar.",
+    ),
+    (
+        "Confirmation: repeat the app name here. Without it the removal is refused.",
+        "Confirmação: repita aqui o nome da app. Sem ela a remoção é recusada.",
+    ),
+    (
+        "Also removes the app's database and role, after a final backup. Default: the database stays.",
+        "Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.",
+    ),
+    (
+        "Content of the hephaestus.toml (one app per file).",
+        "Conteúdo do hephaestus.toml (um app por arquivo).",
+    ),
+    (
+        "`true` confirms that the plan may take something offline (domain, instance, header).",
+        "`true` confirma que o plano pode tirar algo do ar (domínio, instância, cabeçalho).",
+    ),
+    (
+        "How many instances the app must have.",
+        "Quantas instâncias a app deve ter.",
+    ),
+    (
+        "Repeat the app name; required to reduce the number of instances (the daemon checks it).",
+        "Repita o nome da app; obrigatório para reduzir o número de instâncias (o daemon confere).",
+    ),
+    (
+        "`blue_green` or `restart`; without it, goes back to the config file or to the default.",
+        "`blue_green` ou `restart`; sem ele, volta ao arquivo de configuração ou ao padrão.",
+    ),
+    (
+        "Health URL on loopback (`http://127.0.0.1:<port>/...`).",
+        "URL de saúde em loopback (`http://127.0.0.1:<porta>/...`).",
+    ),
+    (
+        "Seconds to drain the old release (0 to 300).",
+        "Segundos de drenagem da release antiga (0 a 300).",
+    ),
+    (
+        "GitHub source: `repo` (`owner/name`), `asset_pattern` and, optionally, `checksums_name`.",
+        "Fonte GitHub: `repo` (`dono/nome`), `asset_pattern` e, opcional, `checksums_name`.",
+    ),
+    (
+        "Fields to delete, going back to the daemon's file.",
+        "Campos a apagar, voltando ao arquivo do daemon.",
+    ),
+    (
+        "Variables to write or replace (name to value).",
+        "Variáveis a gravar ou trocar (nome para valor).",
+    ),
+    ("Names to remove.", "Nomes a remover."),
+    (
+        "Release to go back to; without it, the previous one.",
+        "Release para a qual voltar; ausente volta para a anterior.",
+    ),
+    (
+        "Repeat the app name; required.",
+        "Repita o nome da app; obrigatório.",
+    ),
+    (
+        "How many lines, from 1 to 1000 (default 100).",
+        "Quantas linhas, de 1 a 1000 (padrão 100).",
+    ),
+    (
+        "RFC 3339 or duration (`90s`, `10m`, `2h`, `1d`).",
+        "RFC 3339 ou duração (`90s`, `10m`, `2h`, `1d`).",
+    ),
+    ("Memory limit in MB.", "Teto de memória em MB."),
+    (
+        "CPU quota as a percentage of one core.",
+        "Quota de CPU em porcentagem de um núcleo.",
+    ),
+    (
+        "Repeat the app name; required (it restarts the app).",
+        "Repita o nome da app; obrigatório (reinicia a app).",
+    ),
+    (
+        "Domain of the app (primary or alias) that the header applies to.",
+        "Domínio da app (principal ou alias) a que o cabeçalho se aplica.",
+    ),
+    (
+        "Name of the response header, such as `Access-Control-Allow-Origin`.",
+        "Nome do cabeçalho de resposta, como `Access-Control-Allow-Origin`.",
+    ),
+    (
+        "Value to set; without it, the header is removed from the response.",
+        "Valor a definir; sem ele, o cabeçalho é removido da resposta.",
+    ),
+    (
+        "Domain of the app that the rule belongs to.",
+        "Domínio da app a que a regra pertence.",
+    ),
+    (
+        "Name of the response header.",
+        "Nome do cabeçalho de resposta.",
+    ),
+    (
+        "Tag of the release, or `latest` (default) for the latest published one.",
+        "Tag da release, ou `latest` (padrão) para a mais recente publicada.",
+    ),
+    (
+        "Records per page, from 1 to 200. Default 50.",
+        "Registros por página, de 1 a 200. Padrão 50.",
+    ),
+    (
+        "Returns only records with an id lower than this one (next page).",
+        "Devolve só registros com id menor que este (próxima página).",
+    ),
+    (
+        "Filters by exact actor, such as `mcp:agent` or `cli:root`.",
+        "Filtra por ator exato, como `mcp:agente` ou `cli:root`.",
+    ),
+    (
+        "Filters by operation, such as `app.stop`.",
+        "Filtra por operação, como `app.stop`.",
+    ),
+    (
+        "Filters by result: `applied`, `rejected`, `allowed` or `denied`.",
+        "Filtra por resultado: `applied`, `rejected`, `allowed` ou `denied`.",
+    ),
+];
+
+/// This tool takes no arguments.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct NoArgs {}
@@ -406,16 +763,16 @@ struct NoArgs {}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AppArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct HealthArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Janela da série e dos incidentes: `24h` (padrão), `7d` ou `30d`.
+    /// Window of the series and of the incidents: `24h` (default), `7d` or `30d`.
     #[serde(default)]
     range: Option<String>,
 }
@@ -423,19 +780,19 @@ struct HealthArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EventsArgs {
-    /// Nome da app; sem ele, o feed de todas as apps que o chamador lê.
+    /// Name of the app; without it, the feed of every app that the caller can read.
     #[serde(default)]
     app: Option<String>,
-    /// Desde quando: instante RFC 3339 em UTC (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).
+    /// Since when: RFC 3339 instant in UTC (`2026-01-02T03:04:05Z`) or window (`90s`, `10m`, `2h`, `1d`).
     #[serde(default)]
     since: Option<String>,
-    /// Só estes tipos: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst, deploy_staged, deploy_switched, deploy_drained.
+    /// Only these types: deploy, deploy_failed, rollback, start, stop, restart, crash, oom_kill, health_down, health_up, env_changed, restart_burst, deploy_staged, deploy_switched, deploy_drained.
     #[serde(default)]
     types: Vec<String>,
-    /// Quantos eventos (1 a 200; padrão 50).
+    /// How many events (1 to 200; default 50).
     #[serde(default)]
     limit: Option<usize>,
-    /// Página seguinte: o `next_before_id` da resposta anterior.
+    /// Next page: the `next_before_id` of the previous answer.
     #[serde(default)]
     before_id: Option<i64>,
 }
@@ -443,7 +800,7 @@ struct EventsArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DaemonArgs {
-    /// Janela da série: `1h` (padrão), `24h` ou `7d`.
+    /// Window of the series: `1h` (default), `24h` or `7d`.
     #[serde(default)]
     range: Option<String>,
 }
@@ -451,9 +808,9 @@ struct DaemonArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ConfirmedAppArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Confirmação: repita aqui o nome da app. Sem ela a ação é recusada.
+    /// Confirmation: repeat the app name here. Without it the action is refused.
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -461,20 +818,20 @@ struct ConfirmedAppArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DomainArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Domínio público, como `blog.exemplo.com`.
+    /// Public domain, such as `blog.example.com`.
     domain: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RestoreArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Id de um backup de `list_backups`.
+    /// Id of a backup from `list_backups`.
     backup: String,
-    /// Confirmação: repita aqui o nome da app. Sem ela a restauração é recusada.
+    /// Confirmation: repeat the app name here. Without it the restore is refused.
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -482,11 +839,11 @@ struct RestoreArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EnvDiffArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Versão de origem, de `env_history`.
+    /// Version to compare from, from `env_history`.
     from: u32,
-    /// Versão de destino; sem ela, a mais recente.
+    /// Version to compare to; without it, the latest.
     #[serde(default)]
     to: Option<u32>,
 }
@@ -494,14 +851,14 @@ struct EnvDiffArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct EnvRollbackArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Versão de `env_history` para a qual voltar.
+    /// Version from `env_history` to go back to.
     version: u32,
-    /// Confirmação: repita aqui o nome da app. Sem ela o rollback é recusado.
+    /// Confirmation: repeat the app name here. Without it the rollback is refused.
     #[serde(default)]
     confirm: Option<String>,
-    /// Reinicia a app depois de gravar.
+    /// Restarts the app after writing.
     #[serde(default)]
     restart: bool,
 }
@@ -509,12 +866,12 @@ struct EnvRollbackArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RemoveArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Confirmação: repita aqui o nome da app. Sem ela a remoção é recusada.
+    /// Confirmation: repeat the app name here. Without it the removal is refused.
     #[serde(default)]
     confirm: Option<String>,
-    /// Também remove o banco e o papel da app, depois de um backup final. Padrão: o banco fica.
+    /// Also removes the app's database and role, after a final backup. Default: the database stays.
     #[serde(default)]
     drop_database: bool,
 }
@@ -522,16 +879,16 @@ struct RemoveArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PlanConfigArgs {
-    /// Conteúdo do hephaestus.toml (um app por arquivo).
+    /// Content of the hephaestus.toml (one app per file).
     config: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ApplyConfigArgs {
-    /// Conteúdo do hephaestus.toml (um app por arquivo).
+    /// Content of the hephaestus.toml (one app per file).
     config: String,
-    /// `true` confirma que o plano pode tirar algo do ar (domínio, instância, cabeçalho).
+    /// `true` confirms that the plan may take something offline (domain, instance, header).
     #[serde(default)]
     confirm: bool,
 }
@@ -539,11 +896,11 @@ struct ApplyConfigArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ScaleArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Quantas instâncias a app deve ter.
+    /// How many instances the app must have.
     instances: u8,
-    /// Repita o nome da app; obrigatório para reduzir o número de instâncias (o daemon confere).
+    /// Repeat the app name; required to reduce the number of instances (the daemon checks it).
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -551,9 +908,9 @@ struct ScaleArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetStrategyArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// `blue_green` ou `restart`; sem ele, volta ao arquivo de configuração ou ao padrão.
+    /// `blue_green` or `restart`; without it, goes back to the config file or to the default.
     #[serde(default)]
     strategy: Option<StrategyChoice>,
 }
@@ -561,18 +918,18 @@ struct SetStrategyArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetDeployOptionsArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// URL de saúde em loopback (`http://127.0.0.1:<porta>/...`).
+    /// Health URL on loopback (`http://127.0.0.1:<port>/...`).
     #[serde(default)]
     health_url: Option<String>,
-    /// Segundos de drenagem da release antiga (0 a 300).
+    /// Seconds to drain the old release (0 to 300).
     #[serde(default)]
     drain_secs: Option<u64>,
-    /// Fonte GitHub: `repo` (`dono/nome`), `asset_pattern` e, opcional, `checksums_name`.
+    /// GitHub source: `repo` (`owner/name`), `asset_pattern` and, optionally, `checksums_name`.
     #[serde(default)]
     github: Option<GithubChoice>,
-    /// Campos a apagar, voltando ao arquivo do daemon.
+    /// Fields to delete, going back to the daemon's file.
     #[serde(default)]
     clear: Vec<ClearableOption>,
 }
@@ -597,15 +954,15 @@ enum ClearableOption {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetEnvArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Variáveis a gravar ou trocar (nome para valor).
+    /// Variables to write or replace (name to value).
     #[serde(default)]
     set: std::collections::BTreeMap<String, String>,
-    /// Nomes a remover.
+    /// Names to remove.
     #[serde(default)]
     unset: Vec<String>,
-    /// Reinicia a app depois de gravar.
+    /// Restarts the app after writing.
     #[serde(default)]
     restart: bool,
 }
@@ -613,12 +970,12 @@ struct SetEnvArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct RollbackReleaseArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Release para a qual voltar; ausente volta para a anterior.
+    /// Release to go back to; without it, the previous one.
     #[serde(default)]
     release: Option<String>,
-    /// Repita o nome da app; obrigatório.
+    /// Repeat the app name; required.
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -626,12 +983,12 @@ struct RollbackReleaseArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct LogsArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Quantas linhas, de 1 a 1000 (padrão 100).
+    /// How many lines, from 1 to 1000 (default 100).
     #[serde(default)]
     lines: Option<u32>,
-    /// RFC 3339 ou duração (`90s`, `10m`, `2h`, `1d`).
+    /// RFC 3339 or duration (`90s`, `10m`, `2h`, `1d`).
     #[serde(default)]
     since: Option<String>,
 }
@@ -639,15 +996,15 @@ struct LogsArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetLimitsArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Teto de memória em MB.
+    /// Memory limit in MB.
     #[serde(default)]
     memory_max_mb: Option<u32>,
-    /// Quota de CPU em porcentagem de um núcleo.
+    /// CPU quota as a percentage of one core.
     #[serde(default)]
     cpu_quota_percent: Option<u32>,
-    /// Repita o nome da app; obrigatório (reinicia a app).
+    /// Repeat the app name; required (it restarts the app).
     #[serde(default)]
     confirm: Option<String>,
 }
@@ -662,13 +1019,13 @@ enum StrategyChoice {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct SetHeaderArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Domínio da app (principal ou alias) a que o cabeçalho se aplica.
+    /// Domain of the app (primary or alias) that the header applies to.
     domain: String,
-    /// Nome do cabeçalho de resposta, como `Access-Control-Allow-Origin`.
+    /// Name of the response header, such as `Access-Control-Allow-Origin`.
     name: String,
-    /// Valor a definir; sem ele, o cabeçalho é removido da resposta.
+    /// Value to set; without it, the header is removed from the response.
     #[serde(default)]
     value: Option<String>,
 }
@@ -676,20 +1033,20 @@ struct SetHeaderArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct UnsetHeaderArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Domínio da app a que a regra pertence.
+    /// Domain of the app that the rule belongs to.
     domain: String,
-    /// Nome do cabeçalho de resposta.
+    /// Name of the response header.
     name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DeployReleaseArgs {
-    /// Nome da app.
+    /// Name of the app.
     app: String,
-    /// Tag da release, ou `latest` (padrão) para a mais recente publicada.
+    /// Tag of the release, or `latest` (default) for the latest published one.
     #[serde(default)]
     release: Option<String>,
 }
@@ -697,20 +1054,20 @@ struct DeployReleaseArgs {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct AuditArgs {
-    /// Registros por página, de 1 a 200. Padrão 50.
+    /// Records per page, from 1 to 200. Default 50.
     #[serde(default)]
     #[schemars(range(min = 1, max = 200))]
     limit: Option<u32>,
-    /// Devolve só registros com id menor que este (próxima página).
+    /// Returns only records with an id lower than this one (next page).
     #[serde(default)]
     before_id: Option<i64>,
-    /// Filtra por ator exato, como `mcp:agente` ou `cli:root`.
+    /// Filters by exact actor, such as `mcp:agent` or `cli:root`.
     #[serde(default)]
     actor: Option<String>,
-    /// Filtra por operação, como `app.stop`.
+    /// Filters by operation, such as `app.stop`.
     #[serde(default)]
     operation: Option<String>,
-    /// Filtra por resultado: `applied`, `rejected`, `allowed` ou `denied`.
+    /// Filters by result: `applied`, `rejected`, `allowed` or `denied`.
     #[serde(default)]
     outcome: Option<String>,
 }
@@ -749,7 +1106,11 @@ fn checked_host(host: &str) -> Result<&str, Failure> {
         Ok(host)
     } else {
         Err(Failure::BadArguments(
-            "domain deve ter de 1 a 253 caracteres entre letras, números, '.' e '-'".to_string(),
+            tr(
+                "domain must have 1 to 253 characters among letters, digits, '.' and '-'",
+                "domain deve ter de 1 a 253 caracteres entre letras, números, '.' e '-'",
+            )
+            .to_string(),
         ))
     }
 }
@@ -764,7 +1125,11 @@ fn checked_header_name(name: &str) -> Result<&str, Failure> {
         Ok(name)
     } else {
         Err(Failure::BadArguments(
-            "name deve ter de 1 a 64 caracteres entre letras, números e '-'".to_string(),
+            tr(
+                "name must have 1 to 64 characters among letters, digits and '-'",
+                "name deve ter de 1 a 64 caracteres entre letras, números e '-'",
+            )
+            .to_string(),
         ))
     }
 }
@@ -774,7 +1139,11 @@ fn checked_app(name: &str) -> Result<&str, Failure> {
         Ok(name)
     } else {
         Err(Failure::BadArguments(
-            "app deve ter de 1 a 64 caracteres entre letras, números, '-' e '_'".to_string(),
+            tr(
+                "app must have 1 to 64 characters among letters, digits, '-' and '_'",
+                "app deve ter de 1 a 64 caracteres entre letras, números, '-' e '_'",
+            )
+            .to_string(),
         ))
     }
 }
@@ -808,7 +1177,11 @@ pub async fn run<G: Gateway>(
                 Some(range @ ("24h" | "7d" | "30d")) => range,
                 Some(_) => {
                     return Err(Failure::BadArguments(
-                        "range deve ser 24h, 7d ou 30d".to_string(),
+                        tr(
+                            "range must be 24h, 7d or 30d",
+                            "range deve ser 24h, 7d ou 30d",
+                        )
+                        .to_string(),
                     ));
                 }
             };
@@ -826,7 +1199,11 @@ pub async fn run<G: Gateway>(
                 Some(range @ ("1h" | "24h" | "7d")) => range,
                 Some(_) => {
                     return Err(Failure::BadArguments(
-                        "range deve ser 1h, 24h ou 7d".to_string(),
+                        tr(
+                            "range must be 1h, 24h or 7d",
+                            "range deve ser 1h, 24h ou 7d",
+                        )
+                        .to_string(),
                     ));
                 }
             };
@@ -1050,7 +1427,11 @@ pub async fn run<G: Gateway>(
             let app = checked_app(&args.app)?;
             if args.set.is_empty() && args.unset.is_empty() {
                 return Err(Failure::BadArguments(
-                    "informe ao menos uma variável em set ou unset".to_string(),
+                    tr(
+                        "pass at least one variable in set or unset",
+                        "informe ao menos uma variável em set ou unset",
+                    )
+                    .to_string(),
                 ));
             }
             let request = ApiRequest::put(
@@ -1086,7 +1467,7 @@ pub async fn run<G: Gateway>(
             if let Some(since) = &args.since {
                 if !plain_query_value(since) {
                     return Err(Failure::BadArguments(
-                        "since com valor inválido".to_string(),
+                        tr("since has an invalid value", "since com valor inválido").to_string(),
                     ));
                 }
                 query.push(format!("since={since}"));
@@ -1160,7 +1541,11 @@ fn describe_error(reply: &ApiReply) -> String {
     let message = reply.body.get("message").and_then(Value::as_str);
     match (code, message) {
         (Some(code), Some(message)) => format!("{code}: {message}"),
-        _ => format!("o daemon respondeu {}", reply.status),
+        _ => tr!(
+            "the daemon answered {}",
+            "o daemon respondeu {}",
+            reply.status
+        ),
     }
 }
 
@@ -1181,9 +1566,11 @@ fn require_confirm(app: &str, confirm: Option<&str>, tool: &str) -> Result<(), F
     if confirm == Some(app) {
         return Ok(());
     }
-    Err(Failure::Failed(format!(
-        "recusado: {tool} é destrutivo e exige confirm igual ao nome da app. \
-         Reenvie com confirm: \"{app}\"."
+    Err(Failure::Failed(tr!(
+        "refused: {tool} is destructive and requires confirm equal to the app name. Send \
+         it again with confirm: \"{app}\".",
+        "recusado: {tool} é destrutivo e exige confirm igual ao nome da app. Reenvie com \
+         confirm: \"{app}\"."
     )))
 }
 
@@ -1202,14 +1589,17 @@ async fn confirmed_control<G: Gateway>(
         app: app.to_string(),
         action,
     };
-    let body = serde_json::to_value(&refusal)
-        .map_err(|_| Failure::Failed("falha ao montar a recusa".to_string()))?;
+    let body = serde_json::to_value(&refusal).map_err(|_| {
+        Failure::Failed(tr("could not build the refusal", "falha ao montar a recusa").to_string())
+    })?;
     // Só uma recusa gravada na trilha chega ao agente como recusa; se a app não é visível ou a
     // auditoria falhou, o agente recebe o erro real da API.
     fetch(gateway, origin, ApiRequest::post(REFUSAL_PATH, Some(body))).await?;
-    Err(Failure::Failed(format!(
-        "recusado: {verb} é destrutivo e exige confirm igual ao nome da app. \
-         Reenvie com confirm: \"{app}\"."
+    Err(Failure::Failed(tr!(
+        "refused: {verb} is destructive and requires confirm equal to the app name. Send \
+         it again with confirm: \"{app}\".",
+        "recusado: {verb} é destrutivo e exige confirm igual ao nome da app. Reenvie com \
+         confirm: \"{app}\"."
     )))
 }
 
@@ -1229,7 +1619,11 @@ async fn list_events<G: Gateway>(
     let limit = args.limit.unwrap_or(50);
     if !(1..=200).contains(&limit) {
         return Err(Failure::BadArguments(
-            "limit deve estar entre 1 e 200".to_string(),
+            tr(
+                "limit must be between 1 and 200",
+                "limit deve estar entre 1 e 200",
+            )
+            .to_string(),
         ));
     }
     let mut path = match args.app.as_deref() {
@@ -1239,8 +1633,11 @@ async fn list_events<G: Gateway>(
     if let Some(since) = &args.since {
         if !plain_query_value(since) {
             return Err(Failure::BadArguments(
-                "since deve ser uma janela (10m, 2h, 1d) ou um instante RFC 3339 em UTC"
-                    .to_string(),
+                tr(
+                    "since must be a window (10m, 2h, 1d) or an RFC 3339 instant in UTC",
+                    "since deve ser uma janela (10m, 2h, 1d) ou um instante RFC 3339 em UTC",
+                )
+                .to_string(),
             ));
         }
         path.push_str(&format!("&since={since}"));
@@ -1248,7 +1645,7 @@ async fn list_events<G: Gateway>(
     if !args.types.is_empty() {
         if !args.types.iter().all(|t| plain_query_value(t)) {
             return Err(Failure::BadArguments(
-                "types com valor inválido".to_string(),
+                tr("types has an invalid value", "types com valor inválido").to_string(),
             ));
         }
         path.push_str(&format!("&types={}", args.types.join(",")));
@@ -1266,7 +1663,8 @@ async fn list_audit<G: Gateway>(
 ) -> Result<Value, Failure> {
     let limit = args.limit.unwrap_or(DEFAULT_AUDIT_LIMIT);
     if !(1..=MAX_AUDIT_LIMIT).contains(&limit) {
-        return Err(Failure::BadArguments(format!(
+        return Err(Failure::BadArguments(tr!(
+            "limit must be between 1 and {MAX_AUDIT_LIMIT}",
             "limit deve estar entre 1 e {MAX_AUDIT_LIMIT}"
         )));
     }
@@ -1281,7 +1679,10 @@ async fn list_audit<G: Gateway>(
     ] {
         if let Some(value) = value {
             if !plain_query_value(value) {
-                return Err(Failure::BadArguments(format!("{name} com valor inválido")));
+                return Err(Failure::BadArguments(tr!(
+                    "{name} has an invalid value",
+                    "{name} com valor inválido"
+                )));
             }
             path.push_str(&format!("&{name}={value}"));
         }
@@ -1363,5 +1764,39 @@ mod tests {
         assert_eq!(summary["total"], 3);
         assert_eq!(summary["running"], 1);
         assert_eq!(summary["failed"], 1);
+    }
+
+    fn descriptions(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::String(text)) = map.get("description") {
+                    found.push(text.clone());
+                }
+                map.values().for_each(|value| descriptions(value, found));
+            }
+            Value::Array(items) => items.iter().for_each(|value| descriptions(value, found)),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn every_argument_has_a_description_in_portuguese() {
+        let mut found = Vec::new();
+        for tool in ALL {
+            descriptions(&Value::Object(tool.input_schema()), &mut found);
+        }
+        assert!(found.len() > 50, "{}", found.len());
+        for text in found {
+            assert!(
+                ARGUMENT_TEXTS.iter().any(|(en, _)| *en == text),
+                "no translation: {text}"
+            );
+        }
+        let mut schema = Value::Object(Tool::ListEvents.input_schema());
+        translate_descriptions(&mut schema);
+        assert_eq!(
+            schema["properties"]["limit"]["description"],
+            "Quantos eventos (1 a 200; padrão 50)."
+        );
     }
 }

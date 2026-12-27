@@ -9,6 +9,7 @@ use std::time::Duration;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use hephaestus_api::{Lang, tr};
 use hephaestus_core::actor::Actor;
 use hephaestus_core::app::AppName;
 use hephaestus_core::caddy::HttpCaddy;
@@ -41,12 +42,14 @@ const UNIT_UNSAFE_CHARS: [char; 4] = ['%', '$', '"', '\\'];
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
     #[error(
-        "não consegui ler {path}: {reason}; crie o arquivo (ele pode ser vazio para usar os padrões)"
+        "{}", hephaestus_api::tr!("could not read {}: {}; create the file (it can be empty to use the \
+         defaults)", "não consegui ler {}: {}; crie o arquivo (ele pode ser vazio para usar \
+         os padrões)", .path.display(), .reason)
     )]
     Read { path: PathBuf, reason: String },
-    #[error("configuração inválida: {0}")]
+    #[error("{}", hephaestus_api::tr!("invalid configuration: {}", "configuração inválida: {}", .0))]
     Parse(String),
-    #[error("configuração inválida: {0}")]
+    #[error("{}", hephaestus_api::tr!("invalid configuration: {}", "configuração inválida: {}", .0))]
     Invalid(String),
 }
 
@@ -132,6 +135,8 @@ pub struct Config {
     pub panel_session_ttl_secs: u64,
     /// Serve apps, auditoria e métricas fictícios (só leitura), marcados "dados de exemplo".
     pub panel_demo: bool,
+    /// Language of the API messages, the panel and MCP over HTTP: `en` (the default) or `pt-BR`.
+    pub language: Option<Lang>,
     pub deploy: DeployConfig,
     pub postgres: PostgresConfig,
     pub logs: LogsConfig,
@@ -193,8 +198,11 @@ impl InstancesConfig {
         )?;
         if self.port_start < 1024 || self.port_end < self.port_start {
             return Err(ConfigError::Invalid(
-                "[instances] port_start/port_end: faixa a partir de 1024, com fim >= início"
-                    .to_string(),
+                tr(
+                    "[instances] port_start/port_end: range from 1024, with end >= start",
+                    "[instances] port_start/port_end: faixa a partir de 1024, com fim >= início",
+                )
+                .to_string(),
             ));
         }
         require_range(
@@ -354,7 +362,11 @@ impl HealthConfig {
         )?;
         if self.timeout_secs >= self.interval_secs {
             return Err(ConfigError::Invalid(
-                "[health] timeout_secs deve ser menor que interval_secs".to_string(),
+                tr(
+                    "[health] timeout_secs must be less than interval_secs",
+                    "[health] timeout_secs deve ser menor que interval_secs",
+                )
+                .to_string(),
             ));
         }
         Ok(())
@@ -386,7 +398,7 @@ pub struct PostgresConfig {
     pub app_backup_hours: BTreeMap<String, u8>,
     pub keep_daily: u32,
     pub keep_weekly: u32,
-    /// Comando de cópia externa, com `{arquivo}`, `{app}` e `{nome}`.
+    /// Comando de cópia externa, com `{file}`, `{app}` e `{name}`.
     pub offsite_command: Option<String>,
     pub offsite_timeout_secs: u64,
     /// Teto de cada `psql`, `pg_dump` e `pg_restore`.
@@ -459,6 +471,7 @@ impl Default for Config {
             panel_secure_cookie: true,
             panel_session_ttl_secs: 8 * 3_600,
             panel_demo: false,
+            language: None,
             deploy: DeployConfig::default(),
             postgres: PostgresConfig::default(),
             logs: LogsConfig::default(),
@@ -472,18 +485,29 @@ impl Default for Config {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let config = Self::read(path)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// The file before the validation, so that the daemon can report its problems in the language
+    /// that the file asks for.
+    pub(crate) fn read(path: &Path) -> Result<Self, ConfigError> {
         let text = read_capped(path).map_err(|error| ConfigError::Read {
             path: path.to_path_buf(),
             reason: error.to_string(),
         })?;
-        Self::parse(&text)
+        Self::from_toml(&text)
     }
 
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config: Self =
-            toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))?;
+        let config = Self::from_toml(text)?;
         config.validate()?;
         Ok(config)
+    }
+
+    fn from_toml(text: &str) -> Result<Self, ConfigError> {
+        toml::from_str(text).map_err(|error| ConfigError::Parse(error.to_string()))
     }
 
     pub const fn panel_session_ttl(&self) -> Duration {
@@ -506,7 +530,7 @@ impl Config {
         Duration::from_secs(self.systemd_timeout_secs)
     }
 
-    fn validate(&self) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         require_absolute("apps_root", &self.apps_root)?;
         require_absolute("state_db", &self.state_db)?;
         require_absolute("socket_path", &self.socket_path)?;
@@ -519,23 +543,33 @@ impl Config {
             .any(|c| c.is_whitespace() || UNIT_UNSAFE_CHARS.contains(&c))
         {
             return Err(ConfigError::Invalid(
-                "apps_root não pode ter espaço, %, $, \" nem \\ (o caminho entra nas units do systemd)".to_string(),
+                tr("apps_root cannot have a space, %, $, \" or \\ (the path goes into the systemd units)", "apps_root não pode ter espaço, %, $, \" nem \\ (o caminho entra nas units do \
+                 systemd)").to_string(),
             ));
         }
         if !(1..=100_000).contains(&self.peer_rate_per_minute) {
             return Err(ConfigError::Invalid(
-                "peer_rate_per_minute deve ficar entre 1 e 100000".to_string(),
+                tr(
+                    "peer_rate_per_minute must be between 1 and 100000",
+                    "peer_rate_per_minute deve ficar entre 1 e 100000",
+                )
+                .to_string(),
             ));
         }
         if !(1024..=1024 * 1024).contains(&self.peer_max_body_bytes) {
             return Err(ConfigError::Invalid(
-                "peer_max_body_bytes deve ficar entre 1024 e 1048576".to_string(),
+                tr(
+                    "peer_max_body_bytes must be between 1024 and 1048576",
+                    "peer_max_body_bytes deve ficar entre 1024 e 1048576",
+                )
+                .to_string(),
             ));
         }
         hephaestus_peer::Peers::new(self.peers.clone())
             .map_err(|error| ConfigError::Invalid(error.to_string()))?;
         if self.http_port < HTTP_PORT_MIN {
-            return Err(ConfigError::Invalid(format!(
+            return Err(ConfigError::Invalid(tr!(
+                "http_port must be {HTTP_PORT_MIN} or more",
                 "http_port deve ser {HTTP_PORT_MIN} ou mais"
             )));
         }
@@ -562,7 +596,11 @@ impl Config {
         require_range("max_body_bytes", self.max_body_bytes, &BODY_BYTES_RANGE)?;
         if self.socket_allowed_uids.is_empty() {
             return Err(ConfigError::Invalid(
-                "socket_allowed_uids não pode ser vazio".to_string(),
+                tr(
+                    "socket_allowed_uids cannot be empty",
+                    "socket_allowed_uids não pode ser vazio",
+                )
+                .to_string(),
             ));
         }
         require_range(
@@ -593,19 +631,28 @@ impl Config {
                 TokenKind::Peer => Actor::peer(&token.name, "origem", token.peer_role()),
             }
             .map_err(|_| {
-                ConfigError::Invalid(format!("nome de token inválido: {:?}", token.name))
+                ConfigError::Invalid(tr!(
+                    "invalid token name: {:?}",
+                    "nome de token inválido: {:?}",
+                    token.name
+                ))
             })?;
             if seen.contains(&actor) {
-                return Err(ConfigError::Invalid(format!("token repetido: {actor}")));
+                return Err(ConfigError::Invalid(tr!(
+                    "repeated token: {actor}",
+                    "token repetido: {actor}"
+                )));
             }
             if token.role.is_some() && token.kind != TokenKind::Peer {
-                return Err(ConfigError::Invalid(format!(
+                return Err(ConfigError::Invalid(tr!(
+                    "role is only valid on a token of kind peer ({})",
                     "role só vale em token do tipo peer ({})",
                     token.name
                 )));
             }
             if parse_digest(&token.sha256).is_none() {
-                return Err(ConfigError::Invalid(format!(
+                return Err(ConfigError::Invalid(tr!(
+                    "the sha256 of token {actor} must have 64 lowercase hexadecimal characters",
                     "o sha256 do token {actor} deve ter 64 caracteres hexadecimais minúsculos"
                 )));
             }
@@ -766,7 +813,7 @@ impl GithubFile {
         if self.webhook_workflow_run && self.webhook_secret_file.is_none() {
             return Err(field(
                 "webhook_workflow_run",
-                "exige webhook_secret_file".to_string(),
+                tr("needs webhook_secret_file", "exige webhook_secret_file").to_string(),
             ));
         }
         Ok(source)
@@ -796,17 +843,30 @@ fn read_secret(field: &str, path: &Path) -> Result<Secret, ConfigError> {
     use std::os::unix::fs::PermissionsExt;
     require_absolute(field, path)?;
     let bad = |why: &str| ConfigError::Invalid(format!("{field}: {why}"));
-    let meta = std::fs::metadata(path).map_err(|_| bad("arquivo não pôde ser lido"))?;
+    let meta = std::fs::metadata(path).map_err(|_| {
+        bad(tr(
+            "the file could not be read",
+            "arquivo não pôde ser lido",
+        ))
+    })?;
     if !meta.is_file() {
-        return Err(bad("não é um arquivo regular"));
+        return Err(bad(tr("not a regular file", "não é um arquivo regular")));
     }
     if meta.permissions().mode() & 0o077 != 0 {
-        return Err(bad("permissões abertas demais (use chmod 600)"));
+        return Err(bad(tr(
+            "permissions too open (use chmod 600)",
+            "permissões abertas demais (use chmod 600)",
+        )));
     }
-    let text = std::fs::read_to_string(path).map_err(|_| bad("arquivo não pôde ser lido"))?;
+    let text = std::fs::read_to_string(path).map_err(|_| {
+        bad(tr(
+            "the file could not be read",
+            "arquivo não pôde ser lido",
+        ))
+    })?;
     let value = text.trim();
     if value.is_empty() {
-        return Err(bad("arquivo vazio"));
+        return Err(bad(tr("empty file", "arquivo vazio")));
     }
     Ok(Secret::new(value.to_string()))
 }
@@ -879,12 +939,19 @@ impl DeployConfig {
         self.caddy()?;
         if !self.caddy_tls_addr.ip().is_loopback() || self.caddy_tls_addr.port() == 0 {
             return Err(ConfigError::Invalid(
-                "deploy.caddy_tls_addr must be a loopback address with a port".to_string(),
+                tr(
+                    "deploy.caddy_tls_addr must be a loopback address with a port",
+                    "deploy.caddy_tls_addr deve ser um endereço de loopback com porta",
+                )
+                .to_string(),
             ));
         }
         for (name, app) in &self.apps {
             AppName::parse(name).map_err(|_| {
-                ConfigError::Invalid(format!("deploy.apps: nome de app inválido: {name:?}"))
+                ConfigError::Invalid(tr!(
+                    "deploy.apps: invalid app name: {name:?}",
+                    "deploy.apps: nome de app inválido: {name:?}"
+                ))
             })?;
             self.app_settings(name, app, false)?;
         }
@@ -894,7 +961,11 @@ impl DeployConfig {
     fn caddy(&self) -> Result<HttpCaddy, ConfigError> {
         let admin = LoopbackUrl::parse(&self.caddy_admin_url).map_err(|_| {
             ConfigError::Invalid(
-                "deploy.caddy_admin_url deve ser uma URL http em loopback".to_string(),
+                tr(
+                    "deploy.caddy_admin_url must be an http URL on loopback",
+                    "deploy.caddy_admin_url deve ser uma URL http em loopback",
+                )
+                .to_string(),
             )
         })?;
         HttpCaddy::new(
@@ -902,7 +973,15 @@ impl DeployConfig {
             &self.caddy_server,
             Duration::from_secs(self.caddy_timeout_secs),
         )
-        .map_err(|_| ConfigError::Invalid("deploy.caddy_server inválido".to_string()))
+        .map_err(|_| {
+            ConfigError::Invalid(
+                tr(
+                    "invalid deploy.caddy_server",
+                    "deploy.caddy_server inválido",
+                )
+                .to_string(),
+            )
+        })
     }
 
     /// O `health_url` de cada app que declara um. URL inválida já foi recusada na validação.
@@ -928,27 +1007,41 @@ impl DeployConfig {
         };
         let Some(sql) = &file.migration_sql else {
             if file.migration_lint.is_some() || !file.migration_lint_ignore.is_empty() {
-                return Err(field("migration_lint", "needs migration_sql"));
+                return Err(field(
+                    "migration_lint",
+                    tr("needs migration_sql", "exige migration_sql"),
+                ));
             }
             return Ok(None);
         };
         if sql.first().is_none_or(String::is_empty) {
-            return Err(field("migration_sql", "cannot be empty"));
+            return Err(field(
+                "migration_sql",
+                tr("cannot be empty", "não pode ser vazio"),
+            ));
         }
         if file.migrate.is_none() {
-            return Err(field("migration_sql", "needs migrate"));
+            return Err(field("migration_sql", tr("needs migrate", "exige migrate")));
         }
         let block = match file.migration_lint.as_deref() {
             None | Some("warn") => false,
             Some("block") => true,
-            Some(_) => return Err(field("migration_lint", "must be warn or block")),
+            Some(_) => {
+                return Err(field(
+                    "migration_lint",
+                    tr("must be warn or block", "deve ser warn ou block"),
+                ));
+            }
         };
         for id in &file.migration_lint_ignore {
             let number = id.strip_prefix(['E', 'W']).unwrap_or_default();
             if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(field(
                     "migration_lint_ignore",
-                    "takes hint ids such as E4 or W12",
+                    tr(
+                        "takes hint ids such as E4 or W12",
+                        "recebe ids de avisos, como E4 ou W12",
+                    ),
                 ));
             }
         }
@@ -968,8 +1061,12 @@ impl DeployConfig {
         file: &AppDeployFile,
         load_secrets: bool,
     ) -> Result<AppDeployConfig, ConfigError> {
-        let invalid =
-            |field: &str| ConfigError::Invalid(format!("deploy.apps.{name}.{field} inválido"));
+        let invalid = |field: &str| {
+            ConfigError::Invalid(tr!(
+                "invalid deploy.apps.{name}.{field}",
+                "deploy.apps.{name}.{field} inválido"
+            ))
+        };
         let health_url = file
             .health_url
             .as_deref()
@@ -1079,7 +1176,13 @@ impl Config {
     pub fn deploy_runtime(&self) -> Result<Arc<DeployRuntime>, ConfigError> {
         let deploy = &self.deploy;
         let host_arch = host_arch().ok_or_else(|| {
-            ConfigError::Invalid("o daemon só roda em x86_64 ou aarch64".to_string())
+            ConfigError::Invalid(
+                tr(
+                    "the daemon only runs on x86_64 or aarch64",
+                    "o daemon só roda em x86_64 ou aarch64",
+                )
+                .to_string(),
+            )
         })?;
         let mut settings = DeploySettings::new(host_arch);
         settings.max_release_bytes = deploy.max_release_bytes;
@@ -1125,7 +1228,8 @@ fn require_absolute(field: &str, path: &Path) -> Result<(), ConfigError> {
     if path.is_absolute() {
         Ok(())
     } else {
-        Err(ConfigError::Invalid(format!(
+        Err(ConfigError::Invalid(tr!(
+            "{field} must be an absolute path",
             "{field} deve ser um caminho absoluto"
         )))
     }
@@ -1139,7 +1243,8 @@ fn require_range<T: PartialOrd + std::fmt::Display + Copy>(
     if range.contains(&value) {
         Ok(())
     } else {
-        Err(ConfigError::Invalid(format!(
+        Err(ConfigError::Invalid(tr!(
+            "{field} must be between {} and {}",
             "{field} deve estar entre {} e {}",
             range.start(),
             range.end()
@@ -1154,7 +1259,10 @@ fn read_capped(path: &Path) -> std::io::Result<String> {
         .take(CONFIG_READ_CAP + 1)
         .read_to_string(&mut text)?;
     if u64::try_from(read).unwrap_or(u64::MAX) > CONFIG_READ_CAP {
-        return Err(std::io::Error::other("arquivo grande demais"));
+        return Err(std::io::Error::other(tr(
+            "file too large",
+            "arquivo grande demais",
+        )));
     }
     Ok(text)
 }
@@ -1164,6 +1272,14 @@ mod tests {
     use super::*;
 
     const DIGEST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn the_language_is_optional_and_only_takes_known_values() {
+        assert_eq!(Config::parse("").unwrap().language, None);
+        let config = Config::parse("language = \"pt-BR\"").unwrap();
+        assert_eq!(config.language, Some(Lang::PtBr));
+        assert!(Config::parse("language = \"fr\"").is_err());
+    }
 
     #[test]
     fn health_section_has_defaults_and_ranges() {

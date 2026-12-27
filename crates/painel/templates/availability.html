@@ -1,34 +1,34 @@
 {% extends "layout.html" %}
 {% block nav_frota %} aria-current="page"{% endblock %}
-{% block title %}Saúde de {{ name }} · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr!("Health of {}", "Saúde de {}", self.name) }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 {% include "app_tabs.html" %}
-<p class="disp {{ look.class }}"><b aria-hidden="true">{{ look.glyph }}</b>{{ look.label }}{% if !since.is_empty() %} <small>desde {{ since }}</small>{% endif %}</p>
-<p class="legend">Última checagem: {{ last_check }}.</p>
-<dl class="saude-resumo" aria-label="Disponibilidade">
+<p class="disp {{ look.class }}"><b aria-hidden="true">{{ look.glyph }}</b>{{ look.label }}{% if !since.is_empty() %} <small>{{ crate::tr!("since {}", "desde {}", self.since) }}</small>{% endif %}</p>
+<p class="legend">{{ crate::tr!("Last check: {}.", "Última checagem: {}.", self.last_check) }}</p>
+<dl class="saude-resumo" aria-label="{{ crate::tr("Availability", "Disponibilidade") }}">
 <div><dt>24 h</dt><dd>{{ p24 }}</dd></div><div><dt>7 d</dt><dd>{{ p7 }}</dd></div><div><dt>30 d</dt><dd>{{ p30 }}</dd></div>
 </dl>
-<nav aria-label="Janela" class="ranges">
+<nav aria-label="{{ crate::tr("Window", "Janela") }}" class="ranges">
 <a href="?range=24h"{% if range == "24h" %} aria-current="page"{% endif %}>24 h</a>
 <a href="?range=7d"{% if range == "7d" %} aria-current="page"{% endif %}>7 d</a>
 <a href="?range=30d"{% if range == "30d" %} aria-current="page"{% endif %}>30 d</a>
 </nav>
 {% if empty %}
-<p role="status">Ainda não há checagens nesta janela. O daemon checa o app periodicamente.</p>
+<p role="status">{{ crate::tr("There are no checks in this window yet. The daemon checks the app periodically.", "Ainda não há checagens nesta janela. O daemon checa o app periodicamente.") }}</p>
 {% else %}
-<section aria-labelledby="disp"><h2 id="disp">Disponibilidade por hora</h2>{{ charts.bars|safe }}<p class="legend">Verde: 99% ou mais. Laranja: de 90% a 99%. Vermelho: abaixo de 90%. Cinza: sem checagem.</p></section>
-<section aria-labelledby="evs"><h2 id="evs">Eventos</h2>{% include "event_strip.html" %}</section>
-{% if charts.has_latency %}<section aria-labelledby="lat"><h2 id="lat">Latência média</h2>{{ charts.latency|safe }}<p class="legend">Máximo da janela: {{ charts.latency_top }}.</p></section>{% endif %}
+<section aria-labelledby="disp"><h2 id="disp">{{ crate::tr("Availability per hour", "Disponibilidade por hora") }}</h2>{{ charts.bars|safe }}<p class="legend">{{ crate::tr("Green: 99% or more. Orange: 90% to 99%. Red: below 90%. Gray: no checks.", "Verde: 99% ou mais. Laranja: de 90% a 99%. Vermelho: abaixo de 90%. Cinza: sem checagem.") }}</p></section>
+<section aria-labelledby="evs"><h2 id="evs">{{ crate::tr("Events", "Eventos") }}</h2>{% include "event_strip.html" %}</section>
+{% if charts.has_latency %}<section aria-labelledby="lat"><h2 id="lat">{{ crate::tr("Average latency", "Latência média") }}</h2>{{ charts.latency|safe }}<p class="legend">{{ crate::tr!("Highest in the window: {}.", "Máximo da janela: {}.", self.charts.latency_top) }}</p></section>{% endif %}
 {% endif %}
-<section aria-labelledby="inc"><h2 id="inc">Incidentes</h2>
-{% if incidents.is_empty() %}<p>Nenhum incidente nesta janela.</p>{% else %}
-<div class="rolagem"><table class="tab-saude"><thead><tr><th scope="col">Início</th><th scope="col">Fim</th><th scope="col">Duração</th><th scope="col">Motivo</th></tr></thead><tbody>
+<section aria-labelledby="inc"><h2 id="inc">{{ crate::tr("Incidents", "Incidentes") }}</h2>
+{% if incidents.is_empty() %}<p>{{ crate::tr("No incidents in this window.", "Nenhum incidente nesta janela.") }}</p>{% else %}
+<div class="rolagem"><table class="tab-saude"><thead><tr><th scope="col">{{ crate::tr("Start", "Início") }}</th><th scope="col">{{ crate::tr("End", "Fim") }}</th><th scope="col">{{ crate::tr("Duration", "Duração") }}</th><th scope="col">{{ crate::tr("Reason", "Motivo") }}</th></tr></thead><tbody>
 {% for incident in incidents %}<tr><td>{{ incident.started }}</td><td>{{ incident.ended }}</td><td>{{ incident.duration }}</td><td>{{ incident.detail }}</td></tr>
 {% endfor %}</tbody></table></div>{% endif %}</section>
-<section aria-labelledby="chk"><h2 id="chk">Últimas checagens</h2>
-{% if checks.is_empty() %}<p>Nenhuma checagem guardada.</p>{% else %}
-<div class="rolagem"><table class="tab-saude"><thead><tr><th scope="col">Quando</th><th scope="col">Resultado</th><th scope="col" class="col-sonda">Sonda</th><th scope="col">Latência</th><th scope="col">Detalhe</th></tr></thead><tbody>
+<section aria-labelledby="chk"><h2 id="chk">{{ crate::tr("Last checks", "Últimas checagens") }}</h2>
+{% if checks.is_empty() %}<p>{{ crate::tr("No checks stored.", "Nenhuma checagem guardada.") }}</p>{% else %}
+<div class="rolagem"><table class="tab-saude"><thead><tr><th scope="col">{{ crate::tr("When", "Quando") }}</th><th scope="col">{{ crate::tr("Result", "Resultado") }}</th><th scope="col" class="col-sonda">{{ crate::tr("Probe", "Sonda") }}</th><th scope="col">{{ crate::tr("Latency", "Latência") }}</th><th scope="col">{{ crate::tr("Detail", "Detalhe") }}</th></tr></thead><tbody>
 {% for check in checks %}<tr><td>{{ check.at }}</td><td>{% if check.ok %}✓{% else %}✕{% endif %} {{ check.label }}</td><td class="col-sonda">{{ check.probe }}</td><td>{{ check.latency }}</td><td>{{ check.detail }}</td></tr>
 {% endfor %}</tbody></table></div>{% endif %}</section>
 {% endblock %}

@@ -3,6 +3,7 @@
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{MetricsRange, MetricsSeries, MetricsSummary};
 use serde::Deserialize;
 
@@ -25,8 +26,12 @@ struct Params {
 fn parse_range(text: Option<&str>) -> Result<MetricsRange, ApiError> {
     match text {
         None => Ok(MetricsRange::Hour),
-        Some(text) => MetricsRange::parse(text)
-            .ok_or_else(|| ApiError::invalid("range deve ser 1h, 24h ou 7d")),
+        Some(text) => MetricsRange::parse(text).ok_or_else(|| {
+            ApiError::invalid(tr(
+                "range must be 1h, 24h or 7d",
+                "range deve ser 1h, 24h ou 7d",
+            ))
+        }),
     }
 }
 

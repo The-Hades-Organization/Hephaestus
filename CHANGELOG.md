@@ -8,10 +8,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - `migration_sql` and `migration_lint`: before running an app's migration, the daemon can hand the pending SQL to [Eugene](https://github.com/kaaveland/eugene) and report or refuse the statements that would block a table. Findings come back in `migration_check`.
 - Domains page in the panel, and `hephaestus domain list` (`GET /v1/domains`): the state, end of validity and issuer of the TLS certificate that Caddy serves for each host. The address is `caddy_tls_addr`, `127.0.0.1:443` by default.
+- `hephaestus --version`, next to the `version` command that already existed.
+- `language` in the daemon config, and `--lang` or `HEPHAESTUS_LANG` for the CLI: `en` or `pt-BR`.
 - `migration_lock_timeout_ms`, for all apps or for one: how long a statement of the migration may wait for a lock. Off by default.
 
 ### Changed
 
+- The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI (with `sudo`, use `--lang pt-BR`, because `sudo` usually drops the variable). Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
+- The columns of the audit CSV that the panel exports are `id,when,who,action,object,result`, in both languages. They were in Portuguese.
+- A login attempt with a name that is not valid is recorded as `panel:unknown`, instead of `panel:desconhecido`.
+- `offsite_command` takes `{file}` and `{name}`. The former `{arquivo}` and `{nome}` are still accepted.
+- The packaged unit file has `OOMPolicy=continue`, so that running out of memory in a check started by the daemon does not stop the daemon with it. Replace the unit file when you upgrade.
+- The CLI waits up to 10 minutes for a deploy, instead of 5.
 - The roles `operador` and `leitor` are now `operator` and `reader`. The upgrade renames the stored assignments and grants (schema migration 18). The old names are still accepted in `grants add` and `grants remove`, in the API and in `role` of a peer token. The audit trail keeps the names it was written with. To go back to 0.2.0 you need a copy of the database from before the upgrade: the older binary refuses the new schema.
 
 ## [0.2.0] - 2026-12-27

@@ -5,6 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 const ALPHABET: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 pub const PASSWORD_LEN: usize = 32;
@@ -25,7 +26,12 @@ impl RandomSource for OsRandom {
     fn fill(&self, buf: &mut [u8]) -> Result<(), CoreError> {
         std::fs::File::open(URANDOM)
             .and_then(|mut file| file.read_exact(buf))
-            .map_err(|error| CoreError::Internal(format!("sem aleatoriedade do sistema: {error}")))
+            .map_err(|error| {
+                CoreError::Internal(tr!(
+                    "no randomness from the system: {error}",
+                    "sem aleatoriedade do sistema: {error}"
+                ))
+            })
     }
 }
 

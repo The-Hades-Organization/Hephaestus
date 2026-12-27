@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{CertificateState, DomainList, DomainView};
 
 use super::Manager;
@@ -58,8 +59,11 @@ impl Manager {
         let probe = &self.deploy_runtime()?.certificates;
         let _slot = Slot::take(&self.certificate_checks).ok_or_else(|| {
             CoreError::Conflict(
-                "outra checagem de certificados está em andamento; tente de novo em instantes"
-                    .to_string(),
+                tr(
+                    "another certificate check is in progress; try again in a moment",
+                    "outra checagem de certificados está em andamento; tente de novo em instantes",
+                )
+                .to_string(),
             )
         })?;
         let deadline = Instant::now() + TOTAL_TIMEOUT;

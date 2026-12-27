@@ -74,7 +74,7 @@ impl ReleaseSource for FakeReleases {
         };
         found
             .cloned()
-            .ok_or_else(|| CoreError::source(ErrorCode::ReleaseNotFound, "release não encontrada"))
+            .ok_or_else(|| CoreError::source(ErrorCode::ReleaseNotFound, "release not found"))
     }
 
     fn download(
@@ -87,7 +87,7 @@ impl ReleaseSource for FakeReleases {
         let files = self.files.lock().unwrap();
         let bytes = files
             .get(&asset.url)
-            .ok_or_else(|| CoreError::source(ErrorCode::ReleaseNotFound, "asset não encontrado"))?;
+            .ok_or_else(|| CoreError::source(ErrorCode::ReleaseNotFound, "asset not found"))?;
         if bytes.len() as u64 > max_bytes {
             return Err(CoreError::source(
                 ErrorCode::PayloadTooLarge,

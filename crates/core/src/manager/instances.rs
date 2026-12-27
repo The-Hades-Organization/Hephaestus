@@ -1,6 +1,7 @@
 //! Várias instâncias por app: escalar, e operar start/stop/restart em todas. A instância 0 é a
 //! unit original `hephaestus-<app>.service`; as demais são `hephaestus-<app>@<i>.service` do template.
 
+use hephaestus_api::tr;
 use hephaestus_api::{ControlAction, DesiredState, InstanceView, ObservedState, ScaleRequest};
 
 use super::Manager;
@@ -105,9 +106,10 @@ impl Manager {
         let app = self.load_app(&name)?;
         let reducing = usize::from(request.instances) < app.instance_count();
         if reducing && request.confirm.as_deref() != Some(name.as_str()) {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "scaling down requires confirm equal to the app name",
                 "reduzir instâncias exige confirm igual ao nome do app",
-            ));
+            )));
         }
         let params = serde_json::json!({
             "app": name.as_str(),
@@ -220,10 +222,10 @@ impl Manager {
     fn stop_instances(&self, app: &App, from: usize) {
         for (unit, _) in self.instance_targets(app).into_iter().skip(from) {
             if let Err(error) = self.services.stop(&unit) {
-                tracing::warn!(app = %app.name, %unit, %error, "não consegui parar a instância");
+                tracing::warn!(app = %app.name, %unit, %error, "could not stop the instance");
             }
             if let Err(error) = self.services.disable(&unit) {
-                tracing::warn!(app = %app.name, %unit, %error, "não consegui desligar a instância no boot");
+                tracing::warn!(app = %app.name, %unit, %error, "could not disable the instance at boot");
             }
         }
     }
@@ -390,7 +392,10 @@ impl Manager {
                 self.services.stop(unit)?;
                 self.sync_boot(unit, DesiredState::Stopped)
             }
-            _ => Err(CoreError::invalid("ação desconhecida")),
+            _ => Err(CoreError::invalid(tr(
+                "unknown action",
+                "ação desconhecida",
+            ))),
         }
     }
 }

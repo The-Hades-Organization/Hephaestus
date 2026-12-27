@@ -1,5 +1,6 @@
 //! Leitura da linha do tempo e gravação dos eventos que nascem de operações auditadas.
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     DEFAULT_EVENTS_PAGE, ErrorCode, EventKind, EventPage, EventSummary, EventSummaryRow,
     MAX_EVENTS_PAGE,
@@ -30,7 +31,10 @@ impl EventsQuery {
         match self.limit {
             None => Ok(DEFAULT_EVENTS_PAGE),
             Some(limit) if (1..=MAX_EVENTS_PAGE).contains(&limit) => Ok(limit),
-            Some(_) => Err(CoreError::invalid("limit fora de 1..=200")),
+            Some(_) => Err(CoreError::invalid(tr(
+                "limit out of 1..=200",
+                "limit fora de 1..=200",
+            ))),
         }
     }
 }
@@ -133,7 +137,7 @@ impl Manager {
         };
         let audit_id = audit_hash.and_then(|hash| {
             audit::id_of_hash(&self.db, hash)
-                .inspect_err(|error| tracing::warn!(error = %error, "eventos: não achei o registro da trilha"))
+                .inspect_err(|error| tracing::warn!(error = %error, "events: could not find the trail record"))
                 .ok()
                 .flatten()
         });
@@ -153,7 +157,7 @@ impl Manager {
                 request_id = %caller.request_id,
                 operation = operation.as_str(),
                 error = %error,
-                "eventos: não gravei o evento da operação"
+                "events: could not write the operation's event"
             );
         }
     }

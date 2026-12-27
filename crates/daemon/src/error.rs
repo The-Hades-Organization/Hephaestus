@@ -4,6 +4,7 @@
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use hephaestus_api::tr;
 use hephaestus_api::{ErrorBody, ErrorCode};
 use hephaestus_core::CoreError;
 
@@ -26,15 +27,21 @@ impl ApiError {
     }
 
     pub fn unauthorized() -> Self {
-        Self::new(ErrorCode::Unauthorized, "credencial ausente ou inválida")
+        Self::new(
+            ErrorCode::Unauthorized,
+            tr(
+                "missing or invalid credential",
+                "credencial ausente ou inválida",
+            ),
+        )
     }
 
     pub fn not_found() -> Self {
-        Self::new(ErrorCode::NotFound, "não encontrado")
+        Self::new(ErrorCode::NotFound, tr("not found", "não encontrado"))
     }
 
     pub fn internal() -> Self {
-        Self::new(ErrorCode::Internal, "erro interno")
+        Self::new(ErrorCode::Internal, tr("internal error", "erro interno"))
     }
 
     pub const fn code(&self) -> ErrorCode {
@@ -70,19 +77,22 @@ impl From<CoreError> for ApiError {
     fn from(error: CoreError) -> Self {
         match &error {
             CoreError::Internal(detail) => {
-                tracing::error!(detail = %detail, "erro interno");
+                tracing::error!(detail = %detail, "internal error");
                 Self::internal()
             }
             CoreError::Unavailable(detail) => {
-                tracing::warn!(detail = %detail, "systemd indisponível");
-                Self::new(error.code(), "systemd indisponível")
+                tracing::warn!(detail = %detail, "systemd unavailable");
+                Self::new(
+                    error.code(),
+                    tr("systemd unavailable", "systemd indisponível"),
+                )
             }
             CoreError::Invalid(_) | CoreError::Conflict(_) | CoreError::GrantRejected(_) => {
                 Self::new(error.code(), error.to_string())
             }
             CoreError::Source(code, detail) => {
                 if *code == ErrorCode::UpstreamUnavailable {
-                    tracing::warn!(detail = %detail, "fonte de releases indisponível");
+                    tracing::warn!(detail = %detail, "release source unavailable");
                 }
                 Self::new(*code, detail.clone())
             }

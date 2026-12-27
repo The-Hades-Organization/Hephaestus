@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hephaestus_api::BackupKind;
+use hephaestus_api::tr;
 
 use crate::app::{AppName, ObservedState};
 use crate::error::CoreError;
@@ -27,10 +28,26 @@ pub const DATABASE_URL_KEY: &str = "DATABASE_URL";
 /// O dump leva dados do app: só o dono lê.
 const BACKUP_FILE_MODE: u32 = 0o600;
 
-const MSG_BUSY: &str = "já existe uma operação de banco em andamento neste app";
-const MSG_RESTORE_ROLLED_BACK: &str = "o restore falhou; o estado anterior do banco foi restaurado";
-const MSG_RESTORE_ROLLBACK_FAILED: &str =
-    "o restore falhou e a volta ao estado anterior também; o dump de segurança continua em disco";
+fn msg_busy() -> &'static str {
+    tr(
+        "there is already a database operation in progress for this app",
+        "já existe uma operação de banco em andamento neste app",
+    )
+}
+fn msg_restore_rolled_back() -> &'static str {
+    tr(
+        "the restore failed; the previous state of the database was restored",
+        "o restore falhou; o estado anterior do banco foi restaurado",
+    )
+}
+fn msg_restore_rollback_failed() -> &'static str {
+    tr(
+        "the restore failed and so did going back to the previous state; the safety dump \
+     is still on disk",
+        "o restore falhou e a volta ao estado anterior também; o dump de segurança \
+     continua em disco",
+    )
+}
 
 /// O app que o restore para e sobe de novo.
 #[derive(Debug, Clone, Copy)]
@@ -129,7 +146,7 @@ impl PostgresService {
 
     fn claim(&self, name: &AppName) -> Result<BusyGuard<'_>, CoreError> {
         if !lock(&self.busy).insert(name.as_str().to_string()) {
-            return Err(CoreError::Conflict(MSG_BUSY.to_string()));
+            return Err(CoreError::Conflict(msg_busy().to_string()));
         }
         Ok(BusyGuard {
             busy: &self.busy,
@@ -199,7 +216,7 @@ impl PostgresService {
         let entry = self.dump_to_store(name, &ident, kind, now_ms)?;
         let offsite = self.copy_offsite(name, entry.id);
         let pruned = self.prune(name, entry.id).unwrap_or_else(|error| {
-            tracing::warn!(app = %name, %error, "retenção não conseguiu apagar backups antigos");
+            tracing::warn!(app = %name, %error, "retention could not delete old backups");
             Vec::new()
         });
         Ok(BackupOutcome {
@@ -223,7 +240,7 @@ impl PostgresService {
         let entry = if status.database_exists() {
             let entry = self.dump_to_store(name, &ident, BackupKind::Manual, now_ms)?;
             if let OffsiteOutcome::Failed(_) = self.copy_offsite(name, entry.id) {
-                tracing::warn!(app = %name, backup = %entry.id, "cópia externa do backup final falhou");
+                tracing::warn!(app = %name, backup = %entry.id, "off-site copy of the final backup failed");
             }
             Some(entry)
         } else {
@@ -274,7 +291,7 @@ impl PostgresService {
                 id,
             ),
             Err(error) => {
-                tracing::warn!(app = %name, backup = %id, %error, "cópia externa sem caminho do backup");
+                tracing::warn!(app = %name, backup = %id, %error, "off-site copy without the backup's path");
                 OffsiteOutcome::Failed(super::offsite::OffsiteFailure::NotStarted)
             }
         }
@@ -332,7 +349,7 @@ impl PostgresService {
         ) {
             Ok(healthy) => healthy,
             Err(error) => {
-                tracing::warn!(app = %target.name, %error, "restore falhou; voltando ao dump de segurança");
+                tracing::warn!(app = %target.name, %error, "restore failed; going back to the safety dump");
                 return Err(self.roll_back(&ident, &safety_path, &target, services, was_running));
             }
         };
@@ -366,7 +383,7 @@ impl PostgresService {
 
     fn start_if(&self, was_running: bool, services: &dyn ServiceManager, unit: &str) {
         if was_running && let Err(error) = services.start(unit) {
-            tracing::error!(unit, %error, "app não voltou a subir");
+            tracing::error!(unit, %error, "the app did not come back up");
         }
     }
 
@@ -390,10 +407,10 @@ impl PostgresService {
             Ok::<(), CoreError>(())
         })();
         match outcome {
-            Ok(()) => CoreError::Conflict(MSG_RESTORE_ROLLED_BACK.to_string()),
+            Ok(()) => CoreError::Conflict(msg_restore_rolled_back().to_string()),
             Err(error) => {
-                tracing::error!(app = %target.name, %error, "volta ao dump de segurança falhou");
-                CoreError::Internal(MSG_RESTORE_ROLLBACK_FAILED.to_string())
+                tracing::error!(app = %target.name, %error, "going back to the safety dump failed");
+                CoreError::Internal(msg_restore_rollback_failed().to_string())
             }
         }
     }
@@ -430,7 +447,7 @@ fn discard_partial(partial: &Path) {
     if let Err(error) = fs::remove_file(partial)
         && error.kind() != std::io::ErrorKind::NotFound
     {
-        tracing::warn!(%error, "dump parcial não foi removido");
+        tracing::warn!(%error, "the partial dump was not removed");
     }
 }
 

@@ -22,7 +22,16 @@ pub mod screens;
 pub mod session;
 pub mod state;
 
+pub use hephaestus_api::tr;
 pub use manager_ops::ManagerOps;
 pub use ops::{AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, Unavailable};
 pub use router::router;
 pub use state::{PanelConfig, PanelState, PanelUser};
+
+/// A formatted number with the decimal mark of the language.
+fn decimal(number: String) -> String {
+    match hephaestus_api::lang() {
+        hephaestus_api::Lang::En => number,
+        hephaestus_api::Lang::PtBr => number.replace('.', ","),
+    }
+}

@@ -1,6 +1,7 @@
 //! Cabeçalhos de resposta por domínio: grava no banco e refaz a rota no Caddy; se o Caddy
 //! recusa, o banco volta ao que era.
 
+use hephaestus_api::tr;
 use hephaestus_api::{HeaderList, HeaderRequest, HeaderView};
 
 use super::{Manager, now_ms};
@@ -31,7 +32,11 @@ fn owned_host(app: &App, host: &str) -> Result<Domain, CoreError> {
         Ok(host)
     } else {
         Err(CoreError::Conflict(
-            "o host não é o domínio principal nem um alias deste app".to_string(),
+            tr(
+                "the host is neither the primary domain nor an alias of this app",
+                "o host não é o domínio principal nem um alias deste app",
+            )
+            .to_string(),
         ))
     }
 }
@@ -115,7 +120,9 @@ impl Manager {
     ) -> Result<(), CoreError> {
         let runtime = self.deploy_runtime()?;
         if runtime.caddy.is_none() {
-            return Err(CoreError::Unavailable("Caddy não configurado".to_string()));
+            return Err(CoreError::Unavailable(
+                tr("Caddy is not configured", "Caddy não configurado").to_string(),
+            ));
         }
         let now = now_ms(&self.clock)?;
         let saved = self.db.list_headers(&app.name)?;
@@ -130,6 +137,6 @@ impl Manager {
 
 fn restore(manager: &Manager, app: &AppName, saved: &[ResponseHeader], now: i64) {
     if let Err(error) = manager.db.replace_headers(app, saved, now) {
-        tracing::error!(app = %app, error = %error, "não consegui desfazer os cabeçalhos");
+        tracing::error!(app = %app, error = %error, "could not undo the headers");
     }
 }

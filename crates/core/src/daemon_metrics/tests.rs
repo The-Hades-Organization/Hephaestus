@@ -173,7 +173,7 @@ fn the_migration_is_listed_and_says_what_it_loses() {
         .iter()
         .find(|m| m.down.contains("daemon_samples"))
         .expect("migração das amostras do daemon");
-    assert!(migration.down.contains("perde"));
+    assert!(migration.down.contains("loses"));
 }
 
 #[test]

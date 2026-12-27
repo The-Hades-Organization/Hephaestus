@@ -197,7 +197,7 @@ fn hourly_aggregate_sums_latency_and_keeps_the_max() {
     db.record_check(&app, T0, &ok(10), 2).unwrap();
     db.record_check(&app, T0 + MIN, &ok(30), 2).unwrap();
     db.record_check(&app, T0 + 2 * MIN, &fail("x"), 2).unwrap();
-    let mut timed_out = fail("tempo esgotado");
+    let mut timed_out = fail("timed out");
     timed_out.latency_ms = None;
     db.record_check(&app, T0 + 3 * MIN, &timed_out, 2).unwrap();
     let row = db.hourly_since(&app, T0).unwrap()[0];
@@ -393,7 +393,7 @@ fn availability_migration_is_reversible_with_a_warning() {
         .iter()
         .find(|migration| migration.name == "disponibilidade")
         .unwrap();
-    assert!(migration.down.contains("perde"));
+    assert!(migration.down.contains("loses"));
 }
 
 // --- check_app ---
@@ -488,7 +488,7 @@ fn check_app_probes_only_when_the_unit_runs() {
         .unwrap()
         .unwrap();
     assert_eq!(change.to, AvailabilityState::Unhealthy);
-    assert_eq!(change.detail.as_deref(), Some("unit inativa"));
+    assert_eq!(change.detail.as_deref(), Some("inactive unit"));
 }
 
 #[test]
@@ -570,5 +570,5 @@ fn network_probe_reads_the_http_status_and_tcp_reachability() {
     let refused = NetworkProbe.check(&ProbeTarget { port, url: None }, timeout);
     assert_eq!(refused.result, CheckResult::Failed);
     assert_eq!(refused.probe, ProbeKind::Tcp);
-    assert!(refused.detail.unwrap().starts_with("sem resposta"));
+    assert!(refused.detail.unwrap().starts_with("no answer"));
 }

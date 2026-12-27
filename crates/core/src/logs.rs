@@ -10,6 +10,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{LogLine, LogPage};
 
 use crate::actor::Caller;
@@ -144,7 +145,9 @@ impl LogSource for JournalctlSource {
             .spawn()
             .map_err(|error| CoreError::Unavailable(format!("journalctl: {error}")))?;
         let Some(stdout) = child.stdout.take() else {
-            return Err(CoreError::Internal("journalctl sem stdout".to_string()));
+            return Err(CoreError::Internal(
+                tr("journalctl without stdout", "journalctl sem stdout").to_string(),
+            ));
         };
         let (sender, receiver) = mpsc::sync_channel(QUEUE_DEPTH);
         thread::spawn(move || {
@@ -182,10 +185,10 @@ impl Drop for ChildStream {
         if let Err(error) = self.child.kill()
             && error.kind() != std::io::ErrorKind::InvalidInput
         {
-            tracing::warn!(error = %error, "não consegui encerrar o journalctl");
+            tracing::warn!(error = %error, "could not stop journalctl");
         }
         if let Err(error) = self.child.wait() {
-            tracing::warn!(error = %error, "journalctl sem status de saída");
+            tracing::warn!(error = %error, "journalctl without an exit status");
         }
     }
 }
@@ -230,7 +233,8 @@ pub fn check_lines(requested: Option<usize>) -> Result<usize, CoreError> {
     if (1..=MAX_LINES).contains(&lines) {
         Ok(lines)
     } else {
-        Err(CoreError::invalid(format!(
+        Err(CoreError::invalid(tr!(
+            "lines must be between 1 and {MAX_LINES}",
             "lines deve estar entre 1 e {MAX_LINES}"
         )))
     }
@@ -239,9 +243,10 @@ pub fn check_lines(requested: Option<usize>) -> Result<usize, CoreError> {
 /// `since` aceita instante RFC 3339 (`2026-01-02T03:04:05Z`) ou janela (`90s`, `10m`, `2h`, `1d`).
 pub fn parse_since(text: &str) -> Result<Since, CoreError> {
     let bad = || {
-        CoreError::invalid(
+        CoreError::invalid(tr(
+            "since must be an RFC 3339 instant or a window such as 90s, 10m, 2h, 1d",
             "since deve ser um instante RFC 3339 ou uma janela como 90s, 10m, 2h, 1d",
-        )
+        ))
     };
     let multiplier = match text.chars().last() {
         Some('s') => Some(1),
@@ -369,7 +374,11 @@ impl Manager {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(CoreError::Unavailable(
-                    "journald não respondeu a tempo".into(),
+                    tr(
+                        "journald did not answer in time",
+                        "journald não respondeu a tempo",
+                    )
+                    .into(),
                 ));
             }
             match opened.next(left)? {

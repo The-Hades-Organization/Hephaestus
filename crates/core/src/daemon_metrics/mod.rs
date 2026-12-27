@@ -7,6 +7,7 @@ mod probe;
 
 use std::collections::BTreeMap;
 
+use hephaestus_api::tr;
 use hephaestus_api::{DaemonSampleView, DaemonStatus, MetricsRange, PEAK_WARNING_RATIO};
 use rusqlite::{OptionalExtension, Row, params};
 
@@ -47,8 +48,15 @@ pub struct DaemonInfo {
 fn to_i64(value: Option<u64>) -> Result<Option<i64>, CoreError> {
     value
         .map(|v| {
-            i64::try_from(v)
-                .map_err(|_| CoreError::Internal("valor de amostra do daemon fora da faixa".into()))
+            i64::try_from(v).map_err(|_| {
+                CoreError::Internal(
+                    tr(
+                        "daemon sample value out of range",
+                        "valor de amostra do daemon fora da faixa",
+                    )
+                    .into(),
+                )
+            })
         })
         .transpose()
 }
@@ -130,8 +138,9 @@ impl Db {
 
     /// Apaga amostras mais velhas que a retenção. Devolve quantas.
     pub fn prune_daemon_samples(&self, now_ms: i64) -> Result<usize, CoreError> {
-        let limit = i64::try_from(RETENTION_SECS * 1_000)
-            .map_err(|_| CoreError::Internal("retenção fora da faixa".into()))?;
+        let limit = i64::try_from(RETENTION_SECS * 1_000).map_err(|_| {
+            CoreError::Internal(tr("retention out of range", "retenção fora da faixa").into())
+        })?;
         self.with(|conn| {
             Ok(conn.execute(
                 "DELETE FROM daemon_samples WHERE at_ms < ?1",
@@ -194,11 +203,13 @@ pub fn take_sample(db: &Db, probe: &SelfProbe, at_ms: i64) -> DaemonSample {
         open_fds: process.open_fds,
         db_bytes: db
             .size_bytes()
-            .inspect_err(|error| tracing::warn!(error = %error, "não li o tamanho do banco"))
+            .inspect_err(
+                |error| tracing::warn!(error = %error, "could not read the size of the database"),
+            )
             .ok(),
         audit_entries: db
             .audit_entry_count()
-            .inspect_err(|error| tracing::warn!(error = %error, "não contei a trilha"))
+            .inspect_err(|error| tracing::warn!(error = %error, "could not count the trail"))
             .ok(),
         cgroup_memory_bytes: cgroup.memory_bytes,
         cgroup_peak_bytes: cgroup.peak_bytes,
@@ -328,11 +339,13 @@ pub fn daemon_status(
     range: MetricsRange,
     now_ms: i64,
 ) -> Result<DaemonStatus, CoreError> {
-    let window_ms = i64::try_from(range.duration_secs() * 1_000)
-        .map_err(|_| CoreError::Internal("janela fora da faixa".into()))?;
+    let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {
+        CoreError::Internal(tr("window out of range", "janela fora da faixa").into())
+    })?;
     // Uma amostra a mais antes da janela, para a CPU do primeiro ponto ter com o que comparar.
-    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000)
-        .map_err(|_| CoreError::Internal("intervalo fora da faixa".into()))?;
+    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000).map_err(|_| {
+        CoreError::Internal(tr("interval out of range", "intervalo fora da faixa").into())
+    })?;
     let since = now_ms.saturating_sub(window_ms).saturating_sub(lead_ms);
     let samples = db.daemon_samples_since(since)?;
     let latest = samples.last();

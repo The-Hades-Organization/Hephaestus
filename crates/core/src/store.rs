@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use hephaestus_api::DeployStrategy;
+use hephaestus_api::tr;
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::Clock;
@@ -23,8 +24,15 @@ const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// rusqlite 0.41 não liga `usize` a uma coluna: o índice de instância vira `i64` ou a operação falha.
 pub(crate) fn instance_column(index: usize) -> Result<i64, CoreError> {
-    i64::try_from(index)
-        .map_err(|_| CoreError::Invalid("índice de instância fora do limite".into()))
+    i64::try_from(index).map_err(|_| {
+        CoreError::Invalid(
+            tr(
+                "instance index out of range",
+                "índice de instância fora do limite",
+            )
+            .into(),
+        )
+    })
 }
 
 /// Uma migração. `down` é o texto de como voltar e se perde dado: migração aplicada não se edita e
@@ -60,7 +68,7 @@ pub const MIGRATIONS: &[Migration] = &[
                 PRIMARY KEY (app, version)
             ) STRICT;
         ",
-        down: "DROP TABLE releases; DROP TABLE apps; perde todos os apps e releases cadastrados.",
+        down: "DROP TABLE releases; DROP TABLE apps; loses every registered app and release.",
     },
     Migration {
         version: 2,
@@ -77,7 +85,7 @@ pub const MIGRATIONS: &[Migration] = &[
             CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
             BEGIN SELECT RAISE(ABORT, 'audit_log é append-only'); END;
         ",
-        down: "DROP TABLE audit_log (os triggers caem junto); perde toda a trilha de auditoria.",
+        down: "DROP TABLE audit_log (the triggers go with it); loses the whole audit trail.",
     },
     Migration {
         version: 3,
@@ -98,8 +106,8 @@ pub const MIGRATIONS: &[Migration] = &[
                 value TEXT NOT NULL
             ) STRICT;
         ",
-        down: "DROP TABLE meta; DROP TABLE role_assignments; DROP TABLE grants; perde todas as permissões \
-               e atribuições de papel (o bootstrap recria as iniciais).",
+        down: "DROP TABLE meta; DROP TABLE role_assignments; DROP TABLE grants; loses every \
+         permission and role assignment (the bootstrap recreates the initial ones).",
     },
     Migration {
         version: 4,
@@ -115,7 +123,7 @@ pub const MIGRATIONS: &[Migration] = &[
             ) STRICT, WITHOUT ROWID;
             CREATE INDEX metric_samples_by_time ON metric_samples (at_ms);
         ",
-        down: "DROP TABLE metric_samples; perde o histórico de métricas (as amostras voltam a ser coletadas).",
+        down: "DROP TABLE metric_samples; loses the metrics history (the samples start again).",
     },
     Migration {
         version: 5,
@@ -131,16 +139,16 @@ pub const MIGRATIONS: &[Migration] = &[
             WHEN EXISTS (SELECT 1 FROM apps WHERE domain = NEW.domain)
             BEGIN SELECT RAISE(ABORT, 'domínio já é o principal de um app'); END;
         ",
-        down: "DROP TABLE app_aliases (o trigger cai junto); perde os aliases de domínio, e o código \
-               anterior só roteia o domínio principal.",
+        down: "DROP TABLE app_aliases (the trigger goes with it); loses the domain aliases, \
+         and the previous code only routes the primary domain.",
     },
     Migration {
         version: 6,
         name: "workdir_data",
         up: "ALTER TABLE apps ADD COLUMN workdir_data INTEGER NOT NULL DEFAULT 0 \
              CHECK (workdir_data IN (0, 1));",
-        down: "ALTER TABLE apps DROP COLUMN workdir_data; o app volta a rodar em current/ \
-               (perde só a escolha; data/ no disco fica).",
+        down: "ALTER TABLE apps DROP COLUMN workdir_data; the app runs in current/ again \
+               (loses only the choice; data/ on the disk stays).",
     },
     Migration {
         version: 7,
@@ -190,8 +198,9 @@ pub const MIGRATIONS: &[Migration] = &[
             CREATE INDEX health_transitions_by_app ON health_transitions (app, at_ms);
             CREATE INDEX health_transitions_by_time ON health_transitions (at_ms);
         ",
-        down: "DROP TABLE de health_transitions, health_hourly, health_checks e health_state; perde \
-               o histórico de disponibilidade e os incidentes (o monitor volta a coletar do zero).",
+        down: "DROP TABLE of health_transitions, health_hourly, health_checks and \
+         health_state; loses the availability history and the incidents (the monitor \
+         starts again from zero).",
     },
     Migration {
         version: 8,
@@ -211,8 +220,8 @@ pub const MIGRATIONS: &[Migration] = &[
                 memory_limit_bytes INTEGER
             ) STRICT;
         ",
-        down: "DROP TABLE daemon_samples; perde o histórico de uso do daemon (o amostrador volta a \
-               coletar do zero).",
+        down: "DROP TABLE daemon_samples; loses the daemon's usage history (the sampler starts \
+         again from zero).",
     },
     Migration {
         version: 9,
@@ -239,8 +248,8 @@ pub const MIGRATIONS: &[Migration] = &[
                 oom_kills INTEGER
             ) STRICT;
         ",
-        down: "DROP TABLE de event_cursors e app_events; perde a linha do tempo de eventos (o \
-               amostrador volta a registrar só o que acontecer dali em diante).",
+        down: "DROP TABLE of event_cursors and app_events; loses the event timeline (the \
+         sampler records only what happens from then on).",
     },
     Migration {
         version: 10,
@@ -254,8 +263,8 @@ pub const MIGRATIONS: &[Migration] = &[
             ) STRICT;
             CREATE INDEX webhook_deliveries_by_time ON webhook_deliveries (received_at_ms);
         ",
-        down: "DROP TABLE webhook_deliveries; perde a deduplicação das entregas já vistas (uma \
-               reentrega antiga voltaria a disparar o deploy).",
+        down: "DROP TABLE webhook_deliveries; loses the deduplication of deliveries already \
+         seen (an old redelivery would trigger the deploy again).",
     },
     Migration {
         version: 11,
@@ -278,8 +287,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 PRIMARY KEY (app, version)
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE env_versions; perde o histórico de versões do env (o arquivo `env` de cada \
-               app, que é o valor em uso, não muda; a próxima subida cria uma versão baseline nova).",
+        down: "DROP TABLE env_versions; loses the history of env versions (the `env` file of \
+         each app, which is the value in use, does not change; the next startup creates \
+         a new baseline version).",
     },
     Migration {
         version: 12,
@@ -292,9 +302,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 PRIMARY KEY (app, idx)
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE app_instances; o app volta a ter só a instância 0 (a porta em `apps.port`); \
-               as demais instâncias, se estiverem rodando, ficam sem registro e precisam ser paradas \
-               à mão (`systemctl stop 'hephaestus-<app>@*'`).",
+        down: "DROP TABLE app_instances; the app goes back to instance 0 only (the port in \
+         `apps.port`); the other instances, if running, are left without a record and \
+         must be stopped by hand (`systemctl stop 'hephaestus-<app>@*'`).",
     },
     Migration {
         version: 13,
@@ -312,8 +322,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 SELECT app, 0, observed, restarts, oom_kills FROM event_cursors;
             DROP TABLE event_cursors;
         ",
-        down: "Recria event_cursors só com a instância 0 e descarta os cursores das demais; o \
-               amostrador refaz a linha de base na rodada seguinte, sem perder eventos já gravados.",
+        down: "Recreates event_cursors with instance 0 only and drops the cursors of the \
+         others; the sampler rebuilds the baseline on the next round, without losing \
+         events already written.",
     },
     Migration {
         version: 14,
@@ -328,8 +339,8 @@ pub const MIGRATIONS: &[Migration] = &[
                 PRIMARY KEY (app, host, name)
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE domain_headers; perde os cabeçalhos de resposta por domínio (a rota do \
-               Caddy volta a ter só o reverse_proxy na próxima vez que for refeita).",
+        down: "DROP TABLE domain_headers; loses the response headers per domain (the Caddy \
+         route has only the reverse_proxy the next time it is rebuilt).",
     },
     Migration {
         version: 15,
@@ -340,8 +351,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 strategy TEXT NOT NULL CHECK (strategy IN ('blue_green', 'restart'))
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE app_deploy_options; perde a estratégia de deploy escolhida por app (cada app \
-               volta à configuração ou ao padrão: azul/verde com `health_url`, senão reinício).",
+        down: "DROP TABLE app_deploy_options; loses the deploy strategy chosen per app (each \
+         app goes back to the configuration or the default: blue/green with \
+         `health_url`, otherwise restart).",
     },
     Migration {
         version: 16,
@@ -353,8 +365,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 standby_port INTEGER NOT NULL UNIQUE
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE app_slots; perde o slot ativo e a porta do slot parado. Antes de voltar, deixe \
-               o app no slot a (`apps.port` é a porta do slot ativo) ou reinicie a unit original.",
+        down: "DROP TABLE app_slots; loses the active slot and the port of the stopped slot. \
+         Before going back, leave the app in slot a (`apps.port` is the port of the \
+         active slot) or restart the original unit.",
     },
     Migration {
         version: 17,
@@ -370,8 +383,9 @@ pub const MIGRATIONS: &[Migration] = &[
                 CHECK ((github_repo IS NULL) = (github_asset_pattern IS NULL))
             ) STRICT, WITHOUT ROWID;
         ",
-        down: "DROP TABLE app_deploy_overrides; perde o health_url, o drain_secs e a fonte GitHub \
-               definidos pela API (cada app volta ao `[deploy.apps.<app>]` do arquivo do daemon).",
+        down: "DROP TABLE app_deploy_overrides; loses the health_url, the drain_secs and the \
+         GitHub source set through the API (each app goes back to `[deploy.apps.<app>]` \
+         in the daemon's file).",
     },
     Migration {
         version: 18,
@@ -545,7 +559,9 @@ impl Db {
                 .optional()?
                 .ok_or(CoreError::NotFound)?;
             if active != from.as_str() {
-                return Err(CoreError::Conflict("o slot ativo mudou".to_string()));
+                return Err(CoreError::Conflict(
+                    tr("the active slot changed", "o slot ativo mudou").to_string(),
+                ));
             }
             let current: u16 = tx.query_row(
                 "SELECT port FROM apps WHERE name = ?1",
@@ -607,7 +623,13 @@ impl Db {
                     |row| row.get(0),
                 )?;
                 if taken {
-                    return Err(CoreError::Conflict("porta já usada por outro app".into()));
+                    return Err(CoreError::Conflict(
+                        tr(
+                            "port already used by another app",
+                            "porta já usada por outro app",
+                        )
+                        .into(),
+                    ));
                 }
                 tx.execute(
                     "INSERT INTO app_instances (app, idx, port) VALUES (?1, ?2, ?3)",
@@ -672,7 +694,8 @@ impl Db {
         })?;
         text.map(|text| {
             DeployStrategy::parse(&text).ok_or_else(|| {
-                CoreError::Internal(format!(
+                CoreError::Internal(tr!(
+                    "unknown deploy strategy in the database: {text}",
                     "estratégia de deploy desconhecida no banco: {text}"
                 ))
             })
@@ -757,7 +780,7 @@ impl Db {
                 |row| row.get(0),
             )?;
             if !known && usize::try_from(count).unwrap_or(usize::MAX) >= MAX_HEADERS_PER_APP {
-                return Err(CoreError::invalid("cabeçalhos demais para este app"));
+                return Err(CoreError::invalid(tr("too many headers for this app", "cabeçalhos demais para este app")));
             }
             tx.execute(
                 "INSERT INTO domain_headers (app, host, name, value, created_at_ms) \
@@ -947,8 +970,12 @@ fn slot_of(conn: &rusqlite::Connection, app: &str) -> Result<Slot, CoreError> {
         )
         .optional()?;
     text.map_or(Ok(Slot::A), |text| {
-        Slot::parse(&text)
-            .ok_or_else(|| CoreError::Internal(format!("slot desconhecido no banco: {text}")))
+        Slot::parse(&text).ok_or_else(|| {
+            CoreError::Internal(tr!(
+                "unknown slot in the database: {text}",
+                "slot desconhecido no banco: {text}"
+            ))
+        })
     })
 }
 
@@ -961,7 +988,10 @@ fn extra_ports_of(conn: &rusqlite::Connection, app: &str) -> Result<Vec<u16>, Co
 
 /// Linha do banco que não passa mais na validação: dado corrompido, é erro interno, não um padrão.
 fn corrupt(error: CoreError) -> CoreError {
-    CoreError::Internal(format!("dado inválido no banco: {error}"))
+    CoreError::Internal(tr!(
+        "invalid data in the database: {error}",
+        "dado inválido no banco: {error}"
+    ))
 }
 
 impl App {
@@ -1010,12 +1040,14 @@ fn migrate(conn: &mut Connection, clock: &Clock) -> Result<(), CoreError> {
     )?;
     let known = MIGRATIONS.last().map_or(0, |m| m.version);
     if applied > known {
-        return Err(CoreError::Internal(format!(
+        return Err(CoreError::Internal(tr!(
+            "the database is at migration {applied}, newer than this binary ({known})",
             "o banco está na migração {applied}, mais nova que este binário ({known})"
         )));
     }
-    let now = i64::try_from((clock)())
-        .map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))?;
+    let now = i64::try_from((clock)()).map_err(|_| {
+        CoreError::Internal(tr("clock out of range", "relógio fora da faixa").to_string())
+    })?;
     for migration in MIGRATIONS.iter().filter(|m| m.version > applied) {
         let tx = conn.transaction()?;
         tx.execute_batch(migration.up)?;

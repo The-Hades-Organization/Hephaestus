@@ -3,6 +3,7 @@
 //!
 //! A decisão é a função pura [`diff`]; [`record_observation`] lê a unit, chama `diff` e grava.
 
+use hephaestus_api::tr;
 use hephaestus_api::{EventKind, ObservedState};
 use rusqlite::{OptionalExtension, params};
 
@@ -54,9 +55,9 @@ pub fn diff(
         return (Vec::new(), cursor);
     };
     let mut events = Vec::new();
-    let exit = now
-        .exit_code
-        .map_or_else(String::new, |code| format!(" (código de saída {code})"));
+    let exit = now.exit_code.map_or_else(String::new, |code| {
+        tr!(" (exit code {code})", " (código de saída {code})")
+    });
 
     let failed_now =
         now.observed == ObservedState::Failed && previous.observed != ObservedState::Failed;
@@ -65,7 +66,7 @@ pub fn diff(
             app,
             EventKind::Crash,
             at_ms,
-            Some(format!("a unit falhou{exit}")),
+            Some(tr!("the unit failed{exit}", "a unit falhou{exit}")),
         ));
     }
     let restarted = increase(previous.restarts, now.restarts);
@@ -75,7 +76,10 @@ pub fn diff(
                 app,
                 EventKind::Crash,
                 at_ms,
-                Some(format!("reiniciada pelo systemd após falha{exit}")),
+                Some(tr!(
+                    "restarted by systemd after a failure{exit}",
+                    "reiniciada pelo systemd após falha{exit}"
+                )),
             ));
         }
         if times >= u64::from(RESTART_BURST_MIN) {
@@ -83,7 +87,10 @@ pub fn diff(
                 app,
                 EventKind::RestartBurst,
                 at_ms,
-                Some(format!("{times} reinícios do systemd entre duas amostras")),
+                Some(tr!(
+                    "{times} systemd restarts between two samples",
+                    "{times} reinícios do systemd entre duas amostras"
+                )),
             ));
         }
     }
@@ -92,7 +99,10 @@ pub fn diff(
             app,
             EventKind::OomKill,
             at_ms,
-            Some(format!("{kills} processo(s) morto(s) por falta de memória")),
+            Some(tr!(
+                "{kills} process(es) killed for lack of memory",
+                "{kills} processo(s) morto(s) por falta de memória"
+            )),
         ));
     }
     (events, cursor)
@@ -147,7 +157,10 @@ fn mark_instance(event: &mut NewEvent, index: usize) {
     }
     event.dedup = format!("{}:i{index}", event.dedup);
     let detail = event.detail.take().unwrap_or_default();
-    event.detail = Some(super::shorten(&format!("instância {index}: {detail}")));
+    event.detail = Some(super::shorten(&tr!(
+        "instance {index}: {detail}",
+        "instância {index}: {detail}"
+    )));
 }
 
 impl Db {

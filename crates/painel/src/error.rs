@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::CoreError;
 
 use crate::state::Chrome;
@@ -14,6 +15,8 @@ pub enum PanelError {
     NotFound,
     Forbidden,
     Invalid,
+    /// Too many checks of this kind at the same time.
+    Busy,
     Unavailable,
     /// A operação é de uma unidade que não está nesta versão.
     NotInstalled,
@@ -32,59 +35,106 @@ impl PanelError {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Forbidden => StatusCode::FORBIDDEN,
             Self::Invalid => StatusCode::BAD_REQUEST,
+            Self::Busy => StatusCode::CONFLICT,
             Self::Unavailable | Self::PeerUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             Self::NotInstalled | Self::Demo | Self::LocalOnly => StatusCode::NOT_IMPLEMENTED,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
 
-    pub const fn message(self) -> &'static str {
+    pub fn message(self) -> &'static str {
         match self {
-            Self::NotFound => "Não encontrado.",
-            Self::Forbidden => "Você não tem permissão para isso.",
-            Self::Invalid => "Pedido inválido.",
-            Self::Unavailable => "O systemd está indisponível agora.",
-            Self::NotInstalled => "Indisponível nesta versão.",
-            Self::LocalOnly => "Esta tela só existe no host local. Troque o host na barra.",
-            Self::PeerUnavailable => "O outro host não respondeu agora.",
-            Self::Demo => crate::demo::UNAVAILABLE,
-            Self::Internal => "Algo deu errado do nosso lado.",
+            Self::NotFound => tr("Not found.", "Não encontrado."),
+            Self::Forbidden => tr(
+                "You do not have permission for that.",
+                "Você não tem permissão para isso.",
+            ),
+            Self::Invalid => tr("Invalid request.", "Pedido inválido."),
+            Self::Busy => tr(
+                "Another check is still running. Try again in a moment.",
+                "Outra checagem ainda está em andamento. Tente de novo em instantes.",
+            ),
+            Self::Unavailable => tr(
+                "systemd is unavailable right now.",
+                "O systemd está indisponível agora.",
+            ),
+            Self::NotInstalled => tr("Unavailable in this version.", "Indisponível nesta versão."),
+            Self::LocalOnly => tr(
+                "This screen only exists on the local host. Change the host in the bar.",
+                "Esta tela só existe no host local. Troque o host na barra.",
+            ),
+            Self::PeerUnavailable => tr(
+                "The other host did not answer just now.",
+                "O outro host não respondeu agora.",
+            ),
+            Self::Demo => crate::demo::unavailable(),
+            Self::Internal => tr(
+                "Something went wrong on our side.",
+                "Algo deu errado do nosso lado.",
+            ),
         }
     }
 }
 
 impl PanelError {
-    const fn title(self) -> &'static str {
+    fn title(self) -> &'static str {
         match self {
-            Self::NotFound => "Não encontrado",
-            Self::Forbidden => "Sem permissão",
-            Self::Invalid => "Pedido inválido",
-            Self::Unavailable => "Fora do ar por enquanto",
-            Self::NotInstalled | Self::Demo | Self::LocalOnly => "Indisponível",
-            Self::PeerUnavailable => "Host fora do ar por enquanto",
-            Self::Internal => "Algo deu errado",
+            Self::NotFound => tr("Not found", "Não encontrado"),
+            Self::Forbidden => tr("No permission", "Sem permissão"),
+            Self::Invalid => tr("Invalid request", "Pedido inválido"),
+            Self::Busy => tr("Check in progress", "Checagem em andamento"),
+            Self::Unavailable => tr("Down for now", "Fora do ar por enquanto"),
+            Self::NotInstalled | Self::Demo | Self::LocalOnly => tr("Unavailable", "Indisponível"),
+            Self::PeerUnavailable => tr("Host down for now", "Host fora do ar por enquanto"),
+            Self::Internal => tr("Something went wrong", "Algo deu errado"),
         }
     }
 
-    const fn hint(self) -> &'static str {
+    fn hint(self) -> &'static str {
         match self {
-            Self::NotFound => "O endereço não existe, ou o app não é visível para o seu usuário.",
-            Self::Forbidden => {
-                "Peça a um admin o papel ou o grant que falta. A tentativa ficou na trilha de auditoria."
-            }
-            Self::Invalid => "Volte e confira os campos do formulário.",
-            Self::Unavailable => {
-                "O daemon não conseguiu falar com o systemd. Tente de novo em instantes."
-            }
-            Self::NotInstalled => "Esta parte do Hephaestus não está instalada nesta versão.",
-            Self::LocalOnly => {
-                "Logs ao vivo, env, releases e bancos ficam no host local; leitura e ações de ciclo de vida valem para pares."
-            }
-            Self::PeerUnavailable => {
-                "O painel não conseguiu falar com o daemon do par. A Frota mostra o erro curto."
-            }
-            Self::Demo => "Os dados são de exemplo e a tela é só leitura.",
-            Self::Internal => "O detalhe foi para o log do daemon, não para esta tela.",
+            Self::NotFound => tr(
+                "The address does not exist, or the app is not visible to your user.",
+                "O endereço não existe, ou o app não é visível para o seu usuário.",
+            ),
+            Self::Forbidden => tr(
+                "Ask an admin for the missing role or grant. The attempt is in the audit trail.",
+                "Peça a um admin o papel ou o grant que falta. A tentativa ficou na trilha de \
+                 auditoria.",
+            ),
+            Self::Invalid => tr(
+                "Go back and check the form fields.",
+                "Volte e confira os campos do formulário.",
+            ),
+            Self::Busy => tr(
+                "Each check takes a few seconds.",
+                "Cada checagem leva alguns segundos.",
+            ),
+            Self::Unavailable => tr(
+                "The daemon could not talk to systemd. Try again in a moment.",
+                "O daemon não conseguiu falar com o systemd. Tente de novo em instantes.",
+            ),
+            Self::NotInstalled => tr(
+                "This part of Hephaestus is not installed in this version.",
+                "Esta parte do Hephaestus não está instalada nesta versão.",
+            ),
+            Self::LocalOnly => tr(
+                "Live logs, env, releases and databases stay on the local host; reads and \
+                 lifecycle actions work for peers.",
+                "Logs ao vivo, env, releases e bancos ficam no host local; leitura e ações de \
+                 ciclo de vida valem para pares.",
+            ),
+            Self::PeerUnavailable => tr(
+                "The panel could not talk to the peer's daemon. The Fleet shows the short error.",
+                "O painel não conseguiu falar com o daemon do par. A Frota mostra o erro curto.",
+            ),
+            Self::Demo => tr(
+                "The data is an example and the screen is read-only.",
+                "Os dados são de exemplo e a tela é só leitura.",
+            ),
+            Self::Internal => tr(
+                "The detail went to the daemon's log, not to this screen.",
+                "O detalhe foi para o log do daemon, não para esta tela.",
+            ),
         }
     }
 }
@@ -134,7 +184,7 @@ impl From<CoreError> for PanelError {
                 Self::Unavailable
             }
             CoreError::Internal(detail) => {
-                tracing::error!(detail = %detail, "erro interno no painel");
+                tracing::error!(detail = %detail, "internal error in the panel");
                 Self::Internal
             }
         }

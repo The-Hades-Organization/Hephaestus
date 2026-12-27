@@ -28,7 +28,7 @@ pub struct TlsProbe {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("could not prepare the TLS verification: {0}")]
+#[error("{}", hephaestus_api::tr!("could not prepare the TLS verification: {}", "não consegui preparar a verificação de TLS: {}", .0))]
 pub struct TlsProbeError(#[from] rustls::client::VerifierBuilderError);
 
 impl TlsProbe {

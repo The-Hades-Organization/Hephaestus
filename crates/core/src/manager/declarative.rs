@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::time::Instant;
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     ApplyReport, ApplyStep, CreateAppRequest, DeployOption, DeployOptionsRequest, DomainRequest,
     ExportView, GithubOptions, HeaderRequest, LimitsRequest, PlanReport, ScaleRequest, StepStatus,
@@ -29,7 +30,13 @@ fn sha256_hex(text: &str) -> String {
 
 /// O pedido de `deploy.options_set` que leva o campo do arquivo para o SQLite.
 fn options_request(spec: &Spec, option: DeployOption) -> Result<DeployOptionsRequest, CoreError> {
-    let missing = || CoreError::invalid(format!("o arquivo não define {}", option.as_str()));
+    let missing = || {
+        CoreError::invalid(tr!(
+            "the file does not define {}",
+            "o arquivo não define {}",
+            option.as_str()
+        ))
+    };
     let mut request = DeployOptionsRequest::default();
     match option {
         DeployOption::HealthUrl => {
@@ -96,7 +103,8 @@ impl Manager {
             resolved.sha256.clone(),
         );
         if plan.removals > 0 && !confirm {
-            return Err(CoreError::invalid(format!(
+            return Err(CoreError::invalid(tr!(
+                "the plan takes {} item(s) offline; confirm to apply",
                 "o plano tira {} item(ns) do ar; confirme para aplicar",
                 plan.removals
             )));
@@ -173,7 +181,13 @@ impl Manager {
                 steps.push(ApplyStep {
                     field,
                     status: StepStatus::Skipped,
-                    detail: Some("parado: um passo anterior falhou".to_string()),
+                    detail: Some(
+                        tr(
+                            "stopped: a previous step failed",
+                            "parado: um passo anterior falhou",
+                        )
+                        .to_string(),
+                    ),
                 });
                 continue;
             }
@@ -211,7 +225,10 @@ impl Manager {
                 let (Some(port), Some(memory_max_mb), Some(cpu_quota_percent)) =
                     (spec.port, spec.memory_max_mb, spec.cpu_quota_percent)
                 else {
-                    return Err(CoreError::invalid("faltam port e limites para criar o app"));
+                    return Err(CoreError::invalid(tr(
+                        "port and limits are missing to create the app",
+                        "faltam port e limites para criar o app",
+                    )));
                 };
                 self.create_app(
                     caller,

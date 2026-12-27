@@ -5,6 +5,7 @@
 use askama::Template;
 use axum::extract::{Form, Path, State};
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use hephaestus_api::tr;
 use hephaestus_api::{
     BackupKind, BackupView, CreateAppRequest, DatabaseView, DomainRequest, HeaderRequest,
     RemoveAppRequest, RestoreRequest, ScaleRequest,
@@ -29,7 +30,7 @@ const DEFAULT_CPU_PERCENT: u32 = 100;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }
@@ -57,9 +58,9 @@ pub struct BackupRow {
 
 fn kind_label(kind: BackupKind) -> &'static str {
     match kind {
-        BackupKind::Scheduled => "agendado",
+        BackupKind::Scheduled => tr("scheduled", "agendado"),
         BackupKind::Manual => "manual",
-        BackupKind::PreRestore => "antes de restaurar",
+        BackupKind::PreRestore => tr("before a restore", "antes de restaurar"),
         // O tipo é `non_exhaustive`: um tipo novo aparece com o nome do fio até ganhar rótulo.
         other => other.as_str(),
     }
@@ -645,7 +646,7 @@ mod tests {
 
     #[test]
     fn backup_kinds_have_portuguese_labels() {
-        assert_eq!(kind_label(BackupKind::PreRestore), "antes de restaurar");
+        assert_eq!(kind_label(BackupKind::PreRestore), "before a restore");
         assert_eq!(kind_label(BackupKind::Manual), "manual");
     }
 }

@@ -10,6 +10,7 @@ use crate::app::{AppName, Domain};
 use crate::deploy::http::{LoopbackUrl, exchange};
 use crate::error::CoreError;
 use crate::headers::{ResponseHeader, caddy_handlers};
+use hephaestus_api::tr;
 
 const ROUTE_ID_PREFIX: &str = "hephaestus-";
 const LOCAL_UPSTREAM_HOST: &str = "127.0.0.1";
@@ -55,9 +56,10 @@ impl LbPolicy {
             "random" => Ok(Self::Random),
             "ip_hash" => Ok(Self::IpHash),
             "first" => Ok(Self::First),
-            _ => Err(CoreError::invalid(
+            _ => Err(CoreError::invalid(tr(
+                "lb_policy: round_robin, least_conn, random, ip_hash or first",
                 "lb_policy: round_robin, least_conn, random, ip_hash ou first",
-            )),
+            ))),
         }
     }
 }
@@ -159,9 +161,10 @@ impl HttpCaddy {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
         if !ok {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "Caddy server name: letters, digits, _ and -",
                 "nome do servidor do Caddy: letras, dígitos, _ e -",
-            ));
+            )));
         }
         Ok(Self {
             admin,
@@ -174,14 +177,19 @@ impl HttpCaddy {
         exchange(&self.admin.with_path(path), method, body, self.timeout)
             .map(|reply| reply.status)
             .map_err(|error| {
-                CoreError::Unavailable(format!("API admin do Caddy: {}", error.kind()))
+                CoreError::Unavailable(tr!(
+                    "Caddy admin API: {}",
+                    "API admin do Caddy: {}",
+                    error.kind()
+                ))
             })
     }
 
     fn delete_by_id(&self, app: &AppName) -> Result<(), CoreError> {
         match self.call("DELETE", &format!("/id/{}", route_id(app)), None)? {
             STATUS_OK | STATUS_MISSING => Ok(()),
-            status => Err(CoreError::Unavailable(format!(
+            status => Err(CoreError::Unavailable(tr!(
+                "the Caddy admin API refused to delete the route (status {status})",
                 "API admin do Caddy recusou apagar a rota (status {status})"
             ))),
         }
@@ -208,7 +216,8 @@ impl CaddyAdmin for HttpCaddy {
         };
         match status {
             STATUS_OK => Ok(()),
-            status => Err(CoreError::Unavailable(format!(
+            status => Err(CoreError::Unavailable(tr!(
+                "the Caddy admin API refused the route (status {status})",
                 "API admin do Caddy recusou a rota (status {status})"
             ))),
         }

@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, AuditPage, ControlAction, CreateAppRequest, DesiredState, ErrorCode, GrantChange,
     GrantList, ObservedState, VerifyReport, WhoAmI,
@@ -209,7 +210,11 @@ impl Manager {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err("o app não abriu a porta a tempo".to_string());
+                return Err(tr(
+                    "the app did not open its port in time",
+                    "o app não abriu a porta a tempo",
+                )
+                .to_string());
             }
             std::thread::sleep(PORT_POLL);
         }
@@ -219,7 +224,7 @@ impl Manager {
     /// Melhor esforço: se falhar, o início que vem a seguir mostra o erro de verdade.
     pub(crate) fn reset_failed(&self, unit: &str) {
         if let Err(error) = self.services.reset_failed(unit) {
-            tracing::warn!(%unit, %error, "não consegui limpar o estado failed da unit");
+            tracing::warn!(%unit, %error, "could not clear the unit's failed state");
         }
     }
 
@@ -241,9 +246,11 @@ impl Manager {
     }
 
     pub(crate) fn deploy_runtime(&self) -> Result<&Arc<DeployRuntime>, CoreError> {
-        self.deploy
-            .as_ref()
-            .ok_or_else(|| CoreError::Unavailable("deploy não configurado".to_string()))
+        self.deploy.as_ref().ok_or_else(|| {
+            CoreError::Unavailable(
+                tr("deploy is not configured", "deploy não configurado").to_string(),
+            )
+        })
     }
 
     /// Liga o banco gerenciado; sem isto as operações de banco respondem conflito.
@@ -269,7 +276,7 @@ impl Manager {
         }
         let meta = access_meta(caller.actor.interface(), &caller.request_id);
         if let Err(error) = self.auditor.explained(&explanation, &meta) {
-            tracing::error!(request_id = %caller.request_id, error = %error, "falha ao auditar acesso negado");
+            tracing::error!(request_id = %caller.request_id, error = %error, "could not audit the denied access");
         }
         Err(match on_deny {
             OnDeny::Forbidden => CoreError::Forbidden,
@@ -503,14 +510,16 @@ impl Manager {
     fn register_and_install(&self, request: &CreateAppRequest) -> Result<App, CoreError> {
         // `<app>-b` é o nome da unit do slot b de `<app>`: um app com esse nome colidiria com ela.
         if request.name.ends_with("-b") {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "an app name cannot end in -b (reserved for the unit's slot b)",
                 "nome de app não pode terminar em -b (reservado para o slot b da unit)",
-            ));
+            )));
         }
         if self.instance_limits.port_range.contains(&request.port) {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "port inside the range reserved for extra instances",
                 "porta dentro da faixa reservada às instâncias extras",
-            ));
+            )));
         }
         let new = NewApp::from_request(request, &self.reserved_ports)?;
         let _creating = self.creating.lock().unwrap_or_else(|p| p.into_inner());
@@ -534,16 +543,16 @@ impl Manager {
         };
         if let Err(error) = self.install(&app, false) {
             if let Err(cleanup) = self.db.delete_app(&app.name) {
-                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o cadastro do app");
+                tracing::error!(app = %app.name, error = %cleanup, "could not undo the app's record");
             }
             if !had_dir && let Err(cleanup) = self.remove_app_dir(&app.name) {
-                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer o diretório do app");
+                tracing::error!(app = %app.name, error = %cleanup, "could not undo the app's directory");
             }
             // A conta própria não existia antes desta criação: deixá-la recusaria a nova tentativa.
             if !app.linux_user.is_default_for(&app.name)
                 && let Err(cleanup) = self.users.remove_user(&app.linux_user)
             {
-                tracing::error!(app = %app.name, error = %cleanup, "falha ao desfazer a conta do app");
+                tracing::error!(app = %app.name, error = %cleanup, "could not undo the app's account");
             }
             return Err(error);
         }
@@ -557,13 +566,18 @@ impl Manager {
             return Ok(());
         }
         if user.is_reserved() {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "reserved Linux user: hph-<name> is the default account of the app with that name",
                 "usuário Linux reservado: hph-<nome> é a conta padrão do app de mesmo nome",
-            ));
+            )));
         }
         if self.users.exists(user)? {
             return Err(CoreError::Conflict(
-                "o usuário Linux já existe; escolha um nome novo ou use o padrão".to_string(),
+                tr(
+                    "the Linux user already exists; choose a new name or use the default",
+                    "o usuário Linux já existe; escolha um nome novo ou use o padrão",
+                )
+                .to_string(),
             ));
         }
         Ok(())
@@ -634,7 +648,10 @@ impl Manager {
         match desired {
             DesiredState::Running => self.services.enable(unit),
             DesiredState::Stopped => self.services.disable(unit),
-            _ => Err(CoreError::invalid("estado desejado desconhecido")),
+            _ => Err(CoreError::invalid(tr(
+                "unknown desired state",
+                "estado desejado desconhecido",
+            ))),
         }
     }
 
@@ -650,7 +667,7 @@ impl Manager {
             let mut any_down = false;
             for (unit, _) in self.instance_targets(&app) {
                 if let Err(error) = self.sync_boot(&unit, DesiredState::Running) {
-                    tracing::warn!(app = %app.name, %unit, %error, "não consegui habilitar a unit no boot");
+                    tracing::warn!(app = %app.name, %unit, %error, "could not enable the unit at boot");
                 }
                 let observed = self
                     .services
@@ -663,11 +680,11 @@ impl Manager {
             }
             match self.start_as_system(&app) {
                 Ok(()) => {
-                    tracing::info!(app = %app.name, "app com estado desejado running estava parado; iniciado");
+                    tracing::info!(app = %app.name, "app with desired state running was stopped; started");
                     started.push(app.name.to_string());
                 }
                 Err(error) => {
-                    tracing::error!(app = %app.name, %error, "não consegui iniciar o app na reconciliação");
+                    tracing::error!(app = %app.name, %error, "could not start the app during reconciliation");
                 }
             }
         }
@@ -725,7 +742,12 @@ impl Manager {
         let desired = match action {
             ControlAction::Start | ControlAction::Restart => DesiredState::Running,
             ControlAction::Stop => DesiredState::Stopped,
-            _ => return Err(CoreError::invalid("ação desconhecida")),
+            _ => {
+                return Err(CoreError::invalid(tr(
+                    "unknown action",
+                    "ação desconhecida",
+                )));
+            }
         };
         if !self.db.set_desired(&app.name, desired)? {
             return Err(CoreError::NotFound);
@@ -806,9 +828,15 @@ impl Manager {
                     request_id = %caller.request_id,
                     operation = operation.as_str(),
                     error = %error,
-                    "falha ao gravar a auditoria da operação"
+                    "could not write the audit record of the operation"
                 );
-                CoreError::Internal("falha ao gravar a auditoria".to_string())
+                CoreError::Internal(
+                    tr(
+                        "could not write the audit record",
+                        "falha ao gravar a auditoria",
+                    )
+                    .to_string(),
+                )
             })
     }
 
@@ -915,7 +943,9 @@ pub(crate) fn settle<T>(
 }
 
 pub(crate) fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
-    i64::try_from(clock()).map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))
+    i64::try_from(clock()).map_err(|_| {
+        CoreError::Internal(tr("clock out of range", "relógio fora da faixa").to_string())
+    })
 }
 
 #[cfg(test)]
@@ -2060,7 +2090,7 @@ mod tests {
         let expected = [
             ("panel:ana", "panel.login", "allowed", "ok"),
             (
-                "panel:desconhecido",
+                "panel:unknown",
                 "panel.login_failed",
                 "denied",
                 "unauthorized",

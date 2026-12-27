@@ -259,7 +259,7 @@ fn given_a_malformed_file_when_planned_then_the_error_names_line_and_field() {
     let CoreError::Invalid(message) = error else {
         panic!("esperava Invalid");
     };
-    assert!(message.contains("linha"), "{message}");
+    assert!(message.contains("line"), "{message}");
     assert!(message.contains("port"), "{message}");
 }
 

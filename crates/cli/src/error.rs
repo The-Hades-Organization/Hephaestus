@@ -4,6 +4,7 @@
 //! ramificar nele. Erro do servidor entra pelo código estável do corpo, não pelo texto.
 
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 
 /// Arquivo local ilegível (`plan`, `apply`): falha antes de falar com o daemon.
 pub const EXIT_FILE: u8 = 1;
@@ -73,7 +74,12 @@ impl CliError {
         Self::Server {
             status,
             code: field("code").unwrap_or_else(|| "unknown".to_string()),
-            message: field("message").unwrap_or_else(|| format!("o daemon respondeu {status}")),
+            message: field("message").unwrap_or_else(|| {
+                tr!(
+                    "the daemon answered {status}",
+                    "o daemon respondeu {status}"
+                )
+            }),
         }
     }
 
@@ -122,7 +128,10 @@ impl CliError {
             | Self::ApplyIncomplete(message)
             | Self::ApplySkipped(message)
             | Self::Server { message, .. } => message,
-            Self::PlanDiffers => "o arquivo difere do estado atual",
+            Self::PlanDiffers => tr(
+                "the file differs from the current state",
+                "o arquivo difere do estado atual",
+            ),
         }
     }
 }

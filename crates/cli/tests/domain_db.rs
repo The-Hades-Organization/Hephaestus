@@ -125,7 +125,7 @@ fn domain_set_puts_the_host_and_shows_the_app() {
     let daemon = FakeDaemon::start(vec![(200, APP)]);
     let output = daemon.run(&["domain", "set", "blog", "blog.exemplo.com"]);
     assert!(output.status.success(), "{}", stderr(&output));
-    assert!(stdout(&output).contains("domínio: blog.exemplo.com"));
+    assert!(stdout(&output).contains("domain: blog.exemplo.com"));
     assert_eq!(
         daemon.finish(),
         [Seen {
@@ -155,9 +155,9 @@ fn db_provision_posts_and_prints_the_database() {
     let output = daemon.run(&["db", "provision", "blog"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("banco: blog"), "{text}");
-    assert!(text.contains("tamanho: 8,0 MB"), "{text}");
-    assert!(text.contains("último backup: b1"), "{text}");
+    assert!(text.contains("database: blog"), "{text}");
+    assert!(text.contains("size: 8.0 MB"), "{text}");
+    assert!(text.contains("last backup: b1"), "{text}");
     let seen = daemon.finish();
     assert_eq!(
         (seen[0].method.as_str(), seen[0].path.as_str()),
@@ -195,13 +195,13 @@ fn db_backups_lists_a_table_and_says_so_when_empty() {
     let output = daemon.run(&["db", "backups", "blog"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.starts_with("ID  TIPO    TAMANHO  CRIADO EM"), "{text}");
+    assert!(text.starts_with("ID  KIND    SIZE"), "{text}");
     assert!(text.contains("b2  manual  4 KB"), "{text}");
     daemon.finish();
 
     let daemon = FakeDaemon::start(vec![(200, r#"{"backups":[]}"#)]);
     let output = daemon.run(&["db", "backups", "blog"]);
-    assert_eq!(stdout(&output).trim(), "nenhum backup");
+    assert_eq!(stdout(&output).trim(), "no backups");
     daemon.finish();
 }
 
@@ -212,9 +212,9 @@ fn db_restore_sends_backup_and_confirm() {
     let output = daemon.run(&["db", "restore", "blog", "b1", "--confirm", "blog"]);
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    assert!(text.contains("restaurado: b1"), "{text}");
-    assert!(text.contains("backup de segurança: s1"), "{text}");
-    assert!(text.contains("saúde: ok"), "{text}");
+    assert!(text.contains("restored: b1"), "{text}");
+    assert!(text.contains("safety backup: s1"), "{text}");
+    assert!(text.contains("health: ok"), "{text}");
     let seen = daemon.finish();
     assert_eq!(seen[0].path, "/v1/apps/blog/database/restore");
     assert_eq!(seen[0].body, r#"{"backup":"b1","confirm":"blog"}"#);
@@ -344,7 +344,7 @@ fn domain_header_list_prints_a_table_and_marks_stripped_headers() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(text.starts_with("HOST"), "{text}");
-    assert!(text.contains("(removido da resposta)"), "{text}");
+    assert!(text.contains("(removed from the response)"), "{text}");
     assert_eq!(daemon.finish()[0].method, "GET");
 }
 

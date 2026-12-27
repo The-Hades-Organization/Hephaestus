@@ -1,37 +1,37 @@
 {% extends "layout.html" %}
 {% block nav_frota %} aria-current="page"{% endblock %}
-{% block title %}Banco de {{ name }} · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr!("Database of {}", "Banco de {}", self.name) }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 {% include "app_tabs.html" %}
 {% if available %}
 {% if let Some(database) = database %}
 <dl class="facts">
-<dt>Banco</dt><dd class="mono">{{ database.name }}</dd>
-<dt>Papel</dt><dd class="mono">{{ database.role }}</dd>
-<dt>Tamanho</dt><dd>{{ database.size }}</dd>
+<dt>{{ crate::tr("Database", "Banco") }}</dt><dd class="mono">{{ database.name }}</dd>
+<dt>{{ crate::tr("Role", "Papel") }}</dt><dd class="mono">{{ database.role }}</dd>
+<dt>{{ crate::tr("Size", "Tamanho") }}</dt><dd>{{ database.size }}</dd>
 </dl>
-{% if remote %}<p class="vazio">Host remoto: só leitura. Backup, restauração e criação do banco ficam no painel do próprio host.</p>
-{% else %}<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/backup" hx-confirm="Fazer um backup de {{ name }} agora?">Fazer backup agora</button></div>{% endif %}
+{% if remote %}<p class="vazio">{{ crate::tr("Remote host: read-only. Backup, restore and creation of the database are in that host's own panel.", "Host remoto: só leitura. Backup, restauração e criação do banco ficam no painel do próprio host.") }}</p>
+{% else %}<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/backup" hx-confirm="{{ crate::tr!("Take a backup of {} now?", "Fazer um backup de {} agora?", self.name) }}">{{ crate::tr("Take a backup now", "Fazer backup agora") }}</button></div>{% endif %}
 <h2>Backups</h2>
-{% if backups.is_empty() %}<div class="vazio">Nenhum backup ainda. Faça o primeiro antes de mexer no banco.</div>{% else %}
+{% if backups.is_empty() %}<div class="vazio">{{ crate::tr("No backups yet. Take the first one before you change the database.", "Nenhum backup ainda. Faça o primeiro antes de mexer no banco.") }}</div>{% else %}
 <div class="rolagem">
-<table><thead><tr><th>Criado</th><th>Origem</th><th>Tamanho</th>{% if !remote %}<th><span class="sr-only">Ação</span></th>{% endif %}</tr></thead><tbody>
+<table><thead><tr><th>{{ crate::tr("Created", "Criado") }}</th><th>{{ crate::tr("Origin", "Origem") }}</th><th>{{ crate::tr("Size", "Tamanho") }}</th>{% if !remote %}<th><span class="sr-only">{{ crate::tr("Action", "Ação") }}</span></th>{% endif %}</tr></thead><tbody>
 {% for backup in backups %}<tr><td>{{ backup.created_at }}</td><td>{{ backup.kind }}</td><td>{{ backup.size }}</td>{% if !remote %}<td>
-<details class="restaurar"><summary class="btn">Restaurar<span class="sr-only"> {{ backup.id }}</span></summary>
+<details class="restaurar"><summary class="btn">{{ crate::tr("Restore", "Restaurar") }}<span class="sr-only"> {{ backup.id }}</span></summary>
 <form class="perigo" hx-post="/apps/{{ name }}/banco/restaurar">
-<p>Restaurar <b>sobrescreve o banco atual</b>. Um backup de segurança do estado de agora é feito antes.</p>
+<p>{{ crate::tr("Restoring <b>overwrites the current database</b>. A safety backup of the present state is taken first.", "Restaurar <b>sobrescreve o banco atual</b>. Um backup de segurança do estado de agora é feito antes.")|safe }}</p>
 <input type="hidden" name="backup" value="{{ backup.id }}">
-<label><span>Digite <b>{{ name }}</b> para confirmar</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-<button class="btn btn-danger" type="submit">Restaurar este backup</button>
+<label><span>{{ crate::tr("Type ", "Digite ") }}<b>{{ name }}</b>{{ crate::tr(" to confirm", " para confirmar") }}</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+<button class="btn btn-danger" type="submit">{{ crate::tr("Restore this backup", "Restaurar este backup") }}</button>
 </form></details></td>{% endif %}</tr>
 {% endfor %}</tbody></table>
 </div>
 {% endif %}
 {% else %}
-{% if remote %}<div class="vazio">{{ name }} ainda não tem banco neste host.</div>
-{% else %}<div class="vazio">{{ name }} ainda não tem banco. Criar o banco também cria o papel dedicado e grava a senha no ambiente da app.</div>
-<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/provisionar" hx-confirm="Criar o banco de {{ name }}?">Criar banco</button></div>{% endif %}
+{% if remote %}<div class="vazio">{{ crate::tr!("{} has no database on this host yet.", "{} ainda não tem banco neste host.", self.name) }}</div>
+{% else %}<div class="vazio">{{ crate::tr!("{} has no database yet. Creating it also creates a dedicated role and writes the password to the app's environment.", "{} ainda não tem banco. Criar o banco também cria o papel dedicado e grava a senha no ambiente da app.", self.name) }}</div>
+<div class="actions"><button class="btn btn-pri" hx-post="/apps/{{ name }}/banco/provisionar" hx-confirm="{{ crate::tr!("Create the database of {}?", "Criar o banco de {}?", self.name) }}">{{ crate::tr("Create database", "Criar banco") }}</button></div>{% endif %}
 {% endif %}
 {% else %}
 {% include "unavailable.html" %}

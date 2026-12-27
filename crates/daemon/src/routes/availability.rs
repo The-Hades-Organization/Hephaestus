@@ -4,6 +4,7 @@
 use axum::extract::{Path, State};
 use axum::routing::get;
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{AvailabilityRange, AvailabilityReport, AvailabilitySummary};
 use serde::Deserialize;
 
@@ -26,8 +27,12 @@ struct Params {
 fn parse_range(text: Option<&str>) -> Result<AvailabilityRange, ApiError> {
     match text {
         None => Ok(AvailabilityRange::Day),
-        Some(text) => AvailabilityRange::parse(text)
-            .ok_or_else(|| ApiError::invalid("range deve ser 24h, 7d ou 30d")),
+        Some(text) => AvailabilityRange::parse(text).ok_or_else(|| {
+            ApiError::invalid(tr(
+                "range must be 24h, 7d or 30d",
+                "range deve ser 24h, 7d ou 30d",
+            ))
+        }),
     }
 }
 

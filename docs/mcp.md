@@ -13,6 +13,10 @@ On HTTP, a panel token gets 403 and an invalid Bearer gets 401. The server is st
 
 The token needs a role (`admin`, `operator` or `reader`) assigned to the subject `mcp:<name>`. Without a role, calls are denied and the denial is recorded in the trail.
 
+## Language
+
+Tool descriptions and results are in English by default. Over HTTP they follow the `language` of the daemon's config. For the stdio server, set `HEPHAESTUS_LANG=pt-BR` in its environment or start it with `hephaestus --lang pt-BR mcp`. Tool names, arguments and error codes do not change.
+
 ## Tools
 
 Tool kinds:
@@ -116,4 +120,4 @@ A failed operation (404, denial, daemon error) comes back as a tool error shaped
 
 - **No upload tool.** There is no tool to send a release binary: use the CLI, or `deploy_from_release` when the app has a GitHub source.
 - **Logs are one-shot.** Following (`-f`) stays in the CLI.
-- **`host` is stdio-only.** The name of a `[[peers]]` entry exists only on the read tools of the stdio MCP, and the originating actor is `mcp-<user>`. The daemon's HTTP MCP has no peers: there, `host` answers "par desconhecido" (unknown peer).
+- **`host` is stdio-only.** The name of a `[[peers]]` entry exists only on the read tools of the stdio MCP, and the originating actor is `mcp-<user>`. The daemon's HTTP MCP has no peers: there, `host` answers that the peer is unknown.

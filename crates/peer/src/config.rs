@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::error::PeerError;
+use hephaestus_api::tr;
 
 const MAX_NAME: usize = 64;
 const TIMEOUT_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
@@ -50,10 +51,17 @@ impl PeerConfig {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         {
-            return Err(PeerError::Config(format!("nome inválido: {:?}", self.name)));
+            return Err(PeerError::Config(tr!(
+                "invalid name: {:?}",
+                "nome inválido: {:?}",
+                self.name
+            )));
         }
         if !TIMEOUT_RANGE.contains(&self.timeout_secs) {
-            return bad("timeout_secs deve ficar entre 1 e 60");
+            return bad(tr(
+                "timeout_secs must be between 1 and 60",
+                "timeout_secs deve ficar entre 1 e 60",
+            ));
         }
         validate_url(&self.url).or_else(|why| bad(&why))
     }
@@ -61,22 +69,38 @@ impl PeerConfig {
 
 /// `https://host[:porta]` sem usuário, caminho, query ou fragmento; `http` só para loopback.
 fn validate_url(url: &str) -> Result<(), String> {
-    let (scheme, rest) = url
-        .split_once("://")
-        .ok_or_else(|| "url precisa começar com https://".to_string())?;
+    let (scheme, rest) = url.split_once("://").ok_or_else(|| {
+        tr(
+            "url must start with https://",
+            "url precisa começar com https://",
+        )
+        .to_string()
+    })?;
     if rest.is_empty()
         || rest.contains(['@', '?', '#', '\\'])
         || rest.trim_end_matches('/').contains('/')
     {
-        return Err("url deve ser só esquema, host e porta".to_string());
+        return Err(tr(
+            "url must be only scheme, host and port",
+            "url deve ser só esquema, host e porta",
+        )
+        .to_string());
     }
     let host = rest.trim_end_matches('/');
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
     match scheme {
         "https" => Ok(()),
         "http" if matches!(name, "127.0.0.1" | "localhost" | "[::1]") => Ok(()),
-        "http" => Err("http só é aceito em loopback; use https".to_string()),
-        _ => Err("url precisa começar com https://".to_string()),
+        "http" => Err(tr(
+            "http is only accepted on loopback; use https",
+            "http só é aceito em loopback; use https",
+        )
+        .to_string()),
+        _ => Err(tr(
+            "url must start with https://",
+            "url precisa começar com https://",
+        )
+        .to_string()),
     }
 }
 
@@ -90,7 +114,11 @@ impl Peers {
         for peer in &list {
             peer.validate()?;
             if !seen.insert(peer.name.clone()) {
-                return Err(PeerError::Config(format!("par repetido: {}", peer.name)));
+                return Err(PeerError::Config(tr!(
+                    "repeated peer: {}",
+                    "par repetido: {}",
+                    peer.name
+                )));
             }
         }
         Ok(Self(list))

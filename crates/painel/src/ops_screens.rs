@@ -33,7 +33,7 @@ const MAX_ENV_VALUE_BYTES: usize = 8 * 1024;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }
@@ -459,7 +459,7 @@ pub async fn logs_stream(
             )
             .await;
             let Ok((_, Some(rows))) = rows else {
-                tracing::warn!(app = %name, "leitura de logs encerrou o fluxo");
+                tracing::warn!(app = %name, "reading logs ended the stream");
                 return;
             };
             for row in rows {

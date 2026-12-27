@@ -3,7 +3,7 @@
 `hephaestus` talks to the daemon over a unix socket (`--socket`, default `/run/hephaestus/api.sock`).
 The daemon makes every access decision; the CLI only formats the result.
 
-Most commands print Portuguese messages. This page quotes that output as it is and explains it in English.
+Messages and `--help` are in English. For Brazilian Portuguese, use `--lang pt-BR` or set `HEPHAESTUS_LANG=pt-BR`; the option wins. `sudo` usually drops the variable, so write `sudo HEPHAESTUS_LANG=pt-BR hephaestus status` or `sudo hephaestus --lang pt-BR status`. A few words that the argument parser writes itself ("Usage", "Options") stay in English. Error codes, exit codes and `--json` fields are the same in both languages. A message that comes from the daemon follows the `language` of the daemon's config, and the details of events and the reasons in the audit trail keep the language of the moment they were recorded.
 
 ## Global options
 
@@ -13,6 +13,7 @@ Most commands print Portuguese messages. This page quotes that output as it is a
 | `--json` | One JSON object per command (one per line for `logs -f`). |
 | `--host <name>` | Send the command to a `[[peers]]` entry instead of this host. See [Multiple hosts](#multiple-hosts). |
 | `--peers-config <file>` | Config file that holds the `[[peers]]`. |
+| `--lang <en\|pt-BR>` | Language of the texts. Without it, `HEPHAESTUS_LANG`, then English. |
 
 ## Commands
 
@@ -24,7 +25,7 @@ Most commands print Portuguese messages. This page quotes that output as it is a
 | `mcp` | Serves MCP on stdin/stdout, talking to the daemon over the unix socket. See [mcp.md](mcp.md). |
 | `status` | Daemon health, the caller's identity and, with `system.read`, the `daemon` block (uptime, memory, peak). Without the permission (403) the block is omitted. `--json` carries the `daemon` field. |
 | `whoami` | Actor, interface and roles as the daemon sees them. |
-| `version` | CLI version. |
+| `version`, or `--version` | Version of the installed binary. |
 
 ### Declarative config
 
@@ -49,12 +50,12 @@ Most commands print Portuguese messages. This page quotes that output as it is a
 
 | Command | What it does |
 |---|---|
-| `deploy <name> <binary> --version <v>` | Computes the sha256 and the architecture (from the ELF header), streams the binary up and activates it. Waits for migration and the health check (up to 5 min). If the release does not come up, the server goes back to the previous one and the result says `rolled_back`. |
+| `deploy <name> <binary> --version <v>` | Computes the sha256 and the architecture (from the ELF header), streams the binary up and activates it. Waits for migration and the health check (up to 10 min). If the release does not come up, the server goes back to the previous one and the result says `rolled_back`. |
 | `deploy <name> --from-release <tag\|latest>` | The daemon downloads the release from the GitHub repository configured for the app, checks the sha256 (and the minisign signature, if a key is set) and activates it through the same flow. No binary and no `--version`; the version is the tag. A checksum or signature mismatch exits 15. See [deploy.md](deploy.md). |
 | `rollback <name> [--release <v>]` | Goes back to the given release, or to the previous one. |
 | `releases <name> [--remote]` | Installed releases; `*` marks the current one. With `--remote`, the releases published on GitHub (repository, tag, date, asset and whether it is already installed). |
-| `deploy-strategy <app> [blue_green\|restart\|default]` | Without a value, shows the strategy that applies to the next deploy and where it comes from (`escolhida` = chosen, `do arquivo de configuração` = from the config file, or `padrão` = default). With a value, sets it (`default` clears the choice). Without a value it also shows `vale agora:` ("in effect now") and the reason when that differs. `deploy`, `rollback`, `restart` and `env set --restart` print `estratégia:` (strategy), a `drenagem:` (drain) line and, when blue/green could not run, `aviso:` (warning). Permission `app.read` to read, `app.deploy` to change. |
-| `deploy-options <app> [--health-url URL] [--drain-secs N] [--github-repo R --asset-pattern P [--checksums-name N]] [--clear health_url\|drain_secs\|github]` | Without flags, shows `health_url`, `drain_secs` and the GitHub source, with the origin of each (`escolhida` = chosen, or `do arquivo de configuração` = from the config file). With flags, stores them over the daemon's `config.toml`: SQLite wins, while the token, secret and minisign key stay in the file. `--clear` erases the choice. A loopback `health_url` turns on blue/green. Permission `app.read` to read, `app.deploy` to change; audited as `deploy.options_set`. |
+| `deploy-strategy <app> [blue_green\|restart\|default]` | Without a value, shows the strategy that applies to the next deploy and where it comes from (chosen, from the configuration file, or default). With a value, sets it (`default` clears the choice). Without a value it also shows what applies right now, and the reason, when that differs. `deploy`, `rollback`, `restart` and `env set --restart` print the strategy, a drain line and, when blue/green could not run, a notice. Permission `app.read` to read, `app.deploy` to change. |
+| `deploy-options <app> [--health-url URL] [--drain-secs N] [--github-repo R --asset-pattern P [--checksums-name N]] [--clear health_url\|drain_secs\|github]` | Without flags, shows `health_url`, `drain_secs` and the GitHub source, with the origin of each (chosen, or from the configuration file). With flags, stores them over the daemon's `config.toml`: SQLite wins, while the token, secret and minisign key stay in the file. `--clear` erases the choice. A loopback `health_url` turns on blue/green. Permission `app.read` to read, `app.deploy` to change; audited as `deploy.options_set`. |
 
 ### Environment variables
 
@@ -98,7 +99,7 @@ printf 'DATABASE_URL=...\n' | hephaestus env set myapp --stdin
 | Command | What it does |
 |---|---|
 | `logs <name> [-n 100] [--since] [-f]` | The unit's journal. `--since` accepts RFC 3339 or `90s`, `10m`, `2h`, `1d`. `-f` follows until Ctrl+C. Without `-f` the read starts from the end of the journal and is capped by `[logs] read_timeout_secs` (default 30 s, 1 to 120); the CLI waits up to 130 s for the reply. |
-| `health <name> [--range 24h\|7d\|30d]` | App availability: current state (`saudável` = healthy, `fora do ar` = down, `parada` = stopped, `sem checagem` = no check), last check, 24 h, 7 d and 30 d availability, and the incidents in the window. Exits 0 whatever the app's state: the state is data, not an error (use `--json` and read `state`). See [health.md](health.md). |
+| `health <name> [--range 24h\|7d\|30d]` | App availability: current state (healthy, down, stopped or no checks), last check, 24 h, 7 d and 30 d availability, and the incidents in the window. Exits 0 whatever the app's state: the state is data, not an error (use `--json` and read `state`). See [health.md](health.md). |
 | `events [<app>] [--since 1d] [--type crash,deploy] [-n 50] [--json]` | Event timeline (without `<app>`, the feed for all apps). See [events.md](events.md). |
 
 ### Audit and grants
@@ -118,10 +119,10 @@ printf 'DATABASE_URL=...\n' | hephaestus env set myapp --stdin
 
 Without `--json`, the output is text for humans. With `--json`, each command prints one JSON object; `logs -f` prints one per line.
 
-With `--json`, errors go to stderr. The `message` is the daemon's Portuguese text ("app not found"); branch on `code` and `exit_code`:
+With `--json`, errors go to stderr. The `message` changes with the language and between versions; branch on `code` and `exit_code`:
 
 ```json
-{"error":{"code":"not_found","message":"app não encontrado","exit_code":6}}
+{"error":{"code":"not_found","message":"app not found","exit_code":6}}
 ```
 
 ## Exit codes

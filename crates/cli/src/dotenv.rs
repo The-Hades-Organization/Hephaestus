@@ -2,6 +2,7 @@
 //!
 //! Os erros dizem a linha e o motivo, nunca o conteúdo: o arquivo carrega segredos.
 
+use hephaestus_api::tr;
 use std::collections::BTreeMap;
 
 /// Por que uma linha foi recusada. O texto não tem trecho do arquivo.
@@ -16,18 +17,32 @@ pub enum Reason {
 }
 
 impl Reason {
-    pub const fn text(self) -> &'static str {
+    pub fn text(self) -> &'static str {
         match self {
-            Self::MissingEquals => "falta o `=` entre o nome e o valor",
-            Self::InvalidName => {
-                "nome de variável inválido (letras, dígitos e `_`, sem começar por dígito)"
-            }
-            Self::UnterminatedQuote => {
-                "aspas não fechadas na linha (valor em várias linhas não é aceito)"
-            }
-            Self::TextAfterQuote => "há texto depois das aspas que fecham o valor",
-            Self::BadEscape => "escape desconhecido dentro de aspas duplas",
-            Self::ControlCharacter => "o valor tem quebra de linha ou byte nulo",
+            Self::MissingEquals => tr(
+                "missing `=` between the name and the value",
+                "falta o `=` entre o nome e o valor",
+            ),
+            Self::InvalidName => tr(
+                "invalid variable name (letters, digits and `_`, not starting with a digit)",
+                "nome de variável inválido (letras, dígitos e `_`, sem começar por dígito)",
+            ),
+            Self::UnterminatedQuote => tr(
+                "unclosed quotes on the line (a value over several lines is not accepted)",
+                "aspas não fechadas na linha (valor em várias linhas não é aceito)",
+            ),
+            Self::TextAfterQuote => tr(
+                "there is text after the closing quotes",
+                "há texto depois das aspas que fecham o valor",
+            ),
+            Self::BadEscape => tr(
+                "unknown escape inside double quotes",
+                "escape desconhecido dentro de aspas duplas",
+            ),
+            Self::ControlCharacter => tr(
+                "the value has a line break or a null byte",
+                "o valor tem quebra de linha ou byte nulo",
+            ),
         }
     }
 }

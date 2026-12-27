@@ -5,6 +5,7 @@ use std::fmt;
 pub use hephaestus_api::{ControlAction, DesiredState, ObservedState};
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 pub const NAME_MIN: usize = 2;
 pub const NAME_MAX: usize = 32;
@@ -51,9 +52,12 @@ impl AppName {
         if ok {
             Ok(Self(text.to_string()))
         } else {
-            Err(CoreError::invalid(
-                "nome de app: 2 a 32 caracteres, minúsculas, dígitos e hífen, começando por letra e sem terminar em hífen",
-            ))
+            Err(CoreError::invalid(tr(
+                "app name: 2 to 32 characters, lowercase letters, digits and hyphens, starting \
+                 with a letter and not ending with a hyphen",
+                "nome de app: 2 a 32 caracteres, minúsculas, dígitos e hífen, começando por \
+                 letra e sem terminar em hífen",
+            )))
         }
     }
 }
@@ -76,7 +80,10 @@ impl LinuxUser {
         if ok {
             Ok(Self(text.to_string()))
         } else {
-            Err(CoreError::invalid("usuário Linux inválido"))
+            Err(CoreError::invalid(tr(
+                "invalid Linux user",
+                "usuário Linux inválido",
+            )))
         }
     }
 
@@ -114,7 +121,7 @@ impl Domain {
         if text.len() <= DOMAIN_MAX && labels.len() >= 2 && labels.iter().all(label_ok) {
             Ok(Self(text.to_string()))
         } else {
-            Err(CoreError::invalid("domínio inválido"))
+            Err(CoreError::invalid(tr("invalid domain", "domínio inválido")))
         }
     }
 }
@@ -136,7 +143,7 @@ impl Version {
         if ok {
             Ok(Self(text.to_string()))
         } else {
-            Err(CoreError::invalid("versão inválida"))
+            Err(CoreError::invalid(tr("invalid version", "versão inválida")))
         }
     }
 }
@@ -155,9 +162,10 @@ impl Sha256Hex {
         {
             Ok(Self(text.to_string()))
         } else {
-            Err(CoreError::invalid(
+            Err(CoreError::invalid(tr(
+                "sha256 must have 64 lowercase hexadecimal digits",
                 "sha256 deve ter 64 dígitos hexadecimais minúsculos",
-            ))
+            )))
         }
     }
 }
@@ -180,7 +188,10 @@ impl Arch {
         match text {
             "x86_64" => Ok(Self::X86_64),
             "aarch64" => Ok(Self::Aarch64),
-            _ => Err(CoreError::invalid("arquitetura desconhecida")),
+            _ => Err(CoreError::invalid(tr(
+                "unknown architecture",
+                "arquitetura desconhecida",
+            ))),
         }
     }
 }
@@ -239,10 +250,16 @@ pub struct Limits {
 impl Limits {
     pub fn new(memory_max_mb: u32, cpu_quota_percent: u32) -> Result<Self, CoreError> {
         if !MEMORY_MAX_MB_RANGE.contains(&memory_max_mb) {
-            return Err(CoreError::invalid("memory_max_mb fora de 16..=4096"));
+            return Err(CoreError::invalid(tr(
+                "memory_max_mb out of 16..=4096",
+                "memory_max_mb fora de 16..=4096",
+            )));
         }
         if !CPU_QUOTA_PERCENT_RANGE.contains(&cpu_quota_percent) {
-            return Err(CoreError::invalid("cpu_quota_percent fora de 5..=400"));
+            return Err(CoreError::invalid(tr(
+                "cpu_quota_percent out of 5..=400",
+                "cpu_quota_percent fora de 5..=400",
+            )));
         }
         Ok(Self {
             memory_max_mb,
@@ -303,9 +320,10 @@ impl NewApp {
     ) -> Result<Self, CoreError> {
         let name = AppName::parse(&request.name)?;
         if request.port < PORT_MIN || reserved_ports.contains(&request.port) {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "port out of the allowed range or reserved",
                 "porta fora da faixa permitida ou reservada",
-            ));
+            )));
         }
         let linux_user = match &request.linux_user {
             Some(user) => LinuxUser::parse(user)?,
@@ -334,7 +352,8 @@ pub(crate) fn desired_parse(text: &str) -> Result<DesiredState, CoreError> {
     match text {
         "running" => Ok(DesiredState::Running),
         "stopped" => Ok(DesiredState::Stopped),
-        other => Err(CoreError::Internal(format!(
+        other => Err(CoreError::Internal(tr!(
+            "unknown desired state in the database: {other}",
             "estado desejado desconhecido no banco: {other}"
         ))),
     }

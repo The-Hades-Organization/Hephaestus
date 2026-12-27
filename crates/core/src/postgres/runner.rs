@@ -58,7 +58,7 @@ fn drain<R: Read + Send + 'static>(stream: Option<R>) -> std::thread::JoinHandle
         {
             // Descarta o excedente: a leitura só interessa para não bloquear o processo.
             if let Err(error) = std::io::copy(&mut stream, &mut std::io::sink()) {
-                tracing::debug!(error = %error, "falha ao descartar a saída excedente");
+                tracing::debug!(error = %error, "could not discard the extra output");
             }
         }
         String::from_utf8_lossy(&kept).into_owned()
@@ -85,7 +85,7 @@ impl CommandRunner for ProcessRunner {
         if let (Some(text), Some(mut stdin)) = (&spec.stdin, child.stdin.take())
             && let Err(error) = stdin.write_all(text.as_bytes())
         {
-            tracing::debug!(error = %error, "o processo fechou a entrada antes do fim");
+            tracing::debug!(error = %error, "the process closed its input before the end");
         }
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
@@ -100,10 +100,10 @@ impl CommandRunner for ProcessRunner {
         };
         let Some(status) = status else {
             if let Err(error) = child.kill() {
-                tracing::debug!(error = %error, "processo já tinha terminado");
+                tracing::debug!(error = %error, "the process had already ended");
             }
             if let Err(error) = child.wait() {
-                tracing::debug!(error = %error, "falha ao recolher o processo morto");
+                tracing::debug!(error = %error, "could not reap the killed process");
             }
             return Err(RunError::TimedOut);
         };

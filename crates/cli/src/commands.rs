@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppList, AppView, ApplyReport, AuditPage, AvailabilityRange, AvailabilityReport, BackupList,
     BackupView, ControlAction, CreateAppRequest, DaemonStatus, DatabaseView, DeployOption,
@@ -61,9 +62,15 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
         out,
     };
     match &cli.command {
-        Command::Daemon { .. } | Command::Version | Command::Mcp | Command::Peers(_) => Err(
-            CliError::Usage("daemon, version e mcp não passam por aqui".to_string()),
-        ),
+        Command::Daemon { .. } | Command::Version | Command::Mcp | Command::Peers(_) => {
+            Err(CliError::Usage(
+                tr(
+                    "daemon, version and mcp do not go through here",
+                    "daemon, version e mcp não passam por aqui",
+                )
+                .to_string(),
+            ))
+        }
         Command::Status => status(&client, &mut printer),
         Command::Whoami => {
             let me: WhoAmI = client.get("/v1/whoami")?;
@@ -97,7 +104,8 @@ pub fn run(cli: &Cli, out: &mut dyn Write) -> Result<(), CliError> {
 /// Os `[[peers]]` do config, já validados pelo mesmo código que valida na subida do daemon.
 fn load_peers(cli: &Cli) -> Result<hephaestus_peer::Peers, CliError> {
     let config = hephaestus_daemon::config::Config::load(&cli.peers_config).map_err(|error| {
-        CliError::Usage(format!(
+        CliError::Usage(tr!(
+            "could not read {}: {error}",
             "não consegui ler {}: {error}",
             cli.peers_config.display()
         ))
@@ -154,7 +162,7 @@ fn peer_client(cli: &Cli, name: &str) -> Result<hephaestus_peer::PeerClient, Cli
     let peers = load_peers(cli)?;
     let config = peers
         .get(name)
-        .ok_or_else(|| CliError::Usage(format!("par desconhecido: {name}")))?;
+        .ok_or_else(|| CliError::Usage(tr!("unknown peer: {name}", "par desconhecido: {name}")))?;
     hephaestus_peer::PeerClient::new(config, &origin_user()).map_err(CliError::from)
 }
 
@@ -174,7 +182,7 @@ fn peers(cli: &Cli, command: &PeersCommand, printer: &mut Printer<'_>) -> Result
                 })
                 .collect();
             let text = if rows.is_empty() {
-                "nenhum par configurado\n".to_string()
+                tr("no peers configured\n", "nenhum par configurado\n").to_string()
             } else {
                 peers
                     .iter()
@@ -209,10 +217,14 @@ fn peers(cli: &Cli, command: &PeersCommand, printer: &mut Printer<'_>) -> Result
                             status.version.as_deref().unwrap_or("?")
                         )
                     } else {
-                        format!(
+                        tr!(
+                            "{}  down  {}\n",
                             "{}  fora do ar  {}\n",
                             status.name,
-                            status.error.as_deref().unwrap_or("sem detalhe")
+                            status
+                                .error
+                                .as_deref()
+                                .unwrap_or(tr("no detail", "sem detalhe"))
                         )
                     }
                 })
@@ -220,7 +232,10 @@ fn peers(cli: &Cli, command: &PeersCommand, printer: &mut Printer<'_>) -> Result
             printer.show(&serde_json::json!({ "peers": statuses }), &text)?;
             let down = statuses.iter().filter(|status| !status.reachable).count();
             if down > 0 {
-                return Err(CliError::Unreachable(format!("{down} par(es) fora do ar")));
+                return Err(CliError::Unreachable(tr!(
+                    "{down} peer(s) down",
+                    "{down} par(es) fora do ar"
+                )));
             }
             Ok(())
         }
@@ -237,7 +252,10 @@ impl Printer<'_> {
     fn show(&mut self, value: &impl Serialize, text: &str) -> Result<(), CliError> {
         if self.json {
             let line = serde_json::to_string(value).map_err(|error| {
-                CliError::Protocol(format!("não consegui montar a saída: {error}"))
+                CliError::Protocol(tr!(
+                    "could not build the output: {error}",
+                    "não consegui montar a saída: {error}"
+                ))
             })?;
             self.line(&line)
         } else {
@@ -248,7 +266,12 @@ impl Printer<'_> {
     fn line(&mut self, text: &str) -> Result<(), CliError> {
         writeln!(self.out, "{text}")
             .and_then(|()| self.out.flush())
-            .map_err(|error| CliError::Protocol(format!("não consegui escrever a saída: {error}")))
+            .map_err(|error| {
+                CliError::Protocol(tr!(
+                    "could not write the output: {error}",
+                    "não consegui escrever a saída: {error}"
+                ))
+            })
     }
 }
 
@@ -271,15 +294,25 @@ fn app_path(app: &str, tail: &str) -> String {
 
 fn read_config(file: &Path) -> Result<String, CliError> {
     let shown = file.display();
-    let handle = File::open(file)
-        .map_err(|error| CliError::File(format!("não consegui abrir {shown}: {error}")))?;
+    let handle = File::open(file).map_err(|error| {
+        CliError::File(tr!(
+            "could not open {shown}: {error}",
+            "não consegui abrir {shown}: {error}"
+        ))
+    })?;
     let mut text = String::new();
     handle
         .take(MAX_CONFIG_BYTES + 1)
         .read_to_string(&mut text)
-        .map_err(|error| CliError::File(format!("não consegui ler {shown}: {error}")))?;
+        .map_err(|error| {
+            CliError::File(tr!(
+                "could not read {shown}: {error}",
+                "não consegui ler {shown}: {error}"
+            ))
+        })?;
     if text.len() as u64 > MAX_CONFIG_BYTES {
-        return Err(CliError::File(format!(
+        return Err(CliError::File(tr!(
+            "{shown} is over {MAX_CONFIG_BYTES} bytes",
             "{shown} passa de {MAX_CONFIG_BYTES} bytes"
         )));
     }
@@ -317,18 +350,30 @@ fn apply(
         .count();
     if report.audit_failed {
         return Err(CliError::ApplyIncomplete(
-            "os passos foram aplicados, mas a auditoria do apply não foi gravada".to_string(),
+            tr(
+                "the steps were applied, but the audit record of the apply was not written",
+                "os passos foram aplicados, mas a auditoria do apply não foi gravada",
+            )
+            .to_string(),
         ));
     }
     if failed > 0 {
         return Err(CliError::ApplyIncomplete(
-            "o apply parou num passo que falhou; rode de novo depois de corrigir".to_string(),
+            tr(
+                "the apply stopped at a step that failed; run it again after fixing the cause",
+                "o apply parou num passo que falhou; rode de novo depois de corrigir",
+            )
+            .to_string(),
         ));
     }
     if !report.complete {
         return Err(CliError::ApplySkipped(
-            "o apply pulou campo que não se aplica a um app existente; veja os passos pulados"
-                .to_string(),
+            tr(
+                "the apply skipped a field that does not apply to an existing app; see the \
+             skipped steps",
+                "o apply pulou campo que não se aplica a um app existente; veja os passos pulados",
+            )
+            .to_string(),
         ));
     }
     Ok(())
@@ -397,7 +442,11 @@ fn apps(client: &Client, command: &AppsCommand, printer: &mut Printer<'_>) -> Re
             };
             if request.memory_max_mb.is_none() && request.cpu_quota_percent.is_none() {
                 return Err(CliError::Usage(
-                    "informe --memory-mb, --cpu-percent ou os dois".to_string(),
+                    tr(
+                        "pass --memory-mb, --cpu-percent or both",
+                        "informe --memory-mb, --cpu-percent ou os dois",
+                    )
+                    .to_string(),
                 ));
             }
             let view: AppView =
@@ -436,8 +485,12 @@ fn deploy_options_request(args: &DeployOptionsArgs) -> Result<DeployOptionsReque
         .clear
         .iter()
         .map(|field| {
-            DeployOption::parse(field)
-                .ok_or_else(|| CliError::Usage(format!("--clear não aceita `{field}`")))
+            DeployOption::parse(field).ok_or_else(|| {
+                CliError::Usage(tr!(
+                    "--clear does not take `{field}`",
+                    "--clear não aceita `{field}`"
+                ))
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(DeployOptionsRequest {
@@ -451,7 +504,8 @@ fn deploy_options_request(args: &DeployOptionsArgs) -> Result<DeployOptionsReque
 /// A remoção é destrutiva: sem `--confirm` igual ao nome do app, nem chega ao daemon.
 fn remove_request(args: &RemoveArgs) -> Result<RemoveAppRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
-        return Err(CliError::ConfirmationRefused(format!(
+        return Err(CliError::ConfirmationRefused(tr!(
+            "removing {app} deletes the app from the server: repeat the name with --confirm {app}",
             "remover {app} apaga o app do servidor: repita o nome com --confirm {app}",
             app = args.app
         )));
@@ -484,7 +538,11 @@ fn control(
         ControlAction::Start => "start",
         ControlAction::Stop => "stop",
         ControlAction::Restart => "restart",
-        _ => return Err(CliError::Usage("ação desconhecida".to_string())),
+        _ => {
+            return Err(CliError::Usage(
+                tr("unknown action", "ação desconhecida").to_string(),
+            ));
+        }
     };
     let view: AppView = client.post_slow(&app_path(app, &format!("/{verb}")))?;
     printer.show(&view, &render::app_detail(&view))
@@ -501,7 +559,11 @@ fn deploy(client: &Client, args: &DeployArgs, printer: &mut Printer<'_>) -> Resu
     }
     let (Some(binary), Some(version)) = (&args.binary, &args.version) else {
         return Err(CliError::Usage(
-            "informe o binário e --version, ou --from-release".to_string(),
+            tr(
+                "pass the binary and --version, or --from-release",
+                "informe o binário e --version, ou --from-release",
+            )
+            .to_string(),
         ));
     };
     let (sha256, arch, size) = inspect_binary(binary)?;
@@ -545,7 +607,13 @@ fn deploy_strategy(
             let strategy = match text {
                 "default" => None,
                 other => Some(DeployStrategy::parse(other).ok_or_else(|| {
-                    CliError::Usage("estratégia: blue_green, restart ou default".to_string())
+                    CliError::Usage(
+                        tr(
+                            "strategy: blue_green, restart or default",
+                            "estratégia: blue_green, restart ou default",
+                        )
+                        .to_string(),
+                    )
                 })?),
             };
             client.send_json("PUT", &path, &DeployStrategyRequest { strategy })?
@@ -562,10 +630,13 @@ fn show_deploy(report: &DeployReport, printer: &mut Printer<'_>) -> Result<(), C
         return Ok(());
     }
     Err(CliError::DeployFailed(
-        report
-            .reason
-            .clone()
-            .unwrap_or_else(|| "a release pedida não ficou ativa".to_string()),
+        report.reason.clone().unwrap_or_else(|| {
+            tr(
+                "the requested release did not become active",
+                "a release pedida não ficou ativa",
+            )
+            .to_string()
+        }),
     ))
 }
 
@@ -584,7 +655,11 @@ fn releases(
 }
 
 fn file_error(path: &Path, error: &std::io::Error) -> CliError {
-    CliError::Usage(format!("não consegui ler {}: {error}", path.display()))
+    CliError::Usage(tr!(
+        "could not read {}: {error}",
+        "não consegui ler {}: {error}",
+        path.display()
+    ))
 }
 
 /// sha256, arquitetura (pelo cabeçalho ELF, não pela máquina local) e tamanho do binário.
@@ -592,16 +667,23 @@ fn inspect_binary(path: &Path) -> Result<(String, &'static str, u64), CliError> 
     let mut file = File::open(path).map_err(|error| file_error(path, &error))?;
     let metadata = file.metadata().map_err(|error| file_error(path, &error))?;
     if !metadata.is_file() {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::Usage(tr!(
+            "{} is not a file",
             "{} não é um arquivo",
             path.display()
         )));
     }
     let mut header = [0_u8; 20];
-    file.read_exact(&mut header)
-        .map_err(|_| CliError::Usage(format!("{} não é um binário ELF", path.display())))?;
+    file.read_exact(&mut header).map_err(|_| {
+        CliError::Usage(tr!(
+            "{} is not an ELF binary",
+            "{} não é um binário ELF",
+            path.display()
+        ))
+    })?;
     let arch = elf_arch(&header).ok_or_else(|| {
-        CliError::Usage(format!(
+        CliError::Usage(tr!(
+            "{} is not a Linux ELF for x86_64 or aarch64",
             "{} não é um ELF Linux de x86_64 ou aarch64",
             path.display()
         ))
@@ -676,7 +758,8 @@ fn env(client: &Client, command: &EnvCommand, printer: &mut Printer<'_>) -> Resu
 /// O rollback troca todas as variáveis: sem `--confirm` igual ao nome do app, nem chega ao daemon.
 fn env_rollback_request(args: &EnvRollbackArgs) -> Result<EnvRollbackRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
-        return Err(CliError::ConfirmationRefused(format!(
+        return Err(CliError::ConfirmationRefused(tr!(
+            "the rollback replaces every variable of {app}: repeat the name with --confirm {app}",
             "o rollback troca todas as variáveis de {app}: repita o nome com --confirm {app}",
             app = args.app
         )));
@@ -710,10 +793,14 @@ fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange,
             .take(MAX_STDIN_BYTES + 1)
             .read_to_string(&mut text)
             .map_err(|error| {
-                CliError::Usage(format!("não consegui ler a entrada padrão: {error}"))
+                CliError::Usage(tr!(
+                    "could not read standard input: {error}",
+                    "não consegui ler a entrada padrão: {error}"
+                ))
             })?;
         if read as u64 > MAX_STDIN_BYTES {
-            return Err(CliError::Usage(format!(
+            return Err(CliError::Usage(tr!(
+                "standard input is over {MAX_STDIN_BYTES} bytes",
                 "a entrada padrão passa de {MAX_STDIN_BYTES} bytes"
             )));
         }
@@ -728,7 +815,11 @@ fn env_set_change(args: &EnvSetArgs, stdin: &mut impl Read) -> Result<EnvChange,
     }
     if set.is_empty() {
         return Err(CliError::Usage(
-            "nada para gravar: passe NOME=valor ou --stdin".to_string(),
+            tr(
+                "nothing to write: pass NAME=value or --stdin",
+                "nada para gravar: passe NOME=valor ou --stdin",
+            )
+            .to_string(),
         ));
     }
     Ok(EnvChange {
@@ -749,7 +840,8 @@ fn env_import(
 ) -> Result<(), CliError> {
     let text = read_import_file(&args.file)?;
     let vars = crate::dotenv::parse(&text).map_err(|error| {
-        CliError::Usage(format!(
+        CliError::Usage(tr!(
+            "{}, line {}: {}",
             "{}, linha {}: {}",
             args.file.display(),
             error.line,
@@ -757,7 +849,8 @@ fn env_import(
         ))
     })?;
     if vars.is_empty() {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::Usage(tr!(
+            "{} has no variables",
             "{} não tem nenhuma variável",
             args.file.display()
         )));
@@ -783,7 +876,8 @@ fn env_import(
 
 fn read_import_file(path: &std::path::Path) -> Result<String, CliError> {
     let unreadable = |error: std::io::Error| {
-        CliError::Usage(format!(
+        CliError::Usage(tr!(
+            "could not read {}: {}",
             "não consegui ler {}: {}",
             path.display(),
             error.kind()
@@ -796,7 +890,8 @@ fn read_import_file(path: &std::path::Path) -> Result<String, CliError> {
         .read_to_string(&mut text)
         .map_err(unreadable)?;
     if text.len() as u64 > MAX_STDIN_BYTES {
-        return Err(CliError::Usage(format!(
+        return Err(CliError::Usage(tr!(
+            "{} is over {MAX_STDIN_BYTES} bytes",
             "{} passa de {MAX_STDIN_BYTES} bytes",
             path.display()
         )));
@@ -807,7 +902,15 @@ fn read_import_file(path: &std::path::Path) -> Result<String, CliError> {
 fn split_pair(pair: &str) -> Result<(String, String), CliError> {
     pair.split_once('=')
         .map(|(key, value)| (key.to_string(), value.to_string()))
-        .ok_or_else(|| CliError::Usage("par sem `=`: o formato é NOME=valor".to_string()))
+        .ok_or_else(|| {
+            CliError::Usage(
+                tr(
+                    "pair without `=`: the format is NAME=value",
+                    "par sem `=`: o formato é NOME=valor",
+                )
+                .to_string(),
+            )
+        })
 }
 
 fn env_unset_change(args: &EnvUnsetArgs) -> EnvChange {
@@ -923,7 +1026,8 @@ fn db(client: &Client, command: &DbCommand, printer: &mut Printer<'_>) -> Result
 /// O restore sobrescreve o banco: sem `--confirm` igual ao nome do app, nem chega ao daemon.
 fn restore_request(args: &RestoreArgs) -> Result<RestoreRequest, CliError> {
     if args.confirm.as_deref() != Some(args.app.as_str()) {
-        return Err(CliError::ConfirmationRefused(format!(
+        return Err(CliError::ConfirmationRefused(tr!(
+            "the restore overwrites the database of {app}: repeat the name with --confirm {app}",
             "restore sobrescreve o banco de {app}: repita o nome com --confirm {app}",
             app = args.app
         )));
@@ -937,7 +1041,11 @@ fn restore_request(args: &RestoreArgs) -> Result<RestoreRequest, CliError> {
 fn health(client: &Client, args: &HealthArgs, printer: &mut Printer<'_>) -> Result<(), CliError> {
     if AvailabilityRange::parse(&args.range).is_none() {
         return Err(CliError::Usage(
-            "--range deve ser 24h, 7d ou 30d".to_string(),
+            tr(
+                "--range must be 24h, 7d or 30d",
+                "--range deve ser 24h, 7d ou 30d",
+            )
+            .to_string(),
         ));
     }
     let report: AvailabilityReport = client.get(&app_path(
@@ -951,7 +1059,8 @@ fn events(client: &Client, args: &EventsArgs, printer: &mut Printer<'_>) -> Resu
     for kind in &args.types {
         if EventKind::parse(kind).is_none() {
             let known: Vec<&str> = EventKind::ALL.iter().map(|k| k.as_str()).collect();
-            return Err(CliError::Usage(format!(
+            return Err(CliError::Usage(tr!(
+                "unknown --type: {kind} (use {})",
                 "--type desconhecido: {kind} (use {})",
                 known.join(", ")
             )));
@@ -1008,8 +1117,12 @@ fn logs(client: &Client, args: &LogsArgs, printer: &mut Printer<'_>) -> Result<(
 }
 
 fn follow_line(data: &str, printer: &mut Printer<'_>) -> Result<(), CliError> {
-    let line: LogLine = serde_json::from_str(data)
-        .map_err(|error| CliError::Protocol(format!("evento de log inválido: {error}")))?;
+    let line: LogLine = serde_json::from_str(data).map_err(|error| {
+        CliError::Protocol(tr!(
+            "invalid log event: {error}",
+            "evento de log inválido: {error}"
+        ))
+    })?;
     printer.show(&line, &render::log_line(&line))
 }
 
@@ -1022,7 +1135,11 @@ fn audit(
         AuditCommand::List(args) => {
             if args.limit == 0 {
                 return Err(CliError::Usage(
-                    "--limit precisa ser ao menos 1".to_string(),
+                    tr(
+                        "--limit must be at least 1",
+                        "--limit precisa ser ao menos 1",
+                    )
+                    .to_string(),
                 ));
             }
             let filter = filter_of(&args.filter)?;
@@ -1092,7 +1209,8 @@ fn collect_trail(
             None => return Ok(found),
         }
     }
-    Err(CliError::Usage(format!(
+    Err(CliError::Usage(tr!(
+        "the trail is over {} pages; narrow it with --since or --app",
         "a trilha passa de {} páginas; estreite com --since ou --app",
         trail::MAX_PAGES
     )))
@@ -1112,7 +1230,10 @@ fn export(
         }
         ExportFormat::Jsonl => entries.iter().try_for_each(|entry| {
             let line = serde_json::to_string(entry).map_err(|error| {
-                CliError::Protocol(format!("não consegui montar a saída: {error}"))
+                CliError::Protocol(tr!(
+                    "could not build the output: {error}",
+                    "não consegui montar a saída: {error}"
+                ))
             })?;
             printer.line(&line)
         }),
@@ -1188,7 +1309,8 @@ fn parse_subject(text: &str) -> Result<GrantSubject, CliError> {
         None if text == "any" => Ok(GrantSubject::Any),
         Some(("user", id)) if !id.is_empty() => Ok(GrantSubject::User { id: id.to_string() }),
         Some(("role", id)) if !id.is_empty() => Ok(GrantSubject::Role { id: id.to_string() }),
-        _ => Err(CliError::Usage(format!(
+        _ => Err(CliError::Usage(tr!(
+            "invalid subject: {text:?}. Use user:<actor>, role:<role> or any",
             "sujeito inválido: {text:?}. Use user:<ator>, role:<papel> ou any"
         ))),
     }
@@ -1204,7 +1326,8 @@ fn parse_target(text: &str) -> Result<GrantTarget, CliError> {
             kind: kind.to_string(),
             id: Some(id.to_string()),
         }),
-        _ => Err(CliError::Usage(format!(
+        _ => Err(CliError::Usage(tr!(
+            "invalid target: {text:?}. Use global, app, app:<name> or <kind>:<id>",
             "alvo inválido: {text:?}. Use global, app, app:<nome> ou <tipo>:<id>"
         ))),
     }

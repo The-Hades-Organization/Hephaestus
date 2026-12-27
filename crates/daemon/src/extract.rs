@@ -5,6 +5,7 @@ use axum::extract::{FromRequest, FromRequestParts, Query, Request};
 use axum::http::StatusCode;
 use axum::http::request::Parts;
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::actor::Caller;
 use serde::de::DeserializeOwned;
 
@@ -50,9 +51,12 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
 
 fn json_error(rejection: &JsonRejection) -> ApiError {
     if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        ApiError::new(ErrorCode::PayloadTooLarge, "corpo grande demais")
+        ApiError::new(
+            ErrorCode::PayloadTooLarge,
+            tr("body too large", "corpo grande demais"),
+        )
     } else {
-        ApiError::invalid("corpo JSON inválido")
+        ApiError::invalid(tr("invalid JSON body", "corpo JSON inválido"))
     }
 }
 
@@ -73,9 +77,15 @@ impl<S: Send + Sync> FromRequest<S> for ApiText {
 
 fn text_error(rejection: &StringRejection) -> ApiError {
     if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        ApiError::new(ErrorCode::PayloadTooLarge, "corpo grande demais")
+        ApiError::new(
+            ErrorCode::PayloadTooLarge,
+            tr("body too large", "corpo grande demais"),
+        )
     } else {
-        ApiError::invalid("corpo de texto UTF-8 inválido")
+        ApiError::invalid(tr(
+            "invalid UTF-8 text body",
+            "corpo de texto UTF-8 inválido",
+        ))
     }
 }
 
@@ -94,5 +104,8 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
 }
 
 fn query_error(_rejection: &QueryRejection) -> ApiError {
-    ApiError::invalid("parâmetros de consulta inválidos")
+    ApiError::invalid(tr(
+        "invalid query parameters",
+        "parâmetros de consulta inválidos",
+    ))
 }
