@@ -172,7 +172,7 @@ panel_pages() {
   panel_page "/system?range=24h" "$(hephaestus --version | cut -d' ' -f2)"
   panel_page /databases "${APP}"
   panel_page /domains "${HOST}"
-  panel_page /hosts installed
+  panel_page /hosts ">${APP}</span>"
   [[ "$(panel_post "/apps/${APP}/restart" installed)" == 303 ]] || falha "restart from the panel: $(cat "${PANEL_DIR}/reply")"
   panel_stop
   hephaestus domain unset "${APP}"

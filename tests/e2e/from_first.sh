@@ -139,7 +139,7 @@ panel_page /apps/first v2
 for page in metrics health events; do panel_page "/apps/first/${page}" first; done
 panel_page /audit cli:root
 panel_page /system "${FIRST}"
-panel_page /hosts installed
+panel_page /hosts ">first</span>"
 # 0.1.0 has no route for the domains: the page says so.
 panel_page /domains "Unavailable in this version"
 cli_reads "${HEPH_BIN}"
@@ -167,7 +167,7 @@ panel_page /apps/first v2
 for page in metricas saude eventos; do panel_page "/apps/first/${page}" first; done
 panel_page /auditoria cli:root
 panel_page /sistema "${NEW}"
-panel_page /hosts installed
+panel_page /hosts ">first</span>"
 cli_reads "${HEPH_FIRST}"
 panel_stop
 panel_controls "${HEPH_FIRST}"

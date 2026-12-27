@@ -241,7 +241,7 @@ Repeat the steps on each host, in any order. Peer tokens and `[[peers]]` do not 
 
 | | Works | Does not work |
 |---|---|---|
-| Panel or CLI of 1.1.0 with a host on 0.1.0 or 0.2.0 | Fleet, apps, metrics, health, events, audit, databases, system, and start, stop and restart with an operator token | Domains, which the older host does not have: the page says so |
+| Panel or CLI of 1.1.0 with a host on 0.1.0 or 0.2.0 | Fleet, apps, metrics, health, events, audit, databases, and start, stop and restart with an operator token. In the panel, also the System page | Domains, which the older host does not have: the page says so |
 | Panel or CLI of 0.1.0 or 0.2.0 with a host on 1.1.0 | The same pages | Domains, which the older panel does not have |
 
 The requests of the older versions have no field or parameter that 1.1.0 refuses. The CI tests both directions between 0.1.0 and

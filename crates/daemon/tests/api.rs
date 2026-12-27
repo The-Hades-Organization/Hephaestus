@@ -1353,6 +1353,7 @@ fn assert_refuses(reply: &Reply, name: &str, context: &str) {
     assert!(message.contains(name), "{context}: {message}");
 }
 
+/// Only the first level is checked here: nested fields have their own test, to extend with a new nested type.
 /// A new route enters this test by itself. If it fails for one, the type of its query or body lacks
 /// `deny_unknown_fields`, or `input::of` says that it reads something that it does not.
 #[tokio::test]
