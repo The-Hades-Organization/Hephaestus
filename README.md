@@ -33,7 +33,7 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 
 ## Install
 
-You need a Linux host with systemd, a native PostgreSQL if you want managed databases, and Caddy if you want public domains. The daemon runs as root because it creates Linux users and installs systemd units for each app.
+You need a Linux host with systemd, a native PostgreSQL if you want managed databases, and Caddy, [set up for it](#set-a-domain), if you want public domains. The daemon runs as root because it creates Linux users and installs systemd units for each app.
 
 The release has two static binaries, for x86_64 and aarch64, and a `SHA256SUMS` file. In an empty directory, download the binary, the checksums and the service file, check the binary and install it. On aarch64, replace `x86_64` with `aarch64`:
 
@@ -49,7 +49,7 @@ hephaestus --version
 Then save this as `config.toml` in the same directory. It is enough to start; [daemon.md](docs/daemon.md#paths-and-limits) lists the basic keys and says which page has the others:
 
 ```toml
-socket_allowed_uids = [0]   # who may use the unix socket (default: root)
+socket_allowed_uids = [0]   # uids the daemon accepts; the socket file is root's
 http_port = 8787            # loopback only
 ```
 
@@ -73,12 +73,12 @@ cargo build --release --locked -p hephaestus   # target/release/hephaestus
 
 Run these as root, which the default `socket_allowed_uids` allows. The CLI talks to the daemon through `/run/hephaestus/api.sock`; `cli:root` is `admin` from the first start.
 
-The example is an app called shop. It has to listen on the port that Hephaestus puts in the `PORT` variable, here 9010. Its other variables go in `shop.env`, one `NAME=value` per line; without any, skip that command.
+The example is an app called shop. It has to listen on the port that Hephaestus puts in the `PORT` variable, here 9010. Its other variables go in `shop.env`, one `NAME=value` per line; without any, skip that command. `shop-binary` is a Linux binary built for the processor of the server. An app starts with 128 MB of memory and 50% of one CPU; `--memory-mb` and `--cpu-percent` change that.
 
 ```sh
 hephaestus status                              # health and identity
 hephaestus apps create shop --port 9010        # unit, user and directories for the app
-hephaestus env set shop --stdin < shop.env
+hephaestus env import shop shop.env
 hephaestus deploy shop ./shop-binary --version v1
 hephaestus logs shop -n 50
 hephaestus health shop                         # availability and incidents
@@ -88,11 +88,18 @@ hephaestus audit verify                        # checks the hash chain
 `hephaestus deploy` installs the binary as a release under `/srv/apps/shop/releases/v1/` and points `current` at it. If the first deploy fails, the app stays stopped, because there is no earlier release. Without a health URL, the check is only that the service is running and the port is open, so [set one](docs/deploy.md#health-and-automatic-rollback) on the apps that matter:
 
 ```sh
-hephaestus domain set shop shop.example.com    # needs Caddy
 hephaestus deploy-options shop --health-url http://127.0.0.1:9010/health
 ```
 
 [cli.md](docs/cli.md) lists every command.
+
+### Set a domain
+
+`domain set` adds a route to a running Caddy. Caddy needs its admin API on `127.0.0.1:2019` and a server called `srv0` that listens on `:443` only, as in [caddy-base.json](tools/migracao/caddy-base.json), and has to run with `--resume`, or it loses the routes when it restarts. The Caddyfile that comes with the Caddy package does not do this. Then:
+
+```sh
+hephaestus domain set shop shop.example.com
+```
 
 ## Three interfaces
 
@@ -105,12 +112,12 @@ All three call the same `/v1` API. The daemon decides access and writes the audi
 | Panel | Web UI on `127.0.0.1`, with a password login | `panel:<user>` |
 
 - **CLI.** Every operation, with `--json` for machine output and `--host` to act on a configured peer host. See [cli.md](docs/cli.md).
-- **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. An agent on the server can start `hephaestus mcp`, with the permissions of the user that runs it. Over HTTP, each agent has a token and a role: see [mcp.md](docs/mcp.md) and [the example below](#give-an-agent-access-over-http).
+- **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. An agent on the server can start `hephaestus mcp`, but the socket belongs to root, so it runs as `cli:root`, which is `admin` unless you changed its role. To give an agent fewer permissions, use HTTP, with a token and a role: see [mcp.md](docs/mcp.md) and [the example below](#give-an-agent-access-over-http).
 - **Panel.** Server-rendered HTML with htmx, embedded in the binary, with no JavaScript build. It lists the fleet and shows per-app state, domains and certificates, logs, metrics, health, events, environment, releases, databases and the audit trail. It is off until you [add a user](docs/panel.md#configuration), and it listens only on loopback; reach it from elsewhere through an SSH tunnel. See [panel.md](docs/panel.md).
 
 ### Give an agent access over HTTP
 
-Create a token. The command keeps it in `token.txt` and prints its hash:
+Create a token. The command keeps it in `token.txt` and prints its hash. Delete the file after you give the token to the agent:
 
 ```sh
 openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum
@@ -132,7 +139,7 @@ sudo systemctl restart hephaestus.service
 sudo hephaestus grants add role mcp:ci-agent reader
 ```
 
-The agent then calls `POST /mcp` on `127.0.0.1:8787` with the header `Authorization: Bearer <token>`.
+The agent then calls `POST /mcp` on `127.0.0.1:8787` with the headers `Authorization: Bearer <token>` and `Accept: application/json, text/event-stream`. MCP clients send the second one by themselves.
 
 ## Audit trail
 
@@ -143,7 +150,7 @@ Someone with root can still rewrite the whole trail, hashes included.
 | Role | Can |
 |---|---|
 | `admin` | Everything |
-| `operator` | Read, start and stop, scale, deploy, logs, domains and databases. No environment variables, memory and CPU limits, new apps, removal or grants |
+| `operator` | Read, start and stop, scale, deploy, logs, domains and databases. No environment variables, memory and CPU limits, new apps, removal, grants or `audit verify` |
 | `reader` | Read the apps, the audit trail and the state of the daemon. No logs |
 
 `grants` also gives or denies one permission, on every app or on a single one. A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
@@ -152,7 +159,7 @@ Someone with root can still rewrite the whole trail, hashes included.
 
 - **No alerts.** If an app goes down, you find out by looking.
 - **Any app on the server can reach Caddy's admin API** and change the routes of the others, until you [install the firewall rule yourself](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). The end-to-end test checks the rule with Caddy running as root. It was not tested after a reboot, nor with Caddy running as the `caddy` account, so run the check in the guide after you install it and after the next reboot. The other known limits are in [SECURITY.md](SECURITY.md#known-limits).
-- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. A database migration that already ran is not undone, so it has to work with both releases.
+- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. That counts the memory limits of all apps against `memory_ceiling_mb`, 640 MB by default, whatever the machine has: with five apps of 128 MB, deploys go back to a restart. Raise it under [`[instances]`](docs/deploy.md#multiple-instances) in `config.toml`. A database migration that already ran is not undone, so it has to work with both releases.
 - **During a deploy**, most other changes to that app are refused with a 409 error and change nothing. Repeat them when it ends.
 - **An app name cannot end in `-b`**, which is reserved for the second slot of blue/green.
 - **Live logs have few places:** 3 `logs --follow` at a time, 2 for one caller, and 4 pages in the panel, 3 for one user.

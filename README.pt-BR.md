@@ -33,7 +33,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 
 ## Instalação
 
-Você precisa de um host Linux com systemd, de um PostgreSQL nativo se quiser bancos gerenciados e do Caddy se quiser domínios públicos. O daemon roda como root porque cria usuários Linux e instala units do systemd para cada app.
+Você precisa de um host Linux com systemd, de um PostgreSQL nativo se quiser bancos gerenciados e do Caddy, [configurado para isso](#defina-um-domínio), se quiser domínios públicos. O daemon roda como root porque cria usuários Linux e instala units do systemd para cada app.
 
 A release traz dois binários estáticos, para x86_64 e aarch64, e um arquivo `SHA256SUMS`. Num diretório vazio, baixe o binário, os checksums e o arquivo do serviço, confira o binário e instale. Em aarch64, troque `x86_64` por `aarch64`:
 
@@ -49,7 +49,7 @@ hephaestus --version
 Depois salve isto como `config.toml` no mesmo diretório. Basta para começar; o [daemon.md](docs/daemon.md#paths-and-limits) lista as chaves básicas e diz em que página estão as outras:
 
 ```toml
-socket_allowed_uids = [0]   # quem pode usar o socket unix (padrão: root)
+socket_allowed_uids = [0]   # uids que o daemon aceita; o arquivo do socket é do root
 http_port = 8787            # só em loopback
 ```
 
@@ -73,12 +73,12 @@ cargo build --release --locked -p hephaestus   # target/release/hephaestus
 
 Rode como root, o que o `socket_allowed_uids` padrão permite. A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o `cli:root` é `admin` desde a primeira subida.
 
-O exemplo é um app chamado loja. Ele precisa escutar na porta que o Hephaestus põe na variável `PORT`, aqui 9010. As outras variáveis vão no `loja.env`, uma `NOME=valor` por linha; se não houver nenhuma, pule esse comando.
+O exemplo é um app chamado loja. Ele precisa escutar na porta que o Hephaestus põe na variável `PORT`, aqui 9010. As outras variáveis vão no `loja.env`, uma `NOME=valor` por linha; se não houver nenhuma, pule esse comando. O `loja-binario` é um binário Linux compilado para o processador do servidor. Um app começa com 128 MB de memória e 50% de uma CPU; mude com `--memory-mb` e `--cpu-percent`.
 
 ```sh
 hephaestus status                              # saúde e identidade
 hephaestus apps create loja --port 9010        # unit, usuário e diretórios do app
-hephaestus env set loja --stdin < loja.env
+hephaestus env import loja loja.env
 hephaestus deploy loja ./loja-binario --version v1
 hephaestus logs loja -n 50
 hephaestus health loja                         # disponibilidade e incidentes
@@ -88,11 +88,18 @@ hephaestus audit verify                        # confere a cadeia de hashes
 O `hephaestus deploy` instala o binário como uma release em `/srv/apps/loja/releases/v1/` e aponta o `current` para ela. Se o primeiro deploy falha, o app fica parado, porque não há release anterior. Sem uma URL de saúde, a checagem só vê se o serviço está rodando e a porta está aberta, então [defina uma](docs/deploy.md#health-and-automatic-rollback) nos apps que importam:
 
 ```sh
-hephaestus domain set loja loja.example.com    # precisa do Caddy
 hephaestus deploy-options loja --health-url http://127.0.0.1:9010/health
 ```
 
 O [cli.md](docs/cli.md) lista todos os comandos.
+
+### Defina um domínio
+
+O `domain set` acrescenta uma rota a um Caddy em execução. O Caddy precisa da API de administração em `127.0.0.1:2019` e de um servidor chamado `srv0` que escute só em `:443`, como no [caddy-base.json](tools/migracao/caddy-base.json), e tem de rodar com `--resume`, senão perde as rotas ao reiniciar. O Caddyfile que vem no pacote do Caddy não faz isso. Depois:
+
+```sh
+hephaestus domain set loja loja.example.com
+```
 
 ## Três interfaces
 
@@ -105,12 +112,12 @@ As três chamam a mesma API `/v1`. O daemon decide o acesso e grava o registro d
 | Painel | Interface web em `127.0.0.1`, com login por senha | `panel:<usuário>` |
 
 - **CLI.** Todas as operações, com `--json` para saída de máquina e `--host` para agir num par configurado. Veja [cli.md](docs/cli.md).
-- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Um agente no servidor pode iniciar o `hephaestus mcp`, com as permissões do usuário que o roda. Por HTTP, cada agente tem um token e um papel: veja [mcp.md](docs/mcp.md) e [o exemplo abaixo](#dê-acesso-a-um-agente-por-http).
+- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Um agente no servidor pode iniciar o `hephaestus mcp`, mas o socket é do root, então ele roda como `cli:root`, que é `admin` se você não mudou o papel dele. Para dar menos permissões a um agente, use HTTP, com um token e um papel: veja [mcp.md](docs/mcp.md) e [o exemplo abaixo](#dê-acesso-a-um-agente-por-http).
 - **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, domínios e certificados, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Fica desligado até você [cadastrar um usuário](docs/panel.md#configuration) e escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
 
 ### Dê acesso a um agente por HTTP
 
-Crie um token. O comando guarda o token em `token.txt` e imprime o hash dele:
+Crie um token. O comando guarda o token em `token.txt` e imprime o hash dele. Apague o arquivo depois de entregar o token ao agente:
 
 ```sh
 openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum
@@ -132,18 +139,18 @@ sudo systemctl restart hephaestus.service
 sudo hephaestus grants add role mcp:ci-agent reader
 ```
 
-O agente então chama `POST /mcp` em `127.0.0.1:8787` com o cabeçalho `Authorization: Bearer <token>`.
+O agente então chama `POST /mcp` em `127.0.0.1:8787` com os cabeçalhos `Authorization: Bearer <token>` e `Accept: application/json, text/event-stream`. Clientes MCP já enviam o segundo.
 
 ## Trilha de auditoria
 
-Toda mudança é autorizada e registrada pela [Strig](https://github.com/The-Hades-Organization/Strig), a biblioteca de autorização da mesma organização. A trilha só cresce e é encadeada por hashes SHA-256 no nível `forensic` da Strig, então um registro alterado ou removido quebra a cadeia. O `hephaestus audit verify` (e o `GET /v1/audit/verify`) reconfere a cadeia e diz o tipo de quebra.
+Toda mudança é autorizada e registrada pelo [Strig](https://github.com/The-Hades-Organization/Strig), a biblioteca de autorização da mesma organização. A trilha só cresce e é encadeada por hashes SHA-256 no nível `forensic` do Strig, então um registro alterado ou removido quebra a cadeia. O `hephaestus audit verify` (e o `GET /v1/audit/verify`) reconfere a cadeia e diz o tipo de quebra.
 
 Quem tem root ainda pode reescrever a trilha inteira, com os hashes.
 
 | Papel | Pode |
 |---|---|
 | `admin` | Tudo |
-| `operator` (operador) | Ler, iniciar e parar, escalar, fazer deploy, ver logs, cuidar dos domínios e dos bancos. Não mexe em variáveis de ambiente, limites de memória e CPU, criação e remoção de apps nem em grants |
+| `operator` (operador) | Ler, iniciar e parar, escalar, fazer deploy, ver logs, cuidar dos domínios e dos bancos. Não mexe em variáveis de ambiente, limites de memória e CPU, criação e remoção de apps nem em grants, e não roda o `audit verify` |
 | `reader` (leitor) | Ler os apps, a trilha de auditoria e o estado do daemon. Não vê logs |
 
 O `grants` também concede ou nega uma permissão só, em todos os apps ou em um. Um recurso que o chamador não pode ver responde como se não existisse, e uma decisão que não pode ser avaliada nega. Veja [architecture.md](docs/architecture.md) e [decisions.md](docs/decisions.md).
@@ -152,7 +159,7 @@ O `grants` também concede ou nega uma permissão só, em todos os apps ou em um
 
 - **Não há alertas.** Se um app cair, você descobre olhando.
 - **Qualquer app do servidor alcança a API de administração do Caddy** e pode mudar as rotas dos outros, até você mesmo [instalar a regra de firewall](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). O teste ponta a ponta confere a regra com o Caddy rodando como root. Ela não foi testada depois de reiniciar a máquina, nem com o Caddy rodando na conta `caddy`, então faça a checagem do guia depois de instalar e depois do próximo reinício. Os outros limites conhecidos estão no [SECURITY.md](SECURITY.md#limites-conhecidos).
-- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
+- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. A conta soma os limites de memória de todos os apps e compara com o `memory_ceiling_mb`, 640 MB por padrão, tenha a máquina o que tiver: com cinco apps de 128 MB, o deploy volta a ser um reinício. Aumente em [`[instances]`](docs/deploy.md#multiple-instances), no `config.toml`. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
 - **Durante um deploy**, quase todas as outras mudanças naquele app são recusadas com um erro 409 e não mudam nada. Repita quando ele terminar.
 - **O nome de um app não pode terminar em `-b`**, reservado para o segundo slot do azul/verde.
 - **Os logs ao vivo têm poucas vagas:** 3 `logs --follow` ao mesmo tempo, 2 por quem chama, e 4 telas no painel, 3 por usuário.
@@ -169,7 +176,7 @@ Na 1.x, o que o [compatibility.md](docs/compatibility.md) lista como estável (c
 |---|---|
 | [Arquitetura](docs/architecture.md) | Crates, fluxo de uma requisição, permissões, layout no disco |
 | [CLI](docs/cli.md) | Todo comando, flag e código de saída |
-| [Daemon](docs/daemon.md) | Autométricas, watchdog, pico de memória |
+| [Daemon](docs/daemon.md) | Métricas do próprio daemon, watchdog, pico de memória |
 | [Config declarativa](docs/declarative.md) | `hephaestus.toml`: `plan`, `apply`, `export` |
 | [Deploy](docs/deploy.md) | Releases, azul/verde, rollback, domínios, releases do GitHub, instâncias, segunda VPS |
 | [Eventos](docs/events.md) | Linha do tempo de eventos por app |
