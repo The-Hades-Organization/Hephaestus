@@ -10,7 +10,7 @@ Second release candidate for 1.0.0. 0.3.3 is the stable release, and this one ha
 
 ### Added
 
-- [A firewall rule](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api) that keeps the apps away from Caddy's admin API, with the systemd unit that loads it at boot. The API has no login, and without the rule one app can change the routes of the others. Hephaestus does not install it by itself: read [the known limits](SECURITY.md#known-limits).
+- [A firewall rule](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api) that keeps the apps away from Caddy's admin API, with the systemd unit that loads it at boot. The API has no login, and without the rule one app can change the routes of the others. Hephaestus does not install it by itself: read [the known limits](https://github.com/The-Hades-Organization/Hephaestus/blob/v1.0.0-rc.2/SECURITY.md#known-limits).
 
 ### Changed
 
