@@ -196,6 +196,6 @@ mod tests {
         let first = bind_http(0).unwrap();
         let port = first.local_addr().unwrap().port();
         let error = bind_http(port).unwrap_err();
-        assert!(error.to_string().contains("ocupada"), "{error}");
+        assert!(error.to_string().contains("port in use"), "{error}");
     }
 }

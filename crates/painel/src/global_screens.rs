@@ -32,7 +32,7 @@ pub fn size_text(bytes: u64) -> String {
     const MB: u64 = KB * 1024;
     const GB: u64 = MB * 1024;
     match bytes {
-        b if b >= GB => format!("{:.1} GB", b as f64 / GB as f64).replace('.', ","),
+        b if b >= GB => crate::decimal(format!("{:.1} GB", b as f64 / GB as f64)),
         b if b >= MB => format!("{} MB", b / MB),
         b => format!("{} KB", b / KB),
     }
@@ -304,7 +304,7 @@ fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
         if let Some(cpu) = current.cpu_percent {
             facts.push(Fact {
                 label: "CPU",
-                value: format!("{cpu:.1}%").replace('.', ","),
+                value: crate::decimal(format!("{cpu:.1}%")),
                 mark: None,
             });
         }
@@ -352,7 +352,7 @@ fn load_text() -> Option<String> {
     let text = std::fs::read_to_string("/proc/loadavg").ok()?;
     let mut parts = text.split_whitespace();
     let (one, five, fifteen) = (parts.next()?, parts.next()?, parts.next()?);
-    Some(format!("{one} · {five} · {fifteen}").replace('.', ","))
+    Some(crate::decimal(format!("{one} · {five} · {fifteen}")))
 }
 
 fn service_word(state: ObservedState) -> (&'static str, Option<bool>) {
@@ -478,7 +478,7 @@ mod tests {
     fn sizes_use_the_unit_that_fits() {
         assert_eq!(size_text(900), "0 KB");
         assert_eq!(size_text(31 * 1024 * 1024), "31 MB");
-        assert_eq!(size_text(3 * 1024 * 1024 * 1024 / 2), "1,5 GB");
+        assert_eq!(size_text(3 * 1024 * 1024 * 1024 / 2), "1.5 GB");
     }
 
     #[test]

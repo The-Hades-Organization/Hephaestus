@@ -989,7 +989,7 @@ mod tests {
             ..measured
         };
         assert!(drain_line(&unmeasured).contains("? connections at the start"));
-        assert!(drain_line(&unmeasured).contains("? cortadas"));
+        assert!(drain_line(&unmeasured).contains("? cut"));
     }
 
     #[test]
@@ -1050,7 +1050,7 @@ mod tests {
     fn status_without_the_daemon_block_is_what_it_was() {
         let (health, me) = health_and_me();
         let text = status(&health, &me, None);
-        assert!(!text.contains("pico"));
+        assert!(!text.contains("peak"));
     }
 
     #[test]

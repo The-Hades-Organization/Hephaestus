@@ -55,7 +55,7 @@ pub fn state_look(state: AvailabilityState) -> StateLook {
 pub fn percent_text(value: Option<f64>) -> String {
     value.map_or_else(
         || "—".into(),
-        |percent| format!("{percent:.1}%").replace('.', ","),
+        |percent| crate::decimal(format!("{percent:.1}%")),
     )
 }
 
@@ -232,7 +232,7 @@ mod tests {
 
     #[test]
     fn percent_uses_a_comma_and_a_dash_without_data() {
-        assert_eq!(percent_text(Some(99.5)), "99,5%");
+        assert_eq!(percent_text(Some(99.5)), "99.5%");
         assert_eq!(percent_text(None), "—");
     }
 

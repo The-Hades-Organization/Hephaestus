@@ -613,7 +613,7 @@ mod tests {
             .get::<serde_json::Value>("/v1/apps/x")
             .unwrap_err();
         assert_eq!(error.code(), "not_found");
-        assert_eq!(error.message(), "not found");
+        assert_eq!(error.message(), "não encontrado");
         daemon.join().unwrap();
         std::fs::remove_file(path).ok();
     }

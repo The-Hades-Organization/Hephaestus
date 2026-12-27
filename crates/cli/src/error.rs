@@ -279,7 +279,7 @@ mod tests {
         let body = r#"{"code":"not_found","message":"não encontrado"}"#.as_bytes();
         let error = CliError::from_reply(404, body);
         assert_eq!(error.code(), "not_found");
-        assert_eq!(error.message(), "not found");
+        assert_eq!(error.message(), "não encontrado");
         assert_eq!(error.exit_code(), EXIT_NOT_FOUND);
     }
 

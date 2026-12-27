@@ -790,6 +790,6 @@ mod availability_tests {
             noon(),
         );
         assert!(!strip.svg.contains("segredo") && !strip.svg.contains("<script"));
-        assert!(strip.svg.contains("<title>Queda · "));
+        assert!(strip.svg.contains("<title>Crash · "));
     }
 }

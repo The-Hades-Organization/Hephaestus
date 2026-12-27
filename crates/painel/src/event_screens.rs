@@ -365,7 +365,7 @@ mod tests {
             release: Some("r3".into()),
         };
         let rows = rows(&[event]);
-        assert_eq!(rows[0].label, "Queda");
+        assert_eq!(rows[0].label, "Crash");
         assert_eq!(rows[0].detail, "<b>saída 1</b>");
         assert_eq!(rows[0].release, "r3");
         assert!(rows[0].at.contains("03:04"));

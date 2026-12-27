@@ -1653,7 +1653,7 @@ async fn with_a_peer_selected_the_banks_screens_read_through_the_peer() {
     let page = get(&h, Some(&cookie), "/apps/web/banco").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("app_web"), "{}", page.body);
-    assert!(page.body.contains("Host remoto"), "{}", page.body);
+    assert!(page.body.contains("Remote host"), "{}", page.body);
     assert!(!page.body.contains("/banco/backup"), "{}", page.body);
     assert!(!page.body.contains("/banco/restaurar"), "{}", page.body);
 }

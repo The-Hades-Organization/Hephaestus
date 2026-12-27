@@ -473,7 +473,7 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
 
 /// `4,5 de 15,7 GB` a partir de MB.
 fn gb_pair(used_mb: u64, total_mb: u64) -> String {
-    let gb = |mb: u64| format!("{:.1}", mb as f64 / 1024.0).replace('.', ",");
+    let gb = |mb: u64| crate::decimal(format!("{:.1}", mb as f64 / 1024.0));
     tr!("{} of {} GB", "{} de {} GB", gb(used_mb), gb(total_mb))
 }
 
@@ -1430,7 +1430,7 @@ mod tests {
     fn memory_is_shown_with_a_fitting_unit_or_marked_unavailable() {
         assert_eq!(format_memory(Some(3 * 1024 * 1024)), "3.0 MB");
         assert_eq!(format_memory(Some(266_240)), "260 KB");
-        assert_eq!(format_memory(None), "indisponível");
+        assert_eq!(format_memory(None), "unavailable");
     }
 
     #[test]

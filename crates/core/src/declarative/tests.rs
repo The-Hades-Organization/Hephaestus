@@ -220,7 +220,7 @@ fn export_says_when_env_names_were_left_out() {
     let mut state = state();
     state.env_names = None;
     let text = export(&state);
-    assert!(text.contains("# [env] omitido"), "{text}");
+    assert!(text.contains("# [env] left out"), "{text}");
     assert!(Spec::parse(&text).is_ok());
 }
 

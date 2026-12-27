@@ -398,7 +398,7 @@ mod tests {
         let Err(CoreError::Conflict(message)) = locks.acquire_queued(&app, policy(300, 1)) else {
             panic!("a fila cheia deve recusar");
         };
-        assert!(message.contains("1 esperando"), "{message}");
+        assert!(message.contains("1 waiting"), "{message}");
         assert!(matches!(
             waiter.join().unwrap(),
             Err(CoreError::Conflict(_))

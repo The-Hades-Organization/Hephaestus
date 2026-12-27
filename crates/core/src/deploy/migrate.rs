@@ -630,14 +630,14 @@ mod tests {
         );
         assert!(!report.success);
         assert!(report.output.contains("falhou"));
-        assert!(report.reason.unwrap().contains("exited"));
+        assert!(report.reason.unwrap().contains("ended"));
     }
 
     #[test]
     fn a_command_over_the_timeout_is_killed() {
         let report = run_with(&["/bin/sh", "-c", "sleep 30"], Duration::from_millis(100));
         assert!(!report.success);
-        assert!(report.reason.unwrap().contains("encerrada"));
+        assert!(report.reason.unwrap().contains("was stopped"));
     }
 
     #[test]
