@@ -156,7 +156,7 @@ set +e
 saida="$(hephaestus db restore "${APP}" "${backup_atual}" --confirm "${APP}" 2>&1)"
 codigo=$?
 set -e
-[[ "${codigo}" != 0 && "${saida}" == *"não é o dono do objeto"* ]] \
+[[ "${codigo}" != 0 && "${saida}" == *"does not own the object"* ]] \
   || falha "restore com permissão repassada deveria ser recusado, saiu ${codigo}: ${saida}"
 psql -U hephaestus -d "${BANCO}" -qc 'DROP TABLE repassada; DROP ROLE recebe; DROP ROLE repassa;'
 unset url_banco
