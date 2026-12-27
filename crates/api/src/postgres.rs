@@ -58,6 +58,7 @@ pub struct DatabaseView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RestoreRequest {
     /// Id of a backup from the listing.
     pub backup: String,

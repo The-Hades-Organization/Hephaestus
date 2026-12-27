@@ -19,6 +19,7 @@ pub fn routes() -> Router<AppState> {
 }
 
 #[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ApplyParams {
     /// Required when the plan takes something down (domain, instance, header).
     #[serde(default)]

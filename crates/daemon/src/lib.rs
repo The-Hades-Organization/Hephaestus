@@ -10,6 +10,7 @@ pub mod error;
 pub mod extract;
 pub mod github_client;
 pub mod health_monitor;
+pub mod input;
 pub mod middleware;
 pub mod notify;
 pub mod peer;
@@ -170,6 +171,8 @@ fn panel_router(
 }
 
 async fn serve(config: Config) -> Result<(), DaemonError> {
+    // Before anything is opened: a refusal later would leave a start half done.
+    server::check_socket_directory(&config.socket_path)?;
     let services = DbusServiceManager::new(
         tokio::runtime::Handle::current(),
         config.systemd_unit_dir.clone(),

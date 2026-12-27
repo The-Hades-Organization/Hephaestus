@@ -53,6 +53,7 @@ async fn history(
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct DiffQuery {
     from: u32,
     to: Option<u32>,

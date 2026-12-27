@@ -312,10 +312,12 @@ async fn create_app(h: Harness) -> Harness {
 }
 
 fn published(repo: &str, tag: &str) -> Value {
+    // GitHub sends many more fields than the daemon reads, and can add others.
     json!({
         "action": "published",
-        "repository": { "full_name": repo },
-        "release": { "tag_name": tag, "draft": false, "prerelease": false }
+        "repository": { "full_name": repo, "made_up": 1 },
+        "release": { "tag_name": tag, "draft": false, "prerelease": false, "made_up": 1 },
+        "made_up": { "nested": [1] }
     })
 }
 
