@@ -1593,9 +1593,9 @@ dependencies = [
 
 [[package]]
 name = "strig"
-version = "1.0.2"
+version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "56d9d4ff99ac8d7ab64e84a3ffe5f4b2e32aa7f05206c4b9b5382f798f740b8b"
+checksum = "6b635b1f64a7732e80d199b76e50b4beb71bbdace44dc46c94d0c62012a82a37"
 dependencies = [
  "chrono",
  "chrono-tz",

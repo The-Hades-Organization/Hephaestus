@@ -1332,6 +1332,101 @@ mod tests {
         ));
     }
 
+    /// What each role can do, permission by permission, whichever name the role was given by. A change of
+    /// this table, by Hephaestus or by a new version of Strig, changes who can do what on every host.
+    #[test]
+    fn each_role_holds_exactly_these_permissions() {
+        let authz = setup();
+        for (actor, role) in [
+            ("cli:reader", ROLE_READER),
+            ("cli:former-reader", "leitor"),
+            ("cli:operator", ROLE_OPERATOR),
+            ("cli:former-operator", "operador"),
+            ("cli:admin", ROLE_ADMIN),
+        ] {
+            assign(&authz, actor, role);
+        }
+        let app = app_resource("loja");
+        let (audit, system) = (audit_resource(), system_resource());
+        // permission, resource, reader, operator, admin
+        let table = [
+            (PERM_APP_READ, &app, true, true, true),
+            (PERM_APP_MANAGE, &app, false, true, true),
+            (PERM_APP_SCALE, &app, false, true, true),
+            (PERM_APP_DEPLOY, &app, false, true, true),
+            (PERM_APP_LOGS, &app, false, true, true),
+            (PERM_APP_LIMITS, &app, false, false, true),
+            (PERM_APP_ENV, &app, false, false, true),
+            (PERM_APP_CREATE, &system, false, false, true),
+            (PERM_AUDIT_READ, &audit, true, true, true),
+            (PERM_AUDIT_VERIFY, &audit, false, false, true),
+            (PERM_SYSTEM_READ, &system, true, true, true),
+            (PERM_GRANTS_READ, &system, false, false, true),
+            (PERM_GRANTS_MANAGE, &system, false, false, true),
+        ];
+        for (permission, resource, reader, operator, admin) in table {
+            for (actor, expected) in [
+                ("cli:reader", reader),
+                ("cli:former-reader", reader),
+                ("cli:operator", operator),
+                ("cli:former-operator", operator),
+                ("cli:admin", admin),
+                ("cli:nobody", false),
+            ] {
+                assert_eq!(
+                    can(&authz, actor, permission, resource),
+                    expected,
+                    "{actor} {permission}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_deny_wins_at_the_same_distance_and_against_a_wider_allow() {
+        let authz = setup();
+        assign(&authz, "cli:op", ROLE_OPERATOR);
+        assign(&authz, "cli:other", ROLE_OPERATOR);
+        let add = |id: &str, subject: GrantSubject, app: Option<&str>, effect: EffectView| {
+            let grant = GrantView {
+                id: id.to_string(),
+                subject,
+                permission: PERM_APP_DEPLOY.to_string(),
+                target: GrantTarget {
+                    kind: if app.is_some() { "app" } else { strig::GLOBAL }.to_string(),
+                    id: app.map(str::to_string),
+                },
+                effect,
+            };
+            let change = GrantChange::AddGrant { grant };
+            authz
+                .change(&caller(BOOTSTRAP_ADMIN), &change, &Attributes::new())
+                .unwrap();
+        };
+        let user = |id: &str| GrantSubject::User { id: id.to_string() };
+        let deploys =
+            |actor: &str, app: &str| can(&authz, actor, PERM_APP_DEPLOY, &app_resource(app));
+
+        // The role allows it everywhere: a deny on one app takes that app only.
+        add("d1", user("cli:op"), Some("loja"), EffectView::Deny);
+        assert!(!deploys("cli:op", "loja"));
+        assert!(deploys("cli:op", "blog"));
+        assert!(deploys("cli:other", "loja"));
+        // On the same app, an allow does not undo the deny.
+        add("a1", user("cli:op"), Some("loja"), EffectView::Allow);
+        assert!(!deploys("cli:op", "loja"));
+        // At the global level the deny also wins over the allow of the role, and only for that user.
+        add("d2", user("cli:op"), None, EffectView::Deny);
+        assert!(!deploys("cli:op", "blog"));
+        assert!(deploys("cli:other", "blog"));
+        // A deny on the role, by its former name, reaches whoever has it.
+        let former = GrantSubject::Role {
+            id: "operador".to_string(),
+        };
+        add("d3", former, Some("blog"), EffectView::Deny);
+        assert!(!deploys("cli:other", "blog"));
+    }
+
     #[test]
     fn grant_with_unknown_permission_or_bad_id_is_refused() {
         let authz = setup();
