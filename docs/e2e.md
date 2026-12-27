@@ -26,6 +26,8 @@ that:
 - the revoked role does not come back, and the panel still accepts the old password hash;
 - env versions and database backups of the previous release can be restored, and the database password can be changed;
 - `--version`, the language (default and `pt-BR`) and a former panel address answer the way the guide says;
+- a response header value with braces, stored by the previous release, leaves the Caddy route and is named in the
+  journal;
 - the previous release refuses the database of the new one;
 - restoring the copy brings the previous release back.
 

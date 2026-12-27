@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-27
+
+Security release. Upgrade now, above all if someone you do not fully trust has `app.manage` on an app, which the `operator` role includes. The database schema and the config file did not change. [The upgrade guide](docs/upgrade.md) says what to check afterwards.
+
+### Security
+
+- **High. An operator could read secrets of the Caddy process** (0.1.0, 0.2.0 and 0.3.0). The value of a response header went to Caddy as written, and Caddy replaces `{...}` in it: with `app.manage` on a single app, a value such as `{env.NAME}` or `{file.PATH}` put an environment variable or a file that Caddy can read in the public responses of the app. That includes the private keys of its certificates and DNS tokens. The panel, the API, the CLI, MCP, `apply` and a peer token with the `operator` role all accepted such a value. Now `{` and `}` are refused, a stored value that has them is no longer sent to Caddy, and the daemon rebuilds the affected routes when it starts and names the domains in its journal.
+- **Medium. Live logs went on after the logout** (0.1.0, 0.2.0 and 0.3.0). A log stream of the panel that was already open kept sending new lines for up to 30 minutes after the session ended. Now it ends with the session.
+- **Medium. A client that stops reading could block the logs of everyone else.** In the panel of 0.3.0 four such pages took every place until they disconnected. In the API of 0.1.0, 0.2.0 and 0.3.0 two `logs --follow` did the same, and each held one of the daemon's four worker threads. Now a client that accepts no line for 10 seconds loses the stream, and one panel user can have 3 of the 4 live pages.
+- **Low.** Access is checked again after each reading of the logs, so a role revoked in the meantime gets no more lines. The API follow now checks access every 2 seconds; before, it only did when it opened.
+
+### Changed
+
+- The value of a response header cannot have `{` or `}`. `domain header list` and the panel mark a stored one as not applied. `apply` refuses a file that has one, such as a file exported before the upgrade.
+- `{` and `}` in the path of a health URL reach Caddy percent-encoded.
+
+### Fixed
+
+- A column title of `domain header list` was in Portuguese in both languages.
+
 ## [0.3.0] - 2026-12-27
 
 The interface speaks English, and the panel shows the domains with their certificates. The database schema changed: read [the upgrade guide](docs/upgrade.md) and make the copy first, because 0.2.0 does not open the new schema.
@@ -86,7 +106,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.1.0

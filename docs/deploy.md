@@ -248,10 +248,13 @@ reason is `Access-Control-Allow-Origin: *` on media.
 - **Allowed names:** `Access-Control-Allow-*`, `Cache-Control`, `Content-Security-Policy`,
   `Permissions-Policy`, `Referrer-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options` and
   `X-Frame-Options`. Any other name answers 400 `header_not_allowed`.
-- **Value:** printable ASCII on one line, 1 to 1024 bytes (otherwise 400 `header_value_invalid`).
+- **Value:** printable ASCII on one line, 1 to 1024 bytes, without `{` or `}` (otherwise 400
+  `header_value_invalid`): Caddy replaces `{...}` in a header value with data of its own process, such as an
+  environment variable or a file. A value stored before 0.3.1 that has them stays in the list, marked as not applied,
+  and never reaches Caddy.
 - **Applying a change:** it is written to the database, applied in Caddy (PATCH before POST, as in scaling),
-  and the database change is undone if Caddy refuses (503). Restarting the daemon recreates the route with the
-  rules.
+  and the database change is undone if Caddy refuses (503). Restarting the daemon does not send the
+  routes again, except those of apps with a value that is not applied.
 - **Audit:** `app.header_set` and `app.header_unset`, with host, name and value (a response header is not a
   secret).
 
