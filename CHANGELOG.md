@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- A panel, a CLI or an MCP server that talks to a newer host reads a value it does not know as unknown. Before, one such value made the whole answer fail.
+- A panel, a CLI or an MCP server that talks to a newer host reads a value it does not know as unknown. Before, one such value made the whole answer fail. `--json` prints it as `unknown` too. Deploy strategies and the subjects and effects of a grant are not covered: 1.x keeps the ones of today.
 - The CLI leaves with 8 (unavailable) instead of 9 (internal error) when a host answers `rate_limited`.
 - The API accepts 3 `logs --follow` at a time, at most 2 for one caller (a peer host counts as one); before, 2 in total. A client that is behind has to catch up or take 64 lines every 10 seconds to keep the stream.
 - `logs --follow` says on stderr when the daemon ends the stream. The exit code is still 0.

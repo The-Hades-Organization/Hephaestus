@@ -150,7 +150,8 @@ fn build(
             label: match check.result {
                 CheckResult::Ok => "ok",
                 CheckResult::Failed => tr("failed", "falhou"),
-                _ => tr("stopped", "parada"),
+                CheckResult::Stopped => tr("stopped", "parada"),
+                _ => tr("unknown", "desconhecida"),
             },
             probe: check.probe.as_str(),
             latency: check

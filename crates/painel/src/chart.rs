@@ -374,6 +374,7 @@ pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) 
         format!("<div class=\"chart-events\" role=\"img\" aria-label=\"{label}\">{body}</div>");
     let legend = EventKind::ALL
         .into_iter()
+        .chain([EventKind::Unknown])
         .filter(|kind| present.contains(kind))
         .map(|kind| {
             let look = look(kind);

@@ -4,6 +4,8 @@
 //! only gains variants, and removing something or changing its meaning requires a major version. An
 //! enum that only comes in responses reads a value it does not know as `Unknown`, so that a client can
 //! talk to a newer daemon. One that a request also carries has no such variant: the daemon refuses it.
+//! Of those, the ones that responses also carry (`DeployStrategy`, `EffectView`, `GrantSubject`) gain no
+//! variant within a major version.
 //! The types do not depend on the domain: the daemon converts.
 
 mod apps;

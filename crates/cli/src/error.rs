@@ -229,6 +229,7 @@ mod tests {
             ("checksum_mismatch", EXIT_VERIFICATION_FAILED),
             ("signature_invalid", EXIT_VERIFICATION_FAILED),
             ("upstream_unavailable", EXIT_UNAVAILABLE),
+            ("rate_limited", EXIT_UNAVAILABLE),
             ("header_not_allowed", EXIT_INVALID_REQUEST),
             ("header_value_invalid", EXIT_INVALID_REQUEST),
         ];
@@ -276,6 +277,7 @@ mod tests {
     fn unknown_code_from_a_newer_daemon_falls_back_to_the_status() {
         assert_eq!(server(404, "novo_codigo").exit_code(), EXIT_NOT_FOUND);
         assert_eq!(server(409, "novo_codigo").exit_code(), EXIT_CONFLICT);
+        assert_eq!(server(429, "novo_codigo").exit_code(), EXIT_UNAVAILABLE);
         assert_eq!(server(502, "novo_codigo").exit_code(), EXIT_INTERNAL);
     }
 
