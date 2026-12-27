@@ -103,6 +103,13 @@ jobs:
         run: sudo --preserve-env=APPS_DIR tests/e2e/proofs.sh
         env:
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Prove who can open the socket
+        run: sudo tests/e2e/socket.sh
+      - name: Prove the health check and the memory notice across the slots
+        if: ${{ !cancelled() }}
+        run: sudo --preserve-env=APPS_DIR tests/e2e/slots.sh
+        env:
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Collect diagnostics
         if: failure()
         run: sudo tests/e2e/coleta.sh "${RUNNER_TEMP}/e2e-diagnostico"

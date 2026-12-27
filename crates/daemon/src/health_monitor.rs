@@ -218,7 +218,142 @@ pub async fn run(monitor: Arc<Monitor>, mut stopped: watch::Receiver<bool>) {
 
 #[cfg(test)]
 mod tests {
-    use super::prune_every_rounds;
+    use hephaestus_api::{CheckResult, DesiredState, ProbeKind};
+    use hephaestus_core::CoreError;
+    use hephaestus_core::app::{AppName, Limits, LinuxUser, NewApp, Slot};
+    use hephaestus_core::availability::CheckOutcome;
+    use hephaestus_core::systemd::{ResourceUsage, UnitStatus};
+
+    use super::*;
+
+    const PORT: u16 = 9000;
+    const STANDBY: u16 = 20_000;
+
+    /// Every unit is up.
+    struct Up;
+
+    impl ServiceManager for Up {
+        fn install_unit(&self, _: &str, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn start(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn stop(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn restart(&self, _: &str) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn status(&self, _: &str) -> Result<UnitStatus, CoreError> {
+            Ok(UnitStatus {
+                load_state: "loaded".into(),
+                active_state: "active".into(),
+                sub_state: String::new(),
+            })
+        }
+        fn usage(&self, _: &str) -> ResourceUsage {
+            ResourceUsage::default()
+        }
+    }
+
+    /// Writes down where each check goes: the URL, or `tcp <port>`.
+    #[derive(Default)]
+    struct Recorder(Mutex<Vec<String>>);
+
+    impl AvailabilityProbe for Recorder {
+        fn check(&self, target: &ProbeTarget, _: Duration) -> CheckOutcome {
+            let seen = match &target.url {
+                Some(url) => url.as_text(),
+                None => format!("tcp {}", target.port),
+            };
+            self.0.lock().unwrap().push(seen);
+            CheckOutcome {
+                result: CheckResult::Ok,
+                probe: ProbeKind::Http,
+                latency_ms: None,
+                http_status: None,
+                detail: None,
+            }
+        }
+    }
+
+    struct Rounds {
+        db: Db,
+        name: AppName,
+        probe: Arc<Recorder>,
+        monitor: Arc<Monitor>,
+        warned: Arc<Mutex<HashSet<String>>>,
+    }
+
+    impl Rounds {
+        /// The app `loja`, which already had a deploy without downtime, with this `health_url` in the file.
+        fn new(health_url: &str) -> Self {
+            let clock: Clock = Arc::new(|| 1_700_000_000_000);
+            let db = Db::open_in_memory(&clock).unwrap();
+            let name = AppName::parse("loja").unwrap();
+            db.insert_app(
+                &NewApp {
+                    linux_user: LinuxUser::default_for(&name).unwrap(),
+                    name: name.clone(),
+                    port: PORT,
+                    limits: Limits::new(64, 50).unwrap(),
+                    domain: None,
+                    workdir_data: false,
+                },
+                DesiredState::Running,
+                0,
+            )
+            .unwrap();
+            db.reserve_standby_port(&name, STANDBY).unwrap();
+            let probe = Arc::new(Recorder::default());
+            let urls =
+                HashMap::from([("loja".to_string(), LoopbackUrl::parse(health_url).unwrap())]);
+            let mut monitor = Monitor::network(
+                db.clone(),
+                Arc::new(Up),
+                clock,
+                HealthConfig::default(),
+                urls,
+            );
+            monitor.probe = Arc::clone(&probe) as Arc<dyn AvailabilityProbe>;
+            Self {
+                db,
+                name,
+                probe,
+                monitor: Arc::new(monitor),
+                warned: Arc::default(),
+            }
+        }
+
+        async fn round(&self) -> String {
+            assert_eq!(run_round(&self.monitor, &self.warned).await, 1);
+            self.probe.0.lock().unwrap().pop().unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn the_health_url_follows_the_app_to_the_other_slot_and_back() {
+        for host in ["127.0.0.1", "[::1]"] {
+            let rounds = Rounds::new(&format!("http://{host}:{PORT}/saude"));
+            let on = |port: u16| format!("http://{host}:{port}/saude");
+            assert_eq!(rounds.round().await, on(PORT));
+            rounds.db.swap_slot(&rounds.name, Slot::A, Slot::B).unwrap();
+            assert_eq!(rounds.round().await, on(STANDBY));
+            rounds.db.swap_slot(&rounds.name, Slot::B, Slot::A).unwrap();
+            assert_eq!(rounds.round().await, on(PORT));
+            assert!(rounds.warned.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_health_url_on_a_port_of_neither_slot_is_not_used() {
+        let rounds = Rounds::new("http://127.0.0.1:9999/saude");
+        assert_eq!(rounds.round().await, format!("tcp {PORT}"));
+        rounds.db.swap_slot(&rounds.name, Slot::A, Slot::B).unwrap();
+        assert_eq!(rounds.round().await, format!("tcp {STANDBY}"));
+        assert!(rounds.warned.lock().unwrap().contains("loja"));
+    }
 
     #[test]
     fn prune_happens_about_once_an_hour_whatever_the_interval() {
