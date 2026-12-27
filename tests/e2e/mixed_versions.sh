@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Clients and daemons of different 1.x versions together: every command of the CLI, every MCP tool, the peer calls and
-# the panel. The API refuses what it does not know, and this shows that no version sends such a thing.
+# Clients and daemons of different 1.x versions together: the commands of the CLI (except the ones that read
+# releases from GitHub), every MCP tool, the peer calls and the panel. The API refuses what it does not know, and this shows that no version sends such a thing.
 # Runs as root, last, with no app installed, and leaves this build installed.
 # Inputs: HEPH_OLDER (binaries of other 1.x versions, separated by spaces), HEPH_BIN (this build) and APPS_DIR.
 set -euo pipefail
@@ -37,7 +37,23 @@ daemon_is() {
 }
 serves() { curl -fsS --max-time 2 "http://127.0.0.1:${PORT}/"; }
 
-# every_command <client>: ends with the app removed.
+# all_of <what> <function> <client>: every command inside has to succeed. The function runs in its own shell, out of any
+# `||` or `if`, where bash would ignore `set -e`.
+all_of() {
+  local what="$1" code
+  shift
+  set +e
+  (
+    set -eE
+    trap 'printf "failed: %s\n" "${BASH_COMMAND}"' ERR
+    "$@"
+  ) >"${WORK}/out" 2>&1
+  code=$?
+  set -e
+  [[ "${code}" == 0 ]] || falha "${what} (exit ${code}): $(tail -8 "${WORK}/out")"
+}
+
+# every_command <client>: leaves the app installed, on v2, for the peer, the panel and the MCP tools, which remove it.
 every_command() {
   local c="$1" first backup code
   "${c}" status
@@ -105,6 +121,8 @@ every_command() {
   "${c}" grants remove role cli:zoe reader
   "${c}" grants remove grant mixed-role
   "${c}" grants remove grant mixed-user
+  "${c}" apps create mixed-gone --port 19062
+  "${c}" apps remove mixed-gone --confirm mixed-gone
   "${c}" audit list --limit 5 --app "${APP}" --actor cli:root --op app.create --since 1h
   "${c}" audit export --format jsonl
   "${c}" audit verify
@@ -144,17 +162,20 @@ peer_commands() {
 
 panel_pages() {
   local page
+  hephaestus domain set "${APP}" "${HOST}"
   panel_start "$1" "${TOKEN_FILE}"
   panel_page / "${APP}"
-  for page in "" /metrics /health /events /database /domains; do panel_page "/apps/${APP}${page}" "${APP}"; done
-  panel_page /audit app.create
-  panel_page "/audit?before_id=99999999" app.create
+  for page in "" /metrics /health /events /database; do panel_page "/apps/${APP}${page}" "${APP}"; done
+  panel_page "/apps/${APP}/domains" "${HOST}"
+  panel_page /audit "${APP}"
+  panel_page "/audit?before_id=99999999" "${APP}"
   panel_page "/system?range=24h" "$(hephaestus --version | cut -d' ' -f2)"
   panel_page /databases "${APP}"
-  panel_page /domains Hephaestus
+  panel_page /domains "${HOST}"
   panel_page /hosts installed
   [[ "$(panel_post "/apps/${APP}/restart" installed)" == 2* ]] || falha "restart from the panel: $(cat "${PANEL_DIR}/reply")"
   panel_stop
+  hephaestus domain unset "${APP}"
 }
 
 # together <client> <daemon>
@@ -163,10 +184,10 @@ together() {
   names="client $(version_of "$1"), daemon $(version_of "$2")"
   daemon_is "$2"
   passo "CLI: ${names}"
-  every_command "$1" >"${WORK}/out" 2>&1 || falha "${names}: $(tail -5 "${WORK}/out")"
+  all_of "${names}" every_command "$1"
   printf 'ok: every command\n'
   passo "peer: ${names}"
-  peer_commands "$1" >"${WORK}/out" 2>&1 || falha "${names}: $(tail -5 "${WORK}/out")"
+  all_of "${names}" peer_commands "$1"
   printf 'ok: the commands to a peer\n'
   passo "panel: ${names}"
   panel_pages "$1"
@@ -194,6 +215,18 @@ for older in "${OLDER[@]}"; do
   together "${HEPH_BIN}" "${older}"
 done
 for client in "${OLDER[@]}" "${HEPH_BIN}"; do together "${client}" "${HEPH_BIN}"; done
+
+passo "a command that fails is seen by this test"
+broken() {
+  false
+  true
+}
+set +e
+(all_of broken broken) >/dev/null 2>&1
+code=$?
+set -e
+[[ "${code}" != 0 ]] || falha "all_of hides a failure (invalid test)"
+printf 'ok: it stops the test\n'
 
 passo "an unknown name is refused, over the socket and by a peer"
 # refused <expected text> <curl options>

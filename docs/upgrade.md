@@ -19,7 +19,7 @@ Before you start:
   or a query parameter that it does not know, instead of ignoring it. The answer names it. The CLI, the panel, MCP and
   peers on another version keep working, and so does the GitHub webhook.
 - **`socket_path`**, only if you changed it in `/etc/hephaestus/config.toml`. Every directory of the path has to belong to root,
-  without write permission for others, or the daemon does not start. `namei -l /your/path/api.sock` shows the owner and the
+  without write permission for the group or others, or the daemon does not start. `namei -l /your/path/api.sock` shows the owner and the
   mode of each one. The default, `/run/hephaestus/api.sock`, needs nothing.
 - **`socket_allowed_uids`**, only if you come from 1.0.0 or earlier. Up to then, a uid there other than 0 had no effect. From
   1.0.1 on, that user can open the API socket, as `cli:<user>` and with the roles that you gave to that name: see them with
@@ -143,7 +143,7 @@ end-to-end run ([e2e.md](e2e.md)).
   too if you go back.
 - Look at `socket_allowed_uids` in the config. A uid there other than 0 had no effect, and now that user can open the API
   socket, with the roles that `cli:<user>` has. Remove the uids that you do not want.
-- If you changed `socket_path`, every directory of the path has to belong to root, without write permission for others
+- If you changed `socket_path`, every directory of the path has to belong to root, without write permission for the group or others
   (`namei -l /your/path/api.sock`), or the daemon does not start.
 - If you have an app whose name ends in `-b`, such as `shop-b`, it has the same unit as the second slot of an app named `shop`.
   If you have both, recreate `shop-b` under another name before `shop` deploys without downtime.

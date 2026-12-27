@@ -85,8 +85,8 @@ pub fn check_socket_directory(socket: &Path) -> Result<(), DaemonError> {
     };
     let refuse = |at: &Path| {
         DaemonError::Io(tr!(
-            "socket_path: {} has to belong to root or to the user of the daemon, without write permission for others; fix it with chown and chmod, or change socket_path",
-            "socket_path: {} precisa ser do root ou do usuário do daemon, sem permissão de escrita para outros; corrija com chown e chmod, ou mude socket_path",
+            "socket_path: {} has to belong to root or to the user of the daemon, without write permission for the group or others; fix it with chown and chmod, or change socket_path",
+            "socket_path: {} precisa ser do root ou do usuário do daemon, sem permissão de escrita para o grupo ou outros; corrija com chown e chmod, ou mude socket_path",
             at.display()
         ))
     };

@@ -27,8 +27,8 @@ A path outside the defaults also has to be in `ReadWritePaths` of the unit file.
 
 ### The directory of the socket
 
-Every directory in `socket_path` has to belong to root, or to the user that runs the daemon, and nobody else can have write
-permission on it. A directory with the sticky bit, such as `/tmp`, is accepted, and a missing one is created with mode
+Every directory in `socket_path` has to belong to root, or to the user that runs the daemon, without write permission
+for the group or others. A directory with the sticky bit, such as `/tmp`, is accepted, and a missing one is created with mode
 0755. From 1.1.0 on, the daemon checks this before it opens anything, and does not start otherwise: the message names the
 directory. Correct it with `chown` and `chmod`, or choose another path. `namei -l <socket_path>` shows them all. The default,
 `/run/hephaestus`, is created by systemd and needs nothing.

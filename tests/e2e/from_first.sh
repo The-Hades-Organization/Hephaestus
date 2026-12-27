@@ -137,13 +137,11 @@ panel_start "${HEPH_BIN}" "${TOKEN_FILE}"
 panel_page / first
 panel_page /apps/first v2
 for page in metrics health events; do panel_page "/apps/first/${page}" first; done
-panel_page /audit release.deploy
+panel_page /audit deploy.release
 panel_page /system "${FIRST}"
 panel_page /hosts installed
 # 0.1.0 has no route for the domains: the page says so.
-code="$(panel_curl -o /dev/null --write-out '%{http_code}' "${PANEL}/domains")"
-[[ "${code}" == 200 || "${code}" == 404 ]] || falha "panel /domains: HTTP ${code}"
-printf 'ok: panel /domains answers %s without the data\n' "${code}"
+panel_page /domains "Unavailable in this version"
 cli_reads "${HEPH_BIN}"
 panel_stop
 panel_controls "${HEPH_BIN}"
@@ -167,7 +165,7 @@ panel_start "${HEPH_FIRST}" "${TOKEN_FILE}"
 panel_page / first
 panel_page /apps/first v2
 for page in metricas saude eventos; do panel_page "/apps/first/${page}" first; done
-panel_page /auditoria release.deploy
+panel_page /auditoria deploy.release
 panel_page /sistema "${NEW}"
 panel_page /hosts installed
 cli_reads "${HEPH_FIRST}"

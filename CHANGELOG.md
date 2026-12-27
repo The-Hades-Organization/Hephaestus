@@ -13,7 +13,7 @@ The API refuses what it does not know, instead of ignoring it. Only the binary c
 ### Changed
 
 - **Unknown fields and query parameters.** A request with a field or a parameter that the route does not have now gets a 400 `invalid_request`, and the message names it and the ones that the route accepts. Before, most of them were ignored, so a typo in `memory_max_mb`, for example, changed nothing and gave no error. 1.0.0 announced this ([compatibility](docs/compatibility.md#unknown-fields-and-parameters-in-a-request)). The CLI, the panel and MCP of 1.0.0 and 1.0.1 send nothing that 1.1.0 refuses, and the GitHub webhook still takes extra fields.
-- **The directory of the socket.** Every directory in `socket_path` has to belong to root, or to the user of the daemon, without write permission for others. The daemon checks it before it opens anything and does not start otherwise. The message names the directory. The default path is not affected ([daemon.md](docs/daemon.md#the-directory-of-the-socket)).
+- **The directory of the socket.** Every directory in `socket_path` has to belong to root, or to the user of the daemon, without write permission for the group or others. The daemon checks it before it opens anything and does not start otherwise. The message names the directory. The default path is not affected ([daemon.md](docs/daemon.md#the-directory-of-the-socket)).
 
 ### Added
 
@@ -22,7 +22,7 @@ The API refuses what it does not know, instead of ignoring it. Only the binary c
 
 ### Known limits
 
-- The known limits of 1.0.1 still apply, except for the socket: with a directory that others can write to, the daemon no longer starts.
+- The known limits of 1.0.1 still apply, except for the socket: with a directory that the group or others can write to, the daemon no longer starts.
 
 ## [1.0.1] - 2026-12-27
 

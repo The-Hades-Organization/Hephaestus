@@ -82,7 +82,7 @@ direction:
 - a new field in the body of a request is refused by a peer from 1.1.0 on that does not know it. A peer on 1.0.x ignores
   it, so the request can succeed without that option. Upgrade the peer before you use a new option on it.
 
-The end-to-end test runs every command of the CLI, every MCP tool, the calls to a peer and the panel with 1.0.0 and 1.0.1 on one
+The end-to-end test runs the commands of the CLI (except the ones that read releases from GitHub), every MCP tool, the calls to a peer and the panel with 1.0.0 and 1.0.1 on one
 side and the version under test on the other, in both directions.
 
 Versions before 0.3.2 refuse the whole answer when it has a value that they do not know, so upgrade the host with the
@@ -122,5 +122,5 @@ They keep working in every 1.x version. The earliest version that can remove the
 | 1.0.0 | `db provision` on an app without its managed role or database, over a `DATABASE_URL` of another one | Remove the variable first |
 | 1.0.1 | Nothing. But a uid in `socket_allowed_uids`, which had no effect, now lets that user open the socket | [Look at the list before the upgrade](upgrade.md#from-10x-03x-or-a-release-candidate) |
 | 1.1.0 | API requests with a field or a query parameter that the route does not have | [Send only known ones](#unknown-fields-and-parameters-in-a-request) |
-| 1.1.0 | A `socket_path` below a directory that does not belong to root or to the user of the daemon, or that others can write to: the daemon does not start | [Paths and limits](daemon.md#the-directory-of-the-socket) |
+| 1.1.0 | A `socket_path` below a directory that does not belong to root or to the user of the daemon, or that the group or others can write to: the daemon does not start | [Paths and limits](daemon.md#the-directory-of-the-socket) |
 | 2.0.0, at the earliest | The former names above | Use the current names |

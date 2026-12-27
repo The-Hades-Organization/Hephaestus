@@ -142,7 +142,7 @@ restart goes through in slot b.
 ### Different 1.x versions together
 
 `tests/e2e/mixed_versions.sh` runs the CLI of the new build against the daemons of 1.0.0 and 1.0.1, and the CLI of all three against
-the new daemon: every command over the socket, what an operator can ask of a peer, every MCP tool, and the pages of the panel
+the new daemon: the commands over the socket (except the ones that read releases from GitHub), what an operator can ask of a peer, every MCP tool, and the pages of the panel
 with the daemon as a peer. None of their requests can be refused for a name that the other side does not know. At the end, a made-up
 field and a made-up parameter are.
 
