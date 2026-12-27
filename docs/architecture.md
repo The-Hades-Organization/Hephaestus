@@ -16,7 +16,7 @@ trail, the on-disk layout, and how a new unit adds routes.
 
 `core` depends on `api`, because the view types live in the contract. `daemon` depends on both.
 
-The runtime is a single-threaded `tokio` with at most four blocking threads. The `Manager` is synchronous
+The runtime is a single-threaded `tokio` with at most five blocking threads. The `Manager` is synchronous
 and runs inside `spawn_blocking`, because SQLite and systemd block.
 
 Three more pieces sit next to the metrics sampler:

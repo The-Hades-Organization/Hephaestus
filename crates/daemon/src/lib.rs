@@ -44,13 +44,14 @@ use crate::router::Limits;
 use crate::state::AppState;
 use crate::systemd_dbus::DbusServiceManager;
 
-/// Folga entre o fim da leitura de logs e o corte da requisição.
-/// Teto da espera pela porta do app depois de `restart` e de deploy sem `health_url`.
+/// Limit of the wait for the app's port after `restart` and after a deploy without `health_url`.
 const PORT_WAIT: Duration = Duration::from_secs(30);
+/// Slack between the end of a log reading and the cut of the request.
 const LOGS_REQUEST_MARGIN: Duration = Duration::from_secs(5);
 /// Wait before asking Caddy again for a route that it did not accept.
 const ROUTE_RETRY: Duration = Duration::from_secs(30);
-const BLOCKING_THREADS: usize = 4;
+/// Three can be busy with log follows (`routes::logs::MAX_FOLLOWERS`); two are left for the rest.
+const BLOCKING_THREADS: usize = 5;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 const STATE_DIR_MODE: u32 = 0o700;
 const STATE_FILE_MODE: u32 = 0o600;

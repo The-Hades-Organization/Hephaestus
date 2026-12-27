@@ -56,7 +56,7 @@ body cap and a timeout apply to every route.
 A request timeout does not cancel a `spawn_blocking` that has already started: the operation finishes and is
 audited, even if the client already received the timeout error.
 
-The `tokio` runtime has one thread and at most four blocking threads, to keep idle RSS low.
+The `tokio` runtime has one thread and at most five blocking threads, to keep idle RSS low.
 
 ## 7. Typed config
 

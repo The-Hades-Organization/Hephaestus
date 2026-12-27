@@ -29,7 +29,7 @@ use hephaestus_daemon::auth::{
 };
 use hephaestus_daemon::config::TokenConfig;
 use hephaestus_daemon::router::{self, Limits};
-use hephaestus_daemon::routes::logs::MAX_FOLLOWERS;
+use hephaestus_daemon::routes::logs::MAX_FOLLOWERS_PER_CALLER;
 use hephaestus_daemon::state::AppState;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -663,7 +663,7 @@ async fn follow_streams_sse_ends_when_the_client_leaves_and_caps_concurrent_foll
     // O teste anterior pode ter acabado de soltar vagas, e o fluxo dele fecha de forma assíncrona:
     // a fila de abertura espera as vagas voltarem em vez de tratar o 409 como falha.
     let mut open = Vec::new();
-    for _ in 0..MAX_FOLLOWERS {
+    for _ in 0..MAX_FOLLOWERS_PER_CALLER {
         let response = loop {
             let response = follow(As::Root).await;
             if response.status() != StatusCode::CONFLICT {
@@ -679,7 +679,7 @@ async fn follow_streams_sse_ends_when_the_client_leaves_and_caps_concurrent_foll
 
     // O primeiro cliente sai: o fluxo dele fecha sozinho e a vaga volta.
     let before = h.logs.open_streams.load(Ordering::Acquire);
-    assert_eq!(before, MAX_FOLLOWERS);
+    assert_eq!(before, MAX_FOLLOWERS_PER_CALLER);
     drop(open.remove(0));
     wait_until(|| h.logs.open_streams.load(Ordering::Acquire) < before).await;
 
