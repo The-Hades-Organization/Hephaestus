@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- [Compatibility](docs/compatibility.md): what stays stable from 1.0 on, the former names that are still accepted, and what breaks and when.
+
 ### Changed
 
 - A panel, a CLI or an MCP server that talks to a newer host reads a value it does not know as unknown. Before, one such value made the whole answer fail. `--json` prints it as `unknown` too. Deploy strategies and the subjects and effects of a grant are not covered: 1.x keeps the ones of today.

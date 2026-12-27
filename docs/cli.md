@@ -117,7 +117,7 @@ printf 'DATABASE_URL=...\n' | hephaestus env set myapp --stdin
 
 ## Output
 
-Without `--json`, the output is text for humans. With `--json`, each command prints one JSON object; `logs -f` prints one per line.
+Without `--json`, the output is text for humans. With `--json`, each command prints one JSON object; `logs -f` prints one per line. Times are RFC 3339 in UTC and leave out the final zeros of the fraction (`08.18Z`, then `08.183Z`): compare them as instants, not as text.
 
 With `--json`, errors go to stderr. The `message` changes with the language and between versions; branch on `code` and `exit_code`:
 

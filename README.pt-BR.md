@@ -12,14 +12,14 @@
 
 O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e um banco PostgreSQL cada) numa VPS pequena, sem Docker. Ele cria apps, faz deploy de releases, inicia, para e reinicia os apps, lê os logs e o uso de recursos, cuida das variáveis de ambiente e dos bancos e registra toda mudança numa trilha de auditoria que dá para verificar.
 
-É para quem opera sozinho os próprios apps Rust numa máquina, ou em poucas, e quer saber em segundos se tudo está de pé e resolver uma falha sem abrir um terminal. A CLI, um servidor MCP para agentes de IA e um painel web chamam a mesma API do daemon, então oferecem as mesmas operações e as mesmas permissões.
+É para quem opera sozinho os próprios apps Rust numa máquina, ou em poucas, e quer saber em segundos se tudo está de pé e resolver uma falha sem abrir um terminal. A CLI, um servidor MCP para agentes de IA e um painel web chamam a mesma API do daemon, então as permissões são as mesmas nas três. A CLI tem todas as operações; o painel e o MCP têm a maioria.
 
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> O Hephaestus está antes da 1.0. A release mais recente é a [v0.3.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.1), e nada garante estabilidade da API ainda. Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md).
+> O Hephaestus está antes da 1.0. A release mais recente é a [v0.3.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.1), e nada garante estabilidade da API ainda: o [compatibility.md](docs/compatibility.md) diz o que a 1.0 vai garantir. Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md).
 >
-> - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem do SQL pendente antes de uma migração, com o [Eugene](https://github.com/kaaveland/eugene); os domínios com o estado do certificado TLS de cada um; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta com systemd de verdade.
+> - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem do SQL pendente antes de uma migração, com o [Eugene](https://github.com/kaaveland/eugene); os domínios com o estado do certificado TLS de cada um; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta em x86_64 e aarch64, com systemd, PostgreSQL e Caddy de verdade.
 > - **Em aberto:** métricas além dos 7 dias de amostras que o daemon guarda.
 
 ## Instalação
@@ -43,6 +43,8 @@ cargo build --release --locked -p hephaestus
 Configure o daemon:
 
 ```sh
+# Fora de um clone deste repositório, baixe antes o arquivo da unit da sua versão:
+# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.1/packaging/hephaestus.service
 sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
 sudo install -m 0600 config.toml /etc/hephaestus/config.toml
 sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
@@ -50,7 +52,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now hephaestus.service
 ```
 
-Um `config.toml` mínimo; cada chave está documentada em [deploy.md](docs/deploy.md) e [panel.md](docs/panel.md):
+Um `config.toml` mínimo; o [daemon.md](docs/daemon.md#paths-and-limits) lista as chaves básicas e diz em que página estão as outras:
 
 ```toml
 socket_allowed_uids = [0]   # quem pode usar o socket unix (padrão: root)
@@ -59,7 +61,7 @@ http_port = 8787            # só em loopback
 
 ## Primeiros passos
 
-Rode como root, o que o `socket_allowed_uids` padrão permite. A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o primeiro `cli:root` a chamar vira `admin`.
+Rode como root, o que o `socket_allowed_uids` padrão permite. A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o `cli:root` é `admin` desde a primeira subida.
 
 ```sh
 hephaestus status                              # saúde e identidade
@@ -109,6 +111,7 @@ Os papéis são `admin`, `operator` (operador) e `reader` (leitor). Um recurso q
 | [PostgreSQL](docs/postgres.md) | Bancos gerenciados e backups |
 | [Saúde](docs/health.md) | Checagens contínuas de disponibilidade |
 | [Atualização](docs/upgrade.md) | Da 0.3.0 para a 0.3.1, e da 0.2.0: cópia, passos, o que conferir, como voltar |
+| [Compatibilidade](docs/compatibility.md) | O que fica estável a partir da 1.0, nomes antigos, o que quebra e quando |
 | [Teste ponta a ponta](docs/e2e.md) | A execução do CI com systemd de verdade |
 | [Decisões](docs/decisions.md) | Por que o desenho é como é |
 

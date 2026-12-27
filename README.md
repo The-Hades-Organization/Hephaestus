@@ -12,14 +12,14 @@
 
 Hephaestus is a single Rust binary that manages Rust apps (an HTTP API and a PostgreSQL database each) on a small VPS, without Docker. It creates apps, deploys releases, starts, stops and restarts them, reads their logs and resource use, keeps their environment variables and databases, and records every change in an audit trail you can verify.
 
-It is for one person who runs their own Rust apps on one machine, or a few, and wants to know within seconds whether everything is up and to fix a failure without opening a terminal. The CLI, an MCP server for AI agents and a web panel all call the same daemon API, so they offer the same operations and the same permissions.
+It is for one person who runs their own Rust apps on one machine, or a few, and wants to know within seconds whether everything is up and to fix a failure without opening a terminal. The CLI, an MCP server for AI agents and a web panel all call the same daemon API, so the same permissions hold in all three. The CLI has every operation; the panel and MCP have most of them.
 
 [Website](https://hephaestus-hades.vercel.app) · [Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> Hephaestus is pre-1.0. The latest release is [v0.3.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.1), and nothing promises API stability yet. Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md).
+> Hephaestus is pre-1.0. The latest release is [v0.3.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.1), and nothing promises API stability yet: [compatibility.md](docs/compatibility.md) says what 1.0 will promise. Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md).
 >
-> - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; a check of the pending SQL before a migration, with [Eugene](https://github.com/kaaveland/eugene); domains with the state of their TLS certificates; continuous health checks; the event timeline. CI also runs an end-to-end test against real systemd.
+> - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; a check of the pending SQL before a migration, with [Eugene](https://github.com/kaaveland/eugene); domains with the state of their TLS certificates; continuous health checks; the event timeline. CI also runs an end-to-end test on x86_64 and aarch64, against real systemd, PostgreSQL and Caddy.
 > - **Still open:** metrics beyond the 7 days of samples that the daemon keeps.
 
 ## Install
@@ -43,6 +43,8 @@ cargo build --release --locked -p hephaestus
 Set up the daemon:
 
 ```sh
+# Outside a clone of this repository, get the unit file of your version first:
+# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.1/packaging/hephaestus.service
 sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
 sudo install -m 0600 config.toml /etc/hephaestus/config.toml
 sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
@@ -50,7 +52,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now hephaestus.service
 ```
 
-A minimal `config.toml`; every key is documented in [deploy.md](docs/deploy.md) and [panel.md](docs/panel.md):
+A minimal `config.toml`; [daemon.md](docs/daemon.md#paths-and-limits) lists the basic keys and says which page has the others:
 
 ```toml
 socket_allowed_uids = [0]   # who may use the unix socket (default: root)
@@ -59,7 +61,7 @@ http_port = 8787            # loopback only
 
 ## Quick start
 
-Run these as root, which the default `socket_allowed_uids` allows. The CLI talks to the daemon through `/run/hephaestus/api.sock`; the first `cli:root` caller becomes `admin`.
+Run these as root, which the default `socket_allowed_uids` allows. The CLI talks to the daemon through `/run/hephaestus/api.sock`; `cli:root` is `admin` from the first start.
 
 ```sh
 hephaestus status                              # health and identity
@@ -91,7 +93,7 @@ All three call the same `/v1` API. The daemon decides access and writes the audi
 
 Every mutation is authorized and recorded by [Strig](https://github.com/The-Hades-Organization/Strig), the authorization library from the same organization. The trail is append-only and chained by SHA-256 hashes at Strig's `forensic` level, so a changed or removed record breaks the chain. `hephaestus audit verify` (and `GET /v1/audit/verify`) rechecks it and names the kind of break.
 
-Roles are `admin`, `operator` and `reader`. A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. Environment variable values never appear in the API, the audit trail or the panel. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
+Roles are `admin`, `operator` and `reader`. A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. The API, the audit trail and the panel never show the value of an environment variable. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
 
 ## Documentation
 
@@ -109,6 +111,7 @@ Roles are `admin`, `operator` and `reader`. A resource the caller cannot see ans
 | [PostgreSQL](docs/postgres.md) | Managed databases and backups |
 | [Health](docs/health.md) | Continuous availability checks |
 | [Upgrade](docs/upgrade.md) | From 0.3.0 to 0.3.1, and from 0.2.0: copy, steps, what to check, going back |
+| [Compatibility](docs/compatibility.md) | What stays stable from 1.0 on, former names, what breaks and when |
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |
 
