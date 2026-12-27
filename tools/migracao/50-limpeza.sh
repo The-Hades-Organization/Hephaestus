@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Remove o que a migração aposentou: containers e volumes do compose antigo, docs-db-1, api_rust e
-# rust-notebook.service. Só roda se o corte foi há pelo menos N dias (--dias, mínimo 3) e com confirmação.
-# NÃO tem volta: os volumes do Postgres antigo somem. Confira o backup antes (hephaestus db backups).
-# Uso: 50-limpeza.sh --dias <N> [--dry-run] [--yes]
+# Removes what the migration retired: containers and volumes of the old compose, docs-db-1, api_rust and
+# rust-notebook.service. Only runs if the cutover was at least N days ago (--dias, minimum 3) and with
+# confirmation.
+# There is NO way back: the volumes of the old Postgres are gone. Check the backup first (hephaestus db backups).
+# Usage: 50-limpeza.sh --dias <N> [--dry-run] [--yes]
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SELF_DIR}/lib.sh"
 parse_common_args "$@"
@@ -50,7 +51,8 @@ for volume in ${OLD_VOLUMES}; do
     log "volume ${volume} já não existe"
   fi
 done
-# Resíduos do nginx: só listados. O certificado do certbot e o site só saem por decisão sua, depois de conferir.
+# Leftovers of nginx: only listed. The certbot certificate and the site only go by your own decision, after
+# checking.
 : "${OLD_NGINX_SITE:=/etc/nginx/sites-enabled/rust-notebook}"
 [[ -e "${OLD_NGINX_SITE}" ]] && log "resíduo (não removido): ${OLD_NGINX_SITE}; o nginx não é mais usado"
 if command -v certbot >/dev/null 2>&1; then

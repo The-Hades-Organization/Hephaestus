@@ -1,6 +1,6 @@
-//! Implementação real do [`AppOps`] sobre o `Manager`: env, logs, releases, rollback e domínio.
-//! O acesso é decidido pelo `Manager` (leitura `app.read`, env `app.env`, logs `app.logs`,
-//! rollback `app.deploy`, domínio `app.manage`), com o ator do chamador; o painel não decide nada.
+//! Real implementation of [`AppOps`] over the `Manager`: env, logs, releases, rollback and domain.
+//! Access is decided by the `Manager` (read `app.read`, env `app.env`, logs `app.logs`, rollback
+//! `app.deploy`, domain `app.manage`), with the caller's actor; the panel decides nothing.
 
 use std::sync::Arc;
 
@@ -28,8 +28,8 @@ impl ManagerOps {
     }
 }
 
-/// Deploy ou Caddy sem configuração é "a unidade não está nesta versão" para a tela; o resto do
-/// erro segue como está.
+/// Deploy or Caddy without configuration means "the module is not in this version" for the screen;
+/// any other error goes on as it is.
 fn unit_error(error: CoreError) -> OpsError {
     match error {
         CoreError::Unavailable(_) => OpsError::NotInstalled,
@@ -49,7 +49,7 @@ fn release_row(view: ReleaseView) -> ReleaseRow {
 impl AppOps for ManagerOps {
     fn env(&self, caller: &Caller, app: &str) -> Result<Vec<EnvRow>, OpsError> {
         let view = self.manager.get_env(caller, app)?;
-        // O `Manager` já entrega os valores redigidos; a máscara do painel vale mesmo assim.
+        // The `Manager` already hands over redacted values; the panel's mask applies anyway.
         Ok(view
             .vars
             .into_iter()
@@ -177,7 +177,7 @@ fn log_query(lines: usize, since: Option<&str>) -> Result<LogQuery, OpsError> {
     })
 }
 
-/// O journal filtra por segundo: a linha do cursor volta junto. Fica só o que é mais novo.
+/// The journal filters by second: the cursor's line comes back too. Keep only what is newer.
 fn rows_after(page: LogPage, since: Option<&str>) -> Vec<LogRow> {
     // As instants, not as text: the final zeros are left out, and `.18Z` sorts after `.183Z`.
     let cursor = since.and_then(parse_time);

@@ -1,6 +1,6 @@
-//! Cliente HTTP/1.1 mínimo, só para loopback: checagem de saúde dos apps e API admin do Caddy.
-//! Sem TLS, sem redirecionamento, resposta com teto. O destino vem de [`LoopbackUrl`], que só
-//! aceita `127.0.0.1`, `localhost` e `[::1]`: o host de saída nunca é dado do cliente.
+//! Minimal HTTP/1.1 client, for loopback only: health check of the apps and Caddy's admin API. No
+//! TLS, no redirects, capped response. The destination comes from [`LoopbackUrl`], which only
+//! accepts `127.0.0.1`, `localhost` and `[::1]`: the outgoing host is never client data.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
@@ -15,7 +15,7 @@ const READ_CHUNK: usize = 4096;
 const RESPONSE_CAP: usize = 64 * 1024;
 const SCHEME: &str = "http://";
 
-/// URL `http://` para a própria máquina.
+/// `http://` URL to the machine itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopbackUrl {
     addr: SocketAddr,
@@ -52,12 +52,12 @@ impl LoopbackUrl {
         })
     }
 
-    /// A URL como texto, com o caminho (`/` quando o texto original não tinha um).
+    /// The URL as text, with the path (`/` when the original text did not have one).
     pub fn as_text(&self) -> String {
         format!("{SCHEME}{}{}", self.host_header, self.path)
     }
 
-    /// A mesma origem com outro caminho (`/config/...`).
+    /// The same origin with another path (`/config/...`).
     pub fn with_path(&self, path: &str) -> Self {
         Self {
             path: path.to_string(),
@@ -65,7 +65,7 @@ impl LoopbackUrl {
         }
     }
 
-    /// A mesma URL apontando para outra porta (instância extra do app).
+    /// The same URL pointing to another port (an extra instance of the app).
     pub fn with_port(&self, port: u16) -> Self {
         let host = match self.host_header.rfind(':') {
             Some(index) if !self.host_header[index..].contains(']') => &self.host_header[..index],
@@ -116,7 +116,7 @@ pub struct HttpReply {
     pub body: Vec<u8>,
 }
 
-/// Uma requisição, com `timeout` valendo para conexão e para o tempo total da resposta.
+/// One request, with `timeout` applying to the connection and to the total time of the response.
 pub fn exchange(
     url: &LoopbackUrl,
     method: &str,
@@ -192,9 +192,9 @@ fn parse_reply(raw: &[u8]) -> std::io::Result<HttpReply> {
     })
 }
 
-/// Uma tentativa de GET na URL de saúde. Atrás de trait para testar sem rede.
+/// One GET attempt at the health URL. Behind a trait so it can be tested without network.
 pub trait HealthProbe: Send + Sync {
-    /// Devolve o status HTTP, ou o motivo (sem detalhe interno) de não ter resposta.
+    /// Returns the HTTP status, or the reason (without internal detail) for having no answer.
     fn get(&self, url: &LoopbackUrl, timeout: Duration) -> Result<u16, String>;
 }
 

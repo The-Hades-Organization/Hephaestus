@@ -1,5 +1,6 @@
-//! Decisão pura do deploy azul/verde: qual estratégia vale para o app e se o deploy pode usá-la
-//! agora. Sem I/O: o `Manager` junta os fatos (banco, config, memória) e executa o plano.
+//! Pure decision of the blue/green deploy: which strategy applies to the app and whether the deploy
+//! can use it now. No I/O: the `Manager` gathers the facts (database, config, memory) and executes
+//! the plan.
 
 use hephaestus_api::tr;
 use hephaestus_api::{DeployStrategy, StrategySource};
@@ -7,11 +8,12 @@ use hephaestus_api::{DeployStrategy, StrategySource};
 use crate::error::CoreError;
 use crate::instances::InstanceLimits;
 
-/// Quantas versões ficam no ar durante a janela azul/verde.
+/// How many versions are up during the blue/green window.
 const VERSIONS_IN_WINDOW: u8 = 2;
 
-/// Estratégia efetiva: a escolhida pela API, senão a do arquivo de configuração, senão o padrão
-/// (azul/verde quando o app tem `health_url`, porque sem saúde não há como decidir a troca).
+/// Effective strategy: the one chosen through the API, otherwise the one in the configuration file,
+/// otherwise the default (blue/green when the app has `health_url`, because without health there is
+/// no way to decide the switch).
 pub fn effective_strategy(
     chosen: Option<DeployStrategy>,
     configured: Option<DeployStrategy>,
@@ -31,18 +33,19 @@ pub fn effective_strategy(
     (default, StrategySource::Default)
 }
 
-/// O que o deploy sabe do app e da máquina na hora de decidir.
+/// What the deploy knows about the app and the machine when it decides.
 pub struct PlanInput<'a> {
     pub chosen: Option<DeployStrategy>,
     pub configured: Option<DeployStrategy>,
     pub has_health_url: bool,
-    /// O app tem domínio e o Caddy está configurado: há uma rota para trocar.
+    /// The app has a domain and Caddy is configured: there is a route to switch.
     pub has_route: bool,
     pub instances: usize,
-    /// Já existe uma release atual e o app está para rodar: há uma versão no ar para manter.
+    /// There is already a current release and the app is meant to run: there is a live version to
+    /// keep.
     pub has_live_release: bool,
     pub limits: &'a InstanceLimits,
-    /// Memória reservada pelos outros apps, em MiB.
+    /// Memory reserved by the other apps, in MiB.
     pub other_apps_mb: u64,
     pub app_memory_mb: u32,
 }
@@ -50,7 +53,7 @@ pub struct PlanInput<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
     BlueGreen,
-    /// `notice` explica por que não foi azul/verde quando isso importa para quem pediu.
+    /// `notice` explains why it was not blue/green when that matters to whoever asked.
     Restart {
         notice: Option<String>,
     },
@@ -70,7 +73,7 @@ pub fn plan(input: &PlanInput<'_>) -> Plan {
         effective_strategy(input.chosen, input.configured, input.has_health_url);
     match strategy {
         DeployStrategy::BlueGreen => plan_blue_green(input, source),
-        // `Restart` e qualquer modo que este daemon não conheça: o caminho de sempre.
+        // `Restart` and any mode that this daemon does not know: the usual path.
         _ => Plan::Restart { notice: None },
     }
 }
@@ -106,8 +109,8 @@ fn plan_blue_green(input: &PlanInput<'_>, source: StrategySource) -> Plan {
     }
 }
 
-/// Por que o azul/verde não vale hoje para o app, quando a estratégia efetiva é azul/verde.
-/// `None`: o deploy vai usá-lo (ou a estratégia efetiva já é o reinício).
+/// Why blue/green does not apply to the app today, when the effective strategy is blue/green.
+/// `None`: the deploy will use it (or the effective strategy is already the restart).
 pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
     let (strategy, _) = effective_strategy(input.chosen, input.configured, input.has_health_url);
     if strategy != DeployStrategy::BlueGreen {
@@ -129,7 +132,7 @@ pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
         })
 }
 
-/// Azul/verde vale para um app de uma instância que já serve por uma rota do Caddy.
+/// Blue/green applies to a single-instance app that is already served by a Caddy route.
 fn missing_precondition(input: &PlanInput<'_>) -> Option<&'static str> {
     if input.instances != 1 {
         return Some(tr(

@@ -1,6 +1,6 @@
-//! Telas e ações que dependem de [`AppOps`]: env, releases e rollback, domínio e logs ao vivo.
-//! Toda rota confere primeiro a leitura do app pelo `Manager` (app negada responde 404 igual a
-//! app inexistente); a operação em si é decidida de novo pela implementação do `AppOps`.
+//! Screens and actions that depend on [`AppOps`]: env, releases and rollback, domain and live logs.
+//! Every route first checks read access to the app through `Manager` (a denied app answers 404, the same
+//! as one that does not exist); the operation itself is decided again by the `AppOps` implementation.
 
 use std::convert::Infallible;
 use std::time::Duration;
@@ -21,12 +21,12 @@ use crate::error::PanelError;
 use crate::ops::{self, AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, RemoteReleases};
 use crate::state::{Chrome, PanelState};
 
-/// Linhas do histórico enviadas ao abrir a tela de logs.
+/// History lines sent when the logs screen opens.
 const LOG_BACKLOG_LINES: usize = 200;
-/// Linhas por consulta de continuação.
+/// Lines per continuation query.
 const LOG_POLL_LINES: usize = 500;
 const LOG_POLL_INTERVAL: Duration = Duration::from_secs(2);
-/// A conexão se encerra sozinha; o navegador reconecta e a sessão é conferida de novo.
+/// The connection closes by itself; the browser reconnects and the session is checked again.
 const LOG_STREAM_MAX_AGE: Duration = Duration::from_secs(30 * 60);
 const LOG_STREAM_BUFFER: usize = 64;
 /// How long a page may take to accept one line before it loses its place.
@@ -47,8 +47,8 @@ fn map_ops(error: OpsError) -> PanelError {
     }
 }
 
-/// Confere a leitura do app e roda a operação fora do laço de eventos. `Ok(None)` quando a
-/// unidade dona da operação não está nesta versão (a tela mostra o estado "indisponível").
+/// Checks read access to the app and runs the operation outside the event loop. `Ok(None)` when the
+/// module that owns the operation is not in this version (the screen shows the "unavailable" state).
 async fn with_app<T, F>(
     state: &PanelState,
     caller: Caller,
@@ -60,7 +60,7 @@ where
     F: FnOnce(&dyn AppOps, &Caller, &str) -> Result<T, OpsError> + Send + 'static,
 {
     if state.demo {
-        // Demonstração: a app existe, mas as operações dela não.
+        // Demo: the app exists, but its operations do not.
         return demo::app(&name)
             .map(|view| (view, None))
             .ok_or(PanelError::NotFound);
@@ -79,7 +79,7 @@ where
     }
 }
 
-/// Mutação: o `get_app` esconde app negada; a operação devolve 501 quando a unidade falta.
+/// Mutation: `get_app` hides a denied app; the operation returns 501 when the module is missing.
 async fn mutate<F>(
     state: &PanelState,
     session: &Session,
@@ -111,9 +111,9 @@ struct EnvPage {
     chrome: Chrome,
     name: String,
     tab: &'static str,
-    /// `None`: a unidade de env não está nesta versão.
+    /// `None`: the env module is not in this version.
     vars: Option<Vec<EnvRow>>,
-    /// `None`: o daemon roda sem histórico de env.
+    /// `None`: the daemon runs without env history.
     history: Option<HistoryRows>,
 }
 
@@ -153,7 +153,7 @@ pub struct EnvForm {
     name: String,
     #[serde(default)]
     value: String,
-    /// `set` ou `unset`.
+    /// `set` or `unset`.
     op: String,
     #[serde(default)]
     restart: Option<String>,
@@ -189,7 +189,7 @@ pub async fn env_edit(
     Ok(back_to(format!("/apps/{target}/env")))
 }
 
-// ---- releases e rollback ----
+// ---- releases and rollback ----
 
 #[derive(Template)]
 #[template(path = "releases.html")]
@@ -201,7 +201,7 @@ struct ReleasesPage {
     remote: Option<RemoteView>,
 }
 
-/// A fonte GitHub da app: a lista, ou o aviso de que ela não respondeu.
+/// The app's GitHub source: the list, or the notice that it did not answer.
 enum RemoteView {
     Listed(RemoteReleases),
     Failed,
@@ -215,7 +215,8 @@ pub async fn releases(
     let caller = session.caller()?;
     let (view, loaded) = with_app(&state, caller, name, |ops, caller, app| {
         let releases = ops.releases(caller, app)?;
-        // Sem fonte configurada (ou sem permissão de deploy) a seção some; só a falha de rede avisa.
+        // Without a configured source (or without deploy permission) the section goes away; only a
+        // network failure shows a notice.
         let remote = match ops.remote_releases(caller, app) {
             Ok(list) => Some(RemoteView::Listed(list)),
             Err(OpsError::Core(hephaestus_core::CoreError::Source(..))) => Some(RemoteView::Failed),
@@ -260,8 +261,8 @@ pub struct PullForm {
     release: String,
 }
 
-/// Deploy de uma release da fonte GitHub da app. A tag segue a regra das versões instaladas;
-/// `latest` também passa por ela.
+/// Deploy of a release from the app's GitHub source. The tag follows the rule of installed
+/// versions; `latest` passes it too.
 pub async fn pull_release(
     State(state): State<PanelState>,
     session: Session,
@@ -286,7 +287,7 @@ pub struct RollbackForm {
     release: String,
 }
 
-/// Versão de release aceita: o que o instalador grava (`[A-Za-z0-9._+-]`, até 64).
+/// Accepted release version: what the installer writes (`[A-Za-z0-9._+-]`, up to 64).
 fn valid_release(version: &str) -> bool {
     !version.is_empty()
         && version.len() <= 64
@@ -301,7 +302,7 @@ pub async fn rollback(
     Path(name): Path<String>,
     Form(form): Form<RollbackForm>,
 ) -> Result<Response, PanelError> {
-    // Campo vazio volta para a anterior.
+    // An empty field goes back to the previous one.
     let release = (!form.release.is_empty()).then_some(form.release);
     if release
         .as_deref()
@@ -317,7 +318,7 @@ pub async fn rollback(
     Ok(back_to(format!("/apps/{target}/releases")))
 }
 
-// ---- domínio ----
+// ---- domain ----
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -326,7 +327,7 @@ pub struct DomainForm {
     domain: String,
 }
 
-/// Campo vazio remove o domínio.
+/// An empty field removes the domain.
 pub async fn domain(
     State(state): State<PanelState>,
     session: Session,
@@ -349,7 +350,7 @@ pub async fn domain(
     Ok(back_to(format!("/apps/{target}")))
 }
 
-// ---- logs ao vivo ----
+// ---- live logs ----
 
 #[derive(Template)]
 #[template(path = "logs.html")]
@@ -393,8 +394,8 @@ fn escape_html(text: &str) -> String {
     out
 }
 
-/// Uma linha como fragmento HTML para o `hx-swap="beforeend"`. A mensagem vem do processo do app:
-/// sempre escapada, nunca confiada.
+/// One line as an HTML fragment for `hx-swap="beforeend"`. The message comes from the app's
+/// process: always escaped, never trusted.
 fn log_fragment(row: &LogRow) -> String {
     format!(
         "<div class=\"log-line\"><time datetime=\"{at}\">{at}</time> <span>{message}</span></div>",
@@ -403,8 +404,8 @@ fn log_fragment(row: &LogRow) -> String {
     )
 }
 
-/// Parte de uma linha de log por quebra de linha do SSE: um `data:` por linha de texto não é
-/// preciso porque o fragmento não tem `\n`; a mensagem multilinha vira uma linha só.
+/// Turns the line breaks of a message into spaces, so a multiline message becomes a single line.
+/// The fragment then has no `\n` and fits in one SSE `data:` field.
 fn single_line(row: LogRow) -> LogRow {
     LogRow {
         message: row.message.replace(['\r', '\n'], " "),
@@ -480,10 +481,10 @@ impl LogFeed {
     }
 }
 
-/// `GET /apps/{name}/logs/stream`: SSE. O backlog sai antes de abrir o fluxo, então erro de acesso
-/// ou "indisponível" chega como status HTTP. A tarefa de continuação é dona do canal: termina
-/// quando o navegador desconecta ou para de ler, quando a sessão acaba, quando passa de
-/// `LOG_STREAM_MAX_AGE` ou quando a leitura falha.
+/// `GET /apps/{name}/logs/stream`: SSE. The backlog is read before the stream opens, so an access
+/// error or "unavailable" arrives as an HTTP status. The continuation task owns the channel: it
+/// ends when the browser disconnects or stops reading, when the session ends, when it goes over
+/// `LOG_STREAM_MAX_AGE` or when the read fails.
 pub async fn logs_stream(
     State(state): State<PanelState>,
     session: Session,

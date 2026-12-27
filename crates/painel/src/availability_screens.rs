@@ -1,6 +1,6 @@
-//! Aba "Saúde" do app e o resumo de disponibilidade da Frota. Leitura só: o `Manager` decide o
-//! acesso (`app.read`) e o painel apenas formata. O estado sempre vem com rótulo e glifo, nunca
-//! só com cor.
+//! The app's "Health" tab and the availability summary of the Fleet. Read-only: the `Manager`
+//! decides access (`app.read`) and the panel only formats. The state always comes with a label and
+//! a glyph, never with colour alone.
 
 use askama::Template;
 use axum::extract::{Path, Query, State};
@@ -18,7 +18,7 @@ use crate::error::PanelError;
 use crate::global_screens::when_text;
 use crate::state::{Chrome, PanelState};
 
-/// Como um estado aparece: glifo, rótulo e classe CSS.
+/// How a state is shown: glyph, label and CSS class.
 #[derive(Clone, Copy)]
 pub struct StateLook {
     pub glyph: &'static str,
@@ -51,7 +51,7 @@ pub fn state_look(state: AvailabilityState) -> StateLook {
     }
 }
 
-/// "99,9%" ou "—" quando a janela não tem checagens.
+/// "99.9%" or "—" when the window has no checks.
 pub fn percent_text(value: Option<f64>) -> String {
     value.map_or_else(
         || "—".into(),
@@ -68,7 +68,7 @@ fn duration_text(secs: u64) -> String {
     }
 }
 
-/// Célula da Frota: glifo, rótulo e a disponibilidade de 24 h.
+/// Fleet cell: glyph, label and the 24 h availability.
 pub struct AvailCell {
     pub look: StateLook,
     pub percent: String,

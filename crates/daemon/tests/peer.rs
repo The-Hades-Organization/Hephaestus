@@ -1,5 +1,5 @@
-//! A rota de par (`/peer/v1`): token de par, papel vindo do token, ator na trilha, teto de corpo e
-//! limite de taxa. Sem rede: `tower::oneshot` sobre um `Manager` em memória.
+//! The peer route (`/peer/v1`): peer token, role coming from the token, actor in the trail, body
+//! cap and rate limit. No network: `tower::oneshot` over an in-memory `Manager`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -179,7 +179,7 @@ async fn send(router: &Router, request: Request<Body>) -> Reply {
     }
 }
 
-/// Chamada de par: token e usuário de origem (`None` omite o cabeçalho).
+/// Peer call: token and origin user (`None` omits the header).
 async fn peer(
     h: &Harness,
     method: Method,
@@ -465,10 +465,10 @@ async fn wrong_tokens_in_a_row_end_in_429_per_client_ip() {
     assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(blocked.body["code"], "rate_limited");
     assert!(blocked.retry_after.is_some());
-    // Nem o token certo passa de um IP barrado...
+    // Not even the right token gets through from a blocked IP...
     let still = send(&h.http, from_ip("segredo-leitor", attacker)).await;
     assert_eq!(still.status, StatusCode::TOO_MANY_REQUESTS);
-    // ...mas outro IP de origem (outro par) segue normal.
+    // ...but another source IP (another peer) goes on as normal.
     let other = send(&h.http, from_ip("segredo-leitor", Some("198.51.100.4"))).await;
     assert_eq!(other.status, StatusCode::OK);
 }

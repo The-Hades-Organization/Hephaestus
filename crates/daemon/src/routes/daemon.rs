@@ -1,5 +1,5 @@
-//! `GET /v1/daemon?range=1h|24h|7d`: o próprio daemon (uptime, versão, memória, CPU, picos).
-//! Exige `system.read`.
+//! `GET /v1/daemon?range=1h|24h|7d`: the daemon itself (uptime, version, memory, CPU, peaks). Requires
+//! `system.read`.
 
 use axum::extract::State;
 use axum::routing::get;

@@ -1,4 +1,4 @@
-//! CLI do Hephaestus: `daemon` sobe o serviço e o resto fala com ele pelo socket unix.
+//! Hephaestus CLI: `daemon` starts the service and the rest talks to it over the unix socket.
 
 mod cli;
 mod client;
@@ -68,7 +68,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Erro em stderr: texto humano, ou com `--json` um objeto com o código estável.
+/// Error on stderr: human text, or with `--json` an object with the stable code.
 fn report(error: &CliError, json: bool) {
     if json {
         let body = serde_json::json!({

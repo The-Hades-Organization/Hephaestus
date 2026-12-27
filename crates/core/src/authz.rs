@@ -1,8 +1,8 @@
-//! Autorização do Hephaestus pelo Strig: catálogo, papéis, grants e governança.
+//! Hephaestus authorization through Strig: catalog, roles, grants and governance.
 //!
-//! Decisão de acesso é sempre do `Engine` do Strig, avaliada antes de carregar o recurso. Grants só
-//! e papéis só mudam pela `Governance` do Strig (`docs/decisions.md`). Tudo que muda cai na trilha
-//! única (`audit`).
+//! The access decision always comes from Strig's `Engine`, evaluated before the resource is loaded. Grants
+//! and roles change only through Strig's `Governance` (`docs/decisions.md`). Every change goes to the single
+//! trail (`audit`).
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -66,7 +66,7 @@ fn renamed_seed(id: &str) -> Option<String> {
     })
 }
 
-/// Quem nasce `admin` na primeira subida: o root local, identificado por `SO_PEERCRED`.
+/// Who starts as `admin` on the first startup: the local root, identified by `SO_PEERCRED`.
 pub const BOOTSTRAP_ADMIN: &str = "cli:root";
 
 const KIND_APP: &str = "app";
@@ -75,9 +75,9 @@ const KIND_SYSTEM: &str = "system";
 const AUDIT_LOG_ID: &str = "log";
 const SYSTEM_ID: &str = "hephaestus";
 const META_BOOTSTRAPPED: &str = "bootstrapped";
-/// Revisão dos grants iniciais já gravada. Instalação anterior à chave está na revisão 1.
+/// Revision of the seed grants already stored. An installation older than this key is at revision 1.
 const META_SEED_REVISION: &str = "seed_revision";
-/// Revisão atual dos grants iniciais: 2 acrescentou `system.read` ao leitor.
+/// Current revision of the seed grants; `SEEDS` says what each revision added.
 pub const SEED_REVISION: u32 = 4;
 const GRANT_ID_MAX: usize = 64;
 
@@ -97,7 +97,7 @@ pub fn system_resource() -> Resource {
     Resource::new(KIND_SYSTEM, SYSTEM_ID)
 }
 
-/// Catálogo de permissões, validado na subida.
+/// Permission catalog, validated at startup.
 pub fn catalog() -> Result<Catalog, CoreError> {
     let app = |key: &str| PermissionDef::new(key).targets([KIND_APP]);
     Catalog::builder()
@@ -140,7 +140,7 @@ fn role_graph() -> Result<RoleGraph, CoreError> {
 pub fn build_engine() -> Result<Engine, CoreError> {
     Engine::builder(catalog()?)
         .roles(role_graph()?)
-        // O padrão do Strig 1.0 é `DenyOverrides`; aqui o grant mais perto do recurso decide.
+        // The default in Strig 1.0 is `DenyOverrides`; here the grant closest to the resource decides.
         .strategy(MostSpecific)
         .build()
         .map_err(|error| {
@@ -151,8 +151,8 @@ pub fn build_engine() -> Result<Engine, CoreError> {
         })
 }
 
-/// Troca o resultado de uma decisão do motor pelo de uma regra do próprio Hephaestus (`name`), para a
-/// trilha registrar quem decidiu. Só `effect` e `reason` valem: os grants do motor não pesaram.
+/// Replaces the result of an engine decision with that of one of Hephaestus's own rules (`name`), so that the
+/// trail records who decided. Only `effect` and `reason` count: the engine's grants had no weight.
 pub(crate) fn override_decision(mut base: Decision, effect: Effect, name: &str) -> Decision {
     base.effect = effect;
     base.reason = Reason::Override {
@@ -163,7 +163,8 @@ pub(crate) fn override_decision(mut base: Decision, effect: Effect, name: &str) 
     base
 }
 
-/// Grants iniciais com a revisão em que cada grupo nasceu. Papéis herdam: o operador tem o do leitor.
+/// Seed grants with the revision in which each group appeared. Roles inherit: the operator has what the
+/// reader has.
 const SEEDS: [(u32, &str, &[&str]); 6] = [
     (1, ROLE_READER, &[PERM_APP_READ, PERM_AUDIT_READ]),
     (
@@ -187,12 +188,12 @@ const SEEDS: [(u32, &str, &[&str]); 6] = [
     (4, ROLE_ADMIN, &[PERM_APP_LIMITS]),
 ];
 
-/// Todos os grants iniciais, gravados no bootstrap.
+/// All seed grants, stored at bootstrap.
 pub fn seed_grants() -> Vec<Grant> {
     seed_grants_after(0)
 }
 
-/// Só os grants criados depois da revisão dada: o que uma instalação antiga ainda não tem.
+/// Only the grants created after the given revision: what an old installation does not have yet.
 pub fn seed_grants_after(revision: u32) -> Vec<Grant> {
     let seeds = SEEDS.iter().filter(|(since, ..)| *since > revision);
     seeds
@@ -209,7 +210,7 @@ pub fn seed_grants_after(revision: u32) -> Vec<Grant> {
         .collect()
 }
 
-/// Sujeito e grants carregados uma vez por requisição (sem consulta por item).
+/// Subject and grants loaded once per request (no query per item).
 pub struct Access {
     engine: Arc<Engine>,
     subject: Subject,
@@ -234,7 +235,7 @@ impl Access {
         &self.subject
     }
 
-    /// Papéis atribuídos diretamente ao ator.
+    /// Roles assigned directly to the actor.
     pub fn roles(&self) -> &[String] {
         &self.roles
     }
@@ -245,7 +246,7 @@ pub struct Authz {
     engine: Arc<Engine>,
     auditor: Arc<Auditor>,
     clock: Clock,
-    /// Serializa carregar, decidir e gravar: duas mudanças simultâneas não perdem uma à outra.
+    /// Serializes load, decide and store, so that two simultaneous changes do not lose one another.
     change_lock: Mutex<()>,
 }
 
@@ -277,8 +278,8 @@ impl Authz {
         &self.engine
     }
 
-    /// Cria os grants iniciais e o admin local na primeira subida. Nas seguintes só concede os
-    /// grants criados depois da revisão gravada (instalação antiga: revisão 1), uma vez.
+    /// Creates the seed grants and the local admin on the first startup. Later startups only grant, once, the
+    /// grants created after the stored revision (old installation: revision 1).
     pub fn bootstrap(&self) -> Result<(), CoreError> {
         let _guard = self.lock_changes();
         let done = self.meta(META_BOOTSTRAPPED)?.is_some();
@@ -323,7 +324,7 @@ impl Authz {
         })
     }
 
-    /// Grava, pela `Governance` com o ator `system`, os grants iniciais criados depois de `after`.
+    /// Stores, through `Governance` with the `system` actor, the seed grants created after `after`.
     fn apply_seeds(&self, after: u32) -> Result<(), CoreError> {
         let system = Subject::user(Actor::System.to_string());
         let governance = Governance::new()
@@ -332,7 +333,8 @@ impl Authz {
         let meta = Attributes::new();
         for seed in seed_grants_after(after) {
             let current = self.load_grants()?;
-            // Uma subida interrompida deixa parte dos grants gravada: repetir pula o que já existe.
+            // An interrupted startup leaves some of the grants stored: a repeat skips those that already
+            // exist.
             if current.iter().any(|grant| grant.id == seed.id) {
                 continue;
             }
@@ -345,9 +347,9 @@ impl Authz {
         Ok(())
     }
 
-    /// Apaga os grants por recurso do app (`app:<nome>`), um a um pela `Governance` com o ator
-    /// `system`, para que cada remoção fique na trilha. Repetir não faz nada: já não sobra grant.
-    /// Devolve os ids removidos.
+    /// Deletes the app's per-resource grants (`app:<name>`) one by one through `Governance` with the `system`
+    /// actor, so that each removal is in the trail. A repeat does nothing, because no grant is left. Returns
+    /// the removed ids.
     pub fn remove_app_grants(
         &self,
         app: &str,
@@ -382,10 +384,10 @@ impl Authz {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Carrega o sujeito do ator com seus papéis e todos os grants, em duas consultas.
+    /// Loads the actor's subject with its roles and all the grants, in two queries.
     pub fn access(&self, actor: &Actor) -> Result<Access, CoreError> {
         let id = actor.to_string();
-        // O papel do par vem do token, fixo; o SQLite não tem linha para `peer:`.
+        // The peer's role comes from the token and is fixed; SQLite has no row for `peer:`.
         let roles = match actor {
             Actor::Peer { role, .. } => vec![role.role_name().to_string()],
             _ => self.roles_of(&id)?,
@@ -456,8 +458,8 @@ impl Authz {
         })
     }
 
-    /// Aplica uma mudança de grant ou de papel, sempre pela `Governance`.
-    /// `caller` já tem `system.grants.manage` na rota; a governança confere de novo.
+    /// Applies a grant or role change, always through `Governance`.
+    /// The route already checked that `caller` has `system.grants.manage`; the governance checks it again.
     pub fn change(
         &self,
         caller: &Caller,
@@ -497,8 +499,8 @@ impl Authz {
         }
     }
 
-    /// A trilha registra alguma mudança de papel aplicada a `subject`? Ela é append-only, então
-    /// distingue quem nunca teve papel de quem teve e perdeu.
+    /// Does the trail record any role change applied to `subject`? The trail is append-only, so it separates
+    /// who never had a role from who had one and lost it.
     fn ever_had_a_role(&self, subject: &str) -> Result<bool, CoreError> {
         self.db.with(|conn| {
             Ok(conn.query_row(
@@ -511,10 +513,10 @@ impl Authz {
         })
     }
 
-    /// Dá `role` a `subject` pela `Governance`, com o ator `system` (auditado), só se ele não tem
-    /// nem nunca teve papel: quem teve o último papel revogado continua sem acesso. Devolve `true`
-    /// quando atribuiu. Serve ao daemon para os usuários do painel
-    /// criados no arquivo de configuração, que nascem sem papel.
+    /// Gives `role` to `subject` through `Governance`, with the `system` actor (audited), only if the subject
+    /// has no role and never had one: whoever had the last role revoked stays without access. Returns `true`
+    /// when it assigned the role. The daemon uses it for the panel users created in the configuration file,
+    /// who start without a role.
     pub fn ensure_first_role(&self, subject: &str, role: &str) -> Result<bool, CoreError> {
         let _guard = self.lock_changes();
         let mutation = self.role_mutation(subject, role, true)?;
@@ -573,7 +575,7 @@ impl Authz {
         self.persist(mutation)
     }
 
-    /// Todo sujeito que a mudança pode afetar: quem tem papel atribuído e quem é citado num grant.
+    /// Every subject that the change can affect: those with an assigned role and those named in a grant.
     fn members(&self, grants: &[Grant]) -> Result<Vec<Subject>, CoreError> {
         let mut roles_by_subject: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (subject, role) in self.all_assignments()? {
@@ -653,8 +655,8 @@ impl Authz {
             })
     }
 
-    /// Monta a mudança de papel: valida alvo e papel e carrega os papéis atuais do alvo, que a
-    /// `Governance` confere (papel repetido ou ausente é violação).
+    /// Builds the role change: validates the target and the role and loads the target's current roles, which
+    /// `Governance` checks (assigning a role twice or revoking a missing one is a violation).
     fn role_mutation(
         &self,
         subject: &str,
@@ -693,9 +695,9 @@ impl Authz {
     }
 }
 
-/// Ninguém atribui nem revoga papel de si mesmo. O `NoSelfManagement` do Strig também recusa
-/// mudança de grant que valha para o ator, e como `admin` herda `operator` e `reader`, um admin
-/// ficaria sem poder mexer nos grants desses papéis; por isso o Hephaestus só usa a parte de papel.
+/// Nobody assigns or revokes their own role. Strig's `NoSelfManagement` also refuses a grant change that
+/// applies to the actor, and since `admin` inherits `operator` and `reader`, an admin could not change the
+/// grants of those roles; so Hephaestus uses only the role part.
 struct NoSelfRoleChange;
 
 impl Invariant for NoSelfRoleChange {
@@ -912,7 +914,7 @@ mod tests {
         let authz = setup();
         authz.bootstrap().unwrap();
         assign(&authz, "cli:leitora", ROLE_READER);
-        // Simula a instalação antiga: sem o grant novo e sem a chave de revisão.
+        // Simulates the old installation: without the new grant and without the revision key.
         authz
             .db
             .with(|conn| {

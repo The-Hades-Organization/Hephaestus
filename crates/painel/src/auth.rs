@@ -1,7 +1,8 @@
-//! Login, logout, o extrator de sessão e a checagem de CSRF.
+//! Login, logout, the session extractor and the CSRF check.
 //!
-//! O cookie `hph_session` é HttpOnly e SameSite=Strict (Secure por configuração). Toda requisição
-//! que muda estado (POST, PUT, PATCH, DELETE) exige o cabeçalho `x-csrf-token` igual ao da sessão.
+//! The `hph_session` cookie is HttpOnly and SameSite=Strict (Secure by configuration). Every
+//! request that changes state (POST, PUT, PATCH, DELETE) requires the `x-csrf-token` header equal
+//! to the session's.
 
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
@@ -26,10 +27,11 @@ use crate::state::{PanelState, new_request_id};
 
 pub const COOKIE_NAME: &str = "hph_session";
 pub const CSRF_HEADER: &str = "x-csrf-token";
-/// Host que a página mostrava quando o pedido saiu. Sem o cabeçalho vale o host local.
+/// Host that the page was showing when the request was sent. Without the header the local host
+/// applies.
 pub const HOST_HEADER: &str = "x-host";
 const FAILURE_DELAY: Duration = Duration::from_secs(1);
-/// Teto do que o formulário de login aceita: nome e senha longos demais nem chegam ao argon2.
+/// Cap of what the login form accepts: names and passwords that are too long never reach argon2.
 const MAX_FIELD_LEN: usize = 256;
 
 #[derive(Template)]
@@ -110,7 +112,7 @@ async fn try_login(
         ));
     }
     state.throttle.succeed(&attempt);
-    // Sem registro na trilha o login não vale.
+    // Without a record in the trail the login is not valid.
     if let Err(error) = record_event(state, &user, SessionEvent::Login, &request_id).await {
         return Err(error.into_response());
     }
@@ -147,7 +149,8 @@ async fn record_event(
         .await
 }
 
-/// Falha ao gravar uma falha de login só vai para o log: a resposta ao cliente não muda.
+/// A failure to record a failed login only goes to the log: the answer to the client does not
+/// change.
 async fn record(state: &PanelState, user: &str, event: SessionEvent, request_id: &str) {
     if let Err(error) = record_event(state, user, event, request_id).await {
         tracing::error!(?error, "could not write the session event");
@@ -183,8 +186,8 @@ pub async fn logout(State(state): State<PanelState>, session: Session) -> Respon
     response
 }
 
-/// Sessão válida da requisição. Sem ela, quem pede página vai para o login; o extrator nunca deixa
-/// a rota seguir sem identidade (falha fechada).
+/// Valid session of the request. Without it, whoever asks for a page goes to the login; the
+/// extractor never lets the route go on without identity (fails closed).
 pub struct Session {
     pub info: SessionInfo,
     token: String,
@@ -239,7 +242,8 @@ fn changes_state(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// Camada das rotas autenticadas: método que muda estado sem sessão ou sem o token CSRF certo é 403.
+/// Layer of the authenticated routes: a method that changes state without a session or without the
+/// right CSRF token gets 403.
 pub async fn csrf_guard(State(state): State<PanelState>, request: Request, next: Next) -> Response {
     if changes_state(request.method()) {
         let valid = cookie_token(request.headers())
@@ -261,9 +265,9 @@ pub async fn csrf_guard(State(state): State<PanelState>, request: Request, next:
     next.run(request).await
 }
 
-/// A página que mandou o pedido mostrava o mesmo host que a sessão tem agora? Trocar de host em
-/// outra aba não pode fazer um botão da página antiga agir no host novo. A troca em si e o logout
-/// não dependem do host.
+/// Was the page that sent the request showing the same host that the session has now? Switching
+/// host in another tab must not make a button of the old page act on the new host. The switch
+/// itself and the logout do not depend on the host.
 fn host_matches(state: &PanelState, request: &Request) -> bool {
     let path = request.uri().path();
     if path == "/host" || path == "/logout" {
@@ -287,7 +291,8 @@ pub struct HostForm {
     host: String,
 }
 
-/// Seleciona o host da sessão: vazio é o local; o resto precisa ser um par do config.
+/// Selects the session's host: empty is the local one; anything else must be a peer from the
+/// config.
 pub async fn select_host(
     State(state): State<PanelState>,
     session: Session,

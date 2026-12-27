@@ -1,5 +1,5 @@
-//! Ciclo de deploy: receber o artefato, instalar como release, trocar `current`, conferir a
-//! saúde e voltar sozinho se a release nova não subir. As operações do `Manager` ficam em `ops`.
+//! Deploy cycle: receive the artifact, install it as a release, switch `current`, check the health and go
+//! back on its own if the new release does not come up. The `Manager` operations are in `ops`.
 
 pub mod blue_green;
 pub mod connections;
@@ -39,22 +39,22 @@ use self::migrate::{MigrationCheck, MigrationRunner};
 
 pub const DEFAULT_MAX_RELEASE_BYTES: u64 = 128 * 1024 * 1024;
 pub const DEFAULT_RETAIN_RELEASES: usize = 5;
-/// Quanto a release antiga segue no ar depois da troca da rota, para as conexões em curso acabarem.
+/// How long the old release stays up after the route switch, so that open connections can finish.
 pub const DEFAULT_DRAIN: Duration = Duration::from_secs(10);
-/// Quanto a release nova é vigiada depois da troca da rota antes de a antiga ser drenada.
+/// How long the new release is watched after the route switch before the old one is drained.
 pub const DEFAULT_SWITCH_WATCH: Duration = Duration::from_secs(5);
 
-/// Quanto um deploy espera na fila de uma app ocupada antes de receber 409.
+/// How long a deploy waits in the queue of a busy app before it gets 409.
 pub const DEFAULT_QUEUE_WAIT: Duration = Duration::from_secs(60);
-/// Quantos deploys podem esperar, por app.
+/// How many deploys can wait, per app.
 pub const DEFAULT_QUEUE_MAX: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HealthPolicy {
-    /// Timeout de cada tentativa.
+    /// Timeout of each attempt.
     pub timeout: Duration,
     pub attempts: u32,
-    /// Espera entre tentativas.
+    /// Wait between attempts.
     pub interval: Duration,
 }
 
@@ -68,25 +68,25 @@ impl Default for HealthPolicy {
     }
 }
 
-/// Config de deploy de uma app. Tudo opcional: sem `health_url`, a saúde é a unit estar ativa.
+/// Deploy config of an app. All optional: without `health_url`, healthy means that the unit is active.
 #[derive(Debug, Clone, Default)]
 pub struct AppDeployConfig {
     pub health_url: Option<LoopbackUrl>,
     pub health: Option<HealthPolicy>,
-    /// Comando de migração (argv, sem shell); relativo é resolvido dentro da release.
+    /// Migration command (argv, no shell); a relative one is resolved inside the release.
     pub migrate: Option<Vec<String>>,
     pub migration_timeout: Option<Duration>,
     /// `lock_timeout` of the migration; zero turns off the one in `[deploy]`.
     pub migration_lock_timeout: Option<Duration>,
     /// Check of the pending SQL, before the migration.
     pub migration_lint: Option<MigrationLint>,
-    /// Fonte GitHub para `deploy --from-release` e para o webhook.
+    /// GitHub source for `deploy --from-release` and for the webhook.
     pub github: Option<GithubSource>,
-    /// Política de balanceamento do Caddy entre as instâncias (padrão `round_robin`).
+    /// Caddy load balancing policy between the instances (default `round_robin`).
     pub lb_policy: crate::caddy::LbPolicy,
-    /// Estratégia do arquivo de configuração; a escolhida pela API tem precedência.
+    /// Strategy from the configuration file; the one chosen through the API takes precedence.
     pub strategy: Option<hephaestus_api::DeployStrategy>,
-    /// Tempo de drenagem da release antiga no deploy azul/verde.
+    /// Drain time of the old release in a blue/green deploy.
     pub drain: Option<Duration>,
 }
 
@@ -100,18 +100,18 @@ pub struct MigrationLint {
 #[derive(Debug, Clone)]
 pub struct DeploySettings {
     pub max_release_bytes: u64,
-    /// Quantas releases manter; a atual e a anterior nunca saem.
+    /// How many releases to keep; the current and the previous one are never removed.
     pub retain_releases: usize,
     pub host_arch: Arch,
     pub health: HealthPolicy,
     pub migration_timeout: Duration,
     /// Default `lock_timeout` of the migrations; zero leaves the one of the database.
     pub migration_lock_timeout: Duration,
-    /// Drenagem padrão da release antiga (azul/verde).
+    /// Default drain time of the old release (blue/green).
     pub drain: Duration,
-    /// Vigia da release nova depois da troca da rota (azul/verde).
+    /// Watch time of the new release after the route switch (blue/green).
     pub switch_watch: Duration,
-    /// Fila de deploys por app (o segundo deploy espera em vez de receber 409).
+    /// Deploy queue per app (the second deploy waits instead of getting 409).
     pub queue: QueuePolicy,
     pub apps: HashMap<String, AppDeployConfig>,
 }
@@ -159,7 +159,7 @@ impl DeploySettings {
     }
 }
 
-/// Arquitetura desta máquina, ou `None` se o binário foi compilado para outra.
+/// Architecture of this machine, or `None` if the binary was compiled for another one.
 pub fn host_arch() -> Option<Arch> {
     match std::env::consts::ARCH {
         "x86_64" => Some(Arch::X86_64),
@@ -168,7 +168,7 @@ pub fn host_arch() -> Option<Arch> {
     }
 }
 
-/// Um deploy ou rollback por vez por app; os seguintes esperam em fila (FIFO) com teto.
+/// One deploy or rollback at a time per app; the next ones wait in a queue (FIFO) with a limit.
 #[derive(Default)]
 pub struct AppLocks(Arc<LockTable>);
 
@@ -181,7 +181,7 @@ struct LockTable {
 #[derive(Default)]
 struct LockState {
     busy: HashSet<String>,
-    /// Bilhetes de quem espera, por app, na ordem de chegada.
+    /// Tickets of those waiting, per app, in order of arrival.
     queues: HashMap<String, VecDeque<u64>>,
     next_ticket: u64,
 }
@@ -205,7 +205,7 @@ impl LockState {
     }
 }
 
-/// Quanto esperar na fila de uma app e quantos podem esperar.
+/// How long to wait in an app's queue and how many can wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct QueuePolicy {
     pub max_wait: Duration,
@@ -213,7 +213,7 @@ pub struct QueuePolicy {
 }
 
 impl QueuePolicy {
-    /// Sem espera: quem encontra a app ocupada recebe 409 na hora.
+    /// No waiting: whoever finds the app busy gets 409 at once.
     pub const NONE: Self = Self {
         max_wait: Duration::ZERO,
         max_waiting: 0,
@@ -221,7 +221,7 @@ impl QueuePolicy {
 }
 
 impl AppLocks {
-    /// `Conflict` se já há uma operação em andamento nesta app (sem fila).
+    /// `Conflict` if there is already an operation in progress on this app (no queue).
     pub fn acquire(&self, app: &AppName) -> Result<AppGuard, CoreError> {
         let mut state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
         if state.busy.contains(app.as_str()) || state.queues.contains_key(app.as_str()) {
@@ -237,8 +237,8 @@ impl AppLocks {
         Ok(self.guard(app))
     }
 
-    /// Pega a trava da app; ocupada, entra na fila e espera até `policy.max_wait`.
-    /// `Conflict` com a posição se a fila está cheia ou a espera estoura.
+    /// Takes the app's lock; if it is busy, joins the queue and waits up to `policy.max_wait`. `Conflict`
+    /// with the position if the queue is full or the wait runs out.
     pub fn acquire_queued(
         &self,
         app: &AppName,
@@ -276,7 +276,7 @@ impl AppLocks {
                     .and_then(|queue| queue.iter().position(|waiting| *waiting == ticket))
                     .map_or(1, |index| index + 1);
                 state.leave_queue(key, ticket);
-                // A saída pode ter deixado outro bilhete na frente de uma trava livre.
+                // The exit may have left another ticket first in line for a free lock.
                 self.0.released.notify_all();
                 return Err(CoreError::Conflict(tr!(
                     "the deploy queue did not move in {}s (position {position})",
@@ -296,7 +296,7 @@ impl AppLocks {
         Ok(self.guard(app))
     }
 
-    /// Quantos deploys esperam por esta app.
+    /// How many deploys are waiting for this app.
     pub fn waiting(&self, app: &AppName) -> usize {
         let state = self.0.state.lock().unwrap_or_else(|p| p.into_inner());
         state.queues.get(app.as_str()).map_or(0, VecDeque::len)
@@ -327,17 +327,17 @@ impl Drop for AppGuard {
     }
 }
 
-/// Tudo que o deploy precisa além do `Manager`: config e portas para o mundo de fora.
+/// Everything the deploy needs besides the `Manager`: config and ports to the outside world.
 pub struct DeployRuntime {
     pub settings: DeploySettings,
     pub probe: Arc<dyn HealthProbe>,
     pub migrations: Arc<dyn MigrationRunner>,
-    /// `None`: sem Caddy configurado, as rotas de domínio respondem indisponível.
+    /// `None`: with no Caddy configured, the domain routes answer unavailable.
     pub caddy: Option<Arc<dyn CaddyAdmin>>,
     pub locks: AppLocks,
-    /// Fonte das releases puxadas (GitHub); só é chamada para apps com `github` configurado.
+    /// Source of the pulled releases (GitHub); only called for apps with `github` configured.
     pub releases: Arc<dyn ReleaseSource>,
-    /// Conexões abertas na porta da release antiga, medidas na drenagem.
+    /// Open connections on the old release's port, measured while draining.
     pub connections: Arc<dyn ConnectionCounter>,
     /// Reads the certificate that the proxy serves for a host.
     pub certificates: Arc<dyn CertificateProbe>,

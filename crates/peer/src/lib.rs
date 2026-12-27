@@ -1,8 +1,9 @@
-//! Pares: outros hosts Hephaestus que este painel, esta CLI ou este MCP consultam e operam.
+//! Peers: other Hephaestus hosts that this panel, this CLI or this MCP query and operate.
 //!
-//! Cada host continua com o próprio daemon, que decide acesso e audita. Aqui só existe o lado que
-//! chama: a configuração (`[[peers]]`), o token lido de um arquivo 0600 e o cliente HTTPS da rota
-//! `/peer/v1/...`. Toda chamada tem timeout explícito, teto de resposta e erro curto, sem o token.
+//! Each host keeps its own daemon, which decides access and audits. Only the calling side exists
+//! here: the configuration (`[[peers]]`), the token read from a 0600 file and the HTTPS client of
+//! the `/peer/v1/...` route. Every call has an explicit timeout, a cap on the answer and a short
+//! error, without the token.
 
 mod client;
 mod config;
@@ -12,7 +13,7 @@ pub use client::{PeerClient, PeerStatus};
 pub use config::{PeerConfig, Peers};
 pub use error::PeerError;
 
-/// Prefixo da rota de par no daemon remoto.
+/// Prefix of the peer route on the remote daemon.
 pub const PEER_PREFIX: &str = "/peer";
-/// Cabeçalho que diz ao par qual usuário do painel de origem agiu.
+/// Header that tells the peer which user of the origin panel acted.
 pub const ORIGIN_USER_HEADER: &str = "x-hephaestus-origin-user";

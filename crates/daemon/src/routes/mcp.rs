@@ -1,8 +1,8 @@
-//! Endpoint MCP (`/mcp`, transporte HTTP streamable) e o registro de recusas do servidor MCP.
+//! MCP endpoint (`/mcp`, streamable HTTP transport) and the record of the MCP server's refusals.
 //!
-//! O MCP não tem caminho próprio até o `Manager`: cada ferramenta vira uma chamada às rotas `/v1`
-//! já existentes, em processo, com o ator que o Bearer autenticou (`mcp:<nome-do-token>`). Assim
-//! autorização, 404 para app oculta e auditoria são exatamente os das outras interfaces.
+//! MCP has no path of its own to the `Manager`: each tool becomes an in-process call to the existing `/v1`
+//! routes, with the actor that the Bearer token authenticated (`mcp:<token-name>`). So authorization, 404 for
+//! a hidden app and audit are exactly those of the other interfaces.
 
 use std::sync::Arc;
 
@@ -25,7 +25,7 @@ use crate::extract::{ApiJson, Authed};
 use crate::middleware::RequestId;
 use crate::state::AppState;
 
-/// Teto da resposta de uma chamada interna, antes de virar resultado de ferramenta.
+/// Limit of the response of an internal call, before it becomes a tool result.
 const MAX_REPLY_BYTES: usize = 1024 * 1024;
 
 pub fn routes() -> Router<AppState> {
@@ -39,7 +39,8 @@ pub fn routes() -> Router<AppState> {
     )
 }
 
-/// As rotas que as ferramentas chamam. Só leitura, controle de apps, trilha e a recusa.
+/// The routes that the tools call: apps, audit trail, availability, daemon, declarative config, grants and
+/// the refusal record.
 fn tool_api() -> Router<AppState> {
     Router::new()
         .merge(super::apps::routes())
@@ -56,7 +57,7 @@ async fn entry(
     state: AppState,
     mut request: Request,
 ) -> Response {
-    // Só token do tipo `mcp` fala MCP: o ator precisa ser `mcp:<nome>` na trilha.
+    // Only a token of kind `mcp` speaks MCP: the actor must be `mcp:<name>` in the trail.
     let is_mcp = matches!(
         request.extensions().get::<Authenticated>(),
         Some(Authenticated(Actor::Mcp(_)))
@@ -83,7 +84,7 @@ async fn refuse(
     Authed(caller): Authed,
     ApiJson(refusal): ApiJson<McpRefusal>,
 ) -> Result<StatusCode, ApiError> {
-    // Só o servidor MCP registra recusa: outro ator forjaria entradas na trilha.
+    // Only the MCP server records a refusal: another actor would forge entries in the trail.
     if !matches!(caller.actor, Actor::Mcp(_)) {
         return Err(ApiError::new(
             ErrorCode::Forbidden,
@@ -99,7 +100,7 @@ async fn refuse(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Chama as rotas `/v1` em processo, com a identidade já autenticada da requisição MCP.
+/// Calls the `/v1` routes in process, with the already authenticated identity of the MCP request.
 struct InProcessGateway;
 
 impl Gateway for InProcessGateway {

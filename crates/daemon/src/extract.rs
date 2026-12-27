@@ -1,4 +1,4 @@
-//! Extratores que falam o contrato de erro da API em vez do texto padrão do axum.
+//! Extractors that speak the API's error contract instead of axum's default text.
 
 use axum::extract::rejection::{JsonRejection, QueryRejection, StringRejection};
 use axum::extract::{FromRequest, FromRequestParts, Query, Request};
@@ -13,8 +13,8 @@ use crate::auth::Authenticated;
 use crate::error::ApiError;
 use crate::middleware::RequestId;
 
-/// O chamador já autenticado, com o identificador da requisição. Sem identidade, 401: a rota que
-/// esquecer de ficar atrás da autenticação falha fechada.
+/// The already authenticated caller, with the request identifier. Without an identity, 401: a route
+/// that someone forgets to put behind the authentication fails closed.
 pub struct Authed(pub Caller);
 
 impl<S: Send + Sync> FromRequestParts<S> for Authed {
@@ -35,7 +35,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Authed {
     }
 }
 
-/// Corpo JSON com teto de tamanho (o `DefaultBodyLimit` do roteador) e erros no formato da API.
+/// JSON body with a size cap (the router's `DefaultBodyLimit`) and errors in the API's format.
 pub struct ApiJson<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
@@ -60,8 +60,7 @@ fn json_error(rejection: &JsonRejection) -> ApiError {
     }
 }
 
-/// Corpo de texto UTF-8 com teto de tamanho (o `DefaultBodyLimit` do roteador) e erros no formato
-/// da API.
+/// UTF-8 text body with a size cap (the router's `DefaultBodyLimit`) and errors in the API's format.
 pub struct ApiText(pub String);
 
 impl<S: Send + Sync> FromRequest<S> for ApiText {
@@ -89,7 +88,7 @@ fn text_error(rejection: &StringRejection) -> ApiError {
     }
 }
 
-/// Parâmetros de query com erro no formato da API.
+/// Query parameters with errors in the API's format.
 pub struct ApiQuery<T>(pub T);
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {

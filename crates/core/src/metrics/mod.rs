@@ -1,9 +1,9 @@
-//! Métricas históricas por app: amostras brutas de um minuto em SQLite, retenção de 7 dias e a
-//! montagem da série (baldes) que a API devolve.
+//! Historical metrics per app: raw one-minute samples in SQLite, 7 days of retention and the
+//! assembly of the series (buckets) that the API returns.
 //!
-//! A CPU não é gravada como porcentagem: o contador acumulado da cgroup é gravado como veio e a
-//! porcentagem sai da diferença entre amostras vizinhas, na leitura. Assim uma pausa do daemon ou
-//! um reinício do contador viram um buraco (`None`), nunca um pico inventado.
+//! CPU is not stored as a percentage: the cgroup's cumulative counter is stored as it came and the
+//! percentage comes from the difference between neighbouring samples, at read time. This way a
+//! pause of the daemon or a restart of the counter becomes a gap (`None`), never an invented peak.
 
 mod series;
 
@@ -19,16 +19,16 @@ pub use series::{
     SUMMARY_STEP_SECS, build_series, build_series_with_step, cpu_percent_between, step_secs,
 };
 
-/// Intervalo entre amostras do daemon.
+/// Interval between the daemon's samples.
 pub const SAMPLE_INTERVAL_SECS: u64 = 60;
-/// Quanto tempo uma amostra fica no banco.
+/// How long a sample stays in the database.
 pub const RETENTION_SECS: u64 = 7 * 24 * 3_600;
 
-/// Uma leitura de um app num instante.
+/// One reading of an app at an instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sample {
     pub at_ms: i64,
-    /// Tempo de CPU acumulado da cgroup, em microssegundos.
+    /// Cumulative CPU time of the cgroup, in microseconds.
     pub cpu_usage_usec: Option<u64>,
     pub memory_bytes: Option<u64>,
     pub health: HealthResult,
@@ -39,7 +39,8 @@ pub(crate) const fn health_str(health: HealthResult) -> &'static str {
         HealthResult::Healthy => "healthy",
         HealthResult::Unhealthy => "unhealthy",
         HealthResult::NotRunning => "not_running",
-        // `HealthResult` é `non_exhaustive`: variante futura sem texto aqui é bug de quem a criou.
+        // `HealthResult` is `non_exhaustive`: a future variant without a text here is a bug of
+        // whoever added it.
         _ => "unhealthy",
     }
 }
@@ -88,7 +89,7 @@ impl Db {
         })
     }
 
-    /// Amostras com `at_ms >= since_ms`, da mais antiga para a mais nova.
+    /// Samples with `at_ms >= since_ms`, oldest to newest.
     pub fn samples_since(&self, app: &AppName, since_ms: i64) -> Result<Vec<Sample>, CoreError> {
         self.with(|conn| {
             let mut statement = conn.prepare(
@@ -118,7 +119,7 @@ impl Db {
         })
     }
 
-    /// Apaga amostras mais velhas que a retenção. Devolve quantas.
+    /// Deletes samples older than the retention. Returns how many.
     pub fn prune_samples(&self, now_ms: i64) -> Result<usize, CoreError> {
         let limit = i64::try_from(RETENTION_SECS * 1_000).map_err(|_| {
             CoreError::Internal(tr("retention out of range", "retenção fora da faixa").into())
@@ -132,7 +133,7 @@ impl Db {
     }
 }
 
-/// Série de um app na janela pedida, já em baldes.
+/// Series of an app in the requested range, already in buckets.
 pub fn series_for(
     db: &Db,
     app: &AppName,
@@ -142,7 +143,7 @@ pub fn series_for(
     let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {
         CoreError::Internal(tr("window out of range", "janela fora da faixa").into())
     })?;
-    // Uma amostra a mais antes da janela, para a CPU do primeiro ponto ter com o que comparar.
+    // One extra sample before the window, so that the CPU of the first point has something to compare with.
     let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000).map_err(|_| {
         CoreError::Internal(tr("interval out of range", "intervalo fora da faixa").into())
     })?;
@@ -151,7 +152,7 @@ pub fn series_for(
     Ok(build_series(app.as_str(), range, now_ms, &samples))
 }
 
-/// Série de 24 h em 30 pontos de um app, para o resumo da frota.
+/// 24 h series of an app in 30 points, for the fleet summary.
 pub fn summary_for(db: &Db, app: &AppName, now_ms: i64) -> Result<MetricsSeries, CoreError> {
     let range = MetricsRange::Day;
     let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {

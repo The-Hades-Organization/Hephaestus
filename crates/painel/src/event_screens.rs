@@ -1,6 +1,7 @@
-//! Linha do tempo no painel: a aba "Eventos", a lista curta da Visão e os dados que os gráficos e
-//! a Frota usam. Cada tipo aparece com forma, glifo e rótulo, nunca só com cor. O texto livre
-//! (`detail`) só vai para a lista, onde o askama escapa; o SVG leva rótulo e hora e mais nada.
+//! Timeline in the panel: the "Events" tab, the short list of the Overview and the data that the charts and
+//! the Fleet use. Each kind appears with a shape, a glyph and a label, never only with colour. The free text
+//! (`detail`) only goes to the list, where askama escapes it; the SVG carries label and time and nothing
+//! else.
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -21,14 +22,14 @@ use crate::error::PanelError;
 use crate::global_screens::when_text;
 use crate::state::{Chrome, PanelState};
 
-/// Itens por página na aba "Eventos".
+/// Items per page in the "Events" tab.
 const PAGE: usize = 50;
-/// Itens da lista curta na Visão do app.
+/// Items of the short list in the app's Overview.
 pub const RECENT: usize = 10;
-/// Teto de marcadores desenhados sobre um gráfico (o teto da API).
+/// Limit of markers drawn over a chart (the API's limit).
 const STRIP_LIMIT: usize = 200;
 
-/// Forma do marcador no SVG.
+/// Shape of the marker in the SVG.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Shape {
     TriUp,
@@ -43,15 +44,15 @@ pub enum Shape {
     Pipe,
 }
 
-/// Como um tipo de evento aparece: glifo e rótulo no texto, forma e tom no gráfico.
+/// How an event kind appears: glyph and label in the text, shape and tone in the chart.
 #[derive(Clone, Copy)]
 pub struct Look {
     pub glyph: &'static str,
     pub label: &'static str,
     pub shape: Shape,
-    /// Contorno sem preenchimento: separa o par que usa a mesma forma.
+    /// Outline without fill: tells apart the pair that uses the same shape.
     pub hollow: bool,
-    /// Classe CSS do tom (`ev-ok`, `ev-bad`, `ev-warn`, `ev-idle`).
+    /// CSS class of the tone (`ev-ok`, `ev-bad`, `ev-warn`, `ev-idle`).
     pub tone: &'static str,
 }
 
@@ -154,12 +155,12 @@ pub fn look(kind: EventKind) -> Look {
             false,
             "ev-idle",
         ),
-        // O enum cresce; um tipo novo ainda aparece, sem forma própria.
+        // The enum grows; a new kind still appears, without a shape of its own.
         _ => look_of("•", tr("Event", "Evento"), Shape::Circle, true, "ev-idle"),
     }
 }
 
-/// Uma linha da lista de eventos.
+/// One row of the event list.
 pub struct EventRow {
     pub glyph: &'static str,
     pub label: &'static str,
@@ -188,8 +189,8 @@ pub fn rows(events: &[EventView]) -> Vec<EventRow> {
         .collect()
 }
 
-/// Eventos de um app dentro da janela, para os marcadores dos gráficos. Falha de leitura não
-/// derruba a tela: o gráfico sai sem marcadores.
+/// Events of an app within the window, for the chart markers. A read failure does not break the screen: the
+/// chart comes out without markers.
 pub async fn window_events(
     state: &PanelState,
     session: &Session,
@@ -221,7 +222,7 @@ pub async fn window_events(
         .unwrap_or_default()
 }
 
-/// Os últimos eventos do app (a lista da Visão), do mais novo para o mais antigo.
+/// The app's last events (the Overview list), from newest to oldest.
 pub async fn recent_events(state: &PanelState, session: &Session, name: &str) -> Vec<EventView> {
     if state.demo {
         let mut events = demo::events(name);
@@ -248,7 +249,7 @@ pub async fn recent_events(state: &PanelState, session: &Session, name: &str) ->
         .unwrap_or_default()
 }
 
-/// O último evento relevante de cada app, por nome, para a Frota.
+/// The last notable event of each app, by name, for the Fleet.
 pub async fn fleet_summary(state: &PanelState, session: &Session) -> HashMap<String, EventView> {
     let rows = if state.demo {
         demo::events_summary().apps
@@ -325,7 +326,7 @@ pub async fn events(
     })
 }
 
-/// Marcadores prontos para o template, ou vazio sem eventos.
+/// Markers ready for the template, or empty without events.
 pub fn strip(events: &[EventView], window_secs: u64) -> EventStrip {
     crate::chart::event_strip(events, window_secs.max(60), time::OffsetDateTime::now_utc())
 }

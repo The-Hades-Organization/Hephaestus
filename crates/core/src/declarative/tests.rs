@@ -199,8 +199,8 @@ fn export_without_domain_or_github_still_round_trips() {
 fn export_keeps_aliases_and_headers_of_an_app_without_primary_domain() {
     let mut state = state();
     state.domain = None;
-    // O daemon poda os cabeçalhos para os hosts declarados (`replace_hosts`):
-    // sem o principal, só sobram regras no alias.
+    // The daemon prunes the headers to the declared hosts (`replace_hosts`): without the primary,
+    // only the rules on the alias are left.
     let rules = state.headers.remove(&domain("vps-a.example.com")).unwrap();
     state.headers.insert(domain("www.vps-a.example.com"), rules);
     let text = export(&state);

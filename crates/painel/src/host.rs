@@ -1,5 +1,5 @@
-//! O host no cabeçalho: nome, RAM e disco da raiz. Tudo lido na hora, sem cache, e qualquer
-//! leitura que falhe só some do texto.
+//! The host in the header: name, RAM and root disk. Everything is read on the spot, without cache,
+//! and any reading that fails is just left out of the text.
 
 use hephaestus_api::tr;
 use std::path::Path;
@@ -10,9 +10,9 @@ const GB: u64 = 1024 * MB;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HostInfo {
     pub name: String,
-    /// `(em uso, total)` em MB.
+    /// `(in use, total)` in MB.
     pub ram_mb: Option<(u64, u64)>,
-    /// `(em uso, total)` em GB.
+    /// `(in use, total)` in GB.
     pub disk_gb: Option<(u64, u64)>,
 }
 
@@ -27,7 +27,7 @@ impl HostInfo {
         }
     }
 
-    /// Linha do cabeçalho no desktop: `vps-b · RAM 412/957 MB · disco 18/45 GB`.
+    /// Header line on desktop: `vps-b · RAM 412/957 MB · disk 18/45 GB`.
     pub fn line(&self) -> String {
         let mut parts = vec![self.name.clone()];
         if let Some((used, total)) = self.ram_mb {
@@ -46,14 +46,14 @@ impl HostInfo {
     }
 }
 
-/// Tempo ligado do host, em segundos (`/proc/uptime`).
+/// Uptime of the host, in seconds (`/proc/uptime`).
 pub fn uptime_secs() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/uptime").ok()?;
     let seconds: f64 = text.split_whitespace().next()?.parse().ok()?;
     Some(seconds as u64)
 }
 
-/// Memória residente do próprio processo, em MB (`VmRSS` de `/proc/self/status`).
+/// Resident memory of the process itself, in MB (`VmRSS` of `/proc/self/status`).
 pub fn own_rss_mb() -> Option<u64> {
     let text = std::fs::read_to_string("/proc/self/status").ok()?;
     let kb: u64 = text
@@ -66,7 +66,7 @@ pub fn own_rss_mb() -> Option<u64> {
     Some(kb / 1024)
 }
 
-/// `7 d 3 h`, `3 h 12 min` ou `12 min`: duas unidades no máximo, a maior primeiro.
+/// `7 d 3 h`, `3 h 12 min` or `12 min`: two units at most, the largest first.
 pub fn duration_text(seconds: u64) -> String {
     let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
     if days > 0 && hours == 0 {
@@ -91,7 +91,7 @@ fn read_name() -> String {
         .unwrap_or_else(|| "host".to_string())
 }
 
-/// RAM em uso = `MemTotal - MemAvailable`, em MB.
+/// RAM in use = `MemTotal - MemAvailable`, in MB.
 pub fn parse_meminfo(text: &str) -> Option<(u64, u64)> {
     let field = |key: &str| {
         text.lines()

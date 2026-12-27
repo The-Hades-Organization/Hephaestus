@@ -1,4 +1,4 @@
-//! Recusa de ação destrutiva sem confirmação, vinda do servidor MCP.
+//! Refusal of a destructive action without confirmation, coming from the MCP server.
 
 use hephaestus_api::ControlAction;
 use hephaestus_api::tr;
@@ -10,11 +10,11 @@ use crate::authz::PERM_APP_MANAGE;
 use crate::error::CoreError;
 
 impl Manager {
-    /// Grava na trilha que `caller` tentou `action` em `name` sem confirmar e foi recusado.
+    /// Writes to the trail that `caller` tried `action` on `name` without confirming and was refused.
     ///
-    /// Passa pela mesma checagem de `control_app`: quem não enxerga a app recebe 404 e quem não pode
-    /// geri-la, 403, sem registro de recusa (o que o Strig já audita como negação). A operação
-    /// gravada é a que se tentou, com resultado `invalid_request`.
+    /// It goes through the same check as `control_app`: a caller who cannot see the app gets 404
+    /// and one who cannot manage it gets 403, with no refusal record (Strig already audits that as
+    /// a denial). The recorded operation is the one that was tried, with outcome `invalid_request`.
     pub fn record_refusal(
         &self,
         caller: &Caller,
@@ -36,7 +36,7 @@ impl Manager {
             },
         );
         match outcome {
-            // A recusa é o resultado esperado: o registro foi gravado.
+            // The refusal is the expected result: the record was written.
             Ok(()) | Err(CoreError::Invalid(_)) => Ok(()),
             Err(other) => Err(other),
         }

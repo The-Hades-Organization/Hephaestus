@@ -66,7 +66,7 @@ pub enum DaemonError {
     Core(#[from] CoreError),
 }
 
-/// Sobe o daemon e só volta quando ele termina (sinal) ou falha na subida.
+/// Runs the daemon and returns only when it ends (signal) or fails at startup.
 pub fn run(config_path: &Path) -> Result<(), DaemonError> {
     let config = Config::read(config_path)?;
     if let Some(language) = config.language {
@@ -88,7 +88,7 @@ pub fn run(config_path: &Path) -> Result<(), DaemonError> {
 }
 
 fn init_logging() {
-    // `try_init`: um subscriber já instalado (testes) não é erro.
+    // `try_init`: a subscriber that is already installed (tests) is not an error.
     if tracing_subscriber::fmt()
         .json()
         .with_max_level(tracing::Level::INFO)
@@ -192,7 +192,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     .with_port_wait(PORT_WAIT)
     .with_instance_limits(config.instances.limits())
     .with_availability_retention(config.health.retention());
-    // A chave nasce na primeira subida; se o arquivo está estranho, o daemon não sobe.
+    // The key is created at the first startup; if the file looks wrong, the daemon does not start.
     let history_key = EnvHistoryKey::load_or_create(&config.env_history.key_file)?;
     manager = manager.with_env_history(Arc::new(EnvHistory::new(
         history_key,
@@ -216,7 +216,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     reconcile_apps(&state).await;
     let scheduler_state = state.clone();
     let limits = Limits {
-        // A leitura de logs pode durar `read_timeout`; a requisição não pode cortá-la antes.
+        // Reading logs can take as long as `read_timeout`; the request must not cut it before that.
         request_timeout: config
             .request_timeout()
             .max(config.logs_read_timeout() + LOGS_REQUEST_MARGIN),
@@ -244,7 +244,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
             max_body_bytes: config.peer_max_body_bytes,
         }),
     );
-    // O painel entra só no HTTP em loopback e só com usuário configurado; sem ele, 404.
+    // The panel is served only over loopback HTTP, and only with a configured user; without one, 404.
     let http_router = match panel {
         Some(panel) => http_router.merge(panel),
         None => http_router,
@@ -260,7 +260,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     );
 
     let (stop, stopped) = watch::channel(false);
-    // Só depois dos dois binds: `READY=1` quer dizer que já dá para conectar.
+    // Only after the two binds: `READY=1` means that clients can already connect.
     let notifier = notify::Notifier::from_env();
     notifier.send_logged("READY=1");
     let watchdog_task = notify::watchdog_interval_from_env()
@@ -337,8 +337,8 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     Ok(())
 }
 
-/// Apps com estado desejado `running` e unit parada sobem junto com o daemon. Falha não derruba o daemon:
-/// cada app que não subiu já está no log.
+/// Apps whose desired state is `running` and whose unit is stopped start with the daemon. A failure does not
+/// bring the daemon down: each app that did not start is already in the log.
 async fn reconcile_apps(state: &AppState) {
     match state.blocking(|manager| manager.reconcile_desired()).await {
         Ok(started) => tracing::info!(apps = ?started, "startup reconciliation done"),

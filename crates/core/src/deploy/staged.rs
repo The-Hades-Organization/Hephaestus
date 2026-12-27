@@ -1,8 +1,9 @@
-//! Troca de release sem downtime de um app de uma instância, por slots alternados `a`/`b`: a release
-//! sobe no slot parado (outra unit, outra porta), passa na saúde, a rota do Caddy muda numa única
-//! atualização, o `current` anda e o slot antigo é drenado com `SIGTERM`. O slot que entrou vira o
-//! ativo e a porta dele vira `apps.port`: não há segundo reinício. Serve ao deploy, ao rollback, ao
-//! `restart` e ao `env set --restart`. A decisão (estratégia, memória) mora em `blue_green`.
+//! Release switch without downtime for a single-instance app, through alternating slots `a`/`b`:
+//! the release starts on the idle slot (another unit, another port), passes health, the Caddy route
+//! changes in a single update, `current` moves and the old slot is drained with `SIGTERM`. The slot
+//! that came in becomes the active one and its port becomes `apps.port`: there is no second
+//! restart. Used by the deploy, the rollback, `restart` and `env set --restart`. The decision
+//! (strategy, memory) lives in `blue_green`.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -22,23 +23,25 @@ use crate::layout::AppLayout;
 use crate::manager::{Manager, now_ms};
 use crate::systemd::{SlotUnit, render_slot_unit, slot_unit_name};
 
-/// Passo entre duas sondas do slot novo depois da troca da rota, e da contagem de conexões.
+/// Step between two probes of the new slot after the route switch, and of the connection count.
 const POLL: Duration = Duration::from_millis(250);
-/// A última amostra de conexões sai a esta distância do fim do prazo (o systemd mata no prazo).
+/// The last connection sample is taken this long before the end of the deadline (systemd kills at
+/// the deadline).
 const FINAL_SAMPLE_MARGIN: Duration = Duration::from_millis(100);
-/// Folga de `TimeoutStopSec` além da drenagem, para o systemd não matar antes do prazo medido.
+/// Slack of `TimeoutStopSec` beyond the drain, so systemd does not kill before the measured
+/// deadline.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
-/// Quem pediu a troca e a versão que vai ao ar, para os eventos de etapa.
+/// Who asked for the switch and the version that goes live, for the step events.
 pub(crate) struct Stage {
     pub(crate) version: Version,
     pub(crate) actor: Option<String>,
-    /// `true`: o `current` anda para `version` quando a troca é confirmada (deploy e rollback).
-    /// `false`: reinício da release atual (restart e env), com os links como estão.
+    /// `true`: `current` moves to `version` when the switch is confirmed (deploy and rollback).
+    /// `false`: restart of the current release (restart and env), with the links as they are.
     pub(crate) move_current: bool,
 }
 
-/// Etapas da troca, uma linha por etapa, para a trilha de auditoria.
+/// Steps of the switch, one line per step, for the audit trail.
 #[derive(Default)]
 pub(crate) struct Trail(Vec<String>);
 
@@ -57,7 +60,7 @@ impl Trail {
 }
 
 impl Manager {
-    /// Reúne os fatos do app e pergunta ao planejador puro como a troca deve ser feita.
+    /// Gathers the app's facts and asks the pure planner how the switch should be done.
     pub(crate) fn plan_deploy(
         &self,
         runtime: &DeployRuntime,
@@ -80,7 +83,8 @@ impl Manager {
         }))
     }
 
-    /// Porta do slot parado: a guardada, ou uma nova da faixa de instâncias, gravada de uma vez.
+    /// Port of the idle slot: the stored one, or a new one from the instance range, written at
+    /// once.
     fn standby_port(&self, app: &App) -> Result<u16, CoreError> {
         if let Some(port) = self.db.standby_port(&app.name)? {
             return Ok(port);
@@ -98,9 +102,9 @@ impl Manager {
         Ok(port)
     }
 
-    /// Sobe a release no slot parado, troca a rota, vigia, confirma (links, slot, boot) e drena o
-    /// slot antigo. Falha em qualquer passo antes da confirmação deixa rota, `current`, slot e
-    /// unit antiga como estavam; o resultado diz o motivo.
+    /// Starts the release on the idle slot, switches the route, watches, confirms (links, slot,
+    /// boot) and drains the old slot. A failure at any step before the confirmation leaves the
+    /// route, `current`, the slot and the old unit as they were; the result gives the reason.
     pub(crate) fn switch_slot(
         &self,
         runtime: &DeployRuntime,
@@ -283,8 +287,8 @@ impl Manager {
         Ok((activation, trail))
     }
 
-    /// Passo atômico da confirmação: os links andam, o banco troca o slot (e `apps.port`) e o
-    /// boot passa para a unit nova. Qualquer falha desfaz o que já andou.
+    /// Atomic confirmation step: the links move, the database switches the slot (and `apps.port`)
+    /// and boot goes to the new unit. Any failure undoes what has already moved.
     fn confirm(
         &self,
         app: &App,
@@ -327,7 +331,7 @@ impl Manager {
             .to_string());
         }
         if let Err(error) = self.sync_boot(old.1, DesiredState::Stopped) {
-            // A antiga vai parar de qualquer jeito; no boot a unit nova já está habilitada.
+            // The old one is going to stop anyway; at boot the new unit is already enabled.
             tracing::warn!(app = %app.name, error = %error, "could not disable the old unit");
         }
         Ok(())
@@ -350,7 +354,7 @@ impl Manager {
         }
     }
 
-    /// A release nova não chegou a receber tráfego: nada mudou para o usuário.
+    /// The new release never received traffic: nothing changed for the user.
     fn untouched(&self, layout: &AppLayout, reason: String) -> Activation {
         Activation {
             outcome: DeployOutcome::RolledBack,
@@ -362,8 +366,8 @@ impl Manager {
         }
     }
 
-    /// A saúde do slot novo caiu depois da troca da rota (ou a confirmação falhou): a rota volta
-    /// para o slot antigo, ainda de pé, e o novo para.
+    /// The health of the new slot dropped after the route switch (or the confirmation failed): the
+    /// route goes back to the old slot, still up, and the new one stops.
     fn back_to_old(
         &self,
         app: &App,
@@ -378,7 +382,8 @@ impl Manager {
                 reason
             }
             Err(error) => {
-                // A rota segue no slot novo: parar a unit dele a deixaria sem resposta.
+                // The route is still on the new slot: stopping its unit would leave the route
+                // without an answer.
                 tracing::error!(app = %app.name, error = %error, "could not give the route back to the previous release");
                 tr!(
                     "{reason}; the route did not go back to the previous release",
@@ -396,7 +401,8 @@ impl Manager {
         }
     }
 
-    /// Grava a unit do slot e a inicia; espera porta (sem `health_url`) e saúde.
+    /// Writes the slot's unit and starts it; waits for the port (without `health_url`) and for
+    /// health.
     #[allow(clippy::too_many_arguments)]
     fn start_slot(
         &self,
@@ -462,7 +468,8 @@ impl Manager {
             })
     }
 
-    /// Sonda o slot novo a cada passo durante `window`; uma falha já conta. Ao menos uma sonda.
+    /// Probes the new slot at every step during `window`; a single failure counts. At least one
+    /// probe.
     fn watch_slot(
         &self,
         runtime: &DeployRuntime,
@@ -482,9 +489,9 @@ impl Manager {
         }
     }
 
-    /// Drena o slot antigo: refaz a unit com o `TimeoutStopSec` do prazo atual, conta as conexões,
-    /// manda `SIGTERM` (`stop`) e espera a unit sair. O systemd mata no prazo; o que ainda estava
-    /// aberto nesse instante é o que o prazo cortou.
+    /// Drains the old slot: rewrites the unit with the `TimeoutStopSec` of the current deadline,
+    /// counts the connections, sends `SIGTERM` (`stop`) and waits for the unit to exit. Systemd
+    /// kills at the deadline; what was still open at that moment is what the deadline cut.
     fn drain_slot(&self, runtime: &DeployRuntime, target: &DrainTarget<'_>) -> DrainReport {
         let DrainTarget {
             app,
@@ -560,8 +567,9 @@ impl Manager {
         }
     }
 
-    /// Para a unit do slot (sobra de um deploy interrompido também sai). Melhor esforço, com log:
-    /// nada aqui pode derrubar o deploy. O arquivo da unit fica: o próximo ciclo o regrava.
+    /// Stops the slot's unit (a leftover of an interrupted deploy goes too). Best effort, with a
+    /// log: nothing here can bring the deploy down. The unit file stays: the next cycle rewrites
+    /// it.
     fn discard_slot(&self, app: &AppName, unit: &str) {
         if let Err(error) = self.services.stop(unit) {
             tracing::warn!(app = %app, error = %error, "could not stop the slot's unit");
@@ -574,7 +582,8 @@ impl Manager {
         }
     }
 
-    /// Grava o evento de uma etapa na linha do tempo. Uma falha aqui vira log: o deploy segue.
+    /// Writes the event of a step to the timeline. A failure here becomes a log line: the deploy
+    /// goes on.
     fn record_stage(&self, app: &App, stage: &Stage, kind: EventKind, detail: String) {
         let at_ms = match now_ms(&self.clock) {
             Ok(at_ms) => at_ms,
@@ -599,7 +608,7 @@ impl Manager {
     }
 }
 
-/// O slot que sai do ar e o prazo que ele tem.
+/// The slot that goes down and the deadline it has.
 struct DrainTarget<'a> {
     app: &'a App,
     layout: &'a AppLayout,
@@ -618,8 +627,8 @@ fn count_text(count: Option<u32>) -> String {
     count.map_or_else(|| "?".to_string(), |count| count.to_string())
 }
 
-/// Espera até a próxima amostra de conexões: o passo normal, mas encurtado para que uma amostra
-/// caia pouco antes do fim do prazo, que é o que `connections_cut` conta.
+/// Waits until the next connection sample: the normal step, but shortened so that one sample falls
+/// just before the end of the deadline, which is what `connections_cut` counts.
 fn next_sample_wait(elapsed: Duration, deadline: Duration) -> Duration {
     let final_at = deadline.saturating_sub(FINAL_SAMPLE_MARGIN);
     match final_at.checked_sub(elapsed) {

@@ -1,5 +1,6 @@
-//! As telas globais: Bancos, Acessos e Sistema. Toda leitura passa pelo `Manager`, que decide o acesso;
-//! o que o chamador não pode ver some da tela ou vira o estado "sem permissão", nunca um erro seco.
+//! The global screens: Databases, Access and System. Every read goes through the `Manager`, which
+//! decides access; what the caller cannot see is left out of the screen or becomes the "no
+//! permission" state, never a bare error.
 
 use askama::Template;
 use axum::extract::{Query, State};
@@ -26,7 +27,7 @@ fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     })
 }
 
-/// Tamanho legível em KB, MB ou GB.
+/// Readable size in KB, MB or GB.
 pub fn size_text(bytes: u64) -> String {
     const KB: u64 = 1024;
     const MB: u64 = KB * 1024;
@@ -38,7 +39,7 @@ pub fn size_text(bytes: u64) -> String {
     }
 }
 
-/// "há 7 h", "há 2 dias" ou "agora" a partir de um instante ISO 8601 em UTC.
+/// "7 h ago", "2 days ago" or "now" from an ISO 8601 time in UTC.
 fn ago(iso: &str, now: OffsetDateTime) -> String {
     let Some(at) = crate::screens::parse_time(iso) else {
         return String::new();
@@ -55,7 +56,8 @@ fn ago(iso: &str, now: OffsetDateTime) -> String {
     }
 }
 
-/// "2026-11-23 04:12 UTC" (dia primeiro em português) a partir de um instante ISO 8601; sem leitura possível, o texto original.
+/// "2026-11-23 04:12 UTC" (day first in Portuguese) from an ISO 8601 time; the original text if it
+/// cannot be parsed.
 pub fn when_text(iso: &str) -> String {
     crate::screens::parse_time(iso).map_or_else(
         || iso.to_string(),
@@ -70,14 +72,14 @@ pub fn when_text(iso: &str) -> String {
     )
 }
 
-// ---- bancos ----
+// ---- databases ----
 
 struct BankRow {
     app: String,
     database: String,
     size: String,
     backup: String,
-    /// Sem backup, ou o último passou de um dia e meio: a linha pede atenção.
+    /// No backup, or the last one is more than a day and a half old: the row asks for attention.
     stale: bool,
 }
 
@@ -88,7 +90,7 @@ struct BanksPage {
     rows: Option<Vec<BankRow>>,
 }
 
-/// Mais que isto sem backup agendado é sinal de que o agendador parou.
+/// Longer than this without a scheduled backup is a sign that the scheduler stopped.
 const BACKUP_STALE_HOURS: i64 = 36;
 
 fn bank_row(app: String, view: &DatabaseView, now: OffsetDateTime) -> BankRow {
@@ -115,7 +117,8 @@ fn bank_row(app: String, view: &DatabaseView, now: OffsetDateTime) -> BankRow {
     }
 }
 
-/// Os bancos de todos os apps que o chamador lê. `None` quando o Postgres não está nesta versão.
+/// The databases of all the apps that the caller can read. `None` when managed Postgres
+/// is not available on this host.
 pub async fn banks(
     State(state): State<PanelState>,
     session: Session,
@@ -130,7 +133,7 @@ pub async fn banks(
                 for app in backend.list_apps(&caller)? {
                     match backend.get_database(&caller, &app.name) {
                         Ok(view) => found.push((app.name, view)),
-                        // App sem banco ainda: fora da lista.
+                        // App without a database yet: not in the list.
                         Err(CoreError::NotFound) => {}
                         Err(CoreError::Unavailable(_) | CoreError::Conflict(_)) => return Ok(None),
                         Err(error) => return Err(error),
@@ -152,7 +155,7 @@ pub async fn banks(
     })
 }
 
-// ---- acessos ----
+// ---- access ----
 
 struct GrantRow {
     subject: String,
@@ -173,7 +176,7 @@ struct AccessPage {
     actor: String,
     interface: String,
     roles: String,
-    /// `None`: o usuário não tem `grants.read`.
+    /// `None`: the user does not have `grants.read`.
     grants: Option<Vec<GrantRow>>,
     assignments: Vec<Assignment>,
 }
@@ -218,7 +221,7 @@ pub async fn access(
         state
             .blocking(move |manager| {
                 let who = manager.whoami(&caller)?;
-                // Sem `grants.read` a lista some; o resto da tela continua.
+                // Without `grants.read` the list is left out; the rest of the screen stays.
                 let list = match manager.list_grants(&caller) {
                     Ok(list) => Some(list),
                     Err(CoreError::Forbidden) => None,
@@ -245,12 +248,12 @@ pub async fn access(
     })
 }
 
-// ---- sistema ----
+// ---- system ----
 
 struct Fact {
     label: &'static str,
     value: String,
-    /// `Some(true)` ok, `Some(false)` problema, `None` neutro.
+    /// `Some(true)` ok, `Some(false)` problem, `None` neutral.
     mark: Option<bool>,
 }
 
@@ -261,10 +264,10 @@ struct SystemPage {
     host: Vec<Fact>,
     daemon: Vec<Fact>,
     services: Vec<Fact>,
-    /// A série do daemon só existe com `system.read`.
+    /// The daemon's series only exists with `system.read`.
     charts: Option<chart::Charts>,
     range: &'static str,
-    /// O pico de memória passou de 80% do `MemoryMax`.
+    /// The memory peak went over 80% of `MemoryMax`.
     peak_warning: bool,
     peak_text: String,
 }
@@ -279,7 +282,8 @@ fn pct(ratio: f64) -> String {
     format!("{:.0}%", ratio * 100.0)
 }
 
-/// Os fatos do daemon vindos do amostrador próprio, no lugar dos dois que o painel lia sozinho.
+/// The daemon's facts from its own sampler, in place of the two that the panel used to read by
+/// itself.
 fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
     let mut facts = vec![
         Fact {
@@ -347,7 +351,7 @@ fn peak_text(status: &DaemonStatus) -> String {
     }
 }
 
-/// Carga do host em 1, 5 e 15 minutos (`/proc/loadavg`).
+/// Host load over 1, 5 and 15 minutes (`/proc/loadavg`).
 fn load_text() -> Option<String> {
     let text = std::fs::read_to_string("/proc/loadavg").ok()?;
     let mut parts = text.split_whitespace();
@@ -421,7 +425,8 @@ pub async fn system(
             mark: None,
         });
     }
-    // Sem `system.read` (ou com erro) a seção cai nos dois fatos que o painel lê do próprio processo.
+    // Without `system.read` (or on error) the section falls back to the two facts that the panel
+    // reads from its own process.
     let status = if state.demo {
         Some(demo::daemon(range))
     } else {

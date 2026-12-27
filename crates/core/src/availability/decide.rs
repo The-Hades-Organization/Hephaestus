@@ -1,21 +1,21 @@
-//! A regra de transição entre estados, pura: sem banco, sem relógio, sem rede.
+//! The transition rule between states, pure: no database, no clock, no network.
 
 use hephaestus_api::{AvailabilityState, CheckResult};
 
 use super::{CheckOutcome, StoredState};
 
-/// O que fazer com o estado depois de uma checagem.
+/// What to do with the state after a check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decision {
     pub state: AvailabilityState,
     pub consecutive_failures: u32,
-    /// O estado mudou e a mudança vira uma transição registrada.
+    /// The state changed and the change becomes a recorded transition.
     pub changed: bool,
 }
 
-/// Uma checagem que passa leva a `healthy` de imediato. Uma que falha só leva a `unhealthy` depois
-/// de `failure_threshold` falhas seguidas: antes disso o estado anterior se mantém (um app que
-/// reinicia falha uma ou duas vezes e não é incidente). App parado vai a `stopped`.
+/// A check that passes leads to `healthy` right away. One that fails only leads to `unhealthy`
+/// after `failure_threshold` failures in a row: before that the previous state holds (an app that
+/// restarts fails once or twice and is not an incident). A stopped app goes to `stopped`.
 pub fn decide(
     previous: Option<&StoredState>,
     outcome: &CheckOutcome,
@@ -34,8 +34,8 @@ pub fn decide(
                 (before, failures)
             }
         }
-        // `CheckResult` é `non_exhaustive`: resultado novo sem regra aqui mantém o estado e
-        // não conta como falha, para não inventar um incidente.
+        // `CheckResult` is `non_exhaustive`: a new result without a rule here keeps the state and
+        // does not count as a failure, so as not to invent an incident.
         _ => (before, failures_before),
     };
     Decision {

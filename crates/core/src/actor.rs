@@ -10,9 +10,9 @@ pub enum Interface {
     Cli,
     Panel,
     Mcp,
-    /// Painel de outro host, pela rota de par.
+    /// Panel of another host, through the peer route.
     Peer,
-    /// Webhook do GitHub, autenticado por HMAC.
+    /// GitHub webhook, authenticated by HMAC.
     Webhook,
     System,
 }
@@ -30,27 +30,26 @@ impl Interface {
     }
 }
 
-/// Quem age, no formato da auditoria: `cli:<usuário do SO>`, `panel:<usuário>`, `mcp:<nome do token>`
-/// ou `system`.
+/// Who acts, in the audit format: `cli:<OS user>`, `panel:<user>`, `mcp:<token name>` or `system`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Actor {
     Cli(String),
     Panel(String),
     Mcp(String),
-    /// `peer:<host de origem>/<usuário do painel>`. O host é o nome do token de par (decidido pelo
-    /// servidor); o usuário é o que o painel de origem declara. O papel vem do token, nunca do
-    /// SQLite, e nunca passa de `operator`.
+    /// `peer:<origin host>/<panel user>`. The host is the name of the peer token (decided by the server); the
+    /// user is what the origin panel declares. The role comes from the token, never from SQLite, and never
+    /// goes above `operator`.
     Peer {
         host: String,
         user: String,
         role: PeerRole,
     },
-    /// `github:<dono>/<repo>`: o repositório que assinou o webhook.
+    /// `github:<owner>/<repo>`: the repository that signed the webhook.
     Github(String),
     System,
 }
 
-/// Papel que o token de par concede. Não existe `Admin`: um par nunca gere grants nem env.
+/// Role that the peer token grants. There is no `Admin`: a peer never manages grants or env.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PeerRole {
     #[default]
@@ -59,7 +58,7 @@ pub enum PeerRole {
 }
 
 impl PeerRole {
-    /// O nome do papel no catálogo do Strig.
+    /// The name of the role in the Strig catalog.
     pub const fn role_name(self) -> &'static str {
         match self {
             Self::Reader => crate::authz::ROLE_READER,
@@ -155,7 +154,7 @@ impl fmt::Display for Actor {
     }
 }
 
-/// Quem chama e em que requisição, para a auditoria e os logs.
+/// Who calls and in which request, for the audit trail and the logs.
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub actor: Actor,
@@ -205,7 +204,7 @@ mod tests {
     fn peer_actor_rejects_bad_labels_and_is_not_parseable() {
         assert!(Actor::peer("a/b", "u", PeerRole::Reader).is_err());
         assert!(Actor::peer("h", "", PeerRole::Reader).is_err());
-        // Sem caminho para grants ou papéis atribuídos a um par.
+        // No way to assign grants or roles to a peer.
         assert!(Actor::parse("peer:vps-b/alice").is_err());
     }
 

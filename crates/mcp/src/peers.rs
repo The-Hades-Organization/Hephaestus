@@ -1,8 +1,8 @@
-//! O parâmetro `host` das ferramentas de leitura: a mesma ferramenta roda contra a API de um par.
+//! The `host` parameter of the read tools: the same tool runs against a peer's API.
 //!
-//! O servidor escolhe o gateway antes de executar a ferramenta, então nenhuma ferramenta sabe de
-//! pares. Só leitura passa por aqui; quem decide o acesso e audita é o daemon do par, com o papel do
-//! token de par configurado.
+//! The server picks the gateway before running the tool, so no tool knows about peers. Only reads
+//! go through here; the one that decides access and audits is the peer's daemon, with the role of
+//! the configured peer token.
 
 use std::sync::Arc;
 
@@ -13,10 +13,10 @@ use serde_json::Value;
 
 use crate::gateway::{ApiReply, ApiRequest, Gateway};
 
-/// Nome do argumento que escolhe o host de uma ferramenta de leitura.
+/// Name of the argument that picks the host of a read tool.
 pub const HOST_ARGUMENT: &str = "host";
 
-/// Os pares conhecidos por este servidor e o usuário que a trilha do par registra como origem.
+/// The peers known to this server and the user that the peer's trail records as the origin.
 #[derive(Debug)]
 pub struct PeerHosts {
     peers: Peers,
@@ -31,7 +31,7 @@ impl PeerHosts {
         }
     }
 
-    /// Gateway que fala com o par `name`; nome fora da configuração é erro de argumento.
+    /// Gateway that talks to the peer `name`; a name outside the configuration is an argument error.
     pub(crate) fn gateway(&self, name: &str) -> Result<PeerGateway, String> {
         let config = self
             .peers
@@ -45,8 +45,8 @@ impl PeerHosts {
     }
 }
 
-/// Uma chamada de leitura ao par. O cliente (token, certificado) é montado a cada chamada, dentro
-/// de uma thread de bloqueio: o arquivo de token é lido na hora e nada fica em memória entre elas.
+/// One read call to the peer. The client (token, certificate) is built on each call, inside a
+/// blocking thread: the token file is read on the spot and nothing stays in memory between calls.
 pub(crate) struct PeerGateway {
     config: hephaestus_peer::PeerConfig,
     origin_user: String,
@@ -99,7 +99,7 @@ impl Gateway for PeerGateway {
     }
 }
 
-/// Tira `host` dos argumentos (as entradas das ferramentas recusam campo desconhecido) e o devolve.
+/// Takes `host` out of the arguments (the tools' inputs refuse unknown fields) and returns it.
 pub(crate) fn take_host(args: &mut Value) -> Result<Option<String>, String> {
     let Some(map) = args.as_object_mut() else {
         return Ok(None);
@@ -115,7 +115,7 @@ pub(crate) fn take_host(args: &mut Value) -> Result<Option<String>, String> {
     }
 }
 
-/// Resolve o gateway de um par já nomeado.
+/// Resolves the gateway of an already named peer.
 pub(crate) fn gateway_for(
     hosts: Option<&Arc<PeerHosts>>,
     name: &str,

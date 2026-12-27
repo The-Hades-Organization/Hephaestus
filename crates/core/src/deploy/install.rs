@@ -1,5 +1,5 @@
-//! Instalação de uma release no disco e troca atômica dos links `current` e `previous`.
-//! Tudo que toca o disco fica aqui; a decisão de quando trocar e voltar é de `ops`.
+//! Installation of a release on disk and atomic switch of the `current` and `previous` links. Everything that
+//! touches the disk is here; `ops` decides when to switch and go back.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -11,11 +11,12 @@ use crate::layout::AppLayout;
 use crate::store::Db;
 use hephaestus_api::tr;
 
-/// Link para a release que estava no ar antes da atual; é o alvo do rollback sem versão.
+/// Link to the release that was live before the current one; it is the target of a rollback without a
+/// version.
 pub const PREVIOUS_LINK: &str = "previous";
-/// Onde o corpo do upload é gravado antes de virar release.
+/// Where the upload body is written before it becomes a release.
 pub const INCOMING_DIR: &str = ".incoming";
-/// Dados da release que a tabela não guarda.
+/// Release data that the table does not keep.
 pub const RELEASE_META_FILE: &str = "release.json";
 const DIR_MODE: u32 = 0o755;
 const BINARY_MODE: u32 = 0o755;
@@ -43,7 +44,7 @@ impl ReleaseMeta {
     }
 }
 
-/// Estado dos links antes da troca, para desfazê-la.
+/// State of the links before the switch, to undo it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwitchUndo {
     pub old_current: Option<Version>,
@@ -54,7 +55,7 @@ pub fn previous_link(layout: &AppLayout) -> PathBuf {
     layout.app_dir.join(PREVIOUS_LINK)
 }
 
-/// Diretório de uploads em andamento, criado com 0700.
+/// Directory of uploads in progress, created with 0700.
 pub fn ensure_incoming_dir(layout: &AppLayout) -> Result<PathBuf, CoreError> {
     let dir = layout.app_dir.join(INCOMING_DIR);
     fs::create_dir_all(&dir)?;
@@ -62,8 +63,8 @@ pub fn ensure_incoming_dir(layout: &AppLayout) -> Result<PathBuf, CoreError> {
     Ok(dir)
 }
 
-/// Move o binário recebido para `releases/<versão>/<app>` (0755) e grava `release.json`.
-/// A pasta nunca existe pela metade: se algo falha, ela é removida.
+/// Moves the received binary to `releases/<version>/<app>` (0755) and writes `release.json`. The directory
+/// never exists half done: if something fails, it is removed.
 pub fn install_release(
     layout: &AppLayout,
     app: &AppName,
@@ -98,7 +99,7 @@ pub fn install_release(
     Ok(dir)
 }
 
-/// Metadados gravados na instalação; releases sem o arquivo aparecem com tamanho do binário.
+/// Metadata written at installation; releases without the file show the size of the binary.
 pub fn read_meta(layout: &AppLayout, app: &AppName, version: &Version) -> ReleaseMeta {
     let fallback = || ReleaseMeta {
         size_bytes: layout
@@ -118,7 +119,7 @@ pub fn read_meta(layout: &AppLayout, app: &AppName, version: &Version) -> Releas
         .unwrap_or_else(fallback)
 }
 
-/// Aponta `link` para `target` de forma atômica: cria um link temporário e o renomeia por cima.
+/// Points `link` to `target` atomically: creates a temporary link and renames it over the old one.
 pub fn swap_link(link: &Path, target: &Path) -> Result<(), CoreError> {
     let parent = link.parent().ok_or_else(|| {
         CoreError::Internal(
@@ -144,7 +145,7 @@ pub fn swap_link(link: &Path, target: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Versão para a qual `link` aponta, se for uma release deste app.
+/// Version that `link` points to, if it is a release of this app.
 pub fn read_release_link(layout: &AppLayout, link: &Path) -> Option<Version> {
     let target = fs::read_link(link).ok()?;
     let resolved = if target.is_absolute() {
@@ -165,7 +166,7 @@ pub fn read_undo(layout: &AppLayout) -> SwitchUndo {
     }
 }
 
-/// Aponta `current` (e `previous`, quando houver) para as releases dadas.
+/// Points `current` (and `previous`, when there is one) to the given releases.
 pub fn point_links(
     layout: &AppLayout,
     current: &Version,
@@ -177,7 +178,7 @@ pub fn point_links(
     swap_link(&layout.current, &layout.release_dir(current)?)
 }
 
-/// Devolve os links ao estado de `undo`. Sem `old_current`, `current` é removido.
+/// Returns the links to the state in `undo`. Without `old_current`, `current` is removed.
 pub fn restore_links(layout: &AppLayout, undo: &SwitchUndo) -> Result<(), CoreError> {
     restore_one(layout, &previous_link(layout), undo.old_previous.as_ref())?;
     restore_one(layout, &layout.current, undo.old_current.as_ref())
@@ -198,8 +199,8 @@ fn restore_one(
     }
 }
 
-/// Releases a apagar: tudo além das `keep` mais novas, exceto as protegidas.
-/// `newest_first` vem ordenada da mais nova para a mais antiga.
+/// Releases to delete: everything beyond the `keep` newest, except the protected ones. `newest_first` is
+/// sorted from newest to oldest.
 pub fn retention_victims(
     newest_first: &[Version],
     keep: usize,
@@ -213,7 +214,7 @@ pub fn retention_victims(
         .collect()
 }
 
-/// Apaga a pasta e a linha da tabela.
+/// Deletes the directory and the table row.
 pub fn remove_release(
     layout: &AppLayout,
     db: &Db,

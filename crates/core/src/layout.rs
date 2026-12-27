@@ -1,5 +1,5 @@
-//! Layout no disco: `<raiz>/<app>/releases/<versão>/`, symlink `current` e `env` (0600).
-//! Todo caminho é montado a partir de valores validados e conferido dentro da raiz.
+//! Layout on disk: `<root>/<app>/releases/<version>/`, `current` symlink and `env` (0600). Every
+//! path is built from validated values and checked to be inside the root.
 
 use std::fs;
 use std::io::Write;
@@ -12,21 +12,21 @@ use hephaestus_api::tr;
 
 pub const ENV_FILE_MODE: u32 = 0o600;
 const DIR_MODE: u32 = 0o755;
-/// Dados do app: só o dono (`hph-<app>`) e o grupo entram.
+/// App data: only the owner (`hph-<app>`) and the group get in.
 const DATA_DIR_MODE: u32 = 0o750;
-/// Nome do diretório de dados dentro do diretório do app; fica fora de `releases/`, então um deploy
-/// ou rollback não o toca.
+/// Name of the data directory inside the app's directory; it stays outside `releases/`, so a deploy
+/// or rollback does not touch it.
 pub const DATA_DIR_NAME: &str = "data";
-/// Subdiretórios de `data/` para apps com `workdir_data` (caminhos relativos `./files`, `./logs`).
+/// Subdirectories of `data/` for apps with `workdir_data` (relative paths `./files`, `./logs`).
 pub const FILES_DIR_NAME: &str = "files";
 pub const LOGS_DIR_NAME: &str = "logs";
 
-/// Raiz dos apps, já absoluta e canônica.
+/// Root of the apps, already absolute and canonical.
 #[derive(Debug, Clone)]
 pub struct AppsRoot(PathBuf);
 
 impl AppsRoot {
-    /// Cria a raiz se não existir e a resolve. Falha cedo se o caminho não for absoluto.
+    /// Creates the root if it does not exist and resolves it. Fails early if the path is not absolute.
     pub fn open(path: &Path) -> Result<Self, CoreError> {
         if !path.is_absolute() {
             return Err(CoreError::invalid(tr(
@@ -62,7 +62,7 @@ pub struct AppLayout {
     pub releases_dir: PathBuf,
     pub current: PathBuf,
     pub env_file: PathBuf,
-    /// Diretório persistente do app, gravável por ele e preservado entre deploys.
+    /// Persistent directory of the app, writable by it and kept between deploys.
     pub data_dir: PathBuf,
 }
 
@@ -71,7 +71,7 @@ impl AppLayout {
         contain(&self.root, &self.releases_dir.join(version.as_str()))
     }
 
-    /// Cria `releases/`, `data/` (0750) e o arquivo `env` (0600, vazio) se ainda não existirem.
+    /// Creates `releases/`, `data/` (0750) and the `env` file (0600, empty) if they do not exist yet.
     pub fn create(&self) -> Result<(), CoreError> {
         fs::create_dir_all(&self.releases_dir)?;
         fs::create_dir_all(&self.data_dir)?;
@@ -92,7 +92,7 @@ impl AppLayout {
         Ok(())
     }
 
-    /// Versão para a qual `current` aponta, se for uma release deste app.
+    /// Version `current` points to, if it is a release of this app.
     pub fn current_release(&self) -> Option<Version> {
         let target = fs::read_link(&self.current).ok()?;
         let resolved = if target.is_absolute() {
@@ -107,8 +107,8 @@ impl AppLayout {
     }
 }
 
-/// Confere que `candidate` fica dentro de `root`: sem `..`, com o prefixo certo e, no trecho que já
-/// existe, sem escapar por symlink. `root` precisa ser canônica.
+/// Checks that `candidate` stays inside `root`: no `..`, with the right prefix and, in the part
+/// that already exists, without escaping through a symlink. `root` must be canonical.
 pub fn contain(root: &Path, candidate: &Path) -> Result<PathBuf, CoreError> {
     let escapes = || {
         CoreError::invalid(tr(

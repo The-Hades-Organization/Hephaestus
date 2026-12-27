@@ -1,4 +1,5 @@
-//! Erros do painel como resposta HTML: a mensagem sai do catálogo, nunca do detalhe interno.
+//! Panel errors as an HTML response: the message comes from the catalog, never from the internal
+//! detail.
 
 use askama::Template;
 use axum::http::StatusCode;
@@ -18,14 +19,14 @@ pub enum PanelError {
     /// Too many checks of this kind at the same time.
     Busy,
     Unavailable,
-    /// A operação é de uma unidade que não está nesta versão.
+    /// The operation belongs to a module that is not in this version.
     NotInstalled,
-    /// Ação pedida no modo demonstração, que é só leitura.
+    /// Action requested in demo mode, which is read-only.
     Demo,
     Internal,
-    /// A tela ou a ação só existe no host local e há um par selecionado.
+    /// The screen or the action only exists on the local host and a peer is selected.
     LocalOnly,
-    /// O par selecionado não respondeu.
+    /// The selected peer did not answer.
     PeerUnavailable,
 }
 
@@ -139,15 +140,15 @@ impl PanelError {
     }
 }
 
-/// Texto puro da mensagem, para respostas a pedidos do htmx (o htmx a coloca na região `#msg`).
+/// Plain text of the message, for answers to htmx requests (htmx puts it in the `#msg` region).
 #[derive(Clone, Copy)]
 pub struct ErrorText(pub &'static str);
 
-/// Marca da resposta de erro: deixa o roteador refazer a página com o layout logado.
+/// Mark of the error response: lets the router rebuild the page with the logged-in layout.
 #[derive(Clone, Copy)]
 pub struct ErrorKind(pub PanelError);
 
-/// Aba do cabeçalho que fica ativa na página de erro.
+/// Header tab that is active on the error page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
     Domains,
@@ -192,7 +193,8 @@ impl From<CoreError> for PanelError {
 }
 
 impl PanelError {
-    /// A página de erro com o cabeçalho dado: anônimo, ou o logado (aba ativa e Sair).
+    /// The error page with the given header: anonymous, or the logged-in one (active tab and Sign
+    /// out).
     pub fn page(self, chrome: Chrome, tab: ActiveTab) -> Response {
         let page = ErrorPage {
             chrome,
@@ -202,7 +204,7 @@ impl PanelError {
             message: self.message(),
             hint: self.hint(),
         };
-        // Se nem a página renderiza, o texto puro ainda sai.
+        // If not even the page renders, the plain text still goes out.
         let body = page.render().unwrap_or_else(|_| self.message().to_string());
         let mut response = (
             self.status(),

@@ -1,5 +1,5 @@
-//! Estratégia de deploy por app: o que o próximo deploy tenta (azul/verde ou reinício) e de onde
-//! essa escolha vem. A escolha guardada no banco vence o arquivo de configuração.
+//! Deploy strategy per app: what the next deploy tries (blue/green or restart) and where that
+//! choice comes from. The choice stored in the database wins over the configuration file.
 
 use hephaestus_api::{DeployStrategyRequest, DeployStrategyView};
 
@@ -21,7 +21,8 @@ impl Manager {
         self.strategy_view(&name)
     }
 
-    /// `strategy: None` apaga a escolha e volta ao arquivo de configuração ou ao padrão.
+    /// `strategy: None` erases the choice and goes back to the configuration file or to the
+    /// default.
     pub fn set_deploy_strategy(
         &self,
         caller: &Caller,

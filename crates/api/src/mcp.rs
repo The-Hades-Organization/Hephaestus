@@ -2,8 +2,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::ControlAction;
 
-/// Pedido de registro de uma ação destrutiva que o servidor MCP recusou por falta de `confirm`.
-/// O Hephaestus grava a recusa na trilha com o ator de quem pediu.
+/// Request to record a destructive action that the MCP server refused for lack of `confirm`.
+/// Hephaestus records the refusal in the trail with the actor of whoever asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpRefusal {

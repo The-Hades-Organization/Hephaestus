@@ -1,6 +1,6 @@
-//! Cópia do dump para fora da VPS: um comando configurado, com placeholders, rodado sem shell.
-//! O texto é dividido em argumentos antes da substituição, então um valor com espaço ou `;` nunca
-//! vira outro argumento nem outro comando.
+//! Copy of the dump outside the VPS: a configured command, with placeholders, run without a shell.
+//! The text is split into arguments before the substitution, so a value with a space or `;` never
+//! becomes another argument or another command.
 
 use std::path::Path;
 use std::time::Duration;
@@ -22,18 +22,18 @@ const OLD_PLACEHOLDERS: [(&str, &str); 2] = [
 ];
 const KNOWN_PLACEHOLDERS: [&str; 3] = [PLACEHOLDER_FILE, PLACEHOLDER_APP, PLACEHOLDER_NAME];
 
-/// Comando de cópia já validado: `{file}` (caminho do dump), `{app}` e `{name}` (nome do
-/// arquivo no destino).
+/// Copy command already validated: `{file}` (path of the dump), `{app}` and `{name}` (name of the
+/// file at the destination).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffsiteCommand {
     program: String,
     args: Vec<String>,
 }
 
-/// Resultado da cópia de um backup.
+/// Result of copying a backup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OffsiteOutcome {
-    /// Nenhum destino configurado.
+    /// No destination configured.
     Skipped,
     Copied,
     Failed(OffsiteFailure),
@@ -93,7 +93,7 @@ impl OffsiteCommand {
         Ok(Self { program, args })
     }
 
-    /// Programa e argumentos com os placeholders trocados.
+    /// Program and arguments with the placeholders replaced.
     pub fn render(&self, file: &Path, app: &AppName, id: BackupId) -> (String, Vec<String>) {
         let file = file.to_string_lossy();
         let name = format!("{id}.dump");

@@ -1,6 +1,6 @@
-//! Gráficos das métricas, desenhados em SVG no servidor. A saída só contém números formatados e
-//! classes fixas (nada vindo de entrada externa), então é seguro inseri-la sem escape no template.
-//! Cores ficam no CSS, pelas classes `chart-*`.
+//! Metrics charts, drawn as SVG on the server. The output only holds formatted numbers and fixed
+//! classes (nothing from external input), so it is safe to insert it unescaped in the template.
+//! Colours live in the CSS, through the `chart-*` classes.
 
 use std::fmt::Write as _;
 
@@ -63,8 +63,8 @@ pub fn render(series: &MetricsSeries, memory_max_mb: u64) -> Charts {
     }
 }
 
-/// Memória da cgroup (com a linha do `MemoryMax`) e CPU do próprio daemon. Sem teto legível a
-/// linha de limite não é desenhada. Cai para a memória residente quando a cgroup não é legível.
+/// Cgroup memory (with the `MemoryMax` line) and CPU of the daemon itself. Without a readable limit
+/// the limit line is not drawn. Falls back to the resident memory when the cgroup is not readable.
 pub fn daemon_charts(status: &hephaestus_api::DaemonStatus) -> Charts {
     if status.points.is_empty() {
         return Charts {
@@ -120,7 +120,7 @@ fn y_at(value: f64, top: f64) -> f64 {
     HEIGHT - PAD - (HEIGHT - 2.0 * PAD) * clamped / top
 }
 
-/// Trechos contínuos: um ponto ausente interrompe o traço em vez de ser desenhado como zero.
+/// Continuous stretches: a missing point breaks the line instead of being drawn as zero.
 fn segments(values: &[Option<f64>], top: f64) -> Vec<Vec<(f64, f64)>> {
     let mut all = Vec::new();
     let mut current = Vec::new();
@@ -217,18 +217,18 @@ fn health_strip(series: &MetricsSeries) -> String {
     svg
 }
 
-/// Lado do quadro de cada marcador e meia-largura da forma, em unidades do `viewBox` (14 px).
+/// Side of each marker's box and half-width of the shape, in `viewBox` units (14 px).
 const MARK_BOX: f64 = 14.0;
 const MARK: f64 = 5.5;
 
-/// Item da legenda: só os tipos que aparecem na janela.
+/// Legend item: only the kinds that appear in the window.
 pub struct LegendItem {
     pub glyph: &'static str,
     pub label: &'static str,
     pub tone: &'static str,
 }
 
-/// Marcadores de eventos sobre o eixo de tempo de um gráfico.
+/// Event markers over the time axis of a chart.
 pub struct EventStrip {
     pub svg: String,
     pub count: usize,
@@ -244,8 +244,8 @@ fn window_text(secs: u64) -> String {
     }
 }
 
-/// Um marcador: um SVG pequeno de tamanho fixo, posicionado por `left` em % da largura do eixo,
-/// para que a forma não deforme quando o gráfico estica.
+/// One marker: a small SVG of fixed size, placed by `left` in % of the axis width, so that the
+/// shape does not distort when the chart stretches.
 fn marker(look: Look, percent: f64, title: &str) -> String {
     let (x, y) = (MARK_BOX / 2.0, MARK_BOX / 2.0);
     let fill = if look.hollow { " ev-hollow" } else { "" };
@@ -326,8 +326,9 @@ fn marker(look: Look, percent: f64, title: &str) -> String {
     )
 }
 
-/// Marcadores dos eventos na janela `[now - window_secs, now]`, alinhados ao eixo dos gráficos de
-/// cima. O SVG leva só rótulo e hora (o detalhe fica na lista, escapado); fora da janela, nada.
+/// Markers of the events in the window `[now - window_secs, now]`, aligned with the axis of the
+/// charts above. The SVG carries only label and time (the detail stays in the list, escaped);
+/// outside the window, nothing.
 pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) -> EventStrip {
     let window = window_secs.max(1) as f64;
     let start = now - time::Duration::seconds(i64::try_from(window_secs).unwrap_or(i64::MAX));
@@ -343,7 +344,7 @@ pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) 
             continue;
         }
         let look = look(event.kind);
-        // Mesma margem dos gráficos de cima (PAD de WIDTH), para o x alinhar com o eixo deles.
+        // Same margin as the charts above (PAD of WIDTH), so that x lines up with their axis.
         let percent = 100.0 * (PAD + (WIDTH - 2.0 * PAD) * fraction) / WIDTH;
         let title = format!("{} · {}", look.label, when_text(&event.at));
         body.push_str(&marker(look, percent, &title));
@@ -394,7 +395,7 @@ pub fn event_strip(events: &[EventView], window_secs: u64, now: OffsetDateTime) 
 const SPARK_W: f64 = 120.0;
 const SPARK_H: f64 = 28.0;
 
-/// Sparklines da linha da Frota: memória e CPU em SVG e a tira de health, cada uma com nome acessível.
+/// Sparklines of a Fleet row: memory and CPU in SVG and the health strip, each with an accessible name.
 pub struct Spark {
     pub memory: String,
     pub cpu: String,
@@ -402,9 +403,9 @@ pub struct Spark {
     pub memory_label: String,
     pub cpu_label: String,
     pub health_label: String,
-    /// Última leitura de memória, em MB; `None` sem amostra (unidade parada).
+    /// Latest memory reading, in MB; `None` without a sample (stopped unit).
     pub memory_now_mb: Option<f64>,
-    /// Última leitura de CPU, em % de um núcleo.
+    /// Latest CPU reading, in % of one core.
     pub cpu_now: Option<f64>,
 }
 
@@ -433,7 +434,7 @@ fn spark_svg(
         "<svg class=\"spark{off}\" viewBox=\"0 0 {SPARK_W} {SPARK_H}\" preserveAspectRatio=\"none\" \
          role=\"img\" aria-label=\"{label}\" focusable=\"false\">"
     );
-    // A linha tracejada do limite só existe onde há leitura para comparar com ele.
+    // The dashed limit line only exists where there is a reading to compare with it.
     if let Some(limit) = limit.filter(|_| off.is_empty()) {
         let ly = y(limit);
         let _ = write!(
@@ -461,7 +462,7 @@ fn spark_svg(
     svg
 }
 
-/// `None` quando não há amostra: a linha da Frota mostra "sem dados" em vez de um gráfico vazio.
+/// `None` when there is no sample: the Fleet row shows "no data" instead of an empty chart.
 pub fn spark(series: &MetricsSeries, memory_max_mb: u64) -> Option<Spark> {
     let count = series.points.len();
     if count == 0 {
@@ -642,7 +643,7 @@ mod tests {
     }
 }
 
-/// Gráficos da aba Saúde: barras de disponibilidade por hora e a linha de latência média.
+/// Charts of the Health tab: availability bars per hour and the average latency line.
 pub struct AvailabilityCharts {
     pub bars: String,
     pub latency: String,
@@ -726,7 +727,7 @@ mod availability_tests {
 
     #[test]
     fn event_markers_sit_at_their_share_of_the_window() {
-        // Janela de 1 h: 11:30 fica na metade do eixo.
+        // 1 h window: 11:30 falls in the middle of the axis.
         let strip = event_strip(
             &[event(EventKind::Deploy, "2026-01-01T11:30:00Z", None)],
             3600,
@@ -772,7 +773,7 @@ mod availability_tests {
         let mut seen = std::collections::HashSet::new();
         for kind in EventKind::ALL {
             let strip = event_strip(&[event(kind, "2026-01-01T11:30:00Z", None)], 3600, noon());
-            // O instante é o mesmo, então o x é igual: o que difere é a geometria e a classe.
+            // The instant is the same, so x is equal: what differs is the geometry and the class.
             let shape = strip.svg.split("</title>").nth(1).unwrap().to_string();
             assert!(seen.insert(shape), "marcador repetido em {kind:?}");
         }

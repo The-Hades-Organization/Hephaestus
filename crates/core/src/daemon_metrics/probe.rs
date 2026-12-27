@@ -1,18 +1,18 @@
-//! Leitura do próprio processo (`/proc/self`) e da cgroup em que ele roda. Tudo é opcional: uma
-//! fonte ilegível (kernel sem `memory.peak`, sem cgroup v2, `/proc` ausente) vira `None` e a
-//! amostra segue com o que houver.
+//! Reading of the process itself (`/proc/self`) and of the cgroup it runs in. Everything is optional: an
+//! unreadable source (kernel without `memory.peak`, no cgroup v2, `/proc` missing) becomes `None` and the
+//! sample goes on with what there is.
 
 use std::path::PathBuf;
 
 use crate::systemd::read_small;
 
-/// `USER_HZ` do Linux: `/proc/<pid>/stat` conta CPU em centésimos de segundo em toda arquitetura
-/// de userspace (`man 5 proc`, campos `utime` e `stime`).
+/// Linux `USER_HZ`: `/proc/<pid>/stat` counts CPU in hundredths of a second on every userspace architecture
+/// (`man 5 proc`, fields `utime` and `stime`).
 const USEC_PER_CLOCK_TICK: u64 = 10_000;
 const BYTES_PER_KIB: u64 = 1_024;
 const STAT_UTIME_FIELD: usize = 14;
 const STAT_STIME_FIELD: usize = 15;
-/// Nome do `memory.max` quando a cgroup não tem teto.
+/// Content of `memory.max` when the cgroup has no limit.
 const NO_LIMIT: &str = "max";
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub struct CgroupReading {
     pub limit_bytes: Option<u64>,
 }
 
-/// Onde ler. Os caminhos entram por parâmetro para o teste montar uma árvore falsa.
+/// Where to read. The paths come as parameters so that the test can build a fake tree.
 #[derive(Debug, Clone)]
 pub struct SelfProbe {
     proc_self: PathBuf,
@@ -46,7 +46,7 @@ impl SelfProbe {
         }
     }
 
-    /// O processo atual, na cgroup raiz configurada do daemon.
+    /// The current process, in the daemon's configured cgroup root.
     pub fn system(cgroup_root: PathBuf) -> Self {
         Self::new(PathBuf::from("/proc/self"), cgroup_root)
     }
@@ -92,13 +92,13 @@ impl SelfProbe {
     fn count_fds(&self) -> Option<u64> {
         let entries = std::fs::read_dir(self.proc_self.join("fd")).ok()?;
         let count = u64::try_from(entries.count()).ok()?;
-        // A própria listagem mantém um descritor aberto enquanto conta.
+        // The listing itself keeps one descriptor open while it counts.
         Some(count.saturating_sub(1))
     }
 }
 
-/// Valor numérico de uma linha `Campo:   123 kB` de `/proc/<pid>/status` (a unidade, se houver, fica
-/// para quem chama).
+/// Numeric value of a `Field:   123 kB` line of `/proc/<pid>/status` (the unit, if any, is left to the
+/// caller).
 fn status_field(status: &str, name: &str) -> Option<u64> {
     status
         .lines()
@@ -107,18 +107,18 @@ fn status_field(status: &str, name: &str) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
-/// `utime + stime` de `/proc/<pid>/stat`, em microssegundos. O nome do comando vem entre
-/// parênteses e pode ter espaços: os campos contam a partir do último `)`.
+/// `utime + stime` of `/proc/<pid>/stat`, in microseconds. The command name comes in parentheses and can have
+/// spaces: the fields count from the last `)`.
 fn parse_cpu_usec(stat: &str) -> Option<u64> {
     let after_comm = stat.get(stat.rfind(')')? + 1..)?;
-    // O campo 3 (`state`) é o primeiro depois do `)`; `utime` e `stime` são os campos 14 e 15 do arquivo.
+    // Field 3 (`state`) is the first after the `)`; `utime` and `stime` are fields 14 and 15 of the file.
     let fields: Vec<&str> = after_comm.split_whitespace().collect();
     let field = |index: usize| -> Option<u64> { fields.get(index.checked_sub(3)?)?.parse().ok() };
     let ticks = field(STAT_UTIME_FIELD)?.checked_add(field(STAT_STIME_FIELD)?)?;
     ticks.checked_mul(USEC_PER_CLOCK_TICK)
 }
 
-/// Caminho da cgroup v2 (`0::/system.slice/hephaestus.service`); cgroup v1 não tem a linha `0::`.
+/// cgroup v2 path (`0::/system.slice/hephaestus.service`); cgroup v1 does not have the `0::` line.
 fn own_cgroup_path(text: &str) -> Option<&str> {
     text.lines().find_map(|line| line.strip_prefix("0::"))
 }
@@ -136,7 +136,8 @@ mod tests {
     use super::*;
 
     const STATUS: &str = "Name:\thephaestus\nVmRSS:\t    4096 kB\nThreads:\t5\n";
-    // pid (comm com espaço) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime stime
+    // pid (comm with a space) state ppid pgrp session tty tpgid flags minflt cminflt majflt cmajflt utime
+    // stime
     const STAT: &str = "42 (hephaestus d) S 1 42 42 0 -1 4194304 100 0 0 0 150 50 0 0 20 0 5 0 1";
 
     #[test]

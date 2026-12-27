@@ -1,5 +1,5 @@
-//! Configuração tipada, lida uma vez na subida. Arquivo ausente ou inválido derruba o processo com
-//! uma mensagem que diz o que consertar; não há valor padrão para segredo.
+//! Typed configuration, read once at startup. A missing or invalid file stops the process with a message that
+//! says what to fix; there is no default value for a secret.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -36,7 +36,7 @@ const HTTP_PORT_MIN: u16 = 1024;
 const TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
 const PANEL_TTL_SECS_RANGE: std::ops::RangeInclusive<u64> = 60..=7 * 24 * 3_600;
 const BODY_BYTES_RANGE: std::ops::RangeInclusive<usize> = 1024..=1024 * 1024;
-/// Caracteres que o systemd interpreta numa unit: a raiz dos apps é interpolada nelas.
+/// Characters that systemd interprets in a unit: the apps root is interpolated into units.
 const UNIT_UNSAFE_CHARS: [char; 4] = ['%', '$', '"', '\\'];
 
 #[derive(Debug, thiserror::Error)]
@@ -53,20 +53,20 @@ pub enum ConfigError {
     Invalid(String),
 }
 
-/// Token de API para a interface HTTP. Só o SHA-256 fica no arquivo.
+/// API token for the HTTP interface. Only its SHA-256 is in the file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TokenConfig {
     pub name: String,
     pub kind: TokenKind,
-    /// SHA-256 do token em hexadecimal minúsculo (64 caracteres).
+    /// SHA-256 of the token in lowercase hexadecimal (64 characters).
     pub sha256: String,
-    /// Só para `kind = "peer"`: o papel que o par recebe (`reader`, o padrão, ou `operator`).
+    /// Only for `kind = "peer"`: the role the peer gets (`reader`, the default, or `operator`).
     #[serde(default)]
     pub role: Option<PeerRoleConfig>,
 }
 
-/// Papéis que um token de par pode receber. Não há `admin`: par nunca gere grants nem env.
+/// Roles that a peer token can get. There is no `admin`: a peer never manages grants or env.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerRoleConfig {
@@ -94,11 +94,11 @@ impl PeerRoleConfig {
     }
 }
 
-/// Usuário do painel web. A senha fica como hash PHC argon2 (`$argon2id$...`), nunca em claro.
+/// Web panel user. The password is stored as an argon2 PHC hash (`$argon2id$...`), never in the clear.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelUserConfig {
-    /// Vira o ator `panel:<name>`; os papéis dele são os do ator, como os de qualquer outro.
+    /// Becomes the actor `panel:<name>`; its roles are the actor's roles, as with any other actor.
     pub name: String,
     pub password_hash: String,
 }
@@ -109,31 +109,31 @@ pub struct Config {
     pub apps_root: PathBuf,
     pub state_db: PathBuf,
     pub socket_path: PathBuf,
-    /// Usuários do SO aceitos no socket, por uid (o root sempre pode entrar pelo padrão).
+    /// OS users accepted on the socket, by uid (by default root can always connect).
     pub socket_allowed_uids: Vec<u32>,
-    /// Porta HTTP em 127.0.0.1.
+    /// HTTP port on 127.0.0.1.
     pub http_port: u16,
     pub systemd_unit_dir: PathBuf,
     pub cgroup_root: PathBuf,
     pub passwd_file: PathBuf,
     pub request_timeout_secs: u64,
-    /// Teto das rotas de deploy (upload, pull, rollback); nunca fica abaixo de `request_timeout_secs`.
+    /// Limit for the deploy routes (upload, pull, rollback); never below `request_timeout_secs`.
     pub deploy_request_timeout_secs: u64,
     pub systemd_timeout_secs: u64,
     pub max_body_bytes: usize,
     pub tokens: Vec<TokenConfig>,
-    /// Rota de par: pedidos por minuto, somando todos os pares (acima disso, 429 com `Retry-After`).
+    /// Peer route: requests per minute, summed over all peers (above this, 429 with `Retry-After`).
     pub peer_rate_per_minute: u32,
-    /// Teto do corpo na rota de par (menor que o do resto: par não envia release).
+    /// Body limit on the peer route (smaller than on the others: a peer does not send releases).
     pub peer_max_body_bytes: usize,
-    /// Pares que o painel, a CLI e o MCP deste host consultam (`[[peers]]`).
+    /// Peers that this host's panel, CLI and MCP query (`[[peers]]`).
     pub peers: Vec<hephaestus_peer::PeerConfig>,
-    /// Usuários do painel web. Lista vazia: o painel não é montado (as rotas dele dão 404).
+    /// Web panel users. With an empty list the panel is not mounted (its routes return 404).
     pub panel_users: Vec<PanelUserConfig>,
-    /// Cookie de sessão com `Secure`. Só desligue atrás de HTTP puro em loopback.
+    /// Session cookie with `Secure`. Turn it off only behind plain HTTP on loopback.
     pub panel_secure_cookie: bool,
     pub panel_session_ttl_secs: u64,
-    /// Serve apps, auditoria e métricas fictícios (só leitura), marcados "dados de exemplo".
+    /// Serves fictional apps, audit trail and metrics (read-only), marked as sample data.
     pub panel_demo: bool,
     /// Language of the API messages, the panel and MCP over HTTP: `en` (the default) or `pt-BR`.
     pub language: Option<Lang>,
@@ -146,11 +146,11 @@ pub struct Config {
     pub env_history: EnvHistoryConfig,
 }
 
-/// Seção `[logs]`: leitura do journald.
+/// `[logs]` section: reading from journald.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct LogsConfig {
-    /// Teto de tempo de uma leitura de logs sem `follow`.
+    /// Time limit of a log read without `follow`.
     pub read_timeout_secs: u64,
 }
 
@@ -162,16 +162,16 @@ impl Default for LogsConfig {
     }
 }
 
-/// Seção `[instances]`: vários processos por app, com portas alocadas pelo daemon.
+/// `[instances]` section: several processes per app, with ports allocated by the daemon.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct InstancesConfig {
-    /// Teto de instâncias por app.
+    /// Maximum number of instances per app.
     pub max_per_app: u8,
-    /// Faixa de onde saem as portas das instâncias 1.. (a instância 0 mantém a porta do app).
+    /// Range for the ports of instances 1.. (instance 0 keeps the app's port).
     pub port_start: u16,
     pub port_end: u16,
-    /// Teto da soma de `MemoryMax` de todas as instâncias de todos os apps, em MiB.
+    /// Limit for the sum of `MemoryMax` over all instances of all apps, in MiB.
     pub memory_ceiling_mb: u32,
 }
 
@@ -221,11 +221,11 @@ impl InstancesConfig {
     }
 }
 
-/// Seção `[events]`: linha do tempo de eventos por app.
+/// `[events]` section: event timeline per app.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct EventsConfig {
-    /// Quanto tempo ficam os eventos no SQLite.
+    /// How long events stay in SQLite.
     pub retention_days: u64,
 }
 
@@ -254,14 +254,14 @@ impl EventsConfig {
     }
 }
 
-/// Seção `[env_history]`: versões do `env` de cada app, com os valores cifrados.
+/// `[env_history]` section: versions of each app's `env`, with encrypted values.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct EnvHistoryConfig {
-    /// Arquivo da chave (0600), criado na primeira subida se não existir. Quem perde a chave perde
-    /// os valores do histórico, não o `env` em uso.
+    /// Key file (0600), created on the first startup if it does not exist. Losing the key loses the values in
+    /// the history, not the `env` in use.
     pub key_file: PathBuf,
-    /// Versões guardadas por app.
+    /// Versions kept per app.
     pub retention_versions: u32,
 }
 
@@ -288,22 +288,22 @@ impl EnvHistoryConfig {
     }
 }
 
-/// Seção `[health]`: checagem periódica de disponibilidade dos apps.
+/// `[health]` section: periodic availability checks of the apps.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct HealthConfig {
     pub enabled: bool,
-    /// Intervalo entre rodadas.
+    /// Interval between rounds.
     pub interval_secs: u64,
-    /// Tempo máximo de cada checagem (conexão e resposta).
+    /// Maximum time of each check (connection and response).
     pub timeout_secs: u64,
-    /// Quantos apps são checados ao mesmo tempo dentro de uma rodada.
+    /// How many apps are checked at the same time within a round.
     pub concurrency: usize,
-    /// Falhas seguidas para o app virar fora do ar.
+    /// Consecutive failures before the app counts as down.
     pub failure_threshold: u32,
-    /// Quanto tempo ficam as checagens brutas.
+    /// How long the raw checks are kept.
     pub raw_retention_hours: u64,
-    /// Quanto tempo ficam os agregados horários e as transições.
+    /// How long the hourly aggregates and the transitions are kept.
     pub retention_days: u64,
 }
 
@@ -381,29 +381,29 @@ impl HealthConfig {
     }
 }
 
-/// Seção `[postgres]`: banco gerenciado nativo da máquina. Desligado por padrão.
+/// `[postgres]` section: managed database, native to the machine. Off by default.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct PostgresConfig {
     pub enabled: bool,
-    /// Superusuário de administração, acessado pelo socket local.
+    /// Administration superuser, reached through the local socket.
     pub admin_user: String,
     pub socket_dir: PathBuf,
-    /// Pasta de `psql`, `pg_dump` e `pg_restore`; ausente usa o `PATH`.
+    /// Directory of `psql`, `pg_dump` and `pg_restore`; when absent, `PATH` is used.
     pub bin_dir: Option<PathBuf>,
     pub backup_dir: PathBuf,
-    /// Hora (UTC) do backup agendado, padrão para todos os apps.
+    /// Hour (UTC) of the scheduled backup, the default for all apps.
     pub backup_hour_utc: u8,
-    /// Hora (UTC) por app, no lugar do padrão.
+    /// Hour (UTC) per app, instead of the default.
     pub app_backup_hours: BTreeMap<String, u8>,
     pub keep_daily: u32,
     pub keep_weekly: u32,
-    /// Comando de cópia externa, com `{file}`, `{app}` e `{name}`.
+    /// Offsite copy command, with `{file}`, `{app}` and `{name}`.
     pub offsite_command: Option<String>,
     pub offsite_timeout_secs: u64,
-    /// Teto de cada `psql`, `pg_dump` e `pg_restore`.
+    /// Time limit of each `psql`, `pg_dump` and `pg_restore`.
     pub command_timeout_secs: u64,
-    /// Tentativas (1 s cada) de conferir a saúde do app depois do restore.
+    /// Attempts (1 s each) to check the app's health after the restore.
     pub health_attempts: u32,
 }
 
@@ -663,7 +663,7 @@ impl Config {
 }
 
 const RELEASE_BYTES_RANGE: std::ops::RangeInclusive<u64> = 1024..=2 * 1024 * 1024 * 1024;
-/// A atual e a anterior nunca saem, então menos que duas não faria sentido.
+/// The current and the previous release are never removed, so fewer than two would make no sense.
 const RETAIN_RANGE: std::ops::RangeInclusive<usize> = 2..=100;
 const HEALTH_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
 const HEALTH_ATTEMPTS_RANGE: std::ops::RangeInclusive<u32> = 1..=120;
@@ -673,16 +673,16 @@ const MIGRATION_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
 const MIGRATION_LOCK_TIMEOUT_MS_RANGE: std::ops::RangeInclusive<u64> = 0..=600_000;
 const GITHUB_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=120;
 const GITHUB_DOWNLOAD_SECS_RANGE: std::ops::RangeInclusive<u64> = 10..=3600;
-/// Drenagem da release antiga e vigia da nova depois da troca da rota (azul/verde).
+/// Draining of the old release and watch of the new one after the route switch (blue/green).
 const DRAIN_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=300;
 const SWITCH_WATCH_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=120;
 const CADDY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=60;
-/// Espera na fila de deploy de uma app; 0 desliga a fila (o segundo deploy recebe 409 na hora).
+/// Wait in an app's deploy queue; 0 turns the queue off (the second deploy gets 409 at once).
 const QUEUE_WAIT_SECS_RANGE: std::ops::RangeInclusive<u64> = 0..=600;
 const DEPLOY_TIMEOUT_SECS_RANGE: std::ops::RangeInclusive<u64> = 1..=3600;
 const QUEUE_MAX_RANGE: std::ops::RangeInclusive<usize> = 0..=16;
 
-/// `[deploy]`: limites do ciclo de deploy e o endereço da API admin do Caddy.
+/// `[deploy]`: limits of the deploy cycle and the address of the Caddy admin API.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct DeployConfig {
@@ -701,18 +701,18 @@ pub struct DeployConfig {
     pub caddy_timeout_secs: u64,
     /// Where Caddy answers TLS on this machine, to read the certificate of each domain.
     pub caddy_tls_addr: SocketAddr,
-    /// Tempo que a release antiga segue de pé depois da troca da rota (azul/verde).
+    /// How long the old release stays up after the route switch (blue/green).
     pub drain_secs: u64,
-    /// Quanto a release nova é vigiada depois da troca; se a saúde cai, a rota volta.
+    /// How long the new release is watched after the switch; if its health fails, the route goes back.
     pub switch_watch_secs: u64,
-    /// Quanto um deploy espera na fila de uma app ocupada antes de receber 409.
+    /// How long a deploy waits in the queue of a busy app before it gets 409.
     pub queue_wait_secs: u64,
-    /// Quantos deploys podem esperar por app; acima disso, 409.
+    /// How many deploys can wait per app; above this, 409.
     pub queue_max: usize,
-    /// Timeout das chamadas à API do GitHub e do download do asset.
+    /// Timeout of the GitHub API calls and of the asset download.
     pub github_api_timeout_secs: u64,
     pub github_download_timeout_secs: u64,
-    /// `[deploy.apps.<nome>]`: saúde e migração específicas de uma app.
+    /// `[deploy.apps.<name>]`: health and migration settings of one app.
     pub apps: HashMap<String, AppDeployFile>,
 }
 
@@ -748,7 +748,7 @@ pub struct AppDeployFile {
     pub health_url: Option<String>,
     pub health_timeout_secs: Option<u64>,
     pub health_attempts: Option<u32>,
-    /// Comando de migração (argv, sem shell).
+    /// Migration command (argv, no shell).
     pub migrate: Option<Vec<String>>,
     pub migration_timeout_secs: Option<u64>,
     /// `lock_timeout` of this app's migration, in milliseconds; 0 turns off the default.
@@ -759,35 +759,35 @@ pub struct AppDeployFile {
     pub migration_lint: Option<String>,
     /// Eugene hint ids to ignore, such as `E4`.
     pub migration_lint_ignore: Vec<String>,
-    /// `[deploy.apps.<nome>.github]`: de onde puxar as releases.
+    /// `[deploy.apps.<name>.github]`: where to pull the releases from.
     pub github: Option<GithubFile>,
-    /// Balanceamento no Caddy entre as instâncias: `round_robin` (padrão), `least_conn`, `random`,
-    /// `ip_hash` ou `first`.
+    /// Load balancing in Caddy between the instances: `round_robin` (default), `least_conn`, `random`,
+    /// `ip_hash` or `first`.
     pub lb_policy: Option<String>,
-    /// Estratégia de deploy: `blue_green` ou `restart`. Sem ela, vale `blue_green` quando há
-    /// `health_url` e `restart` quando não há.
+    /// Deploy strategy: `blue_green` or `restart`. When absent, it is `blue_green` if there is a `health_url`
+    /// and `restart` if there is none.
     pub strategy: Option<String>,
-    /// Drenagem própria deste app, em segundos.
+    /// This app's own drain time, in seconds.
     pub drain_secs: Option<u64>,
 }
 
-/// Fonte de releases de uma app. Os segredos ficam em arquivos 0600, nunca no TOML.
+/// Release source of an app. The secrets are in 0600 files, never in the TOML.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct GithubFile {
-    /// `dono/nome`.
+    /// `owner/name`.
     pub repo: String,
-    /// Nome do asset, com `{tag}`, `{arch}` e `{target}`.
+    /// Asset name, with `{tag}`, `{arch}` and `{target}`.
     pub asset_pattern: String,
-    /// Arquivo de checksums publicado na release (padrão `SHA256SUMS`).
+    /// Checksums file published in the release (default `SHA256SUMS`).
     pub checksums_name: Option<String>,
-    /// Chave pública minisign (conteúdo do `.pub`); com ela a assinatura é exigida.
+    /// minisign public key (contents of the `.pub` file); when set, the signature is required.
     pub minisign_public_key: Option<String>,
-    /// Token de leitura para repositório privado.
+    /// Read token for a private repository.
     pub token_file: Option<PathBuf>,
-    /// Segredo HMAC do webhook; sem ele a rota do webhook não existe para a app.
+    /// HMAC secret of the webhook; without it the webhook route does not exist for the app.
     pub webhook_secret_file: Option<PathBuf>,
-    /// Aceita também `workflow_run` concluído com sucesso.
+    /// Also accepts a `workflow_run` that completed successfully.
     #[serde(default)]
     pub webhook_workflow_run: bool,
 }
@@ -819,7 +819,8 @@ impl GithubFile {
         Ok(source)
     }
 
-    /// A fonte com os segredos lidos dos arquivos. Arquivo ausente ou aberto demais derruba a subida.
+    /// The source with its secrets read from the files. A file that is missing or has too open permissions
+    /// stops the startup.
     fn load(&self, name: &str) -> Result<GithubSource, ConfigError> {
         let mut source = self.source(name)?;
         if let Some(path) = &self.token_file {
@@ -838,7 +839,7 @@ impl GithubFile {
     }
 }
 
-/// Lê um segredo de um arquivo regular, absoluto, sem acesso de grupo/outros e não vazio.
+/// Reads a secret from a regular file with an absolute path, no group/other access and some content.
 fn read_secret(field: &str, path: &Path) -> Result<Secret, ConfigError> {
     use std::os::unix::fs::PermissionsExt;
     require_absolute(field, path)?;
@@ -984,7 +985,7 @@ impl DeployConfig {
         })
     }
 
-    /// O `health_url` de cada app que declara um. URL inválida já foi recusada na validação.
+    /// The `health_url` of each app that declares one. An invalid URL was already refused by validation.
     pub fn health_urls(&self) -> HashMap<String, LoopbackUrl> {
         self.apps
             .iter()
@@ -1163,7 +1164,7 @@ impl DeployConfig {
 }
 
 impl Config {
-    /// Com fonte github configurada, a requisição precisa caber um download inteiro.
+    /// With a GitHub source configured, the request must have time for a whole download.
     pub fn github_request_floor(&self) -> Duration {
         if self.deploy.apps.values().any(|app| app.github.is_some()) {
             Duration::from_secs(self.deploy.github_download_timeout_secs + 60)
@@ -1172,7 +1173,7 @@ impl Config {
         }
     }
 
-    /// Monta o runtime real do deploy: sonda HTTP, migração por processo e Caddy pela API admin.
+    /// Builds the real deploy runtime: HTTP probe, migration by process and Caddy through the admin API.
     pub fn deploy_runtime(&self) -> Result<Arc<DeployRuntime>, ConfigError> {
         let deploy = &self.deploy;
         let host_arch = host_arch().ok_or_else(|| {

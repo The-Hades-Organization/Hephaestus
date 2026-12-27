@@ -1,5 +1,5 @@
-//! `app.limits.set`: muda memória e CPU de um app que já existe. Reescreve as units e reinicia
-//! pelo mesmo fluxo do `restart` (sem downtime quando o plano é azul/verde).
+//! `app.limits.set`: changes memory and CPU of an app that already exists. Rewrites the units and
+//! restarts through the same flow as `restart` (without downtime when the plan is blue/green).
 
 use hephaestus_api::tr;
 use hephaestus_api::{AppView, ControlAction, DesiredState, LimitsRequest};
@@ -58,8 +58,8 @@ impl Manager {
         Ok(self.view(&self.load_app(&name)?))
     }
 
-    /// Grava, reescreve as units e, se o app deve estar no ar, reinicia para valer. Falha no
-    /// reinício deixa os limites gravados e as units novas: a próxima partida já usa os dois.
+    /// Writes, rewrites the units and, if the app should be up, restarts it so the limits take effect.
+    /// A failed restart leaves the limits stored and the units new: the next start already uses both.
     fn apply_limits(
         &self,
         caller: &Caller,

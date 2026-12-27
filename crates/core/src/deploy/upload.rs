@@ -1,5 +1,5 @@
-//! Recebimento do artefato em disco: escreve por pedaços, conta o tamanho, calcula o sha256 e para
-//! no teto. Nada do binário fica em memória; o arquivo parcial some se a sessão não terminar.
+//! Receiving the artifact on disk: writes in chunks, counts the size, computes the sha256 and stops at the
+//! cap. Nothing of the binary stays in memory; the partial file goes away if the session does not finish.
 
 use std::fs::{File, OpenOptions};
 use std::io::Write;
@@ -14,9 +14,9 @@ const PART_MODE: u32 = 0o600;
 
 #[derive(Debug)]
 pub enum UploadError {
-    /// O corpo passou do teto configurado.
+    /// The body went over the configured cap.
     TooLarge,
-    /// A conexão caiu antes do fim do corpo.
+    /// The connection dropped before the end of the body.
     Incomplete,
     Core(CoreError),
 }
@@ -27,7 +27,7 @@ impl From<std::io::Error> for UploadError {
     }
 }
 
-/// O que foi gravado: tamanho e sha256 em hexadecimal minúsculo.
+/// What was written: size and sha256 in lowercase hexadecimal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Received {
     pub size_bytes: u64,
@@ -44,7 +44,7 @@ pub struct UploadSession {
 }
 
 impl UploadSession {
-    /// Cria (ou zera) o arquivo parcial, 0600. O diretório pai já existe.
+    /// Creates (or truncates) the partial file, 0600. The parent directory already exists.
     pub fn create(path: &Path, max_bytes: u64) -> Result<Self, UploadError> {
         let file = OpenOptions::new()
             .write(true)
@@ -79,7 +79,7 @@ impl UploadSession {
         Ok(())
     }
 
-    /// Fecha o arquivo (com `fsync`) e devolve o que recebeu.
+    /// Closes the file (with `fsync`) and returns what it received.
     pub fn finish(mut self) -> Result<Received, UploadError> {
         let file = self.file.take().ok_or(UploadError::Incomplete)?;
         file.sync_all()?;
@@ -101,7 +101,7 @@ impl UploadSession {
 }
 
 impl Drop for UploadSession {
-    /// Sessão abandonada (erro, queda): o parcial não fica no disco.
+    /// Abandoned session (error, crash): the partial file does not stay on disk.
     fn drop(&mut self) {
         if !self.finished {
             self.discard();
@@ -114,7 +114,7 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
         .fold(String::with_capacity(bytes.len() * 2), |mut out, byte| {
-            // Escrever em `String` não falha.
+            // Writing to a `String` does not fail.
             let _ = write!(out, "{byte:02x}");
             out
         })

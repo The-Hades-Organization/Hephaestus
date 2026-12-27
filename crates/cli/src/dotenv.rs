@@ -1,11 +1,11 @@
-//! Leitor de arquivo `.env` (o de `env_file` do Docker Compose) para `hephaestus env import`.
+//! Reader of `.env` files (the one in Docker Compose's `env_file`) for `hephaestus env import`.
 //!
-//! Os erros dizem a linha e o motivo, nunca o conteúdo: o arquivo carrega segredos.
+//! Errors give the line and the reason, never the content: the file holds secrets.
 
 use hephaestus_api::tr;
 use std::collections::BTreeMap;
 
-/// Por que uma linha foi recusada. O texto não tem trecho do arquivo.
+/// Why a line was refused. The text has no excerpt of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     MissingEquals,
@@ -49,16 +49,16 @@ impl Reason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DotenvError {
-    /// Linha do arquivo, a partir de 1.
+    /// Line of the file, starting at 1.
     pub line: usize,
     pub reason: Reason,
 }
 
 const EXPORT_PREFIX: &str = "export ";
 
-/// Lê o texto de um `.env`: `NOME=valor`, `export NOME=valor`, comentários com `#`, aspas simples
-/// (literais) e duplas (com `\\`, `\"`, `\n`, `\r` e `\t`). Valor sem aspas termina em ` #`. Não
-/// há interpolação de `$`. Nome repetido vale pela última linha.
+/// Reads the text of a `.env`: `NAME=value`, `export NAME=value`, comments with `#`, single quotes (literal)
+/// and double quotes (with `\\`, `\"`, `\n`, `\r` and `\t`). An unquoted value ends at ` #`. There is no `$`
+/// interpolation. For a repeated name the last line wins.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, DotenvError> {
     let mut vars = BTreeMap::new();
     for (index, raw) in text.lines().enumerate() {

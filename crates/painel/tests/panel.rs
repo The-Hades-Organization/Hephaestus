@@ -1,6 +1,6 @@
-//! O painel inteiro por `tower::oneshot`: login, logout, CSRF, limite de tentativas, sessão
-//! expirada, autorização (leitor, sem papel), 404 escondido e as telas. Sem rede nem systemd: o
-//! `Manager` roda sobre SQLite em memória com um supervisor falso.
+//! The whole panel through `tower::oneshot`: login, logout, CSRF, attempt limit, expired session,
+//! authorization (reader, no role), hidden 404 and the screens. Without network or systemd: the
+//! `Manager` runs over in-memory SQLite with a fake supervisor.
 
 use std::collections::HashMap;
 use std::os::unix::fs::PermissionsExt;
@@ -65,8 +65,8 @@ impl ServiceManager for FakeServices {
     }
 }
 
-/// Três linhas de journal fixas; respeita só o `lines` do pedido. The app `noisy` has as many
-/// lines as asked for. `on_open` runs once, at the next reading.
+/// Three fixed journal lines; it honours only the `lines` of the request. The app `noisy` has as
+/// many lines as asked for. `on_open` runs once, at the next reading.
 #[derive(Default)]
 struct FakeLogs {
     on_open: OnOpen,
@@ -111,7 +111,7 @@ impl LogSource for FakeLogs {
             })
             .collect();
         if !query.follow {
-            // Como o journalctl com `--reverse`: leitura sem follow vem da mais nova para a mais antiga.
+            // Like journalctl with `--reverse`: a reading without follow comes newest first.
             tail = tail.into_iter().rev().collect();
         }
         Ok(Box::new(FakeStream(tail)))
@@ -177,7 +177,7 @@ fn harness_users(ttl: Duration, demo: bool, users: Vec<PanelUser>) -> Harness {
     build_harness(ttl, demo, users, false)
 }
 
-/// Igual ao padrão, com o histórico de env ligado (a chave nasce no diretório temporário).
+/// Same as the default, with the env history on (the key is created in the temporary directory).
 fn history_harness() -> Harness {
     let users = ["ana", "leo", "adm", "sem-papel"]
         .map(|name| PanelUser {
@@ -192,7 +192,7 @@ fn build_harness(ttl: Duration, demo: bool, users: Vec<PanelUser>, history: bool
     build_harness_with_peers(ttl, demo, users, history, &[])
 }
 
-/// `peers` são pares `(nome, url)`; o arquivo de token (0600) nasce no diretório temporário.
+/// `peers` are `(name, url)` pairs; the token file (0600) is created in the temporary directory.
 fn build_harness_with_peers(
     ttl: Duration,
     demo: bool,
@@ -307,7 +307,7 @@ async fn login(h: &Harness, user: &str, password: &str) -> Reply {
     .await
 }
 
-/// Login pelo Caddy: o socket é loopback e a origem vem no `X-Forwarded-For`.
+/// Login through Caddy: the socket is loopback and the origin comes in `X-Forwarded-For`.
 async fn login_from(h: &Harness, ip: &str, user: &str, password: &str) -> StatusCode {
     let mut request = Request::builder()
         .method(Method::POST)
@@ -323,7 +323,7 @@ async fn login_from(h: &Harness, ip: &str, user: &str, password: &str) -> Status
     send(h, request).await.status
 }
 
-/// Entra e devolve o valor do cookie (`nome=valor`).
+/// Logs in and returns the cookie value (`name=value`).
 async fn session(h: &Harness, user: &str) -> String {
     let reply = login(h, user, PASSWORD).await;
     assert_eq!(reply.status, StatusCode::SEE_OTHER, "{}", reply.body);
@@ -350,7 +350,7 @@ async fn post(h: &Harness, cookie: &str, csrf: Option<&str>, uri: &str) -> Reply
     send(h, builder.body(Body::empty()).unwrap()).await
 }
 
-/// O token CSRF vem no `hx-headers` do corpo de qualquer página autenticada.
+/// The CSRF token comes in the `hx-headers` of the body of any authenticated page.
 async fn csrf_of(h: &Harness, cookie: &str) -> String {
     let page = get(h, Some(cookie), "/").await;
     assert_eq!(page.status, StatusCode::OK);
@@ -420,8 +420,9 @@ async fn simultaneous_logins_each_get_their_own_verdict() {
     }
 }
 
-/// Nome inexistente verifica contra o hash de um usuário real; mesmo com a senha certa desse
-/// usuário o resultado é sempre negado (senão seria login com nome qualquer + senha do admin).
+/// A name that does not exist is verified against the hash of a real user; even with that user's
+/// correct password the result is always a denial (otherwise it would be a login with any name +
+/// the admin's password).
 #[tokio::test(start_paused = true)]
 async fn unknown_user_with_the_first_users_correct_password_is_denied() {
     let h = default_harness();
@@ -459,7 +460,7 @@ async fn too_many_failures_block_login_even_with_the_right_password() {
 #[tokio::test(start_paused = true)]
 async fn failures_from_one_address_do_not_lock_the_user_out_from_another() {
     let h = default_harness();
-    // Endereços do mesmo /64 são o mesmo endereço para o limite.
+    // Addresses of the same /64 are the same address for the limit.
     for n in 0..30 {
         login_from(&h, &format!("2001:db8::{n:x}"), "ana", "errada").await;
     }
@@ -559,7 +560,7 @@ async fn control_runs_through_the_manager_and_unknown_actions_are_404() {
             .status,
         StatusCode::NOT_FOUND
     );
-    // A ação ficou na trilha com o ator do painel.
+    // The action is in the trail with the panel actor.
     let audit = get(&h, Some(&cookie), "/audit").await;
     assert!(audit.body.contains("panel:ana"));
     let _ = ControlAction::Start;
@@ -583,8 +584,8 @@ async fn a_reader_can_look_but_not_act() {
     );
 }
 
-/// O cabeçalho mostra a RAM usada do host na hora, que muda entre duas requisições; o número sai da
-/// comparação e o resto da página fica.
+/// The header shows the host's RAM in use at the moment, which changes between two requests; the
+/// number is left out of the comparison and the rest of the page stays.
 fn without_live_ram(body: &str) -> String {
     let mut parts = body.split("RAM ");
     let mut out = parts.next().unwrap_or_default().to_string();
@@ -751,7 +752,7 @@ async fn env_screen_lists_names_with_redacted_values_and_edits_through_the_manag
 async fn env_needs_the_env_permission_and_hides_missing_apps() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
-    // O operador lê o app, mas `app.env` é do admin.
+    // The operator reads the app, but `app.env` belongs to the admin.
     for user in ["leo", "ana"] {
         let cookie = session(&h, user).await;
         let csrf = csrf_of(&h, &cookie).await;
@@ -1103,7 +1104,8 @@ async fn rollback_and_domain_need_the_manager_permission_and_the_unit() {
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
-    // Sem deploy configurado no Manager do teste: a tela diz que a unidade não está nesta versão.
+    // No deploy configured in the test's Manager: the screen says that the module is not in this
+    // version.
     let rollback = post_form(&h, &cookie, &csrf, "/apps/loja/rollback", "release=").await;
     assert_eq!(rollback.status, StatusCode::NOT_IMPLEMENTED);
     let domain = post_form(
@@ -1198,14 +1200,15 @@ async fn fleet_shows_the_focus_and_the_audit_trail() {
     assert!(fleet.body.contains("Audit trail"), "{}", fleet.body);
 }
 
-/// Sobe o painel numa porta local para conferir o visual no navegador:
+/// Starts the panel on a local port to check the visuals in the browser:
 /// `PAINEL_SERVE=127.0.0.1:8799 cargo test -p hephaestus-painel --test panel serve_for_screenshots -- --ignored`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "manual: serve o painel para screenshots"]
 async fn serve_for_screenshots() {
     let addr = std::env::var("PAINEL_SERVE").unwrap_or_else(|_| "127.0.0.1:8799".into());
     let demo = std::env::var("PAINEL_DEMO").is_ok_and(|v| v == "1");
-    // `PAINEL_PEERS=1`: dois pares falsos, `alfa` no ar e `beta` fora, para ver o seletor e `/hosts`.
+    // `PAINEL_PEERS=1`: two fake peers, `alfa` up and `beta` down, to see the selector and
+    // `/hosts`.
     let h = if std::env::var("PAINEL_PEERS").is_ok_and(|v| v == "1") {
         let (alive, dead) = (live_peer(), dead_peer());
         let users = ["ana", "leo", "adm", "sem-papel"]
@@ -1597,7 +1600,7 @@ async fn env_rollback_with_the_app_name_restores_that_version() {
         ok.body
     );
     let page = get(&h, Some(&cookie), "/apps/loja/env").await;
-    // v1 é a baseline, v2 tem só API_KEY, v3 acrescentou OUTRA; voltar à v2 cria a v4.
+    // v1 is the baseline, v2 has only API_KEY, v3 added OUTRA; going back to v2 creates v4.
     assert!(
         page.body.contains("/apps/loja/env/versions/4"),
         "{}",
@@ -1647,7 +1650,8 @@ async fn env_history_in_demo_mode_is_read_only() {
     assert_eq!(back.status, StatusCode::NOT_IMPLEMENTED, "{}", back.body);
 }
 
-/// Par falso em loopback: responde `/peer/v1/daemon` e `/peer/v1/apps` a quantas conexões vierem.
+/// Fake peer on loopback: answers `/peer/v1/daemon` and `/peer/v1/apps` on as many connections as
+/// come.
 fn live_peer() -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1675,7 +1679,7 @@ fn live_peer() -> String {
     url
 }
 
-/// Uma URL em que ninguém escuta.
+/// A URL where nobody listens.
 fn dead_peer() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     format!("http://{}", listener.local_addr().unwrap())
@@ -1761,7 +1765,7 @@ async fn with_a_peer_selected_local_only_screens_answer_not_implemented() {
     );
 }
 
-/// Um par que responde app, banco e backups de `web`.
+/// A peer that answers with the app, database and backups of `web`.
 fn database_peer() -> String {
     use std::io::{BufRead, BufReader, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2048,7 +2052,7 @@ async fn deploy_strategy_in_demo_mode_is_shown_but_never_written() {
     assert_eq!(write.status, StatusCode::NOT_IMPLEMENTED);
 }
 
-/// O arquivo do app `diario`, já codificado como formulário.
+/// The file of the app `diario`, already form-encoded.
 const DIARIO_FORM: &str = "config=version%20%3D%201%0A%5Bapp%5D%0Aname%20%3D%20%22diario%22%0A\
     port%20%3D%209010%0Amemory_max_mb%20%3D%2064%0Acpu_quota_percent%20%3D%2050%0A";
 

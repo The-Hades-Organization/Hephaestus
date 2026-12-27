@@ -147,7 +147,7 @@ fn without_a_ceiling_or_samples_there_is_no_ratio_and_no_warning() {
 #[test]
 fn points_are_bucketed_with_cpu_from_neighbouring_samples() {
     let db = db();
-    // 1 s de CPU em 60 s => 1,67% de um núcleo.
+    // 1 s of CPU in 60 s => 1.67% of one core.
     let mut first = sample(NOW_MS - minute_ms());
     first.cpu_usage_usec = Some(0);
     let mut second = sample(NOW_MS);

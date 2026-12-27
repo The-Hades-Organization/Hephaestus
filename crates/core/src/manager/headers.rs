@@ -1,5 +1,5 @@
-//! Cabeçalhos de resposta por domínio: grava no banco e refaz a rota no Caddy; se o Caddy
-//! recusa, o banco volta ao que era.
+//! Response headers per domain: writes to the database and rebuilds the route in Caddy; if Caddy
+//! refuses, the database goes back to what it was.
 
 use hephaestus_api::tr;
 use hephaestus_api::{HeaderList, HeaderRequest, HeaderView};
@@ -25,7 +25,8 @@ fn view_of(headers: Vec<ResponseHeader>) -> HeaderList {
     }
 }
 
-/// O host tem de ser o principal ou um alias do app: cabeçalho de host alheio nunca é aplicado.
+/// The host must be the primary or an alias of the app: a header for someone else's host is never
+/// applied.
 fn owned_host(app: &App, host: &str) -> Result<Domain, CoreError> {
     let host = Domain::parse(host)?;
     if app.domain.as_ref() == Some(&host) || app.aliases.contains(&host) {
@@ -48,7 +49,7 @@ impl Manager {
         Ok(view_of(self.db.list_headers(&name)?))
     }
 
-    /// Define o cabeçalho de um host; `value: None` manda removê-lo da resposta do app.
+    /// Sets the header of a host; `value: None` removes it from the app's response.
     pub fn set_header(
         &self,
         caller: &Caller,
@@ -77,7 +78,8 @@ impl Manager {
         self.list_headers(caller, name.as_str())
     }
 
-    /// Tira a regra do host (o cabeçalho volta a vir do app); o que não existe não é erro.
+    /// Removes the rule from the host (the header comes from the app again); one that does not
+    /// exist is not an error.
     pub fn unset_header(
         &self,
         caller: &Caller,
@@ -145,7 +147,8 @@ impl Manager {
         }
     }
 
-    /// Aplica `write` no banco, refaz a rota e, se o Caddy recusa, restaura os cabeçalhos.
+    /// Applies `write` to the database, rebuilds the route and, if Caddy refuses, restores the
+    /// headers.
     fn change_headers(
         &self,
         app: &App,

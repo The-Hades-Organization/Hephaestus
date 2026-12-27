@@ -1,6 +1,6 @@
-//! Webhook do GitHub: `POST /v1/hooks/github/{app}`. Fica fora de `authenticated_routes` porque a
-//! autenticação é a assinatura HMAC do corpo; só existe se alguma app configurou o segredo, e só no
-//! listener HTTP. A resposta sai logo (202) e o deploy roda em tarefa de fundo.
+//! GitHub webhook: `POST /v1/hooks/github/{app}`. It stays outside `authenticated_routes` because the
+//! authentication is the HMAC signature of the body; it only exists if some app configured the secret, and
+//! only on the HTTP listener. The answer goes out right away (202) and the deploy runs in a background task.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -26,27 +26,27 @@ use crate::error::ApiError;
 use crate::peer::{request_ip, too_many};
 use crate::state::AppState;
 
-/// Corpo máximo de uma entrega: o GitHub manda até 25 MiB, mas o que usamos cabe em muito menos.
+/// Largest body of a delivery: GitHub sends up to 25 MiB, but what we use fits in far less.
 pub const HOOK_BODY_MAX: usize = 1024 * 1024;
-/// Entregas com assinatura válida por app por janela. As inválidas não contam: qualquer um pode
-/// mandá-las, inclusive dos mesmos IPs do GitHub, e a cota é das entregas legítimas.
+/// Deliveries with a valid signature per app per window. The invalid ones do not count: anyone can
+/// send them, even from GitHub's own IPs, and the quota belongs to the legitimate deliveries.
 const RATE_MAX: u32 = 60;
 const RATE_WINDOW: Duration = Duration::from_secs(60);
 const DELIVERY_ID_MAX: usize = 100;
-/// Corpos lidos ao mesmo tempo, no total e por IP. O corpo vem antes de a assinatura poder ser
-/// conferida: sem teto, corpos de 1 MiB em paralelo passariam do `MemoryMax` do daemon.
+/// Bodies read at the same time, in total and per IP. The body comes before the signature can be
+/// checked: without a cap, parallel 1 MiB bodies would go over the daemon's `MemoryMax`.
 const BODIES_MAX: usize = 16;
 const BODIES_PER_IP: usize = 4;
-/// Prazo do corpo, bem menor que o do pedido, para que um corpo parado não segure a vaga; e quanto
-/// uma entrega espera por vaga, o bastante para uma volta inteira de corpos parados. Somam menos
-/// que os 10 s que o GitHub espera pela resposta.
+/// Deadline of the body, much shorter than the request's, so that a stalled body does not hold its
+/// slot; and how long a delivery waits for a slot, enough for a whole round of stalled bodies.
+/// Together they are less than the 10 s GitHub waits for the answer.
 const BODY_TIMEOUT: Duration = Duration::from_secs(4);
 const SLOT_WAIT: Duration = Duration::from_secs(5);
 const SIGNATURE_LEN: usize = "sha256=".len() + 64;
-/// O que pode ter disparado a execução cujo `workflow_run` vira deploy.
+/// What may have triggered the run whose `workflow_run` becomes a deploy.
 const TRUSTED_RUN_EVENTS: [&str; 3] = ["push", "release", "workflow_dispatch"];
 
-/// Só recebe nome de app com webhook configurado: o mapa não cresce além do que está no config.
+/// Only receives names of apps with a configured webhook: the map does not grow beyond what is in the config.
 #[derive(Default)]
 pub struct HookLimiter {
     windows: Mutex<HashMap<String, (Instant, u32)>>,
@@ -65,7 +65,7 @@ impl HookLimiter {
     }
 }
 
-/// Vagas de leitura de corpo.
+/// Slots for reading bodies.
 struct BodySlots {
     total: Arc<Semaphore>,
     by_ip: Mutex<HashMap<Option<IpAddr>, Arc<Semaphore>>>,
@@ -81,7 +81,7 @@ impl BodySlots {
 
     fn of_ip(&self, ip: Option<IpAddr>) -> Arc<Semaphore> {
         let mut by_ip = self.by_ip.lock().unwrap_or_else(|e| e.into_inner());
-        // Quem espera ou lê segura um clone; os outros já terminaram.
+        // Whoever waits or reads holds a clone; the others are done.
         by_ip.retain(|_, slots| Arc::strong_count(slots) > 1);
         Arc::clone(
             by_ip
@@ -90,7 +90,8 @@ impl BodySlots {
         )
     }
 
-    /// Espera pela vaga do IP e depois pela do total: a fila de um IP não ocupa a dos outros.
+    /// Waits for the IP's slot and then for the global one: the queue of one IP does not take up
+    /// that of the others.
     async fn acquire(&self, ip: Option<IpAddr>) -> Option<[OwnedSemaphorePermit; 2]> {
         let own = self.of_ip(ip);
         let total = Arc::clone(&self.total);
@@ -105,7 +106,7 @@ impl BodySlots {
     }
 }
 
-/// Lê o corpo com vaga, prazo e teto.
+/// Reads the body with a slot, a deadline and a size cap.
 async fn read_body(slots: &BodySlots, request: Request) -> Result<Bytes, Response> {
     let Some(_permits) = slots.acquire(request_ip(&request)).await else {
         return Err(too_many(Duration::from_secs(1)));
@@ -162,9 +163,9 @@ struct RunInfo {
 }
 
 impl RunInfo {
-    /// A execução nasceu no próprio repositório, de um evento que só quem escreve nele dispara? O
-    /// GitHub assina com o segredo do repositório também as execuções de PR de fork, em que o
-    /// `head_branch` é um nome escolhido por quem abriu a PR. Campo ausente conta como "não".
+    /// Was the run born in the repository itself, from an event that only those who write to it can
+    /// trigger? GitHub also signs with the repository's secret the runs of fork PRs, where
+    /// `head_branch` is a name chosen by whoever opened the PR. A missing field counts as "no".
     fn is_trusted(&self, repo: &str) -> bool {
         self.event
             .as_deref()
@@ -215,11 +216,12 @@ async fn receive(
     request: Request,
 ) -> Result<(StatusCode, Json<Value>), Response> {
     let headers = request.headers().clone();
-    // App sem webhook e app inexistente respondem igual: a rota não revela o que existe.
+    // An app without a webhook and an app that does not exist answer the same: the route does not
+    // reveal what exists.
     let Some(config) = state.manager().webhook_config(&app) else {
         return Err(ApiError::not_found().into_response());
     };
-    // Sem assinatura do tamanho certo o corpo nem é lido.
+    // Without a signature of the right length the body is not even read.
     if header(&headers, "x-hub-signature-256").len() != SIGNATURE_LEN {
         return Err(ApiError::unauthorized().into_response());
     }

@@ -1,6 +1,7 @@
-//! Rotas de domínio no Caddy pela API admin dele (loopback). Cada app tem uma rota com `@id`
-//! `hephaestus-<app>`: ligar um domínio troca a rota no lugar (`PATCH` no `@id`; só se ela não existe é que se acrescenta), desligar a apaga.
-//! O Caddy cuida do TLS; o servidor HTTP alvo (`srv0` por padrão) precisa existir na config dele.
+//! Domain routes in Caddy through its admin API (loopback). Each app has one route with `@id`
+//! `hephaestus-<app>`: attaching a domain replaces the route in place (`PATCH` on the `@id`; it is
+//! appended only if it does not exist), detaching deletes it. Caddy takes care of TLS; the target
+//! HTTP server (`srv0` by default) must exist in its config.
 
 use std::time::Duration;
 
@@ -18,16 +19,16 @@ const STATUS_OK: u16 = 200;
 const STATUS_MISSING: u16 = 404;
 const ACTIVE_INTERVAL: &str = "10s";
 const ACTIVE_TIMEOUT: &str = "2s";
-/// Passivo: uma instância que falha `max_fails` vezes em `fail_duration` sai da rotação até a
-/// janela passar. 502, 503 e 504 contam como falha.
-/// Sem isto o Caddy não tenta outra instância quando a escolhida recusa a conexão.
+/// Without this Caddy does not try another instance when the chosen one refuses the connection.
 const RETRY_TRY_DURATION: &str = "5s";
 const RETRY_TRY_INTERVAL: &str = "250ms";
+/// Passive check: an instance that fails `max_fails` times within `fail_duration` leaves the rotation
+/// until the window passes. 502, 503 and 504 count as a failure.
 const PASSIVE_FAIL_DURATION: &str = "30s";
 const PASSIVE_MAX_FAILS: u32 = 3;
 const PASSIVE_UNHEALTHY_STATUS: [u16; 3] = [502, 503, 504];
 
-/// Política de balanceamento entre as instâncias (`selection_policy` do Caddy).
+/// Load balancing policy between the instances (Caddy's `selection_policy`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LbPolicy {
     #[default]
@@ -64,17 +65,18 @@ impl LbPolicy {
     }
 }
 
-/// Para onde a rota de um app manda o tráfego: uma porta por instância saudável.
+/// Where the route of an app sends traffic: one port per healthy instance.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstreams {
     pub ports: Vec<u16>,
     pub policy: LbPolicy,
-    /// Caminho do health check ativo (o de `health_url` do app); sem ele só vale o passivo.
+    /// Path of the active health check (the one in the app's `health_url`); without it only the
+    /// passive one applies.
     pub health_uri: Option<String>,
 }
 
 impl Upstreams {
-    /// Rota de uma instância só, sem balanceamento.
+    /// Route to a single instance, without load balancing.
     pub fn single(port: u16) -> Self {
         Self {
             ports: vec![port],
@@ -84,11 +86,11 @@ impl Upstreams {
     }
 }
 
-/// Contrato com o Caddy. Atrás de trait para testar sem ele.
+/// Contract with Caddy. Behind a trait so it can be tested without Caddy.
 pub trait CaddyAdmin: Send + Sync {
-    /// Idempotente: deixa uma única rota `domains → upstreams` para o app (o primeiro host é o
-    /// principal, os demais são aliases). Troca a rota no lugar: o domínio nunca fica sem rota.
-    /// `headers` são os cabeçalhos de resposta por host, aplicados antes do `reverse_proxy`.
+    /// Idempotent: leaves a single route `domains → upstreams` for the app (the first host is the
+    /// primary, the others are aliases). Replaces the route in place: the domain is never without a
+    /// route. `headers` are the response headers per host, applied before the `reverse_proxy`.
     fn set_route(
         &self,
         app: &AppName,
@@ -96,7 +98,7 @@ pub trait CaddyAdmin: Send + Sync {
         upstreams: &Upstreams,
         headers: &[ResponseHeader],
     ) -> Result<(), CoreError>;
-    /// Idempotente: sem rota, não é erro.
+    /// Idempotent: having no route is not an error.
     fn remove_route(&self, app: &AppName) -> Result<(), CoreError>;
 }
 
@@ -154,7 +156,7 @@ pub struct HttpCaddy {
 }
 
 impl HttpCaddy {
-    /// `server` é o nome do servidor HTTP no Caddy: letras, dígitos, `_` e `-`.
+    /// `server` is the name of the HTTP server in Caddy: letters, digits, `_` and `-`.
     pub fn new(admin: LoopbackUrl, server: &str, timeout: Duration) -> Result<Self, CoreError> {
         let ok = !server.is_empty()
             && server
@@ -205,7 +207,8 @@ impl CaddyAdmin for HttpCaddy {
         headers: &[ResponseHeader],
     ) -> Result<(), CoreError> {
         let body = serde_json::to_vec(&route_json(app, domains, upstreams, headers))?;
-        // PATCH no `@id` troca a rota existente no lugar; só se ela não existe é que se acrescenta.
+        // PATCH on the `@id` replaces the existing route in place; it is appended only if it does
+        // not exist.
         let by_id = format!("/id/{}", route_id(app));
         let status = match self.call("PATCH", &by_id, Some(&body))? {
             STATUS_MISSING => {
@@ -269,7 +272,7 @@ mod tests {
         assert!(HttpCaddy::new(admin, "srv0", Duration::from_secs(1)).is_ok());
     }
 
-    /// Lê a requisição inteira: cabeçalhos até a linha em branco e o corpo pelo Content-Length.
+    /// Reads the whole request: headers up to the blank line and the body by Content-Length.
     fn read_request(socket: &mut std::net::TcpStream) -> String {
         let mut data = Vec::new();
         let mut chunk = [0_u8; 1024];
@@ -297,7 +300,7 @@ mod tests {
         String::from_utf8_lossy(&data).to_string()
     }
 
-    /// Caddy de mentira: responde a cada requisição com o status da fila e devolve o que viu.
+    /// Fake Caddy: answers each request with the next status of the queue and returns what it saw.
     fn fake_caddy(statuses: Vec<u16>) -> (u16, std::thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();

@@ -1,5 +1,5 @@
-//! Driver systemd atrás de um trait, para testar sem systemd. O driver D-Bus fica no daemon; aqui
-//! ficam o contrato, a geração da unit e a leitura da cgroup.
+//! systemd driver behind a trait, to test without systemd. The D-Bus driver lives in the daemon;
+//! here are the contract, the unit generation and the cgroup reading.
 
 use std::fs;
 use std::io::Read;
@@ -12,28 +12,29 @@ use hephaestus_api::tr;
 
 const UNIT_PREFIX: &str = "hephaestus-";
 const CGROUP_READ_CAP: u64 = 4096;
-/// Janela e teto de inicializações da unit: os mesmos valores padrão do systemd, escritos na unit
-/// para não depender do `DefaultStartLimit*` do host (`docs/decisions.md`).
+/// Start window and start limit of the unit: the same values as the systemd defaults, written in
+/// the unit so as not to depend on the host's `DefaultStartLimit*` (`docs/decisions.md`).
 const START_LIMIT_INTERVAL_SECS: u32 = 10;
 const START_LIMIT_BURST: u32 = 5;
-/// `TimeoutStopSec` das units que não são de slot: o app recebe `SIGTERM` e tem este prazo.
+/// `TimeoutStopSec` of the units that are not slot units: the app gets `SIGTERM` and has this long.
 pub const DEFAULT_STOP_TIMEOUT_SECS: u32 = 30;
-/// Unit guarda-chuva do PostgreSQL do host (pacote Debian/Ubuntu): `Wants=` a liga e `After=` ordena depois
-/// dos clusters, porque `postgresql@<versão>-<cluster>.service` declara `Before=postgresql.service`. Assim
-/// não se fixa o nome do cluster (`16-main`).
+/// Umbrella unit of the host's PostgreSQL (Debian/Ubuntu package): `Wants=` pulls it in and
+/// `After=` orders after the clusters, because `postgresql@<version>-<cluster>.service` declares
+/// `Before=postgresql.service`. This way the cluster name (`16-main`) is not hard-coded.
 pub const DATABASE_SERVICE: &str = "postgresql.service";
 
 pub fn unit_name(app: &crate::app::AppName) -> String {
     format!("{UNIT_PREFIX}{app}.service")
 }
 
-/// Template das instâncias 1.. do app (`hephaestus-<app>@.service`). A instância 0 segue na unit
-/// original, então um app de uma instância só nunca depende do template.
+/// Template of the app's instances 1.. (`hephaestus-<app>@.service`). Instance 0 stays on the
+/// original unit, so a single-instance app never depends on the template.
 pub fn template_unit_name(app: &crate::app::AppName) -> String {
     format!("{UNIT_PREFIX}{app}@.service")
 }
 
-/// Unit da instância `index`: a 0 é `hephaestus-<app>.service`, as demais são `hephaestus-<app>@<i>.service`.
+/// Unit of instance `index`: 0 is `hephaestus-<app>.service`, the others are
+/// `hephaestus-<app>@<i>.service`.
 pub fn instance_unit_name(app: &crate::app::AppName, index: usize) -> String {
     if index == 0 {
         unit_name(app)
@@ -42,8 +43,8 @@ pub fn instance_unit_name(app: &crate::app::AppName, index: usize) -> String {
     }
 }
 
-/// Unit do slot: o `a` é a unit original, o `b` é `hephaestus-<app>-b.service`. O deploy sem
-/// downtime sobe a release nova no slot parado e a rota passa para ele.
+/// Unit of the slot: `a` is the original unit, `b` is `hephaestus-<app>-b.service`. A deploy
+/// without downtime starts the new release in the stopped slot and the route moves to it.
 pub fn slot_unit_name(app: &crate::app::AppName, slot: crate::app::Slot) -> String {
     match slot {
         crate::app::Slot::A => unit_name(app),
@@ -51,7 +52,7 @@ pub fn slot_unit_name(app: &crate::app::AppName, slot: crate::app::Slot) -> Stri
     }
 }
 
-/// Unit da instância `index` do app, seguindo o slot ativo na instância 0.
+/// Unit of the app's instance `index`, following the active slot for instance 0.
 pub fn app_instance_unit(app: &App, index: usize) -> String {
     if index == 0 {
         slot_unit_name(&app.name, app.active_slot)
@@ -60,15 +61,15 @@ pub fn app_instance_unit(app: &App, index: usize) -> String {
     }
 }
 
-/// Subdiretório do app com um arquivo `<i>.env` por instância 1.., que leva só `PORT=`.
+/// Subdirectory of the app with one `<i>.env` file per instance 1.., which holds only `PORT=`.
 pub const INSTANCE_ENV_DIR: &str = "instances";
 
-/// Conteúdo do arquivo de porta de uma instância.
+/// Contents of the port file of an instance.
 pub fn instance_env(port: u16) -> String {
     format!("PORT={port}\n")
 }
 
-/// Estado cru de uma unit, como o systemd o devolve.
+/// Raw state of a unit, as systemd returns it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnitStatus {
     pub load_state: String,
@@ -76,7 +77,7 @@ pub struct UnitStatus {
     pub sub_state: String,
 }
 
-/// Estado observado a partir do `ActiveState`. Unit que não carregou fica `Unknown`.
+/// Observed state derived from `ActiveState`. A unit that did not load is `Unknown`.
 pub fn observed_from(status: &UnitStatus) -> ObservedState {
     if status.load_state != "loaded" {
         return ObservedState::Unknown;
@@ -96,82 +97,82 @@ pub struct ResourceUsage {
     pub cpu_usage_usec: Option<u64>,
 }
 
-/// Detalhes opcionais de uma unit: o que o painel mostra além do estado. Cada campo ausente é
-/// "indisponível", nunca zero.
+/// Optional details of a unit: what the panel shows besides the state. Each missing field means
+/// "unavailable", never zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnitDetails {
-    /// `NRestarts` do systemd.
+    /// systemd's `NRestarts`.
     pub restarts: Option<u32>,
-    /// `ExecMainStatus`: código de saída do processo principal.
+    /// `ExecMainStatus`: exit code of the main process.
     pub exit_code: Option<i32>,
-    /// `ActiveEnterTimestamp`, em milissegundos desde a época; ausente se a unit nunca ficou ativa.
+    /// `ActiveEnterTimestamp`, in milliseconds since the epoch; missing if the unit was never active.
     pub active_since_ms: Option<i64>,
-    /// O systemd recusou iniciar a unit por reinícios demais (`Result=start-limit-hit`).
+    /// systemd refused to start the unit because of too many restarts (`Result=start-limit-hit`).
     pub start_limit_hit: bool,
 }
 
-/// Contrato com o supervisor. Chamadas são síncronas e com timeout dentro do driver.
+/// Contract with the supervisor. Calls are synchronous and have a timeout inside the driver.
 pub trait ServiceManager: Send + Sync {
-    /// Grava a unit (atomicamente) e pede `daemon-reload`.
+    /// Writes the unit (atomically) and asks for `daemon-reload`.
     fn install_unit(&self, unit: &str, contents: &str) -> Result<(), CoreError>;
     fn start(&self, unit: &str) -> Result<(), CoreError>;
     fn stop(&self, unit: &str) -> Result<(), CoreError>;
     fn restart(&self, unit: &str) -> Result<(), CoreError>;
     fn status(&self, unit: &str) -> Result<UnitStatus, CoreError>;
     fn usage(&self, unit: &str) -> ResourceUsage;
-    /// Limpa o estado `failed` e o contador de limite de inicialização da unit (`reset-failed`).
-    /// Unit que não existe ou não falhou não é erro. Implementação padrão: nada a limpar.
+    /// Clears the unit's `failed` state and start limit counter (`reset-failed`). A unit that does
+    /// not exist or did not fail is not an error. Default implementation: nothing to clear.
     fn reset_failed(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// Para a unit já parada por `stop`, remove o arquivo e recarrega o systemd. Idempotente: unit
-    /// sem arquivo não é erro. Implementação padrão: nada a remover.
+    /// For a unit already stopped by `stop`, removes the file and reloads systemd. Idempotent: a
+    /// unit without a file is not an error. Default implementation: nothing to remove.
     fn remove_unit(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// Liga a unit no boot (`systemctl enable`). Idempotente. Implementação padrão: nada a ligar.
+    /// Enables the unit at boot (`systemctl enable`). Idempotent. Default implementation: nothing to enable.
     fn enable(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// Tira a unit do boot (`systemctl disable`). Idempotente, e unit sem arquivo não é erro.
-    /// Implementação padrão: nada a desligar.
+    /// Takes the unit out of the boot (`systemctl disable`). Idempotent, and a unit without a file
+    /// is not an error. Default implementation: nothing to disable.
     fn disable(&self, _unit: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    /// Contador `oom_kill` da cgroup da unit (`memory.events`); `None` se não dá para ler.
-    /// Implementação padrão: nada disponível.
+    /// `oom_kill` counter of the unit's cgroup (`memory.events`); `None` if it cannot be read.
+    /// Default implementation: nothing available.
     fn oom_kills(&self, _unit: &str) -> Option<u64> {
         None
     }
-    /// Reinícios, código de saída e "ativa desde". Implementação padrão: nada disponível.
+    /// Restarts, exit code and "active since". Default implementation: nothing available.
     fn details(&self, _unit: &str) -> UnitDetails {
         UnitDetails::default()
     }
 }
 
-/// Texto da unit de um app. Todos os valores interpolados vêm de tipos validados; os caminhos vêm da
-/// raiz da configuração, que rejeita espaço, `%`, `$`, `"` e `\` na subida.
-/// `with_database`: o app tem banco gerenciado, então a unit espera o PostgreSQL do host no boot.
+/// Text of an app's unit. Every interpolated value comes from a validated type; the paths come from
+/// the configured root, which rejects space, `%`, `$`, `"` and `\` at startup. `with_database`: the
+/// app has a managed database, so the unit waits for the host's PostgreSQL at boot.
 pub fn render_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
     render(app, layout, with_database, &UnitKind::Main)
 }
 
-/// Texto do template `hephaestus-<app>@.service`: o mesmo da unit do app (usuário, limites por
-/// instância e hardening), com a porta vinda de `instances/%i.env` em vez de `Environment=PORT`.
+/// Text of the `hephaestus-<app>@.service` template: the same as the app's unit (user, per-instance
+/// limits and hardening), with the port coming from `instances/%i.env` instead of `Environment=PORT`.
 pub fn render_template_unit(app: &App, layout: &AppLayout, with_database: bool) -> String {
     render(app, layout, with_database, &UnitKind::Template)
 }
 
-/// O que muda numa unit de slot: o binário é o da release dada (sem passar pelo link `current`,
-/// que só anda depois da troca), a porta é a do slot e `TimeoutStopSec` acompanha a drenagem.
+/// What changes in a slot unit: the binary is that of the given release (not through the `current` link,
+/// which only moves after the switch), the port is the slot's and `TimeoutStopSec` follows the drain.
 pub struct SlotUnit<'a> {
     pub release_dir: &'a Path,
     pub port: u16,
     pub stop_timeout_secs: u32,
 }
 
-/// Texto da unit de um slot: usuário, limites e hardening do app, com `[Install]` (o slot ativo
-/// sobe no boot; o parado só é habilitado depois da troca).
+/// Text of a slot's unit: the app's user, limits and hardening, with `[Install]` (the active slot
+/// starts at boot; the stopped one is only enabled after the switch).
 pub fn render_slot_unit(
     app: &App,
     layout: &AppLayout,
@@ -268,7 +269,7 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_
     )
 }
 
-/// Lê uso de memória e CPU da cgroup da unit (cgroup v2).
+/// Reads memory and CPU usage from the unit's cgroup (cgroup v2).
 #[derive(Debug, Clone)]
 pub struct CgroupReader {
     root: PathBuf,
@@ -291,14 +292,14 @@ impl CgroupReader {
 }
 
 impl CgroupReader {
-    /// Contador `oom_kill` do `memory.events` da cgroup da unit.
+    /// `oom_kill` counter from the `memory.events` of the unit's cgroup.
     pub fn oom_kills(&self, unit: &str) -> Option<u64> {
         let dir = self.root.join("system.slice").join(unit);
         read_small(&dir.join("memory.events")).and_then(|text| parse_oom_kills(&text))
     }
 }
 
-/// Extrai `oom_kill` de um `memory.events`.
+/// Extracts `oom_kill` from a `memory.events`.
 pub fn parse_oom_kills(events: &str) -> Option<u64> {
     events
         .lines()
@@ -316,7 +317,7 @@ pub(crate) fn read_small(path: &std::path::Path) -> Option<String> {
     Some(text)
 }
 
-/// Extrai `usage_usec` de um `cpu.stat`.
+/// Extracts `usage_usec` from a `cpu.stat`.
 pub fn parse_cpu_usage_usec(stat: &str) -> Option<u64> {
     stat.lines()
         .find_map(|line| line.strip_prefix("usage_usec "))

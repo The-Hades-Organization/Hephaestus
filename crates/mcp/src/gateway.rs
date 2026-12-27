@@ -1,11 +1,11 @@
-//! A porta entre as ferramentas e o daemon: cada ferramenta vira uma chamada à API `/v1`, que decide
-//! o acesso e grava a auditoria. O servidor MCP nunca toca o `Manager` nem o disco.
+//! The door between the tools and the daemon: each tool becomes a call to the `/v1` API, which
+//! decides access and writes the audit. The MCP server never touches `Manager` or the disk.
 
 use std::future::Future;
 
 use serde_json::Value;
 
-/// Uma chamada à API do daemon. O caminho é montado só pelas ferramentas, com nomes já validados.
+/// One call to the daemon's API. The path is built only by the tools, with names already validated.
 #[derive(Debug, Clone)]
 pub struct ApiRequest {
     pub method: http::Method,
@@ -13,14 +13,14 @@ pub struct ApiRequest {
     pub body: Option<Value>,
 }
 
-/// Remoção de app: o daemon espera a unit parar (até 30 s) e pode fazer um backup final do banco.
+/// App removal: the daemon waits for the unit to stop (up to 30 s) and may make a final database backup.
 pub const REMOVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(130);
 
-/// Leitura de logs: o daemon aceita até 120 s e mais 5 s de margem; o gateway espera um pouco além.
+/// Log read: the daemon accepts up to 120 s plus 5 s of slack; the gateway waits a little longer.
 pub const LOGS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(130);
 
 impl ApiRequest {
-    /// Prazo próprio da chamada, quando o padrão do transporte não serve.
+    /// The call's own deadline, when the transport's default does not fit.
     pub fn timeout(&self) -> Option<std::time::Duration> {
         let reads_logs = self.method == http::Method::GET
             && self
@@ -39,8 +39,8 @@ impl ApiRequest {
         removes_app.then_some(REMOVE_TIMEOUT)
     }
 
-    /// Corpo como vai ao fio: um `Value::String` segue cru (texto, o `hephaestus.toml`); qualquer
-    /// outro valor segue como JSON.
+    /// Body as it goes on the wire: a `Value::String` goes raw (text, the `hephaestus.toml`); any
+    /// other value goes as JSON.
     pub fn wire_body(&self) -> Option<String> {
         self.body.as_ref().map(|body| match body {
             Value::String(text) => text.clone(),
@@ -55,7 +55,7 @@ impl ApiRequest {
         }
     }
 
-    /// POST com corpo de texto cru, sem passar por JSON.
+    /// POST with a raw text body, without going through JSON.
     pub fn post_text(path: impl Into<String>, text: impl Into<String>) -> Self {
         Self::post(path, Some(Value::String(text.into())))
     }
@@ -105,11 +105,11 @@ pub struct ApiReply {
     pub body: Value,
 }
 
-/// Falha de transporte (o daemon não respondeu) vem como `Err(texto)`; erro de aplicação volta como
-/// [`ApiReply`] com o status e o corpo de erro da API.
+/// A transport failure (the daemon did not answer) comes as `Err(text)`; an application error comes
+/// back as [`ApiReply`] with the status and the API's error body.
 pub trait Gateway: Send + Sync + 'static {
-    /// `origin` são as partes da requisição HTTP que trouxe a chamada MCP, quando houver (no
-    /// transporte HTTP é de onde sai o ator já autenticado).
+    /// `origin` holds the parts of the HTTP request that brought the MCP call, when there is one
+    /// (in the HTTP transport the already authenticated actor comes from it).
     fn call(
         &self,
         origin: Option<&http::request::Parts>,

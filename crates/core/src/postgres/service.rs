@@ -1,6 +1,6 @@
-//! Casos de uso do banco gerenciado: provisionar, fazer backup (com cópia externa e retenção) e
-//! restaurar com volta ao estado anterior. Não conhece Strig nem auditoria: quem decide e registra
-//! é o `Manager`, que chama este serviço.
+//! Use cases of the managed database: provision, back up (with an external copy and retention) and
+//! restore with a way back to the previous state. It knows nothing of Strig or the audit: the one
+//! who decides and records is `Manager`, which calls this service.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -22,10 +22,10 @@ use super::runner::{CommandRunner, ProcessRunner};
 use super::secret::{OsRandom, Password, RandomSource, database_url, upgrade_legacy_url};
 use super::{CliPgAdmin, DbIdent, DbStatus, HealthProbe, PgAdmin, PostgresSettings, TcpHealth};
 
-/// Chave do env do app que recebe a conexão.
+/// Key of the app's env that receives the connection.
 pub const DATABASE_URL_KEY: &str = "DATABASE_URL";
 
-/// O dump leva dados do app: só o dono lê.
+/// The dump carries the app's data: only the owner reads it.
 const BACKUP_FILE_MODE: u32 = 0o600;
 
 fn msg_busy() -> &'static str {
@@ -49,7 +49,7 @@ fn msg_restore_rollback_failed() -> &'static str {
     )
 }
 
-/// O app que o restore para e sobe de novo.
+/// The app that the restore stops and starts again.
 #[derive(Debug, Clone, Copy)]
 pub struct RestoreTarget<'a> {
     pub name: &'a AppName,
@@ -60,7 +60,7 @@ pub struct RestoreTarget<'a> {
 #[derive(Debug)]
 pub struct BackupOutcome {
     pub entry: BackupEntry,
-    /// Backups apagados pela retenção.
+    /// Backups deleted by the retention.
     pub pruned: Vec<BackupId>,
     pub offsite: OffsiteOutcome,
 }
@@ -84,7 +84,7 @@ pub struct PostgresService {
     last_attempt: Mutex<HashMap<String, i64>>,
 }
 
-/// Marca o app como ocupado até sair do escopo.
+/// Marks the app as busy until it goes out of scope.
 struct BusyGuard<'a> {
     busy: &'a Mutex<HashSet<String>>,
     name: String,
@@ -96,7 +96,7 @@ impl Drop for BusyGuard<'_> {
     }
 }
 
-/// Um pânico com o lock preso não pode travar o banco de todos os apps: o estado é só um conjunto.
+/// A panic while holding the lock must not block the database of every app: the state is only a set.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -131,7 +131,7 @@ impl PostgresService {
         })
     }
 
-    /// Montagem de produção: `psql`/`pg_dump`/`pg_restore` reais e sonda TCP.
+    /// Production assembly: real `psql`/`pg_dump`/`pg_restore` and a TCP probe.
     pub fn system(settings: PostgresSettings) -> Result<Self, CoreError> {
         let runner: Arc<dyn CommandRunner> = Arc::new(ProcessRunner);
         let admin = Arc::new(CliPgAdmin::new(settings.clone(), Arc::clone(&runner)));
@@ -154,8 +154,9 @@ impl PostgresService {
         })
     }
 
-    /// Cria papel e banco e grava `DATABASE_URL` no env. `true` se criou algo; `false` se já estava
-    /// tudo no lugar (não troca a senha de um banco que o app já usa).
+    /// Creates role and database and writes `DATABASE_URL` to the env. `true` if it created
+    /// something; `false` if everything was already in place (it does not change the password of a
+    /// database the app already uses).
     pub fn provision(&self, name: &AppName, env_file: &Path) -> Result<bool, CoreError> {
         let _guard = self.claim(name)?;
         let ident = DbIdent::for_app(name);
@@ -163,7 +164,8 @@ impl PostgresService {
         let current_url =
             read_key(env_file, DATABASE_URL_KEY)?.filter(|url| !url.trim().is_empty());
         if current_url.is_some() && status.role_exists && status.database_exists() {
-            // App provisionado com a forma antiga da URL: regrava pela socket, com a mesma senha.
+            // App provisioned with the old form of the URL: rewrites it to use the socket, with the
+            // same password.
             if let Some(upgraded) = current_url.as_deref().and_then(upgrade_legacy_url) {
                 upsert_key(env_file, DATABASE_URL_KEY, &upgraded)?;
             }
@@ -190,7 +192,7 @@ impl PostgresService {
         }
     }
 
-    /// Tamanho do banco e último backup. `NotFound` se o banco do app não existe.
+    /// Database size and last backup. `NotFound` if the app's database does not exist.
     pub fn view(&self, name: &AppName) -> Result<(DbIdent, u64, Option<BackupEntry>), CoreError> {
         let ident = DbIdent::for_app(name);
         let status = self.existing_status(&ident)?;
@@ -202,8 +204,9 @@ impl PostgresService {
         self.store.list(name)
     }
 
-    /// Dump em arquivo parcial que só vira backup por renomeação; depois a cópia externa e a retenção.
-    /// Falha na cópia não apaga o dump; a retenção nunca apaga o backup recém-criado.
+    /// Dump to a partial file that only becomes a backup by renaming; then the external copy and
+    /// the retention. A failed copy does not delete the dump; the retention never deletes the
+    /// backup just created.
     pub fn backup(
         &self,
         name: &AppName,
@@ -226,9 +229,9 @@ impl PostgresService {
         })
     }
 
-    /// Remove banco e papel do app depois de um backup final (tipo manual), que fica no armazém de
-    /// backups. Idempotente: sem banco, só remove o papel que sobrou. Devolve o backup final, se
-    /// houve. Falha do backup aborta antes de apagar qualquer coisa.
+    /// Removes the app's database and role after a final backup (manual kind), which stays in the
+    /// backup store. Idempotent: without a database, it only removes a leftover role. Returns the
+    /// final backup, if there was one. A backup failure aborts before anything is deleted.
     pub fn drop_database(
         &self,
         name: &AppName,
@@ -309,8 +312,8 @@ impl PostgresService {
         Ok(doomed)
     }
 
-    /// Restaura `backup` sobre o banco do app. Se o app estava rodando, para antes e sobe depois;
-    /// qualquer falha devolve o banco ao dump de segurança feito no começo.
+    /// Restores `backup` over the app's database. If the app was running, it stops before and
+    /// starts after; any failure takes the database back to the safety dump made at the beginning.
     pub fn restore(
         &self,
         target: RestoreTarget<'_>,
@@ -387,7 +390,8 @@ impl PostgresService {
         }
     }
 
-    /// Para o app, restaura o dump de segurança e sobe de novo. O erro devolvido é o que a API mostra.
+    /// Stops the app, restores the safety dump and starts it again. The returned error is the one
+    /// the API shows.
     fn roll_back(
         &self,
         ident: &DbIdent,
@@ -415,8 +419,8 @@ impl PostgresService {
         }
     }
 
-    /// O backup agendado deste app vence agora? Se sim, registra a tentativa (para não repetir a
-    /// cada minuto quando falha) e devolve `true`. Só considera apps com banco.
+    /// Is this app's scheduled backup due now? If so, records the attempt (so as not to repeat
+    /// every minute when it fails) and returns `true`. Only considers apps with a database.
     pub fn claim_scheduled(&self, name: &AppName, now_ms: i64) -> Result<bool, CoreError> {
         let ident = DbIdent::for_app(name);
         if !self.admin.status(&ident)?.database_exists() {

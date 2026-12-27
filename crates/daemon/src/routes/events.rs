@@ -1,5 +1,5 @@
-//! `GET /v1/apps/{name}/events`, `GET /v1/events` e `GET /v1/events/summary`: linha do tempo dos
-//! apps. Só leitura (`app.read`), com página de teto fixo.
+//! `GET /v1/apps/{name}/events`, `GET /v1/events` and `GET /v1/events/summary`: timeline of the
+//! apps. Read-only (`app.read`), with a fixed page cap.
 
 use axum::extract::{Path, State};
 use axum::routing::get;
@@ -30,7 +30,7 @@ struct Params {
     before_id: Option<i64>,
 }
 
-/// `types` é uma lista separada por vírgula; tipo desconhecido é recusado, não ignorado.
+/// `types` is a comma-separated list; an unknown kind is refused, not ignored.
 fn parse_kinds(text: &str) -> Result<Vec<EventKind>, ApiError> {
     let mut kinds = Vec::new();
     for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {

@@ -1,5 +1,5 @@
-//! Diff puro entre o arquivo e o estado atual. Sem E/S: o `plan` e o `apply` usam o mesmo
-//! resultado, então o que o plano mostra é o que o `apply` tenta.
+//! Pure diff between the file and the current state. No I/O: `plan` and `apply` use the same result, so what
+//! the plan shows is what `apply` tries.
 
 use std::collections::BTreeSet;
 
@@ -21,13 +21,13 @@ fn note_create_only() -> &'static str {
     )
 }
 
-/// A operação que o `apply` chama para uma mudança. A ordem das variantes é a ordem segura do
-/// `apply` (app → instâncias → banco → domínio → aliases → cabeçalhos → estratégia): ele ordena
-/// as mudanças por `Target::rank`.
+/// The operation that `apply` calls for a change. `apply` sorts the changes by `Target::rank`, which is its
+/// safe order (app and limits → instances → database → domain → aliases → headers → strategy and deploy
+/// options).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     CreateApp,
-    /// Campo que só se define na criação e vai junto com ela (porta, limites, workdir).
+    /// A field that is only set at creation and goes with it (port, limits, workdir).
     WithCreate,
     Instances(u8),
     Database,
@@ -44,17 +44,17 @@ pub enum Target {
         name: String,
     },
     Strategy(DeployStrategy),
-    /// Memória e CPU de um app existente (`app.limits.set`); o passo lê os dois valores do arquivo.
+    /// Memory and CPU of an existing app (`app.limits.set`); the step reads both values from the file.
     Limits,
-    /// `health_url`, `drain_secs` ou fonte GitHub (`deploy.options_set`); o passo lê o campo do
-    /// arquivo (a fonte GitHub inteira, de uma vez).
+    /// `health_url`, `drain_secs` or GitHub source (`deploy.options_set`); the step reads the field from the
+    /// file (the whole GitHub source at once).
     Options(DeployOption),
-    /// Campo que a API não muda: o plano o mostra, o `apply` o salta.
+    /// A field that the API does not change: the plan shows it, `apply` skips it.
     NotApplicable,
 }
 
 impl Target {
-    /// A permissão da operação do core que o passo chama (a mesma que ela confere).
+    /// The permission of the core operation that the step calls (the same one that it checks).
     pub const fn permission(&self) -> Option<&'static str> {
         match self {
             Self::CreateApp => Some(PERM_APP_CREATE),
@@ -71,7 +71,7 @@ impl Target {
         }
     }
 
-    /// Posição na ordem segura do `apply`.
+    /// Position in the safe order of `apply`.
     pub const fn rank(&self) -> u8 {
         match self {
             Self::CreateApp | Self::WithCreate => 0,
@@ -128,7 +128,7 @@ impl Rows {
         }
     }
 
-    /// Campo comparável por igualdade, sem operação própria no `apply`.
+    /// A field compared by equality, with no operation of its own in `apply`.
     fn scalar<T: PartialEq + ToString>(
         &mut self,
         field: &str,
@@ -170,7 +170,7 @@ impl Rows {
     }
 }
 
-/// Porta e workdir: num app novo vão junto com a criação; num app existente nada os muda.
+/// Port and workdir: in a new app they go with the creation; in an existing app nothing changes them.
 fn create_only(current: Option<&AppState>) -> Target {
     if current.is_none() {
         Target::WithCreate
@@ -179,7 +179,7 @@ fn create_only(current: Option<&AppState>) -> Target {
     }
 }
 
-/// Memória e CPU: junto com a criação, ou `app.limits.set` num app existente.
+/// Memory and CPU: with the creation, or `app.limits.set` in an existing app.
 fn limits_target(current: Option<&AppState>) -> Target {
     if current.is_none() {
         Target::WithCreate
@@ -188,7 +188,7 @@ fn limits_target(current: Option<&AppState>) -> Target {
     }
 }
 
-/// Compara o arquivo com o estado atual. `state: None` é um app que ainda não existe.
+/// Compares the file with the current state. `state: None` is an app that does not exist yet.
 pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreError> {
     let mut rows = Rows { rows: Vec::new() };
     match state {
@@ -300,7 +300,7 @@ fn instances(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
     } else {
         Target::Instances(wanted)
     };
-    // `Remove` (reduzir) tira instâncias do ar e exige confirmação no `apply`.
+    // `Remove` (scaling down) takes instances down and requires confirmation in `apply`.
     rows.push(
         "app.instances",
         action,
@@ -391,8 +391,8 @@ fn show(value: &Option<String>) -> String {
         .unwrap_or_else(|| tr("(remove from the response)", "(remover da resposta)").to_string())
 }
 
-/// Os cabeçalhos de um host listado no arquivo são exaustivos: regra que existe e não está no
-/// arquivo sai. Host que o arquivo não lista fica como está.
+/// The headers of a host listed in the file are exhaustive: a rule that exists and is not in the file is
+/// removed. A host that the file does not list stays as it is.
 fn headers(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
     let Some(wanted) = &spec.headers else { return };
     for (host, rules) in wanted {
@@ -473,8 +473,8 @@ fn github(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
     }
 }
 
-/// Variáveis declaradas em `env.expect` que o app ainda não tem. Só nomes: o valor nunca passa
-/// por aqui.
+/// Variables declared in `env.expect` that the app does not have yet. Only names: the value never passes
+/// through here.
 pub fn env_warnings(spec: &Spec, current: Option<&AppState>) -> Vec<String> {
     let Some(expected) = &spec.env_expected else {
         return Vec::new();
@@ -505,7 +505,7 @@ pub fn env_warnings(spec: &Spec, current: Option<&AppState>) -> Vec<String> {
         .collect()
 }
 
-/// Monta o relatório do plano a partir do diff.
+/// Builds the plan report from the diff.
 pub fn plan_report(
     spec: &Spec,
     state: Option<&AppState>,
@@ -527,7 +527,8 @@ pub fn plan_report(
             .count(),
         removals: applicable
             .filter(|c| {
-                // Trocar o domínio primário tira o antigo do ar: pede confirmação como remoção.
+                // Changing the primary domain takes the old one down: it asks for confirmation like a
+                // removal.
                 c.view.action == ChangeAction::Remove
                     || (c.view.field == "domains.primary" && c.view.action == ChangeAction::Change)
             })

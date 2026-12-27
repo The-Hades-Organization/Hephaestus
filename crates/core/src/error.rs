@@ -1,7 +1,7 @@
 use hephaestus_api::ErrorCode;
 use hephaestus_api::tr;
 
-/// Erro do núcleo. O daemon traduz para [`ErrorCode`] e esconde o detalhe de `Internal`.
+/// Core error. The daemon translates it to [`ErrorCode`] and hides the detail of `Internal`.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error("{}", hephaestus_api::tr!("invalid input: {}", "entrada inválida: {}", .0))]
@@ -24,10 +24,11 @@ pub enum CoreError {
     StartLimitHit,
     #[error("{}", hephaestus_api::tr!("permission change refused: {}", "mudança de permissão recusada: {}", .0))]
     GrantRejected(String),
-    /// Falha ao puxar uma release da fonte: o código é estável e a mensagem não leva URL nem token.
+    /// Failure when pulling a release from the source: the code is stable and the message carries
+    /// no URL or token.
     #[error("{1}")]
     Source(ErrorCode, String),
-    /// Detalhe interno (driver do banco, caminho, E/S): só vai para o log.
+    /// Internal detail (database driver, path, I/O): goes only to the log.
     #[error("{}", hephaestus_api::tr!("internal error: {}", "erro interno: {}", .0))]
     Internal(String),
 }

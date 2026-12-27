@@ -1,5 +1,5 @@
-//! A checagem de um app: sonda (HTTP no `health_url` ou TCP na porta), resultado resumido e
-//! gravação. A sonda fica atrás de uma trait para testar sem rede e sem relógio de verdade.
+//! The check of an app: probe (HTTP on `health_url` or TCP on the port), summarized result and
+//! write. The probe sits behind a trait to test without a network and without a real clock.
 
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -15,7 +15,7 @@ use crate::error::CoreError;
 use crate::store::Db;
 use crate::systemd::{ServiceManager, app_instance_unit, observed_from};
 
-/// Para onde a sonda aponta.
+/// Where the probe points to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProbeTarget {
     pub port: u16,
@@ -23,8 +23,8 @@ pub struct ProbeTarget {
 }
 
 impl ProbeTarget {
-    /// `url` só vale se apontar para a porta do app: a checagem nunca sai do app que vigia.
-    /// O segundo valor diz que a URL foi descartada por outra porta (o chamador avisa uma vez).
+    /// `url` only counts if it points to the app's port: the check never leaves the app it watches. The
+    /// second value says that the URL was discarded for having another port (the caller warns once).
     pub fn new(port: u16, url: Option<LoopbackUrl>) -> (Self, bool) {
         match url {
             Some(url) if url.addr().port() == port => (
@@ -40,12 +40,12 @@ impl ProbeTarget {
     }
 }
 
-/// Uma checagem de rede. Devolve sempre um resultado: falha de rede é dado, não erro.
+/// One network check. Always returns a result: a network failure is data, not an error.
 pub trait AvailabilityProbe: Send + Sync {
     fn check(&self, target: &ProbeTarget, timeout: Duration) -> CheckOutcome;
 }
 
-/// A sonda de verdade: GET HTTP sem redirect ou conexão TCP, só em loopback.
+/// The real probe: HTTP GET without redirects or a TCP connection, only on loopback.
 pub struct NetworkProbe;
 
 impl AvailabilityProbe for NetworkProbe {
@@ -110,7 +110,7 @@ fn outcome(
     }
 }
 
-/// Falha de rede: sem latência quando foi tempo esgotado (a latência seria o próprio timeout).
+/// Network failure: no latency when it timed out (the latency would be the timeout itself).
 fn failure(probe: ProbeKind, error: &std::io::Error, latency: u64) -> CheckOutcome {
     let timed_out = matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock);
     let detail = if timed_out {
@@ -127,23 +127,23 @@ fn failure(probe: ProbeKind, error: &std::io::Error, latency: u64) -> CheckOutco
     )
 }
 
-/// Parâmetros de uma rodada.
+/// Parameters of a round.
 #[derive(Debug, Clone, Copy)]
 pub struct CheckSettings {
     pub timeout: Duration,
     pub failure_threshold: u32,
 }
 
-/// Quem quer saber das mudanças de estado (alerta, linha do tempo). O monitor chama depois de
-/// gravar; implementação não pode bloquear.
+/// Whoever wants to know about state changes (alert, timeline). The monitor calls it after writing;
+/// an implementation must not block.
 pub trait TransitionObserver: Send + Sync {
     fn on_change(&self, change: &StateChange);
 }
 
-/// Checa um app e grava o resultado. App com estado desejado `stopped` não é sondado; unit que não
-/// está de pé conta como falha sem tocar a rede. Com várias instâncias o app está disponível
-/// enquanto ao menos uma responde (é o que o balanceador entrega ao usuário); com parte fora, o
-/// detalhe diz quantas estão saudáveis.
+/// Checks an app and writes the result. An app whose desired state is `stopped` is not probed; a
+/// unit that is not up counts as a failure without touching the network. With several instances the
+/// app is available while at least one answers (that is what the load balancer delivers to the
+/// user); with some of them out, the detail says how many are healthy.
 pub fn check_app(
     db: &Db,
     services: &dyn ServiceManager,

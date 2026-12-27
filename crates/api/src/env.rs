@@ -2,49 +2,49 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Valor que a API mostra no lugar do valor real de uma variável.
+/// Value the API shows in place of a variable's real value.
 pub const ENV_REDACTED: &str = "***";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvVarView {
     pub name: String,
-    /// Sempre [`ENV_REDACTED`]: o valor em claro nunca sai pela API.
+    /// Always [`ENV_REDACTED`]: the clear value never leaves through the API.
     pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvView {
-    /// Em ordem alfabética.
+    /// In alphabetical order.
     pub vars: Vec<EnvVarView>,
 }
 
-/// Mudança nas variáveis de um app: `set` grava ou troca, `unset` remove. Chave que não aparece em
-/// nenhum dos dois fica como está.
+/// Change to an app's variables: `set` writes or replaces, `unset` removes. A key that appears in
+/// neither stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvChange {
     #[serde(default)]
     pub set: BTreeMap<String, String>,
     #[serde(default)]
     pub unset: Vec<String>,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[serde(default)]
     pub restart: bool,
-    /// A mudança vem de `env import`: a versão do histórico leva a origem `import`.
+    /// The change comes from `env import`: the history version gets the `import` origin.
     #[serde(default)]
     pub import: bool,
 }
 
-/// De onde veio uma versão do histórico de env. O enum só ganha variantes.
+/// Where a version of the env history came from. The enum only gains variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EnvOrigin {
-    /// Primeira versão de um app: o `env` que já existia quando o histórico começou.
+    /// First version of an app: the `env` that already existed when the history began.
     Baseline,
     Set,
     Unset,
     Import,
     Rollback,
-    /// A provisão do banco gravou `DATABASE_URL`.
+    /// The database provisioning wrote `DATABASE_URL`.
     Provision,
 }
 
@@ -74,36 +74,36 @@ impl EnvOrigin {
     }
 }
 
-/// Uma versão do env de um app. Só nomes: valores nunca saem pela API.
+/// A version of an app's env. Names only: values never leave through the API.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvVersionView {
     pub version: u32,
-    /// Instante UTC, ISO 8601 com `Z`.
+    /// UTC instant, ISO 8601 with `Z`.
     pub at: String,
-    /// `cli:<usuário>`, `panel:<usuário>`, `mcp:<token>` ou `system`.
+    /// `cli:<user>`, `panel:<user>`, `mcp:<token>` or `system`.
     pub actor: String,
-    /// `cli`, `panel`, `mcp`, `webhook` ou `system`.
+    /// `cli`, `panel`, `mcp`, `webhook` or `system`.
     pub interface: String,
     pub origin: EnvOrigin,
-    /// Só no rollback: a versão cujo conteúdo foi restaurado.
+    /// Only on a rollback: the version whose contents were restored.
     #[serde(default)]
     pub restored_from: Option<u32>,
-    /// Nomes novos em relação ao env anterior.
+    /// Names that are new compared with the previous env.
     pub added: Vec<String>,
     pub removed: Vec<String>,
-    /// Nomes cujo valor mudou (decidido por HMAC do valor, nunca exibido).
+    /// Names whose value changed (decided by an HMAC of the value, never shown).
     pub changed: Vec<String>,
 }
 
-/// `GET /v1/apps/{nome}/env/history`: da versão mais nova à mais antiga.
+/// `GET /v1/apps/{name}/env/history`: newest version first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvHistoryView {
     pub versions: Vec<EnvVersionView>,
-    /// Quantas versões o daemon guarda por app.
+    /// How many versions the daemon keeps per app.
     pub retention: u32,
 }
 
-/// `GET /v1/apps/{nome}/env/diff?from=<v>&to=<v>`: só nomes.
+/// `GET /v1/apps/{name}/env/diff?from=<v>&to=<v>`: names only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvDiffView {
     pub from: u32,
@@ -113,18 +113,18 @@ pub struct EnvDiffView {
     pub changed: Vec<String>,
 }
 
-/// Corpo de `POST /v1/apps/{nome}/env/rollback`.
+/// Body of `POST /v1/apps/{name}/env/rollback`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvRollbackRequest {
     pub version: u32,
-    /// Tem de ser o nome do app: o rollback troca todas as variáveis.
+    /// Must be the app's name: the rollback replaces all the variables.
     pub confirm: String,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[serde(default)]
     pub restart: bool,
 }
 
-/// Resultado do rollback: o histórico não é reescrito, o rollback é uma versão nova.
+/// Result of the rollback: the history is not rewritten, the rollback is a new version.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnvRollbackView {
     pub restored_from: u32,

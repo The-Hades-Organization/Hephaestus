@@ -1,9 +1,9 @@
-//! Monitor de disponibilidade: a cada `interval` checa cada app (GET no `health_url` ou TCP na
-//! porta) e grava o resultado no SQLite.
+//! Availability monitor: every `interval` it checks each app (GET on `health_url` or TCP on the
+//! port) and writes the result to SQLite.
 //!
-//! Uma rodada nunca sobrepõe a seguinte: o laço espera a rodada inteira antes do próximo tick, e
-//! um tick atrasado é descartado. Dentro da rodada, no máximo `concurrency` apps são checados ao
-//! mesmo tempo, cada um em `spawn_blocking` (systemd e SQLite são síncronos).
+//! A round never overlaps the next: the loop waits for the whole round before the next tick, and a
+//! late tick is discarded. Within the round, at most `concurrency` apps are checked at the same
+//! time, each in `spawn_blocking` (systemd and SQLite are synchronous).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -21,24 +21,25 @@ use tokio::task::JoinSet;
 
 use crate::config::HealthConfig;
 
-/// A poda roda de hora em hora.
+/// The pruning runs once an hour.
 const PRUNE_EVERY_SECS: u64 = 3600;
 
-/// Quantas rodadas cabem em 1 h com este intervalo (mínimo 1).
+/// How many rounds fit in 1 h with this interval (at least 1).
 fn prune_every_rounds(interval_secs: u64) -> u64 {
     (PRUNE_EVERY_SECS / interval_secs.max(1)).max(1)
 }
 
-/// Tudo que o monitor precisa, já montado.
+/// Everything the monitor needs, already assembled.
 pub struct Monitor {
     pub db: Db,
     pub services: Arc<dyn ServiceManager>,
     pub probe: Arc<dyn AvailabilityProbe>,
     pub clock: Clock,
     pub config: HealthConfig,
-    /// `health_url` declarado por app (de `[deploy.apps.<app>]`).
+    /// `health_url` declared per app (from `[deploy.apps.<app>]`).
     pub health_urls: HashMap<String, LoopbackUrl>,
-    /// Quem quer saber das mudanças de estado (a linha do tempo, os alertas). Vazio por ora.
+    /// Whoever wants to know about state changes (the timeline, the alerts). `network` starts it
+    /// empty and the daemon adds the timeline at startup.
     pub observers: Vec<Arc<dyn TransitionObserver>>,
 }
 
@@ -73,7 +74,7 @@ impl Monitor {
     }
 }
 
-/// Uma rodada: checa todos os apps e devolve quantas checagens foram gravadas.
+/// One round: checks all the apps and returns how many checks were written.
 pub async fn run_round(monitor: &Arc<Monitor>, warned: &Arc<Mutex<HashSet<String>>>) -> usize {
     let db = monitor.db.clone();
     let apps = match tokio::task::spawn_blocking(move || db.list_apps()).await {
@@ -113,8 +114,8 @@ pub async fn run_round(monitor: &Arc<Monitor>, warned: &Arc<Mutex<HashSet<String
     written
 }
 
-/// O `health_url` guardado pela API vence o do `config.toml`; se a leitura ou o valor falham, vale
-/// o do arquivo e o motivo vai para o log.
+/// The `health_url` stored through the API beats the one in `config.toml`; if the read or the value
+/// fails, the file's applies and the reason goes to the log.
 fn health_url_for(monitor: &Monitor, app: &hephaestus_core::app::App) -> Option<LoopbackUrl> {
     let stored = monitor
         .db
@@ -192,7 +193,7 @@ fn prune(monitor: &Monitor) {
     }
 }
 
-/// Laço do monitor; termina quando `stopped` vira `true`.
+/// Monitor loop; ends when `stopped` becomes `true`.
 pub async fn run(monitor: Arc<Monitor>, mut stopped: watch::Receiver<bool>) {
     let mut ticker = tokio::time::interval(Duration::from_secs(monitor.config.interval_secs));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

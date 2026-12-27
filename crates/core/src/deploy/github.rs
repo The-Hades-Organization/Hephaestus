@@ -1,6 +1,7 @@
-//! Fonte de releases no GitHub: configuração por app, escolha do asset, conferência dos checksums e
-//! da assinatura minisign, e a assinatura HMAC do webhook. Aqui só moram regras puras e a porta
-//! [`ReleaseSource`]; o cliente HTTPS fica no daemon, que é quem sabe falar com a rede.
+//! GitHub release source: per-app configuration, choice of the asset, check of the checksums and of
+//! the minisign signature, and the webhook's HMAC signature. Only pure rules and the
+//! [`ReleaseSource`] port live here; the HTTPS client is in the daemon, which is the one that knows
+//! how to talk to the network.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -19,17 +20,17 @@ use crate::error::CoreError;
 
 pub const DEFAULT_CHECKSUMS_NAME: &str = "SHA256SUMS";
 pub const SIGNATURE_SUFFIX: &str = ".minisig";
-/// Hosts de saída permitidos para falar com o GitHub; um redirecionamento só vale para eles.
+/// Outgoing hosts allowed for talking to GitHub; a redirect is only valid to them.
 pub const ALLOWED_HOSTS: [&str; 4] = [
     "api.github.com",
     "github.com",
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
 ];
-/// Teto do arquivo de checksums e da assinatura: texto pequeno, lido inteiro em memória.
+/// Size cap of the checksums file and of the signature: small text, read whole into memory.
 pub const CHECKSUMS_MAX_BYTES: u64 = 1024 * 1024;
 pub const SIGNATURE_MAX_BYTES: u64 = 4 * 1024;
-/// Quantas releases a listagem traz.
+/// How many releases the listing brings.
 pub const REMOTE_LIST_LIMIT: usize = 10;
 const REPO_PART_MAX: usize = 100;
 const ASSET_PATTERN_MAX: usize = 200;
@@ -37,7 +38,7 @@ const CHECKSUM_LINES_MAX: usize = 2000;
 const WEBHOOK_SIGNATURE_PREFIX: &str = "sha256=";
 pub const LATEST: &str = "latest";
 
-/// Valor secreto: nunca aparece em `Debug`, log nem auditoria.
+/// Secret value: never appears in `Debug`, log or audit.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -57,7 +58,7 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// `dono/nome` com os caracteres que o GitHub aceita: vira parte de caminho de URL.
+/// `owner/name` with the characters GitHub accepts: it becomes part of a URL path.
 pub fn valid_repo(repo: &str) -> bool {
     let Some((owner, name)) = repo.split_once('/') else {
         return false;
@@ -73,7 +74,7 @@ pub fn valid_repo(repo: &str) -> bool {
     part_ok(owner) && part_ok(name)
 }
 
-/// A fonte declarada para uma app, já validada e com os segredos lidos dos arquivos.
+/// The source declared for an app, already validated and with the secrets read from the files.
 #[derive(Debug, Clone)]
 pub struct GithubSource {
     pub repo: String,
@@ -82,7 +83,7 @@ pub struct GithubSource {
     pub minisign_key: Option<PublicKey>,
     pub token: Option<Secret>,
     pub webhook_secret: Option<Secret>,
-    /// Aceita também `workflow_run` concluído com sucesso, além de `release` publicada.
+    /// Also accepts a `workflow_run` completed successfully, besides a published `release`.
     pub webhook_workflow_run: bool,
 }
 
@@ -117,7 +118,7 @@ impl GithubSource {
         })
     }
 
-    /// O asset desta release para esta arquitetura, pelo padrão da app.
+    /// The asset of this release for this architecture, following the app's pattern.
     pub fn asset_name(&self, tag: &str, arch: Arch) -> String {
         render_pattern(&self.asset_pattern, tag, arch)
     }
@@ -157,7 +158,7 @@ fn render_pattern(pattern: &str, tag: &str, arch: Arch) -> String {
         .replace("{tag}", tag)
 }
 
-/// Chave pública minisign: o conteúdo de um `.pub` (com ou sem o comentário) ou só o base64.
+/// minisign public key: the contents of a `.pub` (with or without the comment) or just the base64.
 pub fn parse_minisign_key(text: &str) -> Result<PublicKey, CoreError> {
     let line = text
         .lines()
@@ -168,7 +169,7 @@ pub fn parse_minisign_key(text: &str) -> Result<PublicKey, CoreError> {
         .map_err(|_| CoreError::invalid(tr("invalid minisign key", "chave minisign inválida")))
 }
 
-/// Confere a assinatura minisign do arquivo de checksums. Qualquer falha é `signature_invalid`.
+/// Checks the minisign signature of the checksums file. Any failure is `signature_invalid`.
 pub fn verify_signature(key: &PublicKey, data: &[u8], signature: &str) -> Result<(), CoreError> {
     let refuse = || {
         CoreError::source(
@@ -180,7 +181,7 @@ pub fn verify_signature(key: &PublicKey, data: &[u8], signature: &str) -> Result
     key.verify(data, &signature, false).map_err(|_| refuse())
 }
 
-/// Linhas `<sha256>  <arquivo>` (ou `<sha256> *<arquivo>`) do `SHA256SUMS`.
+/// `<sha256>  <file>` (or `<sha256> *<file>`) lines of the `SHA256SUMS`.
 pub fn parse_checksums(text: &str) -> Result<HashMap<String, String>, CoreError> {
     let malformed = || {
         CoreError::source(
@@ -211,7 +212,7 @@ pub fn parse_checksums(text: &str) -> Result<HashMap<String, String>, CoreError>
     Ok(sums)
 }
 
-/// O sha256 esperado para o asset; sem linha para ele, ou com valor diferente, é divergência.
+/// The sha256 expected for the asset; no line for it, or a different value, is a mismatch.
 pub fn check_asset_sum(
     sums: &HashMap<String, String>,
     asset: &str,
@@ -239,7 +240,7 @@ pub fn check_asset_sum(
     }
 }
 
-/// Confere `X-Hub-Signature-256` (`sha256=<hex>`) sobre o corpo, em tempo constante.
+/// Checks `X-Hub-Signature-256` (`sha256=<hex>`) over the body, in constant time.
 pub fn webhook_signature_valid(secret: &Secret, body: &[u8], header: &str) -> bool {
     let Some(given) = header.strip_prefix(WEBHOOK_SIGNATURE_PREFIX) else {
         return false;
@@ -256,7 +257,7 @@ pub fn webhook_signature_valid(secret: &Secret, body: &[u8], header: &str) -> bo
     )
 }
 
-/// Uma release na fonte, com os assets que ela publicou.
+/// A release at the source, with the assets it published.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteRelease {
     pub tag: String,
@@ -265,7 +266,7 @@ pub struct RemoteRelease {
     pub assets: Vec<RemoteAsset>,
 }
 
-/// `url` é o endereço de download do asset, que o cliente só segue se o host é permitido.
+/// `url` is the asset's download address, which the client only follows if the host is allowed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteAsset {
     pub name: String,
@@ -279,14 +280,14 @@ impl RemoteRelease {
     }
 }
 
-/// Porta para a fonte de releases. A implementação real fala HTTPS com o GitHub; os testes usam uma
-/// fonte em memória. Toda chamada tem timeout, e o download para no teto sem passar dele.
+/// Port to the release source. The real implementation speaks HTTPS with GitHub; the tests use an
+/// in-memory source. Every call has a timeout, and the download stops at the cap without going over it.
 pub trait ReleaseSource: Send + Sync {
-    /// As últimas releases publicadas (sem rascunhos), da mais nova à mais antiga.
+    /// The latest published releases (no drafts), newest first.
     fn list(&self, source: &GithubSource, limit: usize) -> Result<Vec<RemoteRelease>, CoreError>;
-    /// A release de uma tag, ou a mais recente com [`LATEST`].
+    /// The release of a tag, or the most recent one with [`LATEST`].
     fn resolve(&self, source: &GithubSource, tag: &str) -> Result<RemoteRelease, CoreError>;
-    /// Baixa o asset para `sink`; mais que `max_bytes` é `payload_too_large`.
+    /// Downloads the asset to `sink`; more than `max_bytes` is `payload_too_large`.
     fn download(
         &self,
         source: &GithubSource,
@@ -296,7 +297,8 @@ pub trait ReleaseSource: Send + Sync {
     ) -> Result<(), CoreError>;
 }
 
-/// Fonte que nunca encontra nada: o padrão de quem não configura a rede (testes de outras áreas).
+/// Source that never finds anything: the default for those who do not configure the network (tests
+/// of other areas).
 pub struct NoReleaseSource;
 
 impl ReleaseSource for NoReleaseSource {

@@ -1,5 +1,5 @@
-//! `/hosts`: a Frota de todos os hosts. Cada par responde por si; um fora do ar vira uma linha
-//! "indisponível" com o erro curto e não derruba a página.
+//! `/hosts`: the Fleet of all hosts. Each peer answers for itself; one that is down becomes an "unavailable"
+//! row with the short error and does not break the page.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,7 @@ use crate::backend::PeerBackend;
 use crate::error::PanelError;
 use crate::state::{Chrome, PanelState};
 
-/// Pares consultados ao mesmo tempo: o daemon local tem 64 MiB e cada consulta é uma conexão TLS.
+/// Peers queried at the same time: the local daemon has 64 MiB and each query is a TLS connection.
 const MAX_CONCURRENT_PEERS: usize = 4;
 
 struct AppLine {
@@ -31,7 +31,7 @@ struct AppLine {
 }
 
 struct HostRow {
-    /// Valor enviado em `POST /host`: vazio é o host local.
+    /// Value sent in `POST /host`: empty is the local host.
     value: String,
     label: String,
     reachable: bool,
@@ -87,7 +87,7 @@ async fn local_row(state: &PanelState, caller: &Caller) -> HostRow {
     }
 }
 
-/// Consulta os pares com concorrência limitada e teto de tempo por par; a ordem é a do config.
+/// Queries the peers with limited concurrency and a time limit per peer; the order is that of the config.
 async fn peer_rows(state: &PanelState, caller: &Caller) -> Vec<HostRow> {
     let gate = Arc::new(Semaphore::new(MAX_CONCURRENT_PEERS));
     let mut tasks = JoinSet::new();

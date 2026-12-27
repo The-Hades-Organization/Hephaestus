@@ -1,5 +1,5 @@
-//! Regras puras que transformam um fato em evento: uma operação auditada ou uma mudança de saúde.
-//! Sem banco nem relógio: quem chama grava.
+//! Pure rules that turn a fact into an event: an audited operation or a health change. No database
+//! and no clock: the caller writes it.
 
 use hephaestus_api::tr;
 use hephaestus_api::{AvailabilityState, DeployOutcome, ErrorCode, EventKind};
@@ -9,7 +9,7 @@ use crate::app::AppName;
 use crate::audit::Operation;
 use crate::availability::StateChange;
 
-/// A operação auditada que virou evento: quem, quando e o registro da trilha.
+/// The audited operation that became an event: who, when and the record in the trail.
 pub struct Audited<'a> {
     pub operation: Operation,
     pub params: &'a serde_json::Value,
@@ -36,7 +36,7 @@ fn names(params: &serde_json::Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Detalhe de `env_changed`: só os nomes das variáveis, nunca os valores.
+/// Detail of `env_changed`: only the names of the variables, never the values.
 fn env_detail(params: &serde_json::Value) -> Option<String> {
     let (set, unset) = (names(params, "set"), names(params, "unset"));
     let mut parts = Vec::new();
@@ -59,8 +59,8 @@ fn rollback_env_detail(params: &serde_json::Value) -> Option<String> {
     Some(text)
 }
 
-/// O evento de uma operação auditada, se ela gera um. Falha de operação só gera evento onde a falha
-/// é o que interessa (deploy recusado).
+/// The event of an audited operation, if it produces one. A failed operation only produces an event
+/// where the failure is what matters (refused deploy).
 pub fn from_operation(audited: &Audited<'_>) -> Option<NewEvent> {
     let app = AppName::parse(text(audited.params, "app")?).ok()?;
     let version = text(audited.params, "version").map(str::to_string);
@@ -162,7 +162,7 @@ fn automatic_detail(params: &serde_json::Value) -> String {
     }
 }
 
-/// `health_down` quando o app passa a `unhealthy`; `health_up` quando volta de `unhealthy`.
+/// `health_down` when the app becomes `unhealthy`; `health_up` when it comes back from `unhealthy`.
 pub fn from_state_change(change: &StateChange) -> Option<NewEvent> {
     let app = AppName::parse(&change.app).ok()?;
     let kind = match (change.from, change.to) {

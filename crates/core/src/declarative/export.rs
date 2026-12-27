@@ -1,5 +1,5 @@
-//! O caminho de volta: gera o `hephaestus.toml` do estado atual de um app. Nunca leva valor de
-//! env nem token; só nomes de variáveis.
+//! The way back: generates the `hephaestus.toml` of an app's current state. It never carries an env value or
+//! a token; only names of variables.
 
 use std::fmt::Write;
 
@@ -8,7 +8,7 @@ use hephaestus_api::tr;
 
 use super::AppState;
 
-/// Texto TOML entre aspas, com escape.
+/// TOML text in quotes, escaped.
 fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');
@@ -27,7 +27,7 @@ fn quote(text: &str) -> String {
     out
 }
 
-/// Chave TOML: sem aspas só com `A-Za-z0-9_-` (a regra das chaves simples do TOML), com aspas no resto.
+/// TOML key: unquoted only with `A-Za-z0-9_-` (TOML's rule for bare keys), quoted otherwise.
 pub(super) fn key(text: &str) -> String {
     let bare = !text.is_empty()
         && text
@@ -41,9 +41,9 @@ fn list<T: AsRef<str>>(items: impl IntoIterator<Item = T>) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
-/// O arquivo do estado atual: `plan` sobre ele dá "sem mudança".
+/// The file of the current state: `plan` on it gives "no change".
 pub fn export(state: &AppState) -> String {
-    // `write!` em `String` não falha; o resultado é descartado de propósito.
+    // `write!` to a `String` does not fail; the result is discarded on purpose.
     let mut out = String::new();
     let _ = writeln!(
         out,

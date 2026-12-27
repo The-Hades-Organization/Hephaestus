@@ -6,7 +6,7 @@ use tracing::Span;
 
 use crate::error::ApiError;
 
-/// Estado compartilhado dos handlers: só o `Manager`, que concentra autorização e auditoria.
+/// Shared state of the handlers: only the `Manager`, which holds authorization and audit.
 #[derive(Clone)]
 pub struct AppState {
     manager: Arc<Manager>,
@@ -19,14 +19,14 @@ impl AppState {
         }
     }
 
-    /// O mesmo `Manager`, para o painel web: ele autentica por sessão, mas a decisão de acesso e a
-    /// auditoria continuam sendo do `Manager`.
+    /// The same `Manager`, for the web panel: the panel authenticates by session, but the access decision and
+    /// the audit still belong to the `Manager`.
     pub fn manager(&self) -> Arc<Manager> {
         Arc::clone(&self.manager)
     }
 
-    /// O `Manager` é síncrono (SQLite, systemd): roda fora do laço de eventos, carregando o span da
-    /// requisição para que os logs de dentro levem o identificador dela.
+    /// The `Manager` is synchronous (SQLite, systemd): it runs outside the event loop, carrying the request's
+    /// span so that the logs from inside have its identifier.
     pub async fn blocking<T, F>(&self, work: F) -> Result<T, ApiError>
     where
         T: Send + 'static,

@@ -1,8 +1,8 @@
-//! Filtros e exportação da trilha de auditoria, no cliente.
+//! Filters and export of the audit trail, on the client.
 //!
-//! O servidor só pagina (`limit` e `before_id`); os filtros por app, ator, operação e intervalo
-//! rodam aqui, sobre páginas do mais novo para o mais antigo. Tudo neste módulo é puro: o relógio
-//! entra por parâmetro.
+//! The server only paginates (`limit` and `before_id`); the filters by app, actor, operation and time range
+//! run here, over pages from newest to oldest. Everything in this module is pure: the clock comes as a
+//! parameter.
 
 use hephaestus_api::AuditEntryView;
 use hephaestus_api::tr;
@@ -11,9 +11,9 @@ use time::{Duration, OffsetDateTime};
 
 use crate::error::CliError;
 
-/// Páginas lidas no máximo por consulta. Estourar é erro: truncar em silêncio esconderia registros.
+/// Maximum number of pages read per query. Going over is an error: truncating in silence would hide records.
 pub const MAX_PAGES: usize = 500;
-/// Tamanho de página pedido ao servidor (o teto dele).
+/// Page size requested from the server (its limit).
 pub const PAGE_SIZE: usize = 200;
 
 #[derive(Debug, Default)]
@@ -30,7 +30,7 @@ pub struct Bounds<'a> {
     pub until: Option<&'a str>,
 }
 
-/// Instante RFC 3339, ou janela (`90s`, `10m`, `2h`, `1d`) contada para trás a partir de `now`.
+/// RFC 3339 instant, or a window (`90s`, `10m`, `2h`, `1d`) counted back from `now`.
 pub fn parse_instant(text: &str, now: OffsetDateTime) -> Result<OffsetDateTime, CliError> {
     if let Ok(instant) = OffsetDateTime::parse(text, &Rfc3339) {
         return Ok(instant);
@@ -48,7 +48,7 @@ pub fn parse_instant(text: &str, now: OffsetDateTime) -> Result<OffsetDateTime, 
         "d" => 86_400,
         _ => return Err(bad_instant(text)),
     };
-    // `Duration::minutes` e afins entram em pânico no estouro; aqui o estouro vira erro de uso.
+    // `Duration::minutes` and the like panic on overflow; here the overflow becomes a usage error.
     let seconds = amount
         .checked_mul(seconds_per_unit)
         .ok_or_else(|| bad_instant(text))?;
@@ -124,7 +124,7 @@ impl Filter {
         )
     }
 
-    /// Páginas vêm do mais novo para o mais antigo: passou de `since`, o resto é anterior.
+    /// Pages come from newest to oldest: once past `since`, the rest is older.
     pub fn is_before_range(&self, entry: &AuditEntryView) -> Result<bool, CliError> {
         let Some(since) = self.since else {
             return Ok(false);
@@ -144,8 +144,8 @@ fn instant_of(entry: &AuditEntryView) -> Result<OffsetDateTime, CliError> {
     })
 }
 
-/// O registro é do app se o parâmetro `app` da operação o nomeia, ou se o objeto da decisão
-/// do Strig (`app.env@app:<nome>`) termina nele.
+/// The record belongs to the app if the operation's `app` parameter names it, or if the object of the Strig
+/// decision (`app.env@app:<name>`) ends with it.
 fn concerns_app(entry: &AuditEntryView, app: &str) -> bool {
     let by_params = entry
         .params
@@ -156,10 +156,10 @@ fn concerns_app(entry: &AuditEntryView, app: &str) -> bool {
     by_params || entry.object.ends_with(&format!("app:{app}"))
 }
 
-/// Linha CSV de um registro. Texto que começa com `=`, `+`, `-`, `@`, tab ou CR leva um `'` na
-/// frente: planilha não pode tratar conteúdo da trilha como fórmula.
 pub const CSV_HEADER: &str = "id,at,actor,action,object,outcome,interface,operation,request_id,result,duration_ms,params,hash";
 
+/// CSV row of a record. Text that starts with `=`, `+`, `-`, `@`, tab or CR gets a leading `'`: a spreadsheet
+/// must not treat trail content as a formula.
 pub fn csv_row(entry: &AuditEntryView) -> String {
     let text = |value: &str| csv_text(value);
     let optional = |value: &Option<String>| csv_text(value.as_deref().unwrap_or(""));

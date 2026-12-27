@@ -1,5 +1,5 @@
-//! Regras puras de instâncias por app: teto de quantidade, alocação de portas e teto de memória.
-//! Sem I/O: o `Manager` consulta o banco e o systemd e passa os valores para cá.
+//! Pure rules for instances per app: count limit, port allocation and memory limit. No I/O: the `Manager`
+//! queries the database and systemd and passes the values here.
 
 use std::collections::HashSet;
 use std::ops::RangeInclusive;
@@ -7,16 +7,16 @@ use std::ops::RangeInclusive;
 use crate::error::CoreError;
 use hephaestus_api::tr;
 
-/// Teto padrão de instâncias por app.
+/// Default limit of instances per app.
 pub const DEFAULT_MAX_INSTANCES: u8 = 8;
-/// Faixa padrão de onde o daemon tira as portas das instâncias 1..; a instância 0 mantém a porta
-/// escolhida na criação do app.
+/// Default range from which the daemon takes the ports of instances 1..; instance 0 keeps the port chosen
+/// when the app was created.
 pub const DEFAULT_PORT_RANGE: RangeInclusive<u16> = 20_000..=20_999;
-/// Teto padrão da soma de `MemoryMax` de todas as instâncias de todos os apps, em MiB. A VPS de
-/// referência tem 1 GB, e o daemon, o Caddy e o PostgreSQL ficam com o resto.
+/// Default limit for the sum of `MemoryMax` over all instances of all apps, in MiB. The reference VPS has 1
+/// GB, and the daemon, Caddy and PostgreSQL get the rest.
 pub const DEFAULT_MEMORY_CEILING_MB: u32 = 640;
 
-/// Limites configuráveis de instâncias.
+/// Configurable limits of instances.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstanceLimits {
     pub max_instances: u8,
@@ -35,7 +35,7 @@ impl Default for InstanceLimits {
 }
 
 impl InstanceLimits {
-    /// `n` precisa estar em `1..=max_instances`.
+    /// `wanted` must be in `1..=max_instances`.
     pub fn check_count(&self, wanted: u8) -> Result<(), CoreError> {
         if (1..=self.max_instances).contains(&wanted) {
             Ok(())
@@ -48,9 +48,9 @@ impl InstanceLimits {
         }
     }
 
-    /// Recusa a mudança que faria a soma de memória passar do teto. `other_apps_mb` é o que os
-    /// outros apps já reservam (instâncias × `MemoryMax`); `app_memory_mb` é o limite por
-    /// instância do app que escala.
+    /// Refuses the change that would take the memory sum over the limit. `other_apps_mb` is what the other
+    /// apps already reserve (instances × `MemoryMax`); `app_memory_mb` is the limit per instance of the app
+    /// being scaled.
     pub fn check_memory(
         &self,
         other_apps_mb: u64,
@@ -69,7 +69,7 @@ impl InstanceLimits {
         }
     }
 
-    /// Escolhe `count` portas livres da faixa, sem repetir nenhuma das `used`, em ordem crescente.
+    /// Picks `count` free ports of the range, without repeating any in `used`, in ascending order.
     pub fn allocate_ports(&self, used: &[u16], count: usize) -> Result<Vec<u16>, CoreError> {
         let taken: HashSet<u16> = used.iter().copied().collect();
         let free: Vec<u16> = self

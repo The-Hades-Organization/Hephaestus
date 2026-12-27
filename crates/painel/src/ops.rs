@@ -1,18 +1,19 @@
-//! Operações do app que o painel consome mas que são de outras unidades (env, logs, releases,
-//! rollback, domínio). O painel depende deste trait, não do `Manager`: o daemon liga a
-//! implementação real quando a unidade existe; sem ela, vale [`Unavailable`] e a tela mostra
-//! "indisponível nesta versão". Toda implementação decide o acesso pelo `Manager`.
+//! App operations that the panel uses but that belong to other modules (env, logs, releases,
+//! rollback, domain). The panel depends on this trait, not on the `Manager`: the daemon plugs in
+//! the real implementation when the module exists; without it, [`Unavailable`] applies and the
+//! screen shows "unavailable in this version". Every implementation decides access through the
+//! `Manager`.
 
 use hephaestus_core::CoreError;
 use hephaestus_core::actor::Caller;
 
-/// Valor mostrado no lugar do valor real de uma variável de ambiente.
+/// Value shown in place of the real value of an environment variable.
 pub const ENV_MASK: &str = "***";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvRow {
     pub name: String,
-    /// Sempre redigido: o valor em claro nunca chega à tela.
+    /// Always redacted: the plain value never reaches the screen.
     pub value: String,
 }
 
@@ -24,19 +25,19 @@ pub struct ReleaseRow {
     pub current: bool,
 }
 
-/// Uma release publicada na fonte (GitHub) da app.
+/// A release published on the app's source (GitHub).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleaseRow {
     pub tag: String,
-    /// Já formatado para a tela; vazio se a fonte não informa.
+    /// Already formatted for the screen; empty if the source does not give it.
     pub published_at: String,
     pub prerelease: bool,
-    /// Nome do asset que serve a esta máquina; `None` se a release não tem um.
+    /// Name of the asset that fits this machine; `None` if the release does not have one.
     pub asset: Option<String>,
     pub installed: bool,
 }
 
-/// As últimas releases da fonte da app.
+/// The latest releases of the app's source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteReleases {
     pub repo: String,
@@ -45,14 +46,14 @@ pub struct RemoteReleases {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogRow {
-    /// ISO 8601 em UTC.
+    /// ISO 8601 in UTC.
     pub at: String,
     pub message: String,
 }
 
 #[derive(Debug)]
 pub enum OpsError {
-    /// A unidade dona da operação não está nesta versão.
+    /// The module that owns the operation is not in this version.
     NotInstalled,
     Core(CoreError),
 }
@@ -63,15 +64,15 @@ impl From<CoreError> for OpsError {
     }
 }
 
-/// Mudança de uma variável: grava (`Set`) ou remove (`Unset`).
+/// Change of a variable: writes (`Set`) or removes (`Unset`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EnvEdit {
     Set { name: String, value: String },
     Unset { name: String },
 }
 
-/// Todos os métodos têm corpo padrão "não instalado", para a implementação real cobrir só o que a
-/// unidade já entrega.
+/// Every method has a default "not installed" body, so the real implementation covers only what the
+/// module already delivers.
 pub trait AppOps: Send + Sync + 'static {
     fn env(&self, _caller: &Caller, _app: &str) -> Result<Vec<EnvRow>, OpsError> {
         Err(OpsError::NotInstalled)
@@ -91,17 +92,17 @@ pub trait AppOps: Send + Sync + 'static {
         Err(OpsError::NotInstalled)
     }
 
-    /// As últimas releases da fonte GitHub da app; `NotInstalled` quando a app não tem fonte.
+    /// The latest releases of the app's GitHub source; `NotInstalled` when the app has no source.
     fn remote_releases(&self, _caller: &Caller, _app: &str) -> Result<RemoteReleases, OpsError> {
         Err(OpsError::NotInstalled)
     }
 
-    /// Deploy da release `tag` (ou `latest`) da fonte da app.
+    /// Deploy of the release `tag` (or `latest`) from the app's source.
     fn pull_release(&self, _caller: &Caller, _app: &str, _tag: &str) -> Result<(), OpsError> {
         Err(OpsError::NotInstalled)
     }
 
-    /// `release: None` volta para a anterior.
+    /// `release: None` goes back to the previous one.
     fn rollback(
         &self,
         _caller: &Caller,
@@ -111,7 +112,7 @@ pub trait AppOps: Send + Sync + 'static {
         Err(OpsError::NotInstalled)
     }
 
-    /// `domain: None` remove o domínio.
+    /// `domain: None` removes the domain.
     fn set_domain(
         &self,
         _caller: &Caller,
@@ -121,8 +122,8 @@ pub trait AppOps: Send + Sync + 'static {
         Err(OpsError::NotInstalled)
     }
 
-    /// Abre uma sessão de leitura de logs: grava `app.logs` na trilha uma vez. Linhas mais novas
-    /// que `since` (ISO 8601 UTC); sem `since`, as últimas `lines`.
+    /// Opens a log reading session: records `app.logs` in the trail once. Lines newer than `since`
+    /// (ISO 8601 UTC); without `since`, the last `lines`.
     fn logs(
         &self,
         _caller: &Caller,
@@ -133,8 +134,8 @@ pub trait AppOps: Send + Sync + 'static {
         Err(OpsError::NotInstalled)
     }
 
-    /// Continuação de uma sessão aberta por `logs`: mesma leitura, permissão conferida, sem nova
-    /// linha na trilha. `lines == 0` só confere o acesso.
+    /// Continues a session opened by `logs`: same reading, permission checked, no new line in the
+    /// trail. `lines == 0` only checks access.
     fn poll_logs(
         &self,
         _caller: &Caller,
@@ -146,12 +147,12 @@ pub trait AppOps: Send + Sync + 'static {
     }
 }
 
-/// Implementação de quando nenhuma unidade liga as operações.
+/// Implementation for when no module plugs in the operations.
 pub struct Unavailable;
 
 impl AppOps for Unavailable {}
 
-/// Nome de variável de ambiente aceito: `[A-Za-z_][A-Za-z0-9_]*`, até 128 caracteres.
+/// Accepted environment variable name: `[A-Za-z_][A-Za-z0-9_]*`, up to 128 characters.
 pub fn valid_env_name(name: &str) -> bool {
     let mut chars = name.chars();
     let starts = chars
@@ -160,8 +161,8 @@ pub fn valid_env_name(name: &str) -> bool {
     starts && name.len() <= 128 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Domínio aceito: rótulos `[a-z0-9-]` separados por ponto, até 253 caracteres, sem esquema nem
-/// caminho (ele vira linha de Caddyfile, então nada fora dessa lista passa).
+/// Accepted domain: `[a-z0-9-]` labels separated by dots, up to 253 characters, without scheme or
+/// path (it becomes a Caddyfile line, so nothing outside this list passes).
 pub fn valid_domain(domain: &str) -> bool {
     !domain.is_empty()
         && domain.len() <= 253

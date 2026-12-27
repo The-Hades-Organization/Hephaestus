@@ -1,9 +1,9 @@
-//! Histórico de versões do `env` de cada app.
+//! Version history of each app's `env`.
 //!
-//! Cada mudança grava uma linha em `env_versions`: quem, quando, de onde e o diff de nomes. O texto
-//! inteiro do arquivo vai cifrado (`key.rs`); a coluna `fingerprints` guarda só o HMAC do valor de
-//! cada nome, que basta para dizer "alterada" sem guardar o valor em claro. Nada daqui devolve
-//! valor: quem precisa do texto (o rollback) chama `open_text` dentro do daemon.
+//! Each change writes a row to `env_versions`: who, when, from where and the diff of names. The whole text of
+//! the file is encrypted (`key.rs`); the `fingerprints` column keeps only the HMAC of each name's value,
+//! which is enough to say "changed" without keeping the value in the clear. Nothing here returns a value:
+//! whoever needs the text (the rollback) calls `open_text` inside the daemon.
 
 pub mod key;
 
@@ -21,11 +21,11 @@ pub use key::EnvHistoryKey;
 pub const DEFAULT_RETENTION: u32 = 50;
 pub const MAX_RETENTION: u32 = 500;
 
-/// Ator e interface das versões criadas pela subida do daemon.
+/// Actor and interface of the versions created by the daemon's startup.
 const SYSTEM_ACTOR: &str = "system";
 const SYSTEM_INTERFACE: &str = "system";
 
-/// O env num instante: o texto exato do arquivo e o valor de cada nome (a última duplicata vale).
+/// The env at an instant: the exact text of the file and the value of each name (the last duplicate wins).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvSnapshot {
     pub text: String,
@@ -39,7 +39,7 @@ impl EnvSnapshot {
     }
 }
 
-/// Quem fez a mudança e de que tipo ela é.
+/// Who made the change and what kind of change it is.
 #[derive(Debug, Clone)]
 pub struct VersionMeta {
     pub at_ms: i64,
@@ -49,7 +49,7 @@ pub struct VersionMeta {
     pub restored_from: Option<u32>,
 }
 
-/// Diferença de nomes entre duas versões.
+/// Difference in names between two versions.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NameDiff {
     pub added: Vec<String>,
@@ -177,7 +177,7 @@ pub struct EnvHistory {
 }
 
 impl EnvHistory {
-    /// `retention` fora de `1..=MAX_RETENTION` é erro de configuração, não um valor ajustado em silêncio.
+    /// `retention` outside `1..=MAX_RETENTION` is a configuration error, not a value adjusted in silence.
     pub fn new(key: EnvHistoryKey, retention: u32) -> Result<Self, CoreError> {
         if !(1..=MAX_RETENTION).contains(&retention) {
             return Err(CoreError::invalid(tr!(
@@ -204,7 +204,7 @@ impl EnvHistory {
             .collect()
     }
 
-    /// Insere a próxima versão e poda as que passaram da retenção. Já dentro da transação.
+    /// Inserts the next version and prunes those past the retention. Already inside the transaction.
     fn insert(
         &self,
         conn: &Connection,
@@ -250,8 +250,8 @@ impl EnvHistory {
         Ok(version)
     }
 
-    /// Grava a versão que `after` representa. App sem histórico ganha antes uma versão baseline com
-    /// o `before`, para que a primeira mudança tenha com o que se comparar e dê para voltar a ela.
+    /// Stores the version that `after` represents. An app without history first gets a baseline version with
+    /// `before`, so that the first change has something to compare with and can be undone.
     pub fn record(
         &self,
         db: &Db,
@@ -272,7 +272,7 @@ impl EnvHistory {
         })
     }
 
-    /// Cria a versão baseline de um app sem histórico. Devolve se criou; repetir não faz nada.
+    /// Creates the baseline version of an app without history. Returns whether it did; a repeat does nothing.
     pub fn seed(
         &self,
         db: &Db,
@@ -291,7 +291,7 @@ impl EnvHistory {
         })
     }
 
-    /// Desfaz uma versão cuja gravação do arquivo falhou: o histórico não registra o que não houve.
+    /// Undoes a version whose file write failed: the history does not record what did not happen.
     pub fn discard(&self, db: &Db, app: &str, version: u32) -> Result<(), CoreError> {
         db.with(|conn| {
             conn.execute(
@@ -302,7 +302,7 @@ impl EnvHistory {
         })
     }
 
-    /// Da mais nova à mais antiga.
+    /// From newest to oldest.
     pub fn list(&self, db: &Db, app: &str) -> Result<Vec<EnvVersionView>, CoreError> {
         db.with(|conn| {
             let mut stmt = conn.prepare(&format!(
@@ -319,7 +319,7 @@ impl EnvHistory {
         db.with(|conn| latest(conn, app))
     }
 
-    /// Só nomes. Versão que não existe (ou já podada) é `NotFound`.
+    /// Only names. A version that does not exist (or was already pruned) is `NotFound`.
     pub fn diff(&self, db: &Db, app: &str, from: u32, to: u32) -> Result<EnvDiffView, CoreError> {
         db.with(|conn| {
             let before = stored_fingerprints(conn, app, from)?;
@@ -335,7 +335,7 @@ impl EnvHistory {
         })
     }
 
-    /// O texto do arquivo naquela versão. Uso interno do rollback: nunca atravessa a API.
+    /// The text of the file at that version. Internal use by the rollback: it never crosses the API.
     pub fn open_text(&self, db: &Db, app: &str, version: u32) -> Result<String, CoreError> {
         let (nonce, sealed): (Vec<u8>, Vec<u8>) = db.with(|conn| {
             conn.query_row(

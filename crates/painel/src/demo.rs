@@ -1,5 +1,5 @@
-//! Modo demonstração (`panel_demo = true`): as apps, a auditoria e as métricas do esboço, em memória.
-//! Só leitura: nada disto toca o `Manager`, o systemd nem o banco.
+//! Demo mode (`panel_demo = true`): the sample apps, audit trail and metrics, in memory. Read-only: nothing
+//! here touches the `Manager`, systemd or the database.
 
 use hephaestus_api::tr;
 use hephaestus_api::{
@@ -14,7 +14,7 @@ use hephaestus_api::{
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime, Time};
 
-/// Resposta de toda ação no modo demonstração.
+/// Answer to every action in demo mode.
 pub fn unavailable() -> &'static str {
     tr(
         "Unavailable in demo mode.",
@@ -159,7 +159,7 @@ pub fn apps() -> Vec<AppView> {
         .collect()
 }
 
-/// `docs` roda em duas instâncias e `faturas` em três; os demais, uma.
+/// `docs` runs in two instances and `faturas` in three; the others in one.
 fn demo_instances(seed: &Seed) -> Vec<InstanceView> {
     let count: u8 = match seed.name {
         "docs" => 2,
@@ -182,7 +182,7 @@ fn demo_instances(seed: &Seed) -> Vec<InstanceView> {
         .collect()
 }
 
-/// Cabeçalhos de exemplo: libera CORS, nega moldura e remove o `Cache-Control` que a app envia.
+/// Sample headers: allow CORS, deny framing and remove the `Cache-Control` that the app sends.
 pub fn headers(name: &str) -> hephaestus_api::HeaderList {
     let rule = |host: &str, name: &str, value: Option<&str>| hephaestus_api::HeaderView {
         host: host.to_string(),
@@ -208,7 +208,7 @@ pub fn app(name: &str) -> Option<AppView> {
     apps().into_iter().find(|app| app.name == name)
 }
 
-/// id, hora, minuto, ator, ação, objeto, resultado, operação.
+/// id, hour, minute, actor, action, object, outcome, operation.
 type DemoRow = (
     i64,
     u8,
@@ -220,7 +220,7 @@ type DemoRow = (
     &'static str,
 );
 
-/// Os registros #000410 a #000415 do esboço, do mais novo para o mais antigo.
+/// Sample records #000410 to #000415, from newest to oldest.
 pub fn audit() -> Vec<AuditEntryView> {
     let now = OffsetDateTime::now_utc();
     let rows: [DemoRow; 6] = [
@@ -322,7 +322,7 @@ pub fn chain() -> VerifyReport {
     }
 }
 
-/// Uma série suave de 60 pontos; a app `api-rust` termina parada.
+/// A smooth series of 60 points; the app `api-rust` ends stopped and `assessor` is stopped throughout.
 pub fn series(name: &str, range: MetricsRange) -> MetricsSeries {
     let now = OffsetDateTime::now_utc();
     let step = range.duration_secs() / 60;
@@ -357,7 +357,7 @@ pub fn series(name: &str, range: MetricsRange) -> MetricsSeries {
     }
 }
 
-/// Bancos do esboço: app, tamanho em bytes, último backup (instante ISO e tamanho).
+/// Sample databases: app, size in bytes, last backup (ISO instant and size).
 pub fn databases() -> Vec<(String, DatabaseView)> {
     let now = OffsetDateTime::now_utc();
     let backup = |hours: i64, bytes: u64| BackupView {
@@ -394,7 +394,8 @@ pub fn databases() -> Vec<(String, DatabaseView)> {
     .collect()
 }
 
-/// Backups do esboço de um banco: o último, mais um por dia para trás e um manual.
+/// Sample backups of a database: the last one, a scheduled one a day earlier and a manual one two days
+/// earlier.
 pub fn backups(database: &DatabaseView) -> Vec<BackupView> {
     let now = OffsetDateTime::now_utc();
     let Some(last) = database.last_backup.clone() else {
@@ -484,7 +485,7 @@ pub fn grants() -> GrantList {
     }
 }
 
-/// Estado de disponibilidade do esboço: `api-rust` caiu há pouco, `assessor` está parada.
+/// Sample availability state: `api-rust` went down recently, `assessor` is stopped.
 fn demo_state(name: &str) -> AvailabilityState {
     match name {
         "api-rust" => AvailabilityState::Unhealthy,
@@ -607,7 +608,7 @@ pub fn availability(name: &str, range: AvailabilityRange) -> Option<Availability
     })
 }
 
-/// O daemon do esboço: 60 pontos, pico perto de 40% do teto de 64 MB (sem aviso).
+/// The sample daemon: 60 points, peak near 40% of the 64 MB limit (no warning).
 pub fn daemon(range: MetricsRange) -> hephaestus_api::DaemonStatus {
     use hephaestus_api::{DaemonSampleView, DaemonStatus};
     const MIB: u64 = 1024 * 1024;
@@ -647,7 +648,7 @@ pub fn daemon(range: MetricsRange) -> hephaestus_api::DaemonStatus {
     }
 }
 
-/// Linha do tempo do esboço, do mais novo para o mais antigo: o que cada app viveu nos últimos dias.
+/// Sample timeline, from newest to oldest: what each app went through in the last days.
 pub fn events(name: &str) -> Vec<EventView> {
     let now = OffsetDateTime::now_utc();
     let ago = |minutes: i64| iso(now - Duration::minutes(minutes));
@@ -799,7 +800,7 @@ pub fn events(name: &str) -> Vec<EventView> {
     }
 }
 
-/// Último evento relevante de cada app do esboço.
+/// Last notable event of each sample app.
 pub fn events_summary() -> EventSummary {
     let apps = apps()
         .iter()
@@ -816,7 +817,7 @@ pub fn events_summary() -> EventSummary {
     EventSummary { apps }
 }
 
-/// As variáveis do esboço: só nomes, como na tela de verdade.
+/// The sample variables: only names, as on the real screen.
 pub fn env_rows() -> Vec<crate::ops::EnvRow> {
     ["DATABASE_URL", "FATURAS_API_KEY", "PORT", "RUST_LOG"]
         .into_iter()
@@ -827,7 +828,7 @@ pub fn env_rows() -> Vec<crate::ops::EnvRow> {
         .collect()
 }
 
-/// As versões do env que o esboço mostra: da mais nova à mais antiga.
+/// The env versions that the demo shows: from newest to oldest.
 pub fn env_history() -> hephaestus_api::EnvHistoryView {
     use hephaestus_api::{EnvOrigin, EnvVersionView};
     let names = |list: &[&str]| list.iter().map(|name| (*name).to_string()).collect();
@@ -914,8 +915,8 @@ pub fn env_history() -> hephaestus_api::EnvHistoryView {
     }
 }
 
-/// O diff do esboço entre `version` e a mais recente (v5), com a versão mais recente. A v5 voltou
-/// ao estado da v3, então as duas não diferem.
+/// The sample diff between `version` and the latest one (v5), with the latest version. v5 went back to the
+/// state of v3, so the two do not differ.
 pub fn env_diff(name: &str, version: u32) -> Option<(u32, hephaestus_api::EnvDiffView)> {
     app(name)?;
     let latest = env_history().versions.first()?.version;
@@ -949,7 +950,7 @@ pub fn env_diff(name: &str, version: u32) -> Option<(u32, hephaestus_api::EnvDif
     Some((latest, diff))
 }
 
-/// As releases que a fonte GitHub do esboço publicaria.
+/// The releases that the sample GitHub source would publish.
 pub fn remote_releases() -> crate::ops::RemoteReleases {
     use crate::ops::{RemoteReleaseRow, RemoteReleases};
     let row = |tag: &str, published_at: &str, prerelease: bool, installed: bool| RemoteReleaseRow {
@@ -970,7 +971,7 @@ pub fn remote_releases() -> crate::ops::RemoteReleases {
     }
 }
 
-/// O `hephaestus.toml` que o esboço exportaria para uma app de demonstração.
+/// The `hephaestus.toml` that the demo would export for a sample app.
 pub fn export_toml(name: &str) -> String {
     format!("version = 1\n\n[app]\nname = \"{name}\"\ninstances = 1\n\n[domains]\naliases = []\n")
 }
