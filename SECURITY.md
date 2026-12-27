@@ -7,10 +7,15 @@ Hephaestus runs as root on your server, decides who may operate your apps and re
 ## Reporting a vulnerability
 
 Report it privately through GitHub Security Advisories: **Security → Report a vulnerability** on this repository
-([direct link](https://github.com/The-Hades-Organization/Hephaestus/security/advisories/new)). Please do not open a public
-issue, a pull request or a discussion about it.
+([direct link](https://github.com/The-Hades-Organization/Hephaestus/security/advisories/new)). Please do not describe the
+problem in a public issue, a pull request or a discussion.
 
-Include the version (`hephaestus version`), the interface involved (CLI, MCP or panel), the steps that reproduce the problem, what happened and what you expected. Remove real tokens, password hashes and environment values.
+If GitHub does not show you that form, open a [public issue](https://github.com/The-Hades-Organization/Hephaestus/issues/new)
+that says only that you have a security report for Hephaestus. If GitHub asks for a template, choose the blank issue.
+Leave out the affected part, the version and every other detail. The maintainer then opens a draft advisory, which is
+private, and invites you to it. The details go there.
+
+In the private report, include the version (`hephaestus version`), the interface involved (CLI, MCP or panel), the steps that reproduce the problem, what happened and what you expected. Remove real tokens, password hashes and environment values.
 
 What to expect:
 
@@ -22,7 +27,7 @@ What to expect:
 
 ## Supported versions
 
-The latest stable release receives security fixes. While 1.0.0 is a release candidate, the latest candidate does too, in the next candidate or in 1.0.0. A fix can come with a breaking change when keeping the old behavior would be unsafe; the release notes say so.
+The latest 1.x release receives security fixes, and only that one: a fix comes out as a new 1.x version. 0.3.x and the release candidates no longer receive any. The way out of 0.3.x is the latest 1.x, with the same database and config ([upgrade guide](docs/upgrade.md)). A fix can come with a breaking change when keeping the old behavior would be unsafe; the release notes say so.
 
 ## What is in scope
 
@@ -66,10 +71,15 @@ O Hephaestus roda como root no seu servidor, decide quem pode operar os seus app
 ## Reportando uma vulnerabilidade
 
 Reporte de forma privada pelos GitHub Security Advisories: **Security → Report a vulnerability** neste repositório
-([link direto](https://github.com/The-Hades-Organization/Hephaestus/security/advisories/new)). Não abra issue, pull request
-nem discussão pública.
+([link direto](https://github.com/The-Hades-Organization/Hephaestus/security/advisories/new)). Não descreva o problema em
+issue, pull request nem discussão pública.
 
-Inclua a versão (`hephaestus version`), a interface envolvida (CLI, MCP ou painel), os passos que reproduzem o problema, o que aconteceu e o que era esperado. Tire tokens reais, hashes de senha e valores de ambiente.
+Se o GitHub não mostrar esse formulário, abra uma [issue pública](https://github.com/The-Hades-Organization/Hephaestus/issues/new)
+que diga só que você tem um relato de segurança do Hephaestus. Se o GitHub pedir um modelo, escolha a issue em branco.
+Não diga a parte afetada, a versão nem outro detalhe. Quem mantém abre então um rascunho de advisory, que é privado, e
+convida você. Os detalhes vão lá.
+
+No relato privado, inclua a versão (`hephaestus version`), a interface envolvida (CLI, MCP ou painel), os passos que reproduzem o problema, o que aconteceu e o que era esperado. Tire tokens reais, hashes de senha e valores de ambiente.
 
 O que esperar:
 
@@ -81,7 +91,7 @@ O que esperar:
 
 ## Versões suportadas
 
-A última release estável recebe correções de segurança. Enquanto a 1.0.0 é uma versão candidata, a última candidata também recebe, na candidata seguinte ou na 1.0.0. Uma correção pode vir com uma quebra de compatibilidade quando manter o comportamento antigo for inseguro; as notas da release dizem.
+A última release 1.x recebe correções de segurança, e só ela: a correção sai numa versão 1.x nova. A 0.3.x e as versões candidatas não recebem mais. A saída da 0.3.x é a última 1.x, com o mesmo banco e a mesma config ([guia de atualização](docs/upgrade.md)). Uma correção pode vir com uma quebra de compatibilidade quando manter o comportamento antigo for inseguro; as notas da release dizem.
 
 ## O que está no escopo
 
