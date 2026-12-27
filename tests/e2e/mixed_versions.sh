@@ -167,13 +167,13 @@ panel_pages() {
   panel_page / "${APP}"
   for page in "" /metrics /health /events /database; do panel_page "/apps/${APP}${page}" "${APP}"; done
   panel_page "/apps/${APP}/domains" "${HOST}"
-  panel_page /audit "${APP}"
-  panel_page "/audit?before_id=99999999" "${APP}"
+  panel_page /audit cli:root
+  panel_page "/audit?before_id=99999999" cli:root
   panel_page "/system?range=24h" "$(hephaestus --version | cut -d' ' -f2)"
   panel_page /databases "${APP}"
   panel_page /domains "${HOST}"
   panel_page /hosts installed
-  [[ "$(panel_post "/apps/${APP}/restart" installed)" == 2* ]] || falha "restart from the panel: $(cat "${PANEL_DIR}/reply")"
+  [[ "$(panel_post "/apps/${APP}/restart" installed)" == 303 ]] || falha "restart from the panel: $(cat "${PANEL_DIR}/reply")"
   panel_stop
   hephaestus domain unset "${APP}"
 }

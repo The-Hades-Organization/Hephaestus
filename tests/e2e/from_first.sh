@@ -67,7 +67,7 @@ panel_controls() {
   local action
   panel_start "$1" "${OPERATOR_FILE}"
   for action in stop start restart; do
-    [[ "$(panel_post "/apps/second/${action}" installed)" == 2* ]] || falha "${action} from the panel: $(cat "${PANEL_DIR}/reply")"
+    [[ "$(panel_post "/apps/second/${action}" installed)" == 303 ]] || falha "${action} from the panel: $(cat "${PANEL_DIR}/reply")"
   done
   panel_stop
   espera_ate 10 serves 19052 "two v1" || falha "the second app does not answer after the restart"
@@ -137,7 +137,7 @@ panel_start "${HEPH_BIN}" "${TOKEN_FILE}"
 panel_page / first
 panel_page /apps/first v2
 for page in metrics health events; do panel_page "/apps/first/${page}" first; done
-panel_page /audit deploy.release
+panel_page /audit cli:root
 panel_page /system "${FIRST}"
 panel_page /hosts installed
 # 0.1.0 has no route for the domains: the page says so.
@@ -165,7 +165,7 @@ panel_start "${HEPH_FIRST}" "${TOKEN_FILE}"
 panel_page / first
 panel_page /apps/first v2
 for page in metricas saude eventos; do panel_page "/apps/first/${page}" first; done
-panel_page /auditoria deploy.release
+panel_page /auditoria cli:root
 panel_page /sistema "${NEW}"
 panel_page /hosts installed
 cli_reads "${HEPH_FIRST}"
