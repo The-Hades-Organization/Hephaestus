@@ -49,43 +49,43 @@ An invalid hash, or a name that cannot serve as an actor, stops the daemon from 
 
 ## Screens
 
-Some route names are in Portuguese; they do not change with the language.
+Addresses are in English in both languages. Up to 0.2 some of them were in Portuguese (`/auditoria`, `/apps/{name}/saude`): opening an old one redirects to the new one.
 
 ### Fleet and apps
 
 | Route | What it shows |
 | --- | --- |
 | `/` | Fleet: the list (with each app's availability state: glyph, label, and 24 h %), a focus panel for the app with a problem, and an audit strip. |
-| `/apps/{nome}` | State; start/stop/restart actions; domain, aliases, and per-domain response headers (set, remove from the response, or drop the rule); and a danger zone (remove the app by typing its name; the database goes only if its box is checked). |
-| `/apps/nova` | Create an app (name, port ≥ 1024, memory 16–16384 MB, CPU 5–800 %, optional domain). Admin only. |
-| `/apps/{nome}/scale` | `POST` of the Scale form on the app screen (instances; type the name to scale down). The Fleet shows `n/m healthy` and the app screen shows the instance table. A peer does not serve this route; in demo mode it is read-only. |
-| `/apps/{nome}/deploy-options` and `/apps/{nome}/limites` | `POST` of the "Deploy options" form (health URL, drain, GitHub source; an empty field deletes the choice and falls back to the daemon file; needs `app.deploy`) and the "Limits" form (memory and CPU; restarts the app; needs `app.limits`, admin only) on the Overview tab. Both are hidden on a remote host and in demo mode. |
-| `/apps/{nome}/deploy-strategy` | `POST` of the "Deploy strategy" form on the Overview tab (blue/green, restart, or the daemon default). It shows the chosen strategy, its origin, what applies now, and the reason when blue/green will not run. The result of a deploy, rollback, or restart shows the drain. Needs `app.deploy`. A peer does not serve this route and the section is hidden on a remote host. In demo mode the section appears and saving returns 501. |
+| `/apps/{name}` | State; start/stop/restart actions; domain, aliases, and per-domain response headers (set, remove from the response, or drop the rule); and a danger zone (remove the app by typing its name; the database goes only if its box is checked). |
+| `/new-app` | Create an app (name, port ≥ 1024, memory 16–16384 MB, CPU 5–800 %, optional domain). Admin only. |
+| `/apps/{name}/scale` | `POST` of the Scale form on the app screen (instances; type the name to scale down). The Fleet shows `n/m healthy` and the app screen shows the instance table. A peer does not serve this route; in demo mode it is read-only. |
+| `/apps/{name}/deploy-options` and `/apps/{name}/limits` | `POST` of the "Deploy options" form (health URL, drain, GitHub source; an empty field deletes the choice and falls back to the daemon file; needs `app.deploy`) and the "Limits" form (memory and CPU; restarts the app; needs `app.limits`, admin only) on the Overview tab. Both are hidden on a remote host and in demo mode. |
+| `/apps/{name}/deploy-strategy` | `POST` of the "Deploy strategy" form on the Overview tab (blue/green, restart, or the daemon default). It shows the chosen strategy, its origin, what applies now, and the reason when blue/green will not run. The result of a deploy, rollback, or restart shows the drain. Needs `app.deploy`. A peer does not serve this route and the section is hidden on a remote host. In demo mode the section appears and saving returns 501. |
 
 ### Data and configuration
 
 | Route | What it shows |
 | --- | --- |
-| `/apps/{nome}/banco` | The app's database: create, back up now, backups, and restore (type the app name). |
+| `/apps/{name}/database` | The app's database: create, back up now, backups, and restore (type the app name). |
 | `/domains` | Hosts of all apps with the TLS certificate that Caddy serves for each one: state, end of validity, issuer, and what to check when something is wrong. Also read through a peer; a peer older than 0.3.0 shows as unavailable. |
-| `/apps/{nome}/domains` | The same for one app, as the fragment that the "Domain and aliases" section loads when it is opened. |
-| `/bancos`, `/acessos` | Databases of all apps; who I am and grants (read-only). |
-| `/apps/{nome}/env` | Variables (values always redacted) and a Versions section: a list with time, actor, origin, and changed names. |
-| `/apps/{nome}/env/versoes/{n}` | Name diff of version `n` against the current one, and a button to go back to it. `POST /apps/{nome}/env/voltar` proceeds only with the app name typed and `app.env`. Read-only in demo mode (501). |
-| `/apps/{nome}/config` | Config tab: the `hephaestus.toml` of the current state (env with names only), downloadable at `/apps/{nome}/config/hephaestus.toml`. In demo mode it shows a sample file. |
-| `/declarativo` | Paste a `hephaestus.toml`, compare (`POST /declarativo/plan`), and apply (`POST /declarativo/aplicar`, with a confirmation box for anything that takes something offline). Both routes accept a body of up to 64,000 characters. In demo mode the `POST` returns 501. See [declarative.md](declarative.md). |
-| `/apps/{nome}/releases` | Releases and rollback. The browser does not upload the binary: use the CLI or `POST /v1/apps/{nome}/releases` (the panel's body limit is 16 KB). |
+| `/apps/{name}/domains` | The same for one app, as the fragment that the "Domain and aliases" section loads when it is opened. |
+| `/databases`, `/access` | Databases of all apps; who I am and grants (read-only). |
+| `/apps/{name}/env` | Variables (values always redacted) and a Versions section: a list with time, actor, origin, and changed names. |
+| `/apps/{name}/env/versions/{n}` | Name diff of version `n` against the current one, and a button to go back to it. `POST /apps/{name}/env/rollback` proceeds only with the app name typed and `app.env`. Read-only in demo mode (501). |
+| `/apps/{name}/config` | Config tab: the `hephaestus.toml` of the current state (env with names only), downloadable at `/apps/{name}/config/hephaestus.toml`. In demo mode it shows a sample file. |
+| `/declarative` | Paste a `hephaestus.toml`, compare (`POST /declarative/plan`), and apply (`POST /declarative/apply`, with a confirmation box for anything that takes something offline). Both routes accept a body of up to 64,000 characters. In demo mode the `POST` returns 501. See [declarative.md](declarative.md). |
+| `/apps/{name}/releases` | Releases and rollback. The browser does not upload the binary: use the CLI or `POST /v1/apps/{name}/releases` (the panel's body limit is 16 KB). |
 
 ### Observability
 
 | Route | What it shows |
 | --- | --- |
-| `/sistema?range=1h\|24h\|7d` | Host and services. With `system.read`, the daemon: uptime, version, peaks, a warning when the peak passes 80% of `MemoryMax`, and SVG charts of memory (with the ceiling line) and CPU. |
-| `/apps/{nome}/logs` | Live logs over SSE. |
-| `/apps/{nome}/metricas?range=1h\|24h\|7d` | SVG charts of memory, CPU, and health. |
-| `/apps/{nome}/saude?range=24h\|7d\|30d` | Availability: state with label and glyph, 24 h/7 d/30 d percentages, hourly bars, mean latency, incidents, and the latest checks. |
-| `/apps/{nome}/eventos` | The app's timeline (paginated). The Overview tab shows the last 10; the Metrics and Health tabs have the marker strip, and the Fleet shows the latest relevant event. See [events.md](events.md). |
-| `/auditoria` | Records, filter, and chain seal; also `/auditoria/{id}` and `/auditoria/exportar`. |
+| `/system?range=1h\|24h\|7d` | Host and services. With `system.read`, the daemon: uptime, version, peaks, a warning when the peak passes 80% of `MemoryMax`, and SVG charts of memory (with the ceiling line) and CPU. |
+| `/apps/{name}/logs` | Live logs over SSE. |
+| `/apps/{name}/metrics?range=1h\|24h\|7d` | SVG charts of memory, CPU, and health. |
+| `/apps/{name}/health?range=24h\|7d\|30d` | Availability: state with label and glyph, 24 h/7 d/30 d percentages, hourly bars, mean latency, incidents, and the latest checks. |
+| `/apps/{name}/events` | The app's timeline (paginated). The Overview tab shows the last 10; the Metrics and Health tabs have the marker strip, and the Fleet shows the latest relevant event. See [events.md](events.md). |
+| `/audit` | Records, filter, and chain seal; also `/audit/{id}` and `/audit/export`. |
 
 The audit filter acts on the loaded page (50 records). Filtering on the server would require changing the core's pagination.
 
@@ -95,7 +95,7 @@ Env, logs, releases, rollback, and domain belong to the `cli` and `deploy` units
 
 The daemon attaches `ManagerOps` (`crates/painel/src/manager_ops.rs`). Releases (`app.read`), rollback (`app.deploy`), and domain (`app.manage`) call the `Manager`, which decides access and audits with the actor `panel:<user>`.
 
-The Releases tab also lists releases published on GitHub (`list_remote_releases`) and has a "Deploy" button (`POST /apps/{nome}/releases/pull`, `app.deploy`). The section appears only if the app has a source configured, and a network failure becomes a notice on the tab itself. In demo mode the list is a sample and the button returns 501.
+The Releases tab also lists releases published on GitHub (`list_remote_releases`) and has a "Deploy" button (`POST /apps/{name}/releases/pull`, `app.deploy`). The section appears only if the app has a source configured, and a network failure becomes a notice on the tab itself. In demo mode the list is a sample and the button returns 501.
 
 Env and logs stay "unavailable in this version" until the `cli` unit lands.
 
@@ -123,7 +123,7 @@ An error on a whole page (403, 404, 500...) uses the panel layout. With a valid 
 
 `GET /v1/metrics/summary` (additive, `/v1`) returns, in one call, the 24 h series of every app the caller can read (`app.read`; what they cannot read does not appear, not even as an error).
 
-Each series has 30 points of 48 min (`step_secs = 2880`): mean CPU, memory peak, and the worst health in the bucket. They are computed on demand from the SQLite samples, with no in-memory cache. The response is `{ "step_secs": 2880, "apps": [MetricsSeries...] }`, and an app's series is the same as `GET /v1/apps/{nome}/metrics`. The v2 Fleet uses this for its sparklines instead of one query per app.
+Each series has 30 points of 48 min (`step_secs = 2880`): mean CPU, memory peak, and the worst health in the bucket. They are computed on demand from the SQLite samples, with no in-memory cache. The response is `{ "step_secs": 2880, "apps": [MetricsSeries...] }`, and an app's series is the same as `GET /v1/apps/{name}/metrics`. The v2 Fleet uses this for its sparklines instead of one query per app.
 
 ## Multiple VPSs
 
@@ -137,7 +137,7 @@ Databases (the list and an app's Database tab) are read through the peer. The re
 
 ### Local host only
 
-These routes work only on the local host and return 501 when a peer is selected: grants (`/acessos`), logs, env, releases, domain, remove, new app, and the database actions (create, backup, restore).
+These routes work only on the local host and return 501 when a peer is selected: grants (`/access`), logs, env, releases, domain, remove, new app, and the database actions (create, backup, restore).
 
 `/hosts` has no cache: each opening queries the peers, four at a time. See the "Second VPS" section of [deploy.md](deploy.md).
 

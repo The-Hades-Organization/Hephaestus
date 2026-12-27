@@ -10,7 +10,7 @@
 <div class="titulo">
 <h1>{{ crate::tr("Fleet", "Frota") }} <span class="cont">{{ crate::tr!("{} apps · {} active", "{} apps · {} ativas", self.total, self.running) }}</span></h1>
 {% if total > 0 %}<p class="sub">{% for problem in problems %}{% if !loop.first %} · {% endif %}{% if problem.strong %}<b>{{ problem.text }}</b>{% else if problem.warn %}<b class="aviso">{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>{% endif %}
-{% if chrome.selected.is_empty() %}<div class="acoes"><a class="btn" href="/apps/nova">{{ crate::tr("New app", "Nova app") }}</a></div>{% endif %}
+{% if chrome.selected.is_empty() %}<div class="acoes"><a class="btn" href="/new-app">{{ crate::tr("New app", "Nova app") }}</a></div>{% endif %}
 </div>
 {% if let Some(focus) = focus %}
 <section class="foco foco-prob" aria-labelledby="foco-titulo">
@@ -30,7 +30,7 @@
 {% endfor %}</dl>
 {% if total == 0 %}
 <p class="sub">{{ crate::tr("No apps yet", "Nenhum app ainda") }}</p>
-<div class="vazio">{{ crate::tr("This fleet is empty. The apps that you create show up here, with state, release and memory. ", "Esta frota está vazia. As apps que você criar aparecem aqui, com estado, release e memória. ") }}<a href="/apps/nova">{{ crate::tr("Create the first app", "Criar a primeira app") }}</a>.</div>
+<div class="vazio">{{ crate::tr("This fleet is empty. The apps that you create show up here, with state, release and memory. ", "Esta frota está vazia. As apps que você criar aparecem aqui, com estado, release e memória. ") }}<a href="/new-app">{{ crate::tr("Create the first app", "Criar a primeira app") }}</a>.</div>
 {% else %}
 <div class="filtros" role="group" aria-label="{{ crate::tr("Filter the fleet", "Filtrar a frota") }}">{% for filter in filters %}<a href="{{ filter.href }}"{% if filter.current %} aria-current="true"{% endif %}>{{ filter.label }} {{ filter.count }}</a>{% endfor %}</div>
 <ul class="lista">
@@ -48,7 +48,7 @@
 {% endif %}
 {% if let Some(avail) = app.avail %}{% if avail.look.class != "disp-ok" && app.class != "idle" %}<span class="disp disp-m {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }}</span>{% endif %}{% endif %}
 <span class="dom">{% if app.domain.is_empty() %}<span class="mut">{{ crate::tr("no domain", "sem domínio") }}</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
-{% if app.alert.is_none() && app.class != "ok" %}{% if let Some(last) = app.last_event %}<p class="ev-ultimo {{ last.tone }}"><b aria-hidden="true">{{ last.glyph }}</b> <span>{{ crate::tr!("Last event: {}, {}. ", "Último evento: {}, {}. ", last.label, last.at) }}<a href="/apps/{{ app.name }}/eventos">{{ crate::tr("See events", "Ver eventos") }}</a></span></p>{% endif %}{% endif %}
+{% if app.alert.is_none() && app.class != "ok" %}{% if let Some(last) = app.last_event %}<p class="ev-ultimo {{ last.tone }}"><b aria-hidden="true">{{ last.glyph }}</b> <span>{{ crate::tr!("Last event: {}, {}. ", "Último evento: {}, {}. ", last.label, last.at) }}<a href="/apps/{{ app.name }}/events">{{ crate::tr("See events", "Ver eventos") }}</a></span></p>{% endif %}{% endif %}
 {% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">{{ crate::tr("See logs", "Ver logs") }}</a>{% endif %}</span></p>{% endif %}
 </li>
 {% else %}
@@ -62,11 +62,11 @@
 {% if let Some(trail) = trail %}
 <section class="friso" aria-labelledby="friso-titulo">
 <h3 id="friso-titulo">{{ crate::tr("Audit trail", "Trilha de auditoria") }} <span>{{ trail.caption }}</span></h3>
-{% if let Some(last) = trail.entries.last() %}<p class="m"><b><a href="/auditoria/{{ last.id }}">#{{ last.id }}</a> · {{ last.text }}</b><span>{% if trail.broken %}{{ crate::tr("broken chain", "cadeia quebrada") }}{% else %}{{ crate::tr("intact chain", "cadeia íntegra") }}{% endif %}</span></p>{% endif %}
+{% if let Some(last) = trail.entries.last() %}<p class="m"><b><a href="/audit/{{ last.id }}">#{{ last.id }}</a> · {{ last.text }}</b><span>{% if trail.broken %}{{ crate::tr("broken chain", "cadeia quebrada") }}{% else %}{{ crate::tr("intact chain", "cadeia íntegra") }}{% endif %}</span></p>{% endif %}
 <div class="meandro{% if trail.broken %} meandro-quebrado{% endif %}" style="--corte:{{ trail.cut_pct }}%" aria-hidden="true"></div>
 <div class="ev">
 {% for entry in trail.entries %}
-<div{% if entry.failed %} class="f"{% endif %}><b><a href="/auditoria/{{ entry.id }}">#{{ entry.id }}</a> · {{ entry.at }}</b>{{ entry.text }}</div>
+<div{% if entry.failed %} class="f"{% endif %}><b><a href="/audit/{{ entry.id }}">#{{ entry.id }}</a> · {{ entry.at }}</b>{{ entry.text }}</div>
 {% endfor %}
 </div>
 </section>

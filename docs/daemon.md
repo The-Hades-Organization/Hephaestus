@@ -1,7 +1,7 @@
 # The daemon itself
 
 The daemon measures itself and shows the result in three interfaces: `GET /v1/daemon`, `hephaestus status`
-(the `daemon` block), the MCP tool `daemon_status`, and the panel's `/sistema` screen. It requires the
+(the `daemon` block), the MCP tool `daemon_status`, and the panel's `/system` screen. It requires the
 `system.read` permission (admin, operator and reader). Reading writes nothing to the audit trail.
 
 ## Samples
@@ -31,7 +31,7 @@ when it is not readable.
 
 ## Panel
 
-`/sistema` shows uptime, version, pid, peaks, the 80% warning and two SVG charts rendered on the server:
+`/system` shows uptime, version, pid, peaks, the 80% warning and two SVG charts rendered on the server:
 memory (with the `MemoryMax` line) and CPU. A user without `system.read` does not see the daemon section.
 
 ## Watchdog

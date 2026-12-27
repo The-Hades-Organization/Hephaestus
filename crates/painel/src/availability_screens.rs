@@ -162,7 +162,7 @@ fn build(
     AvailabilityPage {
         chrome,
         name: report.app.clone(),
-        tab: "saude",
+        tab: "health",
         range: report.range.as_str(),
         look: state_look(report.state),
         since: report.since.as_deref().map(when_text).unwrap_or_default(),

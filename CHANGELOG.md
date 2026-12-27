@@ -15,12 +15,17 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Changed
 
 - The CLI, the API messages, the panel and the MCP tools are in English by default. To keep them in Brazilian Portuguese, set `language = "pt-BR"` in the daemon config and `HEPHAESTUS_LANG=pt-BR` for the CLI (with `sudo`, use `--lang pt-BR`, because `sudo` usually drops the variable). Error codes, exit codes and JSON fields are the same in both languages. Logs are always in English.
-- The columns of the audit CSV that the panel exports are `id,when,who,action,object,result`, in both languages. They were in Portuguese.
+- The columns of the audit CSV that the panel exports are `id,when,who,action,object,result`, in both languages. They were in Portuguese. The exported files are now `audit.csv` and `audit.json`, instead of `auditoria.csv` and `auditoria.json`.
 - A login attempt with a name that is not valid is recorded as `panel:unknown`, instead of `panel:desconhecido`.
 - `offsite_command` takes `{file}` and `{name}`. The former `{arquivo}` and `{nome}` are still accepted.
 - The packaged unit file has `OOMPolicy=continue`, so that running out of memory in a check started by the daemon does not stop the daemon with it. Replace the unit file when you upgrade.
 - The CLI waits up to 10 minutes for a deploy, instead of 5.
+- The panel addresses are in English: `/databases`, `/audit`, `/access`, `/system`, `/declarative`, `/new-app` and, for an app, `/database`, `/metrics`, `/health`, `/events`. The former ones redirect.
 - The roles `operador` and `leitor` are now `operator` and `reader`. The upgrade renames the stored assignments and grants (schema migration 18). The old names are still accepted in `grants add` and `grants remove`, in the API and in `role` of a peer token. The audit trail keeps the names it was written with. To go back to 0.2.0 you need a copy of the database from before the upgrade: the older binary refuses the new schema.
+
+### Fixed
+
+- The live logs page of the panel. It loads a script that the daemon did not serve, so no line appeared. Up to 4 of these pages can be live at the same time.
 
 ## [0.2.0] - 2026-12-27
 

@@ -315,7 +315,7 @@ pub async fn events(
     let page = EventsPage {
         chrome: state.chrome(&session.info),
         name,
-        tab: "eventos",
+        tab: "events",
         events: rows(&list),
         next_before_id: next,
     };

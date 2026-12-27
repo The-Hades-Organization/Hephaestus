@@ -3,7 +3,7 @@
 {% block title %}{{ crate::tr!("Record {}", "Registro {}", self.entry.id) }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ crate::tr!("Record {}", "Registro {}", self.entry.id) }}</h1>
-<p class="links"><a href="/auditoria">{{ crate::tr("Back to the audit trail", "Voltar para a auditoria") }}</a></p>
+<p class="links"><a href="/audit">{{ crate::tr("Back to the audit trail", "Voltar para a auditoria") }}</a></p>
 <dl class="facts">
 <dt>{{ crate::tr("When", "Quando") }}</dt><dd>{{ entry.at }}</dd>
 <dt>{{ crate::tr("Who", "Quem") }}</dt><dd>{{ entry.actor }}</dd>

@@ -451,9 +451,9 @@ async fn pages_without_a_session_redirect_to_login() {
     for uri in [
         "/",
         "/apps/loja",
-        "/auditoria",
-        "/apps/loja/metricas",
-        "/apps/loja/saude",
+        "/audit",
+        "/apps/loja/metrics",
+        "/apps/loja/health",
     ] {
         let reply = get(&h, None, uri).await;
         assert_eq!(reply.status, StatusCode::SEE_OTHER, "{uri}");
@@ -536,7 +536,7 @@ async fn control_runs_through_the_manager_and_unknown_actions_are_404() {
         StatusCode::NOT_FOUND
     );
     // A ação ficou na trilha com o ator do painel.
-    let audit = get(&h, Some(&cookie), "/auditoria").await;
+    let audit = get(&h, Some(&cookie), "/audit").await;
     assert!(audit.body.contains("panel:ana"));
     let _ = ControlAction::Start;
 }
@@ -584,9 +584,9 @@ async fn an_app_hidden_from_the_user_looks_like_one_that_does_not_exist() {
         without_live_ram(&hidden.body),
         without_live_ram(&missing.body)
     );
-    let metrics = get(&h, Some(&cookie), "/apps/loja/metricas").await;
+    let metrics = get(&h, Some(&cookie), "/apps/loja/metrics").await;
     assert_eq!(metrics.status, StatusCode::NOT_FOUND);
-    let health = get(&h, Some(&cookie), "/apps/loja/saude").await;
+    let health = get(&h, Some(&cookie), "/apps/loja/health").await;
     assert_eq!(health.status, StatusCode::NOT_FOUND);
 }
 
@@ -606,10 +606,10 @@ async fn metrics_page_shows_the_empty_state_and_rejects_a_bad_range() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
     let cookie = session(&h, "ana").await;
-    let page = get(&h, Some(&cookie), "/apps/loja/metricas?range=24h").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/metrics?range=24h").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("There are no samples"));
-    let bad = get(&h, Some(&cookie), "/apps/loja/metricas?range=1y").await;
+    let bad = get(&h, Some(&cookie), "/apps/loja/metrics?range=1y").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
 
@@ -618,12 +618,12 @@ async fn health_tab_shows_state_with_label_and_glyph_and_rejects_a_bad_range() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
     let cookie = session(&h, "ana").await;
-    let page = get(&h, Some(&cookie), "/apps/loja/saude?range=7d").await;
+    let page = get(&h, Some(&cookie), "/apps/loja/health?range=7d").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("No checks"));
     assert!(page.body.contains("There are no checks"));
     assert!(page.body.contains("No incidents"));
-    let bad = get(&h, Some(&cookie), "/apps/loja/saude?range=1y").await;
+    let bad = get(&h, Some(&cookie), "/apps/loja/health?range=1y").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("No checks"));
@@ -633,20 +633,20 @@ async fn health_tab_shows_state_with_label_and_glyph_and_rejects_a_bad_range() {
 async fn audit_shows_the_chain_seal_detail_and_exports() {
     let h = default_harness();
     let cookie = session(&h, "ana").await;
-    let page = get(&h, Some(&cookie), "/auditoria").await;
+    let page = get(&h, Some(&cookie), "/audit").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("panel:ana"));
-    let csv = get(&h, Some(&cookie), "/auditoria/exportar?format=csv").await;
+    let csv = get(&h, Some(&cookie), "/audit/export?format=csv").await;
     assert_eq!(csv.status, StatusCode::OK);
     assert!(csv.body.starts_with("id,when,who"));
     assert_eq!(
-        get(&h, Some(&cookie), "/auditoria/exportar?format=xml")
+        get(&h, Some(&cookie), "/audit/export?format=xml")
             .await
             .status,
         StatusCode::BAD_REQUEST
     );
     assert_eq!(
-        get(&h, Some(&cookie), "/auditoria/999999").await.status,
+        get(&h, Some(&cookie), "/audit/999999").await.status,
         StatusCode::NOT_FOUND
     );
 }
@@ -662,6 +662,10 @@ async fn assets_are_public_and_the_font_route_only_serves_embedded_files() {
         get(&h, None, "/assets/htmx.min.js").await.status,
         StatusCode::OK
     );
+    // The live logs page needs this extension.
+    let sse = get(&h, None, "/assets/htmx-ext-sse.js").await;
+    assert_eq!(sse.status, StatusCode::OK);
+    assert!(sse.body.contains("defineExtension('sse'"));
     assert_eq!(
         get(&h, None, "/assets/fonts/Marcellus-400.woff2")
             .await
@@ -779,6 +783,44 @@ async fn logs_page_and_stream_read_through_the_manager() {
         seen.push_str(&String::from_utf8_lossy(&chunk));
     }
     assert!(seen.contains("subiu") && seen.contains("pronto"), "{seen}");
+}
+
+#[tokio::test]
+async fn live_logs_have_a_limit_and_closing_one_frees_its_place() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let open = || {
+        h.app.clone().oneshot(
+            Request::builder()
+                .uri("/apps/loja/logs/stream")
+                .header(COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let mut streams = Vec::new();
+    for _ in 0..4 {
+        let response = open().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        streams.push(response);
+    }
+    let before = logs_audit_rows(&h);
+    let refused = open().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(logs_audit_rows(&h), before);
+
+    streams.pop();
+    let mut status = StatusCode::SERVICE_UNAVAILABLE;
+    for _ in 0..50 {
+        // The task of the closed stream notices it on its next turn.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        status = open().await.unwrap().status();
+        if status == StatusCode::OK {
+            break;
+        }
+    }
+    assert_eq!(status, StatusCode::OK);
 }
 
 #[tokio::test]
@@ -1084,7 +1126,7 @@ async fn serve_for_screenshots() {
 async fn forbidden_page_is_html_in_the_panel_layout() {
     let h = default_harness();
     let cookie = session(&h, "sem-papel").await;
-    let page = get(&h, Some(&cookie), "/auditoria").await;
+    let page = get(&h, Some(&cookie), "/audit").await;
     assert_eq!(page.status, StatusCode::FORBIDDEN);
     assert!(page.body.contains("class=\"cab\""), "{}", page.body);
     assert!(page.body.contains("403"), "{}", page.body);
@@ -1094,7 +1136,7 @@ async fn forbidden_page_is_html_in_the_panel_layout() {
 async fn demo_mode_shows_the_health_tab_with_an_incident() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "ana").await;
-    let page = get(&h, Some(&cookie), "/apps/api-rust/saude").await;
+    let page = get(&h, Some(&cookie), "/apps/api-rust/health").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("Down"), "{}", page.body);
     assert!(page.body.contains("ConnectionRefused"));
@@ -1102,7 +1144,7 @@ async fn demo_mode_shows_the_health_tab_with_an_incident() {
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("Down") && fleet.body.contains("Healthy"));
     assert!(fleet.body.contains("Stopped"));
-    let unknown = get(&h, Some(&cookie), "/apps/nao-existe/saude").await;
+    let unknown = get(&h, Some(&cookie), "/apps/nao-existe/health").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
 
@@ -1138,8 +1180,10 @@ async fn demo_mode_serves_sample_data_read_only() {
     ] {
         assert!(fleet.body.contains(part), "falta {part} na Frota");
     }
-    let stopped = get(&h, Some(&cookie), "/?filtro=paradas").await;
-    assert!(stopped.body.contains("assessor") && !stopped.body.contains("vps-a"));
+    for query in ["/?filter=stopped", "/?filtro=paradas"] {
+        let stopped = get(&h, Some(&cookie), query).await;
+        assert!(stopped.body.contains("assessor") && !stopped.body.contains("vps-a"));
+    }
     let act = post(&h, &cookie, Some(&csrf), "/apps/api-rust/restart").await;
     assert!(
         act.body.contains("demo mode"),
@@ -1155,18 +1199,18 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
     let cookie = session(&h, "ana").await;
     for (path, current, part) in [
         (
-            "/bancos",
-            "href=\"/bancos\" aria-current=\"page\"",
+            "/databases",
+            "href=\"/databases\" aria-current=\"page\"",
             "hph_vps_a",
         ),
         (
-            "/acessos",
-            "href=\"/acessos\" aria-current=\"page\"",
+            "/access",
+            "href=\"/access\" aria-current=\"page\"",
             "panel:demo",
         ),
         (
-            "/sistema",
-            "href=\"/sistema\" aria-current=\"page\"",
+            "/system",
+            "href=\"/system\" aria-current=\"page\"",
             "Supporting services",
         ),
     ] {
@@ -1175,7 +1219,7 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
         assert!(page.body.contains(current), "{path} marca o item do menu");
         assert!(page.body.contains(part), "falta {part} em {path}");
     }
-    let banks = get(&h, Some(&cookie), "/bancos").await;
+    let banks = get(&h, Some(&cookie), "/databases").await;
     assert!(
         banks.body.contains("no backups"),
         "banco sem backup é dito, não escondido"
@@ -1186,23 +1230,23 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
 async fn system_screen_shows_the_daemon_series_only_with_system_read() {
     let h = default_harness();
     let reader = session(&h, "leo").await;
-    let page = get(&h, Some(&reader), "/sistema?range=24h").await;
+    let page = get(&h, Some(&reader), "/system?range=24h").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Up for"), "{}", page.body);
     assert!(page.body.contains("href=\"?range=7d\""));
     let none = session(&h, "sem-papel").await;
-    let page = get(&h, Some(&none), "/sistema").await;
+    let page = get(&h, Some(&none), "/system").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains("Up for"));
     assert!(!page.body.contains("href=\"?range=7d\""));
-    let bad = get(&h, Some(&reader), "/sistema?range=30d").await;
+    let bad = get(&h, Some(&reader), "/system?range=30d").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn global_screens_require_a_session() {
     let h = harness_with(Duration::from_secs(3_600), true);
-    for path in ["/bancos", "/acessos", "/sistema"] {
+    for path in ["/databases", "/access", "/system"] {
         let page = get(&h, None, path).await;
         assert_ne!(page.status, StatusCode::OK, "{path}");
     }
@@ -1223,11 +1267,11 @@ async fn new_app_form_creates_through_the_manager_and_only_for_admins() {
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
     assert_eq!(
-        get(&h, Some(&admin), "/apps/nova").await.status,
+        get(&h, Some(&admin), "/new-app").await.status,
         StatusCode::OK
     );
     let body = "name=notas&port=4100&memory_max_mb=64&cpu_quota_percent=50&domain=";
-    let created = post_form(&h, &admin, &csrf, "/apps/nova", body).await;
+    let created = post_form(&h, &admin, &csrf, "/new-app", body).await;
     assert_eq!(created.status, StatusCode::SEE_OTHER, "{}", created.body);
     assert_eq!(created.headers.get("hx-redirect").unwrap(), "/apps/notas");
     assert_eq!(
@@ -1237,7 +1281,7 @@ async fn new_app_form_creates_through_the_manager_and_only_for_admins() {
     let operator = session(&h, "ana").await;
     let operator_csrf = csrf_of(&h, &operator).await;
     let other = "name=outra&port=4101&memory_max_mb=64&cpu_quota_percent=50";
-    let denied = post_form(&h, &operator, &operator_csrf, "/apps/nova", other).await;
+    let denied = post_form(&h, &operator, &operator_csrf, "/new-app", other).await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
 }
 
@@ -1247,7 +1291,7 @@ async fn new_app_form_rejects_a_privileged_port_before_the_manager() {
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
     let body = "name=notas&port=80&memory_max_mb=64&cpu_quota_percent=50";
-    let reply = post_form(&h, &admin, &csrf, "/apps/nova", body).await;
+    let reply = post_form(&h, &admin, &csrf, "/new-app", body).await;
     assert_eq!(reply.status, StatusCode::BAD_REQUEST);
     assert_eq!(
         get(&h, Some(&admin), "/apps/notas").await.status,
@@ -1261,9 +1305,9 @@ async fn removing_an_app_needs_its_name_typed_and_the_admin_role() {
     create_app(&h, "loja", 3001);
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    let wrong = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=outra").await;
+    let wrong = post_form(&h, &admin, &csrf, "/apps/loja/remove", "confirm=outra").await;
     assert_eq!(wrong.status, StatusCode::BAD_REQUEST);
-    let empty = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=").await;
+    let empty = post_form(&h, &admin, &csrf, "/apps/loja/remove", "confirm=").await;
     assert_eq!(empty.status, StatusCode::BAD_REQUEST);
     let operator = session(&h, "ana").await;
     let operator_csrf = csrf_of(&h, &operator).await;
@@ -1271,12 +1315,12 @@ async fn removing_an_app_needs_its_name_typed_and_the_admin_role() {
         &h,
         &operator,
         &operator_csrf,
-        "/apps/loja/remover",
+        "/apps/loja/remove",
         "confirm=loja",
     )
     .await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
-    let done = post_form(&h, &admin, &csrf, "/apps/loja/remover", "confirm=loja").await;
+    let done = post_form(&h, &admin, &csrf, "/apps/loja/remove", "confirm=loja").await;
     assert_eq!(done.status, StatusCode::SEE_OTHER, "{}", done.body);
     assert_eq!(
         get(&h, Some(&admin), "/apps/loja").await.status,
@@ -1289,12 +1333,12 @@ async fn database_tab_renders_and_hides_apps_the_user_cannot_read() {
     let h = default_harness();
     create_app(&h, "loja", 3001);
     let admin = session(&h, "adm").await;
-    let page = get(&h, Some(&admin), "/apps/loja/banco").await;
+    let page = get(&h, Some(&admin), "/apps/loja/database").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Database"));
     let stranger = session(&h, "sem-papel").await;
     assert_eq!(
-        get(&h, Some(&stranger), "/apps/loja/banco").await.status,
+        get(&h, Some(&stranger), "/apps/loja/database").await.status,
         StatusCode::NOT_FOUND
     );
 }
@@ -1305,12 +1349,12 @@ async fn restore_and_alias_forms_validate_before_the_manager() {
     create_app(&h, "loja", 3001);
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    let restore = "/apps/loja/banco/restaurar";
+    let restore = "/apps/loja/database/restore";
     for body in ["backup=x&confirm=outra", "backup=&confirm=loja"] {
         let reply = post_form(&h, &admin, &csrf, restore, body).await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{body}");
     }
-    for uri in ["/apps/loja/aliases", "/apps/loja/aliases/remover"] {
+    for uri in ["/apps/loja/aliases", "/apps/loja/aliases/remove"] {
         let reply = post_form(&h, &admin, &csrf, uri, "host=https%3A%2F%2Fa.com").await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
     }
@@ -1327,7 +1371,7 @@ async fn header_forms_validate_the_host_and_need_the_manager_permission() {
     assert_eq!(denied.status, StatusCode::FORBIDDEN);
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    for uri in ["/apps/loja/headers", "/apps/loja/headers/remover"] {
+    for uri in ["/apps/loja/headers", "/apps/loja/headers/remove"] {
         let reply = post_form(&h, &admin, &csrf, uri, "host=https%3A%2F%2Fa.com&name=X").await;
         assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{uri}");
     }
@@ -1352,12 +1396,12 @@ async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     let h = harness_with(Duration::from_secs(3_600), true);
     let cookie = session(&h, "adm").await;
     let csrf = csrf_of(&h, &cookie).await;
-    let page = get(&h, Some(&cookie), "/apps/vps-a/banco").await;
+    let page = get(&h, Some(&cookie), "/apps/vps-a/database").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("Restore"));
-    let backup = post_form(&h, &cookie, &csrf, "/apps/vps-a/banco/backup", "").await;
+    let backup = post_form(&h, &cookie, &csrf, "/apps/vps-a/database/backup", "").await;
     assert_eq!(backup.status, StatusCode::NOT_IMPLEMENTED);
-    let removed = post_form(&h, &cookie, &csrf, "/apps/vps-a/remover", "confirm=vps-a").await;
+    let removed = post_form(&h, &cookie, &csrf, "/apps/vps-a/remove", "confirm=vps-a").await;
     assert_eq!(removed.status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -1383,7 +1427,7 @@ async fn env_versions_list_names_only_and_the_version_page_diffs_without_values(
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("Versions"), "{}", page.body);
     assert!(
-        page.body.contains("/apps/loja/env/versoes/1"),
+        page.body.contains("/apps/loja/env/versions/1"),
         "{}",
         page.body
     );
@@ -1391,7 +1435,7 @@ async fn env_versions_list_names_only_and_the_version_page_diffs_without_values(
     for value in ["segredo-aaa", "segredo-bbb", "segredo-ccc"] {
         assert!(!page.body.contains(value), "valor vazou na lista");
     }
-    let version = get(&h, Some(&cookie), "/apps/loja/env/versoes/1").await;
+    let version = get(&h, Some(&cookie), "/apps/loja/env/versions/1").await;
     assert_eq!(version.status, StatusCode::OK, "{}", version.body);
     assert!(version.body.contains("OUTRA"), "{}", version.body);
     for value in ["segredo-aaa", "segredo-bbb", "segredo-ccc"] {
@@ -1411,7 +1455,7 @@ async fn env_rollback_with_a_wrong_confirmation_is_a_bad_request_and_changes_not
         &h,
         &cookie,
         &csrf,
-        "/apps/loja/env/voltar",
+        "/apps/loja/env/rollback",
         "version=1&confirm=outra-app",
     )
     .await;
@@ -1432,7 +1476,7 @@ async fn env_rollback_with_the_app_name_restores_that_version() {
         &h,
         &cookie,
         &csrf,
-        "/apps/loja/env/voltar",
+        "/apps/loja/env/rollback",
         "version=2&confirm=loja",
     )
     .await;
@@ -1444,7 +1488,7 @@ async fn env_rollback_with_the_app_name_restores_that_version() {
     let page = get(&h, Some(&cookie), "/apps/loja/env").await;
     // v1 é a baseline, v2 tem só API_KEY, v3 acrescentou OUTRA; voltar à v2 cria a v4.
     assert!(
-        page.body.contains("/apps/loja/env/versoes/4"),
+        page.body.contains("/apps/loja/env/versions/4"),
         "{}",
         page.body
     );
@@ -1459,13 +1503,13 @@ async fn env_history_pages_need_the_env_permission() {
     for user in ["leo", "ana"] {
         let cookie = session(&h, user).await;
         let csrf = csrf_of(&h, &cookie).await;
-        let page = get(&h, Some(&cookie), "/apps/loja/env/versoes/1").await;
+        let page = get(&h, Some(&cookie), "/apps/loja/env/versions/1").await;
         assert_eq!(page.status, StatusCode::FORBIDDEN, "{user}");
         let back = post_form(
             &h,
             &cookie,
             &csrf,
-            "/apps/loja/env/voltar",
+            "/apps/loja/env/rollback",
             "version=1&confirm=loja",
         )
         .await;
@@ -1485,7 +1529,7 @@ async fn env_history_in_demo_mode_is_read_only() {
         &h,
         &cookie,
         &csrf,
-        "/apps/api-rust/env/voltar",
+        "/apps/api-rust/env/rollback",
         "version=1&confirm=api-rust",
     )
     .await;
@@ -1590,7 +1634,7 @@ async fn with_a_peer_selected_local_only_screens_answer_not_implemented() {
         &h,
         Request::builder()
             .method(Method::POST)
-            .uri("/apps/web/remover")
+            .uri("/apps/web/remove")
             .header(COOKIE, &cookie)
             .header("x-csrf-token", &csrf)
             .header("x-host", "alfa")
@@ -1647,15 +1691,15 @@ async fn with_a_peer_selected_the_banks_screens_read_through_the_peer() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     select_peer(&h, &cookie, &csrf, "alfa").await;
-    let banks = get(&h, Some(&cookie), "/bancos").await;
+    let banks = get(&h, Some(&cookie), "/databases").await;
     assert_eq!(banks.status, StatusCode::OK, "{}", banks.body);
     assert!(banks.body.contains("app_web"), "{}", banks.body);
-    let page = get(&h, Some(&cookie), "/apps/web/banco").await;
+    let page = get(&h, Some(&cookie), "/apps/web/database").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("app_web"), "{}", page.body);
     assert!(page.body.contains("Remote host"), "{}", page.body);
-    assert!(!page.body.contains("/banco/backup"), "{}", page.body);
-    assert!(!page.body.contains("/banco/restaurar"), "{}", page.body);
+    assert!(!page.body.contains("/database/backup"), "{}", page.body);
+    assert!(!page.body.contains("/database/restore"), "{}", page.body);
 }
 
 #[tokio::test]
@@ -1665,12 +1709,12 @@ async fn with_a_peer_selected_destructive_database_actions_answer_not_implemente
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     select_peer(&h, &cookie, &csrf, "alfa").await;
-    for action in ["provisionar", "backup", "restaurar"] {
+    for action in ["provision", "backup", "restore"] {
         let reply = send(
             &h,
             Request::builder()
                 .method(Method::POST)
-                .uri(format!("/apps/web/banco/{action}"))
+                .uri(format!("/apps/web/database/{action}"))
                 .header(COOKIE, &cookie)
                 .header("x-csrf-token", &csrf)
                 .header("x-host", "alfa")
@@ -1833,7 +1877,7 @@ async fn given_the_limits_form_when_saved_then_the_page_shows_the_new_limits() {
         &h,
         &cookie,
         &csrf,
-        "/apps/loja/limites",
+        "/apps/loja/limits",
         "memory_max_mb=111&cpu_quota_percent=33",
     )
     .await;
@@ -1857,7 +1901,7 @@ async fn given_the_limits_form_when_a_reader_posts_or_the_value_is_zero_then_it_
         &h,
         &reader,
         &reader_csrf,
-        "/apps/loja/limites",
+        "/apps/loja/limits",
         "memory_max_mb=111&cpu_quota_percent=33",
     )
     .await;
@@ -1868,7 +1912,7 @@ async fn given_the_limits_form_when_a_reader_posts_or_the_value_is_zero_then_it_
         &h,
         &cookie,
         &csrf,
-        "/apps/loja/limites",
+        "/apps/loja/limits",
         "memory_max_mb=0&cpu_quota_percent=33",
     )
     .await;
@@ -1918,7 +1962,7 @@ async fn config_plan_lists_the_creation_without_changing_anything() {
     let h = default_harness();
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    let reply = post_form(&h, &admin, &csrf, "/declarativo/plan", DIARIO_FORM).await;
+    let reply = post_form(&h, &admin, &csrf, "/declarative/plan", DIARIO_FORM).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(reply.body.contains("criar diario") || reply.body.contains("diario"));
     assert!(reply.body.contains("app.port"), "{}", reply.body);
@@ -1931,7 +1975,7 @@ async fn config_apply_creates_the_app_and_shows_the_steps() {
     let h = default_harness();
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    let reply = post_form(&h, &admin, &csrf, "/declarativo/aplicar", DIARIO_FORM).await;
+    let reply = post_form(&h, &admin, &csrf, "/declarative/apply", DIARIO_FORM).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
     assert!(reply.body.contains("Applied"), "{}", reply.body);
     let app = get(&h, Some(&admin), "/apps/diario").await;
@@ -1943,20 +1987,13 @@ async fn config_forms_refuse_an_empty_file_and_a_reader_who_cannot_create() {
     let h = default_harness();
     let admin = session(&h, "adm").await;
     let csrf = csrf_of(&h, &admin).await;
-    for uri in ["/declarativo/plan", "/declarativo/aplicar"] {
+    for uri in ["/declarative/plan", "/declarative/apply"] {
         let empty = post_form(&h, &admin, &csrf, uri, "config=").await;
         assert_eq!(empty.status, StatusCode::BAD_REQUEST, "{uri}");
     }
     let reader = session(&h, "leo").await;
     let reader_csrf = csrf_of(&h, &reader).await;
-    let denied = post_form(
-        &h,
-        &reader,
-        &reader_csrf,
-        "/declarativo/aplicar",
-        DIARIO_FORM,
-    )
-    .await;
+    let denied = post_form(&h, &reader, &reader_csrf, "/declarative/apply", DIARIO_FORM).await;
     assert_eq!(denied.status, StatusCode::FORBIDDEN, "{}", denied.body);
 }
 
@@ -1968,7 +2005,7 @@ async fn demo_mode_shows_the_config_tab_but_refuses_plan_and_apply() {
     let page = get(&h, Some(&cookie), "/apps/vps-a/config").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     assert!(page.body.contains("version = 1"));
-    for uri in ["/declarativo/plan", "/declarativo/aplicar"] {
+    for uri in ["/declarative/plan", "/declarative/apply"] {
         let reply = post_form(&h, &cookie, &csrf, uri, DIARIO_FORM).await;
         assert_eq!(reply.status, StatusCode::NOT_IMPLEMENTED, "{uri}");
     }
@@ -2005,4 +2042,24 @@ async fn domains_show_the_certificates_and_a_host_without_a_proxy_says_so() {
     );
     let missing = get(&real, Some(&cookie), "/apps/nada-aqui/domains").await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_former_address_redirects_and_keeps_the_query() {
+    let h = default_harness();
+    for (former, current) in [
+        (
+            "/apps/loja/metricas?range=7d",
+            "/apps/loja/metrics?range=7d",
+        ),
+        ("/auditoria?q=loja", "/audit?q=loja"),
+        ("/bancos", "/databases"),
+    ] {
+        let reply = get(&h, None, former).await;
+        assert_eq!(reply.status, StatusCode::PERMANENT_REDIRECT, "{former}");
+        assert_eq!(reply.headers[LOCATION], current);
+        assert_eq!(reply.headers["cache-control"], "no-store");
+        // The new address still asks for a session.
+        assert_ne!(get(&h, None, current).await.status, StatusCode::OK);
+    }
 }

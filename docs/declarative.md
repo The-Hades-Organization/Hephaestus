@@ -61,7 +61,7 @@ Rules for specific sections:
 | CLI | `hephaestus plan <file>`, `hephaestus apply <file> [--yes]`, `hephaestus export <app>` |
 | API | `POST /v1/declarative/plan`, `POST /v1/declarative/apply[?confirm=true]` (body `text/plain`), `GET /v1/apps/{name}/export` |
 | MCP | `plan_config`, `apply_config` (`confirm: true`), `export_config` |
-| Panel | the app's **Config** tab (current file and download) and `/declarativo` (paste, compare and apply) |
+| Panel | the app's **Config** tab (current file and download) and `/declarative` (paste, compare and apply) |
 
 ### CLI exit codes
 

@@ -18,7 +18,7 @@
 {% endif %}
 <p class="legend">{{ crate::tr("The diff shows names only: the values never come back to the screen.", "O diff mostra só nomes: os valores nunca voltam para a tela.") }}</p>
 {% if can_restore %}
-<form class="perigo" hx-post="/apps/{{ name }}/env/voltar">
+<form class="perigo" hx-post="/apps/{{ name }}/env/rollback">
 <p>{{ crate::tr("Going back <b>replaces every variable</b> with the ones of version ", "Voltar <b>troca todas as variáveis</b> pelas da versão ")|safe }}{{ version }}{{ crate::tr(". The history is not rewritten: a new version is created.", ". O histórico não é reescrito: nasce uma versão nova.") }}</p>
 <input type="hidden" name="version" value="{{ version }}">
 <label><span>{{ crate::tr("Type ", "Digite ") }}<b>{{ name }}</b>{{ crate::tr(" to confirm", " para confirmar") }}</span> <input name="confirm" required maxlength="63" autocomplete="off" autocapitalize="none" spellcheck="false"></label>

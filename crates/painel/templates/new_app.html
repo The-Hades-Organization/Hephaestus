@@ -3,7 +3,7 @@
 {% block title %}{{ crate::tr("New app", "Nova app") }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ crate::tr("New app", "Nova app") }}</h1>
-<form hx-post="/apps/nova">
+<form hx-post="/new-app">
 <label>{{ crate::tr("Name", "Nome") }} <input name="name" required maxlength="63" pattern="[a-z][a-z0-9-]*" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
 <label>{{ crate::tr("Port", "Porta") }} <input name="port" type="number" required min="1024" max="65535" inputmode="numeric"></label>
 <label>{{ crate::tr("Maximum memory (MB)", "Memória máxima (MB)") }} <input name="memory_max_mb" type="number" required min="16" max="16384" value="{{ default_memory }}" inputmode="numeric"></label>

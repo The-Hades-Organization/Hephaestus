@@ -9,7 +9,7 @@
 {% else %}
 <div class="rolagem">
 <table><thead><tr><th>App</th><th>{{ crate::tr("Database", "Banco") }}</th><th>{{ crate::tr("Size", "Tamanho") }}</th><th>{{ crate::tr("Last backup", "Último backup") }}</th></tr></thead><tbody>
-{% for row in rows %}<tr><td><a href="/apps/{{ row.app }}/banco"><b>{{ row.app }}</b></a></td><td class="mono">{{ row.database }}</td><td>{{ row.size }}</td><td>{% if row.stale %}<span class="aviso">{{ row.backup }}</span>{% else %}{{ row.backup }}{% endif %}</td></tr>
+{% for row in rows %}<tr><td><a href="/apps/{{ row.app }}/database"><b>{{ row.app }}</b></a></td><td class="mono">{{ row.database }}</td><td>{{ row.size }}</td><td>{% if row.stale %}<span class="aviso">{{ row.backup }}</span>{% else %}{{ row.backup }}{% endif %}</td></tr>
 {% endfor %}</tbody></table>
 </div>
 {% endif %}
