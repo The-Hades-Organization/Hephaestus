@@ -17,6 +17,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
+- **The daemon did not start on a new machine** (0.3.1 and earlier). Without `/srv/apps`, systemd refused the unit file with `226/NAMESPACE`. The new unit file starts there. An existing install works with either unit file.
 - MCP over stdio: `stop_app` and `restart_app` without `confirm` ask for it. Before, they answered that the endpoint requires a token of kind `mcp`. The action was refused in both cases.
 - Panel: the live log left out some of the lines written in the same second as the last one shown.
 - Setting the first domain of an app could fail with `systemd_unavailable` when Caddy closed the connection right after its answer. The answer is used now.

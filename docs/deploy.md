@@ -293,11 +293,13 @@ On a new machine the unit comes up on its own:
 
 - `StateDirectory=hephaestus` creates `/var/lib/hephaestus`. With `StateDirectoryMode=0700` it holds
   `state.db`, the env-history key and the backups, so only root gets in.
-- `ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps` creates `/srv/apps` (the `+` runs outside the
-  sandbox).
+- `ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps` creates `/srv/apps` (the `+` lets it write outside
+  the sandbox).
+- `ReadWritePaths` has `-/srv/apps`. The `-` accepts that the directory does not exist yet when systemd
+  prepares `ExecStartPre`.
 
-Without these, `ReadWritePaths` pointed at a nonexistent directory and systemd refused the unit with
-`226/NAMESPACE`. On an existing installation the directories are already there, and swapping the unit changes
+Without the `-`, which 0.3.1 and earlier do not have, systemd refuses the unit with `226/NAMESPACE` on a machine
+without `/srv/apps`. The [end-to-end test](e2e.md) installs on a clean machine by the README. On an existing installation the directories are already there, and swapping the unit changes
 nothing in them.
 
 ## Starting with the machine

@@ -64,6 +64,11 @@ jobs:
             https://github.com/kaaveland/eugene/releases/download/0.8.5/eugene-${{ matrix.arch }}-unknown-linux-musl
           echo "${{ matrix.eugene }}  target/eugene" | sha256sum --check
           sudo install -m 0755 target/eugene /usr/local/bin/eugene
+      - name: Install on a clean machine, by the README
+        run: sudo --preserve-env=HEPH_BIN,APPS_DIR tests/e2e/clean_install.sh
+        env:
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Install Postgres, Caddy and the daemon of the previous release
         run: sudo --preserve-env=HEPH_BIN,HEPH_UNIT tests/e2e/setup.sh
         env:
