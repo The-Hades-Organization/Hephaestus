@@ -18,8 +18,8 @@ use crate::error::CoreError;
 /// Teto do que é lido de cada fluxo e do resumo que volta para quem pediu o deploy.
 const CAPTURE_CAP: usize = 16 * 1024;
 const SUMMARY_CAP: usize = 1024;
-/// SQL larger than this is not checked: the text is held in memory.
-const SQL_CAP: usize = 4 * 1024 * 1024;
+/// SQL larger than this is not checked: the text and Eugene count against the daemon's `MemoryMax`.
+const SQL_CAP: usize = 1024 * 1024;
 /// Eugene needs no more than this to parse the SQL; the whole migration timeout still applies.
 const LINT_TIMEOUT: Duration = Duration::from_secs(60);
 /// Findings kept from one check; a migration with more than this is read in Eugene itself.
@@ -277,10 +277,9 @@ fn lint(run: &MigrationRun, check: &MigrationCheck, sql: Vec<u8>) -> Result<Vec<
         }
         None => return Err(timed_out("eugene", timeout)),
     }
-    let plain = streams.first().map_or_else(String::new, |s| {
-        String::from_utf8_lossy(&s.kept).into_owned()
-    });
-    Ok(findings(&plain))
+    Ok(streams.first().map_or_else(Vec::new, |s| {
+        findings(&String::from_utf8_lossy(&s.kept), s.truncated)
+    }))
 }
 
 fn exec_reason(what: &str, error: &ExecError) -> String {
@@ -295,9 +294,11 @@ fn timed_out(what: &str, limit: Duration) -> String {
 }
 
 /// One finding per line, `stdin:<line> <id> <text> <url>` in Eugene and `line <line>: ...` here.
-fn findings(plain: &str) -> Vec<String> {
+/// `cut` says that the start of the output was lost, so its first line is only part of one.
+fn findings(plain: &str, cut: bool) -> Vec<String> {
     let mut lines = plain
         .lines()
+        .skip(usize::from(cut))
         .map(str::trim)
         .filter(|line| !line.is_empty())
         .map(|line| match line.strip_prefix("stdin:") {
@@ -311,6 +312,9 @@ fn findings(plain: &str) -> Vec<String> {
     let more = lines.count();
     if more > 0 {
         found.push(format!("and {more} more"));
+    }
+    if cut {
+        found.insert(0, "the first findings were too many to keep".to_string());
     }
     found
 }
@@ -831,7 +835,7 @@ mod tests {
         let plain: String = (0..MAX_FINDINGS + 3)
             .map(|n| format!("stdin:{n} E6 text\n"))
             .collect();
-        let found = findings(&plain);
+        let found = findings(&plain, false);
         assert_eq!(found.len(), MAX_FINDINGS + 1);
         assert_eq!(found.last().map(String::as_str), Some("and 3 more"));
     }

@@ -16,8 +16,9 @@ use crate::error::CliError;
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Quem acompanha logs recebe um sinal de vida do servidor a cada 15 s; sem nada em 60 s, caiu.
 const FOLLOW_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-/// Deploy espera migração e checagem de saúde no servidor antes de responder.
-const DEPLOY_TIMEOUT: Duration = Duration::from_secs(300);
+/// A deploy answers only after the migration, its check and the health check. With the default limits
+/// the migration steps alone can take 300 s.
+const DEPLOY_TIMEOUT: Duration = Duration::from_secs(600);
 /// Leitura de logs sem `follow`: o daemon aceita até 120 s em `[logs] read_timeout_secs` e mais 5 s
 /// de margem na requisição; o cliente espera um pouco além disso, para o erro vir do daemon.
 const LOGS_TIMEOUT: Duration = Duration::from_secs(130);

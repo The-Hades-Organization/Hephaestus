@@ -963,7 +963,12 @@ fn check_migration(
     };
     match runtime.migrations.check(run, &lint.check) {
         CheckOutcome::Checked(findings) => {
-            if findings.is_empty() || !lint.block {
+            if findings.is_empty() {
+                return Ok(findings);
+            }
+            if !lint.block {
+                // A webhook deploy has nobody to read the report.
+                tracing::warn!(app = %app.name, ?findings, "the migration check found something");
                 return Ok(findings);
             }
             tracing::warn!(app = %app.name, ?findings, "the migration check refused the deploy");

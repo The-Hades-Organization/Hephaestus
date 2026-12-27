@@ -379,7 +379,7 @@ A schema change that waits for a lock also holds up every query that arrives aft
 the deploy is refused with the old release still in the air. The daemon passes the limit in two variables:
 
 - `PGOPTIONS`, with `-c lock_timeout=<ms>` after whatever the app's `env` already has there. `psql` and the
-  clients based on libpq read it.
+  clients based on libpq read it. An `options=` inside `DATABASE_URL` replaces it.
 - `HEPHAESTUS_LOCK_TIMEOUT_MS`, for a migration whose driver ignores `PGOPTIONS`. In that case the migration has
   to run `SET lock_timeout` itself.
 
@@ -393,7 +393,8 @@ not download it. The tests use version 0.8.5.
 
 A release is one binary, so the daemon cannot see the SQL inside it. `migration_sql` is a command that prints the
 SQL that `migrate` is about to run. It runs before the migration, with the same account, `env`, directory and
-timeout, and must not change anything. Its output is limited to 4 MiB. Eugene receives that SQL on stdin, with the
+timeout, and must not change anything. Its output is limited to 1 MiB. Printing nothing means that no migration
+is pending, and there is nothing to check. Eugene receives that SQL on stdin, with the
 account of the app and an empty environment.
 
 | `migration_lint` | A finding | A check that could not run |
@@ -402,9 +403,16 @@ account of the app and an empty environment.
 | `block` | The deploy is refused before the migration | The deploy is refused before the migration |
 
 A check that could not run is a missing Eugene, a command that failed, or SQL that Eugene could not parse. The
-details of the last two are in the daemon's log. To accept one statement, comment it with `-- eugene: ignore E6`;
-to accept a hint in every migration of the app, list it in `migration_lint_ignore`. With a lock timeout
-configured, hint E9 (dangerous lock without a timeout) is ignored.
+details of the last two are in the daemon's log. Eugene reads every `${name}` in the SQL as a placeholder and fails
+when it finds one.
+
+To accept a hint, list it in `migration_lint_ignore`. A comment such as `-- eugene: ignore E6` in the SQL also works,
+but it applies to all the pending SQL, not to one statement, and Eugene reads only the first of these comments. A
+comment in one migration can therefore hide a finding in another one that runs in the same deploy.
+
+With a lock timeout configured, hint E9 (dangerous lock without a timeout) is ignored. Make sure that your migration
+tool honors the timeout, as explained above. A lock timeout can also cancel `CREATE INDEX CONCURRENTLY` and leave an
+invalid index behind: drop it before you run the migration again, because `IF NOT EXISTS` would keep it.
 
 Eugene does not know the size of the tables and reads the SQL without a database. No findings does not mean that
 the migration is safe.
