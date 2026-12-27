@@ -127,7 +127,7 @@ that does not exist, so names do not leak. A decision that cannot be evaluated d
 
 - **Logs through a `journalctl` subprocess**, not a library. This avoids libsystemd and C code, which would
   break the musl build for aarch64. It reads with `-o json` and caps the lines per request.
-- **Follow over SSE, capped at 2 followers** per daemon, so a forgotten client cannot exhaust processes and
+- **Follow over SSE, capped at 3 followers** per daemon and 2 per caller (a peer host is one caller), so a forgotten client cannot exhaust processes and
   memory. The subprocess dies when the client disconnects.
 - **Env:** `GET` returns only names; `PUT` writes values. The file is rewritten atomically (0600 temp file and
   `rename`) under a `WRITE_LOCK`, and variables Hephaestus does not manage, such as `DATABASE_URL`, are kept.

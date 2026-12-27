@@ -6,7 +6,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Changed
 
-- The API accepts 3 `logs --follow` at a time, at most 2 for one caller; before, 2 in total. A client that is behind has to take 64 lines every 10 seconds to keep the stream.
+- The API accepts 3 `logs --follow` at a time, at most 2 for one caller (a peer host counts as one); before, 2 in total. A client that is behind has to catch up or take 64 lines every 10 seconds to keep the stream.
+- `logs --follow` says on stderr when the daemon ends the stream. The exit code is still 0.
 
 ## [0.3.1] - 2026-12-27
 

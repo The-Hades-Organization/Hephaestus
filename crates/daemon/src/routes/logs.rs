@@ -18,6 +18,7 @@ use futures_core::Stream;
 use hephaestus_api::ErrorCode;
 use hephaestus_api::tr;
 use hephaestus_core::CoreError;
+use hephaestus_core::actor::Actor;
 use hephaestus_core::logs::{self, LogQuery, Next, OpenedLogs};
 use serde::Deserialize;
 use tokio::sync::mpsc;
@@ -34,8 +35,8 @@ pub const MAX_FOLLOWERS_PER_CALLER: usize = 2;
 const IDLE_TICK: Duration = Duration::from_secs(1);
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const CHANNEL_DEPTH: usize = 64;
-/// A client that is behind has this long to take a whole queue of lines ([`CHANNEL_DEPTH`]). If it does
-/// not, it loses the stream and gives its place back.
+/// A client that is behind has this long to catch up or to take a whole queue of lines
+/// ([`CHANNEL_DEPTH`]). If it does neither, the stream ends.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// Pause between two tries to hand over a line while the client is behind.
 const FULL_WAIT: Duration = Duration::from_millis(20);
@@ -79,7 +80,7 @@ async fn read(
             .await?;
         return Ok(Json(page).into_response());
     }
-    let slot = FollowSlot::take(&caller.actor.to_string())?;
+    let slot = FollowSlot::take(&follower_name(&caller.actor))?;
     let manager = state.manager();
     let (viewer, app) = (caller.clone(), name.clone());
     let opened = state
@@ -87,6 +88,14 @@ async fn read(
         .await?;
     let allowed = move || manager.check_logs_access(&viewer, &app).is_ok();
     Ok(sse(opened, slot, allowed).into_response())
+}
+
+/// The name that the limit per caller counts. For a peer, the host.
+fn follower_name(actor: &Actor) -> String {
+    match actor {
+        Actor::Peer { host, .. } => format!("peer:{host}"),
+        other => other.to_string(),
+    }
 }
 
 /// A place to follow logs, given back on drop. Holds the name of the caller.
@@ -198,7 +207,6 @@ impl Pace {
     }
 
     /// `false` if the client left, or is behind and did not take a whole queue of lines in time.
-    /// One line now and then is not enough: it would keep the place for as long as the client wants.
     fn send(&mut self, sender: &mpsc::Sender<Line>, line: Line) -> bool {
         let mut line = line;
         loop {
@@ -310,7 +318,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_takes_a_line_now_and_then_loses_the_stream() {
+    fn a_client_below_the_minimum_pace_loses_the_stream() {
         // Each line comes well before the limit, but the queue of 4 does not empty within it.
         let taken = read_slowly(Duration::from_millis(100), 100, Duration::from_millis(250));
         assert!(taken < 100, "the client kept the stream");
@@ -318,8 +326,9 @@ mod tests {
 
     #[test]
     fn a_client_that_is_behind_but_keeps_reading_stays() {
-        let taken = read_slowly(Duration::from_millis(5), 300, Duration::from_secs(1));
-        assert_eq!(taken, 300);
+        // Slower than FULL_WAIT, so that the queue stays full for longer than the limit.
+        let taken = read_slowly(Duration::from_millis(50), 40, Duration::from_secs(1));
+        assert_eq!(taken, 40);
     }
 
     #[test]
@@ -328,6 +337,17 @@ mod tests {
         let hour = Duration::from_secs(3_600);
         pump(endless(), &sender, hour, Duration::ZERO, || false);
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn users_of_one_peer_count_as_one_caller() {
+        let role = hephaestus_core::actor::PeerRole::Operator;
+        let ana = Actor::peer("vps2", "ana", role).unwrap();
+        let bia = Actor::peer("vps2", "bia", role).unwrap();
+        let other = Actor::peer("vps3", "ana", role).unwrap();
+        assert_eq!(follower_name(&ana), follower_name(&bia));
+        assert_ne!(follower_name(&ana), follower_name(&other));
+        assert_eq!(follower_name(&Actor::cli("ana").unwrap()), "cli:ana");
     }
 
     #[test]

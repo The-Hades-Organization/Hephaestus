@@ -98,7 +98,7 @@ printf 'DATABASE_URL=...\n' | hephaestus env set myapp --stdin
 
 | Command | What it does |
 |---|---|
-| `logs <name> [-n 100] [--since] [-f]` | The unit's journal. `--since` accepts RFC 3339 or `90s`, `10m`, `2h`, `1d`. `-f` follows until Ctrl+C: at most 3 follows at a time, 2 for one caller, and a client that falls behind loses the stream. Without `-f` the read starts from the end of the journal and is capped by `[logs] read_timeout_secs` (default 30 s, 1 to 120); the CLI waits up to 130 s for the reply. |
+| `logs <name> [-n 100] [--since] [-f]` | The unit's journal. `--since` accepts RFC 3339 or `90s`, `10m`, `2h`, `1d`. `-f` follows until Ctrl+C: at most 3 follows at a time, 2 for one caller (a peer host counts as one). A client that is behind and takes fewer than 64 lines in 10 s loses the stream, and the CLI says that it ended. Without `-f` the read starts from the end of the journal and is capped by `[logs] read_timeout_secs` (default 30 s, 1 to 120); the CLI waits up to 130 s for the reply. |
 | `health <name> [--range 24h\|7d\|30d]` | App availability: current state (healthy, down, stopped or no checks), last check, 24 h, 7 d and 30 d availability, and the incidents in the window. Exits 0 whatever the app's state: the state is data, not an error (use `--json` and read `state`). See [health.md](health.md). |
 | `events [<app>] [--since 1d] [--type crash,deploy] [-n 50] [--json]` | Event timeline (without `<app>`, the feed for all apps). See [events.md](events.md). |
 

@@ -1,7 +1,7 @@
-//! Daemon do Hephaestus: monta o `Manager` do núcleo e o serve por socket unix e HTTP em loopback.
+//! The Hephaestus daemon: builds the `Manager` of the core and serves it over a unix socket and loopback HTTP.
 //!
-//! O runtime é de uma thread só, com no máximo quatro threads de bloqueio para SQLite e systemd:
-//! o daemon fica em poucos MB de RSS em repouso.
+//! The runtime has a single thread, plus at most five blocking threads for SQLite, systemd and log
+//! follows: the daemon stays within a few MB of RSS when idle.
 
 pub mod auth;
 pub mod certificate_probe;
