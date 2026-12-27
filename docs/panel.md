@@ -81,7 +81,7 @@ Addresses are in English in both languages. Up to 0.2 some of them were in Portu
 | Route | What it shows |
 | --- | --- |
 | `/system?range=1h\|24h\|7d` | Host and services. With `system.read`, the daemon: uptime, version, peaks, a warning when the peak passes 80% of `MemoryMax`, and SVG charts of memory (with the ceiling line) and CPU. |
-| `/apps/{name}/logs` | Live logs over SSE. |
+| `/apps/{name}/logs` | Live logs over SSE. At most 4 pages at a time, 3 for one user. The stream ends with the session, or when the browser does not read for 10 s. |
 | `/apps/{name}/metrics?range=1h\|24h\|7d` | SVG charts of memory, CPU, and health. |
 | `/apps/{name}/health?range=24h\|7d\|30d` | Availability: state with label and glyph, 24 h/7 d/30 d percentages, hourly bars, mean latency, incidents, and the latest checks. |
 | `/apps/{name}/events` | The app's timeline (paginated). The Overview tab shows the last 10; the Metrics and Health tabs have the marker strip, and the Fleet shows the latest relevant event. See [events.md](events.md). |

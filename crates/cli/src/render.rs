@@ -287,7 +287,10 @@ pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
             ]
         })
         .collect();
-    table(["HOST", tr("HEADER", "CABEÇALHO"), "VALOR"], &rows)
+    table(
+        ["HOST", tr("HEADER", "CABEÇALHO"), tr("VALUE", "VALOR")],
+        &rows,
+    )
 }
 
 pub fn domain_list(list: &hephaestus_api::DomainList) -> String {

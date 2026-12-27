@@ -41,6 +41,11 @@ Hephaestus is pre-1.0: only the latest release receives security fixes. A fix ca
 - A user who already has `app.deploy` running code as the app's account: deploying a binary is what that permission is for.
 - Vulnerabilities in a dependency with no way to reach them through Hephaestus: report these upstream.
 
+## Known limits
+
+- **An operator can take a host that Caddy serves for something else.** Hephaestus refuses a domain that another of its apps uses, but it does not look at the routes you wrote in Caddy yourself. Someone with `app.manage` on one app can give it a domain such as the panel's own public host, and Caddy may then answer it from that app. Give `operator` only to people you would let change those hosts, and check `hephaestus domain list`.
+- **Live logs have few places**: 4 pages in the panel, at most 3 for one user, and 2 `logs --follow` in the API. A caller with `app.logs` who keeps reading can hold them.
+
 ## Verifying a release
 
 Every GitHub release carries the binaries for x86_64 and aarch64 musl and a `SHA256SUMS` file that lists both.
@@ -93,6 +98,11 @@ O Hephaestus está antes da 1.0: só a última release recebe correções de seg
 - Achados que exigem root ou escrita na máquina, no banco de estado, em `/etc/hephaestus` ou nas units.
 - Quem já tem `app.deploy` executando código com a conta do app: publicar um binário é para isso que a permissão serve.
 - Vulnerabilidades numa dependência sem caminho de alcance pelo Hephaestus: reporte ao projeto de origem.
+
+## Limites conhecidos
+
+- **Um operator pode tomar um host que o Caddy serve para outra coisa.** O Hephaestus recusa um domínio que outro app dele usa, mas não olha as rotas que você mesmo escreveu no Caddy. Quem tem `app.manage` num app pode dar a ele um domínio como o host público do próprio painel, e o Caddy pode passar a responder por esse app. Dê `operator` só a quem você deixaria mudar esses hosts, e confira o `hephaestus domain list`.
+- **Os logs ao vivo têm poucas vagas**: 4 telas no painel, no máximo 3 por usuário, e 2 `logs --follow` na API. Quem tem `app.logs` e continua lendo pode ocupá-las.
 
 ## Verificando uma release
 

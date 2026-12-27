@@ -29,6 +29,8 @@ login() {
   curl -sS --max-time 10 -o /dev/null --write-out '%{http_code}' \
     --data-urlencode user=revogado --data-urlencode "password=$1" http://127.0.0.1:8787/login
 }
+rota_do_app() { curl -sS --max-time 10 "http://127.0.0.1:2019/id/hephaestus-${APP}"; }
+rota_sem_chaves() { rota_do_app | jq -e '.["@id"] and ([.. | strings | select(test("[{}]"))] == [])'; }
 trilha_integra() { hephaestus --json audit verify | jq -e '.ok == true' >/dev/null || falha "a trilha não confere"; }
 
 # $1: the name that this version gives to the role of cli:ana.
@@ -78,6 +80,10 @@ hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v1
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v2" --version v2
 hephaestus env set "${APP}" MENSAGEM=segunda --restart
 http_imediato "${PORTA}" "segunda v2"
+# A header value that the new version no longer applies: the route in Caddy still has it.
+hephaestus domain set "${APP}" antiga.e2e.test
+hephaestus domain header set "${APP}" antiga.e2e.test Cache-Control '{http.request.host}'
+rota_do_app | grep '{http.request.host}' >/dev/null || falha "the previous version did not send the value to Caddy"
 hephaestus grants add role cli:ana leitor
 hephaestus grants add grant bia-antiga user:cli:bia app.read --on "app:${APP}"
 [[ "$(papeis_de panel:revogado)" == "admin" ]] || falha "o usuário do painel deveria ter nascido admin"
@@ -96,6 +102,11 @@ install -m 0644 "${RAIZ}/packaging/hephaestus.service" /etc/systemd/system/hepha
 systemctl daemon-reload
 troca_binario "${HEPH_NOVO}"
 confere_estado reader
+espera_ate 30 rota_sem_chaves || falha "the route still has the value"
+hephaestus domain header list "${APP}" | grep 'not applied' >/dev/null || falha "the list does not mark the value"
+journalctl -u hephaestus.service --no-pager | grep 'antiga.e2e.test: cache-control' >/dev/null \
+  || falha "the journal does not name the domain"
+printf 'ok: header value out of the route\n'
 [[ -z "$(papeis_de panel:revogado)" ]] || falha "o papel revogado na versão anterior voltou"
 printf 'ok: papel revogado não voltou\n'
 hephaestus --json grants list | jq -e '[.grants[] | tostring | select(test("leitor|operador"))] == []' >/dev/null \
