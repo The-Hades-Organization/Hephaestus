@@ -3,6 +3,7 @@
 //! app inexistente); a operação em si é decidida de novo pela implementação do `AppOps`.
 
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use askama::Template;
@@ -419,6 +420,10 @@ pub async fn logs_stream(
     Path(name): Path<String>,
 ) -> Result<Response, PanelError> {
     let caller = session.caller()?;
+    // Before any read, so that a refused page that keeps retrying costs nothing.
+    let slot = Arc::clone(&state.log_streams)
+        .try_acquire_owned()
+        .map_err(|_| PanelError::Unavailable)?;
     let (_, backlog) = with_app(&state, caller.clone(), name.clone(), |ops, caller, app| {
         ops.logs(caller, app, LOG_BACKLOG_LINES, None)
     })
@@ -434,6 +439,7 @@ pub async fn logs_stream(
         .collect::<Vec<_>>();
     let poll_state = state.clone();
     tokio::spawn(async move {
+        let _slot = slot;
         for event in first {
             if tx.send(Ok(event)).await.is_err() {
                 return;

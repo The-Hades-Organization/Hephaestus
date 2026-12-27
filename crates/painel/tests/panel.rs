@@ -786,6 +786,44 @@ async fn logs_page_and_stream_read_through_the_manager() {
 }
 
 #[tokio::test]
+async fn live_logs_have_a_limit_and_closing_one_frees_its_place() {
+    let h = default_harness();
+    create_app(&h, "loja", 3001);
+    let cookie = session(&h, "ana").await;
+    let open = || {
+        h.app.clone().oneshot(
+            Request::builder()
+                .uri("/apps/loja/logs/stream")
+                .header(COOKIE, &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let mut streams = Vec::new();
+    for _ in 0..4 {
+        let response = open().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        streams.push(response);
+    }
+    let before = logs_audit_rows(&h);
+    let refused = open().await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(logs_audit_rows(&h), before);
+
+    streams.pop();
+    let mut status = StatusCode::SERVICE_UNAVAILABLE;
+    for _ in 0..50 {
+        // The task of the closed stream notices it on its next turn.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        status = open().await.unwrap().status();
+        if status == StatusCode::OK {
+            break;
+        }
+    }
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn logs_need_the_logs_permission_and_hide_missing_apps() {
     let h = default_harness();
     create_app(&h, "loja", 3001);

@@ -25,7 +25,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 
-- The live logs page of the panel. It loads a script that the daemon did not serve, so no line appeared.
+- The live logs page of the panel. It loads a script that the daemon did not serve, so no line appeared. Up to 4 of these pages can be live at the same time.
 
 ## [0.2.0] - 2026-12-27
 
