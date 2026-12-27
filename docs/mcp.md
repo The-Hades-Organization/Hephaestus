@@ -105,11 +105,12 @@ Input schemas are closed (`additionalProperties: false`): an unknown argument is
 
 `stop_app`, `restart_app`, `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits` and `remove_app` act only with a `confirm` equal to the app name. Without it (or with another value), the tool returns a tool error asking for a resend.
 
-How a refusal is recorded depends on the tool:
+How a refusal is recorded depends on the tool and the transport:
 
 | Tools | Refusal |
 |---|---|
-| `stop_app`, `restart_app` | Audited with the attempted operation and `result` `invalid_request`. |
+| `stop_app`, `restart_app` over HTTP | Audited with the attempted operation and `result` `invalid_request`. |
+| `stop_app`, `restart_app` over stdio | Refused only in the MCP server, with no call to the daemon and no trail record. |
 | `unset_domain`, `restore_database`, `env_rollback`, `rollback_release`, `set_limits`, `remove_app` | Refused only in the MCP server, with no call to the daemon and no trail record (the refusals endpoint knows only the control actions). |
 
 A failed operation (404, denial, daemon error) comes back as a tool error shaped `code: message`.

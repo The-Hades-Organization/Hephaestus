@@ -55,6 +55,12 @@ async fn run(fake: &Fake, tool: Tool, args: Value) -> Result<Value, Failure> {
     run_tool(fake, None, tool, args).await
 }
 
+/// A call that came over HTTP, which is the one with an origin.
+async fn run_over_http(fake: &Fake, tool: Tool, args: Value) -> Result<Value, Failure> {
+    let (parts, ()) = http::Request::new(()).into_parts();
+    run_tool(fake, Some(&parts), tool, args).await
+}
+
 #[test]
 fn lists_every_tool_with_a_closed_schema() {
     let definitions = tool_definitions();
@@ -245,7 +251,7 @@ async fn app_health_defaults_to_a_day_and_rejects_other_ranges() {
 #[tokio::test]
 async fn destructive_tool_without_confirm_is_refused_and_recorded() {
     let fake = Fake::ok(json!({}));
-    let outcome = run(&fake, Tool::StopApp, json!({"app": "web"})).await;
+    let outcome = run_over_http(&fake, Tool::StopApp, json!({"app": "web"})).await;
     let Err(Failure::Failed(message)) = outcome else {
         panic!("esperava recusa");
     };
@@ -262,7 +268,7 @@ async fn destructive_tool_without_confirm_is_refused_and_recorded() {
 #[tokio::test]
 async fn wrong_confirm_is_refused_too() {
     let fake = Fake::ok(json!({}));
-    let outcome = run(
+    let outcome = run_over_http(
         &fake,
         Tool::RestartApp,
         json!({"app": "web", "confirm": "outra"}),
@@ -270,6 +276,24 @@ async fn wrong_confirm_is_refused_too() {
     .await;
     assert!(matches!(outcome, Err(Failure::Failed(_))));
     assert_eq!(fake.calls()[0].1, "/v1/mcp/refusals");
+}
+
+/// Over stdio the daemon refuses the record (the actor is not `mcp:`), and its error used to hide the
+/// request for `confirm`.
+#[tokio::test]
+async fn over_stdio_the_refusal_asks_for_confirm_without_calling_the_daemon() {
+    let fake = Fake::answering(403, json!({"code": "forbidden", "message": "no"}));
+    for (tool, args) in [
+        (Tool::StopApp, json!({"app": "web"})),
+        (Tool::RestartApp, json!({"app": "web", "confirm": "other"})),
+    ] {
+        let Err(Failure::Failed(message)) = run(&fake, tool, args).await else {
+            panic!("expected a refusal");
+        };
+        assert!(message.starts_with("refused:"), "{message}");
+        assert!(message.contains("confirm: \"web\""), "{message}");
+    }
+    assert!(fake.calls().is_empty());
 }
 
 #[tokio::test]
