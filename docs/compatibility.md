@@ -33,7 +33,7 @@ Not covered: the Rust crates of this repository, which are not published, the te
 ## State database
 
 The daemon keeps its state in SQLite (`state_db`) and brings the schema up to date when it starts. Each version has a list
-of numbered migrations, and 0.3.2 is at migration 18.
+of numbered migrations, and 1.0.0-rc.1 is at migration 18, the same as 0.3.x.
 
 - **Forward:** a new version opens the database of every earlier one, without skipping steps. The end-to-end test starts
   from a real 0.2.0 install.
@@ -90,4 +90,5 @@ They keep working in every 1.x version. The earliest version that can remove the
 | 0.3.1 | Response headers with `{` or `}` in the value | [Check the response headers](upgrade.md#after-the-upgrade-check-the-response-headers) |
 | 0.3.2 | Scripts that expect exit code 9 when a host answers `rate_limited`: it is 8 now | [cli.md](cli.md) |
 | 0.3.2 | A `logs --follow` whose client reads too slowly: fewer than 64 lines in 10 s while it is behind | [cli.md](cli.md) |
+| 1.0.0-rc.1 | Nothing | |
 | 2.0.0, at the earliest | The former names above | Use the current names |

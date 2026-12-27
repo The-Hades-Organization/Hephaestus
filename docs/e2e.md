@@ -13,6 +13,13 @@ The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with
 at that point. It also checks that both READMEs download the unit file of the version under test. The download itself is
 not part of the test.
 
+### Upgrade from the stable release, and back
+
+`tests/e2e/from_stable.sh` runs next, on the same clean machine. It installs 0.3.2, downloaded and checked against a fixed
+SHA-256, with an app, an env value and two roles. Then it replaces only the binary with the build under test, deploys, and
+puts 0.3.2 back without a copy. After each change of version the app keeps its process, the roles and grants are the same
+and the trail verifies. At the end, 0.3.2 rolls back the release that the new version made.
+
 ### Setup
 
 - **Install:** the binary of 0.2.0, downloaded and checked against a fixed SHA-256, then upgraded to the

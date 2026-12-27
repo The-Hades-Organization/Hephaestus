@@ -17,7 +17,7 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 [Website](https://hephaestus-hades.vercel.app) · [Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> Hephaestus is pre-1.0. The latest release is [v0.3.2](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.2), and nothing promises API stability yet: [compatibility.md](docs/compatibility.md) says what 1.0 will promise. Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md).
+> The stable release is [v0.3.2](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.2). [v1.0.0-rc.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.1) is a release candidate, to try before 1.0.0. The API is stable from 1.0.0 on, and [compatibility.md](docs/compatibility.md) says what that covers. Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md).
 >
 > - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; a check of the pending SQL before a migration, with [Eugene](https://github.com/kaaveland/eugene); domains with the state of their TLS certificates; continuous health checks; the event timeline. CI also runs an end-to-end test on x86_64 and aarch64, against real systemd, PostgreSQL and Caddy.
 > - **Still open:** metrics beyond the 7 days of samples that the daemon keeps.
@@ -45,6 +45,8 @@ Set up the daemon:
 ```sh
 # Outside a clone of this repository, get the unit file of your version first:
 # curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.2/packaging/hephaestus.service
+# or, for the release candidate:
+# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0-rc.1/packaging/hephaestus.service
 sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
 sudo install -m 0600 config.toml /etc/hephaestus/config.toml
 sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
@@ -110,7 +112,7 @@ Roles are `admin`, `operator` and `reader`. A resource the caller cannot see ans
 | [Panel](docs/panel.md) | Screens, login, sessions |
 | [PostgreSQL](docs/postgres.md) | Managed databases and backups |
 | [Health](docs/health.md) | Continuous availability checks |
-| [Upgrade](docs/upgrade.md) | From 0.3.0 or 0.3.1, and from 0.2.0: copy, steps, what to check, going back |
+| [Upgrade](docs/upgrade.md) | From 0.3.x and from 0.2.0: copy, steps, what to check, going back |
 | [Compatibility](docs/compatibility.md) | What stays stable from 1.0 on, former names, what breaks and when |
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |

@@ -4,9 +4,15 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.0-rc.1] - 2026-12-27
+
+Release candidate for 1.0.0, to be tested before it. 0.3.2 is still the stable release. Upgrading from 0.3.2 replaces the binary, and going back puts the old one again: the database schema, the config file and the unit file did not change. [The upgrade guide](docs/upgrade.md) has the steps for every version.
+
+From 1.0.0 on, [what is listed as stable](docs/compatibility.md) only changes in a major version. If something there would get in your way, [open an issue](https://github.com/The-Hades-Organization/Hephaestus/issues) before 1.0.0.
+
 ### Changed
 
-- [Strig](https://github.com/The-Hades-Organization/Strig) 1.1.0. What each role can do is the same.
+- [Strig](https://github.com/The-Hades-Organization/Strig), which decides who can do what, goes from 1.0.2 to 1.1.0. What each role can do is the same, and a test now checks it permission by permission.
 
 ## [0.3.2] - 2026-12-27
 
@@ -134,7 +140,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...v1.0.0-rc.1
 [0.3.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.2.0...v0.3.0
