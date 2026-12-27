@@ -81,10 +81,14 @@ impl From<CoreError> for ApiError {
                 Self::internal()
             }
             CoreError::Unavailable(detail) => {
-                tracing::warn!(detail = %detail, "systemd unavailable");
+                tracing::warn!(detail = %detail, "unavailable");
                 Self::new(
                     error.code(),
-                    tr("systemd unavailable", "systemd indisponível"),
+                    // systemd, Caddy or an app that did not open its port: the detail stays in the log.
+                    tr(
+                        "unavailable at the moment; the daemon's log says why",
+                        "indisponível no momento; o log do daemon diz por quê",
+                    ),
                 )
             }
             CoreError::Invalid(_) | CoreError::Conflict(_) | CoreError::GrantRejected(_) => {
