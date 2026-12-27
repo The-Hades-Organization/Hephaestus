@@ -32,7 +32,7 @@ Three more pieces sit next to the metrics sampler:
 
 | Entry point | Authentication | Actor |
 | --- | --- | --- |
-| Unix socket `/run/hephaestus/api.sock`, mode 0600 | The daemon reads the client uid through `SO_PEERCRED` and accepts it only if it is in `socket_allowed_uids` (default: root). | `cli:<OS user>` |
+| Unix socket `/run/hephaestus/api.sock`, mode 0600, plus an access list with the other users of `socket_allowed_uids` | The daemon reads the client uid through `SO_PEERCRED` and accepts it only if it is in `socket_allowed_uids` (default: root). | `cli:<OS user>` |
 | HTTP on `127.0.0.1:<http_port>` | `Authorization: Bearer`. The config file stores only the SHA-256 of each token, with a name and a kind (`panel`, `mcp` or `peer`; a `peer` token works only under `/peer/v1`). With no tokens configured, only `GET /v1/health` answers. | `panel:<name>` or `mcp:<name>`, never `cli:` |
 | GitHub webhook `POST /v1/hooks/github/{app}` | HTTP listener only, outside the Bearer check. The HMAC signature of the body is the authentication. See [deploy.md](deploy.md). | `github:<repo>` |
 

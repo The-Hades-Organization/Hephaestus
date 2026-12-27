@@ -62,8 +62,8 @@ impl InstanceLimits {
             Ok(())
         } else {
             Err(CoreError::Conflict(tr!(
-                "the total reserved memory ({total} MiB) would go over the limit of {} MiB",
-                "memória total reservada ({total} MiB) passaria do teto de {} MiB",
+                "the memory limits of all apps would add up to {total} MiB, over the {} MiB of `[instances] memory_ceiling_mb`",
+                "os limites de memória de todos os apps somariam {total} MiB, acima dos {} MiB de `[instances] memory_ceiling_mb`",
                 self.memory_ceiling_mb
             )))
         }

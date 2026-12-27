@@ -15,10 +15,10 @@ not part of the test.
 
 ### Upgrade from the stable release, and back
 
-`tests/e2e/from_stable.sh` runs next, on the same clean machine. It installs 0.3.3, downloaded and checked against a fixed
-SHA-256, with an app, an env value and two roles. Then it replaces only the binary with the build under test, deploys, and
-puts 0.3.3 back without a copy. After each change of version the app keeps its process, the roles and grants are the same
-and the trail verifies. At the end, 0.3.3 rolls back the release that the new version made.
+`tests/e2e/from_stable.sh` runs next, on the same clean machine, once from 0.3.3 and once from 1.0.0. It installs that
+release, downloaded and checked against a fixed SHA-256, with an app, an env value and two roles. Then it replaces only the binary with the build under test, deploys, and
+puts the old release back without a copy. After each change of version the app keeps its process, the roles and grants are the same
+and the trail verifies. At the end, the old release rolls back the release that the new version made.
 
 ### Setup
 
@@ -117,6 +117,19 @@ that:
   answer, and checks that the list matches [mcp.md](mcp.md). The
   two GitHub tools are only called on an app without a source, which they refuse.
 
+### Who can open the socket
+
+`tests/e2e/socket.sh`: with the default config the socket is 0600 without an access list, and two ordinary users cannot
+connect. With the uid of one of them in `socket_allowed_uids`, that user connects, the other one does not, not even with
+the group of root, and the first one can do only what its role allows. Off the list, it is refused again.
+
+### Health and memory across the slots
+
+`tests/e2e/slots.sh`: the continuous check stays an HTTP request to the path of the `health_url` in slot b, after a
+restart of the daemon there, and back in slot a after a rollback. With the port of another process in the URL, it is a TCP
+connection to the app. Then another app takes the memory: `plan` and the deploy name `memory_ceiling_mb`, and the deploy by
+restart goes through in slot b.
+
 ## Running locally
 
 The setup installs packages, masks services and creates users. **Run it only on a disposable VM** (Ubuntu
@@ -140,6 +153,8 @@ sudo HEPH_ANTIGO="$PWD/target/hephaestus-previous" HEPH_NOVO="$PWD/target/releas
   APPS_DIR="$PWD/target/e2e-apps" tests/e2e/upgrade.sh
 sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/run.sh
 sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/proofs.sh
+sudo tests/e2e/socket.sh
+sudo APPS_DIR="$PWD/target/e2e-apps" tests/e2e/slots.sh
 ```
 
 It needs `jq`, `curl` and `python3`. The setup is not idempotent: recreate the VM to run it again.

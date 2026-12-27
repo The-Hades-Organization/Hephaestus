@@ -155,8 +155,16 @@ actually do, and why it differs from the chosen value.
 
 Blue/green requires one instance, a domain in Caddy, a running release, and memory for two versions. During the
 window two `MemoryMax` values add up, and the daemon refuses the mode if that exceeds
-`[instances] memory_ceiling_mb`. In those cases the operation proceeds as a restart, and the result carries a
-`notice` saying why. The result also carries `strategy`, the one that actually ran.
+`[instances] memory_ceiling_mb`. In those cases the operation proceeds as a restart, and the result of a deploy or
+a rollback carries a `notice` saying why, if you chose blue/green or if the memory is the reason. It also carries
+`strategy`, the one that actually ran.
+
+The memory is the case that comes up as you add apps. The sum has the limits of **all** apps, running or not, plus
+one more of the app being deployed. With the default ceiling of 640 MiB, four apps of 128 MiB have room and a fifth
+one does not: 6 × 128 = 768. The notice has the numbers and the name of the key, `hephaestus plan` warns before the
+deploy, and `hephaestus deploy-strategy <app>` gives the reason. If the machine has the memory, raise the key in
+`config.toml` and restart the daemon. The default stays low because the ceiling is also what keeps `scale` from
+reserving more than a 1 GB server has.
 
 ### Expanding and contracting
 
@@ -178,7 +186,7 @@ slot becomes the app's unit and the other stays stopped.
 
 Without a `health_url`, health means the unit is `active` and the app's port accepts a TCP connection on
 127.0.0.1 after the restart (up to 30 s). With a `health_url`, it is a `GET` on that URL, which must answer
-2xx. The daemon tries up to `health_attempts` times, waiting `health_interval_secs` between attempts, with
+2xx. If its port is the one of a slot of the app, the request goes to the slot in use. The daemon tries up to `health_attempts` times, waiting `health_interval_secs` between attempts, with
 `health_timeout_secs` on each.
 
 If no attempt passes, the new release does not stay up:

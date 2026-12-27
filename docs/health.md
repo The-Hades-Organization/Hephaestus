@@ -20,8 +20,15 @@ Each round runs these steps in order for every app:
 2. Unit not running: a failure, with the detail "unit inativa" (inactive unit).
 3. HTTP probe: `GET` on the app's `health_url` (`deploy.apps.<app>.health_url`, loopback only, no redirects).
    A 2xx status is ok. Any other status is a failure (for example "status 503").
-4. No `health_url`, or one whose port differs from the app's port (the daemon warns once per app): a TCP
-   connection to `127.0.0.1:<port>`.
+   After a blue/green switch the app listens on the port of the other slot, and the check follows it there with
+   the host and the path of the URL.
+4. No `health_url`, or one with a port that is of neither slot of the app: a TCP connection to
+   `127.0.0.1:<port>`.
+
+A `health_url` on another port, such as an admin port of the app, is not used here on purpose: whatever answers
+there could be another process, and its answer would count as the app's. The daemon warns once per app in the
+journal. Deploys do use it: a restart asks that URL as it is, and a blue/green deploy asks its path on the port of
+the new slot. Give the URL the port that the app was created with.
 
 Rounds never overlap. Within a round, at most `concurrency` apps are checked at the same time.
 

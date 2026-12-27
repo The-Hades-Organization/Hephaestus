@@ -533,6 +533,19 @@ impl Db {
         })
     }
 
+    /// The ports of the app's two slots: the one it listens on and, once it had a deploy without downtime, the one of
+    /// the stopped slot. A slot switch swaps the two in one transaction, so the set does not change with it.
+    pub fn slot_ports(&self, app: &AppName) -> Result<Vec<u16>, CoreError> {
+        self.with(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT port FROM apps WHERE name = ?1 \
+                 UNION ALL SELECT standby_port FROM app_slots WHERE app = ?1",
+            )?;
+            let rows = statement.query_map(params![app.as_str()], |row| row.get(0))?;
+            Ok(rows.collect::<Result<_, _>>()?)
+        })
+    }
+
     /// Stores the port of the stopped slot (the active slot is still `a`). Only takes effect once per app.
     pub fn reserve_standby_port(&self, app: &AppName, port: u16) -> Result<(), CoreError> {
         self.with(|conn| {
@@ -1505,6 +1518,20 @@ pub(crate) mod tests {
         let name = AppName::parse("loja").unwrap();
         let error = db.swap_slot(&name, Slot::A, Slot::B).unwrap_err();
         assert!(matches!(error, CoreError::NotFound), "{error:?}");
+    }
+
+    #[test]
+    fn the_slot_ports_are_the_same_before_and_after_a_switch() {
+        let db = memory_db();
+        let name = app_with_standby(&db);
+        let sorted = || {
+            let mut ports = db.slot_ports(&name).unwrap();
+            ports.sort_unstable();
+            ports
+        };
+        assert_eq!(sorted(), [8080, 20001]);
+        db.swap_slot(&name, Slot::A, Slot::B).unwrap();
+        assert_eq!(sorted(), [8080, 20001]);
     }
 
     #[test]

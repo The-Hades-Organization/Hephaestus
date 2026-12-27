@@ -26,11 +26,13 @@ jobs:
           - arch: x86_64
             os: ubuntu-24.04
             stable: cbe4b751767ca09b9e10d543f000a9c04360f8b48975a0a35522315d3f3c4693
+            latest: 856c03926c8477f26c1a4054e95c9f6724cb4b1a023ca06f4f8eb821f09386e1
             previous: 25039fa9a336704f8821fae7b6e5155c8990e723e270ed0a4cb3b362f5150f10
             eugene: ee38a487717de9e83555b1716741f18ecd7bb7023e91da6bc1985da2adae9122
           - arch: aarch64
             os: ubuntu-24.04-arm
             stable: 96d7650cef281835161f350c0af1d153fae318d6307c18be6cb80a842d953a3c
+            latest: a4b98e3df5f8167ffd03d52ac72d783490bd5c0dd99f76a4ef0f01b38ae0ed2a
             previous: d5a33d22bd6960d1c44a308583050ab56aac275a8ea2c618d64f8c1b3cb19169
             eugene: 8057ff4119f8f26dae0ea04923ccb20d60add315af31e39673acda200c153025
     runs-on: ${{ matrix.os }}
@@ -60,8 +62,12 @@ jobs:
           git fetch --depth 1 origin refs/tags/v0.2.0:refs/tags/v0.2.0
           git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
           echo "88836c3004af9b30d927f1539197dd4c76fe267f5482ed955017e6579292ab7d  target/hephaestus-previous.service" | sha256sum --check
-      - name: Download the stable release
+      - name: Download the stable releases
         run: |
+          curl -fsSL --retry 3 -o target/hephaestus-latest \
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/hephaestus-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.latest }}  target/hephaestus-latest" | sha256sum --check
+          chmod +x target/hephaestus-latest
           curl -fsSL --retry 3 -o target/hephaestus-stable \
             https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.3.3/hephaestus-${{ matrix.arch }}-unknown-linux-musl
           echo "${{ matrix.stable }}  target/hephaestus-stable" | sha256sum --check
@@ -77,7 +83,13 @@ jobs:
         env:
           HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
-      - name: Upgrade the stable release to this build, and go back
+      - name: Upgrade 1.0.0 to this build, and go back
+        run: sudo --preserve-env=HEPH_STABLE,HEPH_BIN,APPS_DIR tests/e2e/from_stable.sh
+        env:
+          HEPH_STABLE: ${{ github.workspace }}/target/hephaestus-latest
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Upgrade 0.3.3 to this build, and go back
         run: sudo --preserve-env=HEPH_STABLE,HEPH_BIN,APPS_DIR tests/e2e/from_stable.sh
         env:
           HEPH_STABLE: ${{ github.workspace }}/target/hephaestus-stable
@@ -101,6 +113,13 @@ jobs:
           RESUMO: ${{ github.step_summary }}
       - name: Prove what needs a real host
         run: sudo --preserve-env=APPS_DIR tests/e2e/proofs.sh
+        env:
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Prove who can open the socket
+        run: sudo tests/e2e/socket.sh
+      - name: Prove the health check and the memory notice across the slots
+        if: ${{ !cancelled() }}
+        run: sudo --preserve-env=APPS_DIR tests/e2e/slots.sh
         env:
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Collect diagnostics

@@ -354,3 +354,20 @@ fn given_a_non_loopback_health_url_when_applied_then_it_is_refused_without_stori
         hephaestus_api::StrategySource::Chosen
     );
 }
+
+#[test]
+fn given_no_memory_for_two_releases_when_planned_then_the_plan_names_the_ceiling() {
+    let fx = fixture();
+    let filler = NEW_APP.replace("memory_max_mb = 128", "memory_max_mb = 530");
+    let warnings =
+        |fx: &Fixture, text: &str| fx.manager.plan_config(&root(), text).unwrap().warnings;
+    // `loja` has a health URL and 64 MB, and the file gives it a domain: blue/green, with room so far.
+    assert!(warnings(&fx, LOJA_WITH_HEADER).is_empty());
+    apply(&fx, &filler, false).unwrap();
+    let after = warnings(&fx, LOJA_WITH_HEADER);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert!(after[0].contains("memory_ceiling_mb"), "{after:?}");
+    // Without a domain the deploy is a restart anyway: nothing to warn about.
+    let no_domain = "version = 1\n[app]\nname = \"loja\"\n";
+    assert!(warnings(&fx, no_domain).is_empty());
+}

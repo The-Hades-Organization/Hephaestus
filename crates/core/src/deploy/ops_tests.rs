@@ -180,6 +180,8 @@ struct ScriptedProbe {
     watched: Mutex<Option<Arc<FakeServices>>>,
     /// How many probes arrived while the old process was still serving.
     answered_by_old: AtomicU32,
+    /// URL of each probe, in order.
+    urls: Mutex<Vec<String>>,
 }
 
 impl ScriptedProbe {
@@ -189,7 +191,8 @@ impl ScriptedProbe {
 }
 
 impl HealthProbe for ScriptedProbe {
-    fn get(&self, _url: &LoopbackUrl, _timeout: Duration) -> Result<u16, String> {
+    fn get(&self, url: &LoopbackUrl, _timeout: Duration) -> Result<u16, String> {
+        self.urls.lock().unwrap().push(url.as_text());
         if let Some(services) = self.watched.lock().unwrap().as_ref()
             && services.old_instance_is_serving()
         {
@@ -1758,7 +1761,7 @@ fn without_room_for_two_versions_the_deploy_restarts_and_says_why() {
     assert_eq!(report.outcome, DeployOutcome::Activated);
     assert_eq!(report.strategy, Some(DeployStrategy::Restart));
     let notice = report.notice.expect("aviso de memória");
-    assert!(notice.contains("memory"), "{notice}");
+    assert!(notice.contains("memory_ceiling_mb"), "{notice}");
     assert!(fx.caddy.ports.lock().unwrap().is_empty());
 }
 
@@ -1815,6 +1818,54 @@ fn a_restart_deploy_after_a_slot_switch_runs_the_new_release_not_the_pinned_one(
         "a unit fixa a release atual: {unit}"
     );
     assert!(!unit.contains("releases/r2"), "{unit}");
+}
+
+/// `loja` in slot b, with the restart strategy: what a deploy without memory for two releases also uses.
+fn in_slot_b_with_restarts() -> (Fixture, u16) {
+    let fx = live_with_domain();
+    publish(&fx, "r2");
+    let port = fx.manager.get_app(&root(), "loja").unwrap().port;
+    assert_ne!(port, 8080, "the app is in slot b");
+    fx.manager
+        .set_deploy_strategy(
+            &root(),
+            "loja",
+            &DeployStrategyRequest {
+                strategy: Some(DeployStrategy::Restart),
+            },
+        )
+        .unwrap();
+    fx.probe.urls.lock().unwrap().clear();
+    (fx, port)
+}
+
+#[test]
+fn a_restart_deploy_in_slot_b_checks_the_health_on_the_port_of_that_slot() {
+    let (fx, port) = in_slot_b_with_restarts();
+    let report = publish(&fx, "r3");
+    assert_eq!(report.strategy, Some(DeployStrategy::Restart));
+    assert_eq!(
+        fx.probe.urls.lock().unwrap().as_slice(),
+        [format!("http://127.0.0.1:{port}/saude")]
+    );
+}
+
+#[test]
+fn a_restart_deploy_keeps_a_health_url_on_a_port_that_is_not_of_the_app() {
+    let (fx, _) = in_slot_b_with_restarts();
+    let elsewhere = "http://127.0.0.1:9999/saude";
+    fx.manager
+        .set_deploy_options(
+            &root(),
+            "loja",
+            &hephaestus_api::DeployOptionsRequest {
+                health_url: Some(elsewhere.to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    publish(&fx, "r3");
+    assert_eq!(fx.probe.urls.lock().unwrap().as_slice(), [elsewhere]);
 }
 
 #[test]

@@ -17,7 +17,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> A release mais recente é a [v1.0.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
+> A release mais recente é a [v1.0.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.1). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
 
 ## O que ele faz
 
@@ -38,9 +38,9 @@ Você precisa de um host Linux com systemd, de um PostgreSQL nativo se quiser ba
 A release traz dois binários estáticos, para x86_64 e aarch64, e um arquivo `SHA256SUMS`. Num diretório vazio, baixe o binário, os checksums e o arquivo do serviço, confira o binário e instale. Em aarch64, troque `x86_64` por `aarch64`:
 
 ```sh
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/hephaestus-x86_64-unknown-linux-musl
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/SHA256SUMS
-curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0/packaging/hephaestus.service
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/hephaestus-x86_64-unknown-linux-musl
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/SHA256SUMS
+curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.1/packaging/hephaestus.service
 sha256sum --check --ignore-missing SHA256SUMS &&
 sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus &&
 hephaestus --version
@@ -49,7 +49,7 @@ hephaestus --version
 Depois salve isto como `config.toml` no mesmo diretório. Basta para começar; o [daemon.md](docs/daemon.md#paths-and-limits) lista as chaves básicas e diz em que página estão as outras:
 
 ```toml
-socket_allowed_uids = [0]   # uids que o daemon aceita; o arquivo do socket é do root
+socket_allowed_uids = [0]   # usuários que podem abrir o socket da API, por uid
 http_port = 8787            # só em loopback
 ```
 
@@ -71,7 +71,7 @@ cargo build --release --locked -p hephaestus   # target/release/hephaestus
 
 ## Primeiros passos
 
-Rode como root, o que o `socket_allowed_uids` padrão permite. A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o `cli:root` é `admin` desde a primeira subida.
+Rode como root, o único usuário que o `socket_allowed_uids` padrão deixa entrar. Para deixar outro entrar, acrescente o uid dele e dê um papel ao `cli:<usuário>`: veja [daemon.md](docs/daemon.md#who-can-open-the-socket). A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o `cli:root` é `admin` desde a primeira subida.
 
 O exemplo é um app chamado loja. Ele precisa escutar na porta que o Hephaestus põe na variável `PORT`, aqui 9010. As outras variáveis vão no `loja.env`, uma `NOME=valor` por linha; se não houver nenhuma, pule esse comando. O `loja-binario` é um binário Linux compilado para o processador do servidor. Um app começa com 128 MB de memória e 50% de uma CPU; mude com `--memory-mb` e `--cpu-percent`.
 
@@ -116,7 +116,7 @@ As três chamam a mesma API `/v1`. O daemon decide o acesso e grava o registro d
 | Painel | Interface web em `127.0.0.1`, com login por senha | `panel:<usuário>` |
 
 - **CLI.** Todas as operações, com `--json` para saída de máquina e `--host` para agir num par configurado. Veja [cli.md](docs/cli.md).
-- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Um agente no servidor pode iniciar o `hephaestus mcp`, mas o socket é do root, então ele roda como `cli:root`, que é `admin` se você não mudou o papel dele. Para dar menos permissões a um agente, use HTTP, com um token e um papel: veja [mcp.md](docs/mcp.md) e [o exemplo abaixo](#dê-acesso-a-um-agente-por-http).
+- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Um agente no servidor pode iniciar o `hephaestus mcp`, que age como o usuário Linux que o executa. Por padrão, só o root abre o socket, e o `cli:root` é `admin` se você não mudou o papel dele. Para dar menos permissões a um agente, use HTTP, com um token e um papel: veja [mcp.md](docs/mcp.md) e [o exemplo abaixo](#dê-acesso-a-um-agente-por-http).
 - **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, domínios e certificados, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Fica desligado até você [cadastrar um usuário](docs/panel.md#configuration) e escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
 
 ### Dê acesso a um agente por HTTP
@@ -163,7 +163,7 @@ O `grants` também concede ou nega uma permissão só, em todos os apps ou em um
 
 - **Não há alertas.** Se um app cair, você descobre olhando.
 - **Qualquer app do servidor alcança a API de administração do Caddy** e pode mudar as rotas dos outros, até você mesmo [instalar a regra de firewall](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). O teste ponta a ponta confere a regra com o Caddy rodando como root. Ela não foi testada depois de reiniciar a máquina, nem com o Caddy rodando na conta `caddy`, então faça a checagem do guia depois de instalar e depois do próximo reinício. Os outros limites conhecidos estão no [SECURITY.md](SECURITY.md#limites-conhecidos).
-- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. A conta soma os limites de memória de todos os apps e compara com o `memory_ceiling_mb`, 640 MB por padrão, tenha a máquina o que tiver: com cinco apps de 128 MB, o deploy volta a ser um reinício. Aumente em [`[instances]`](docs/deploy.md#multiple-instances), no `config.toml`, e reinicie o daemon. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
+- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. A conta soma os limites de memória de todos os apps e compara com o `memory_ceiling_mb`, 640 MB por padrão, tenha a máquina o que tiver: com cinco apps de 128 MB, o deploy volta a ser um reinício. O `hephaestus plan` e o resultado do deploy avisam. Aumente em [`[instances]`](docs/deploy.md#multiple-instances), no `config.toml`, e reinicie o daemon. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
 - **Durante um deploy**, quase todas as outras mudanças naquele app são recusadas com um erro 409 e não mudam nada. Repita quando ele terminar.
 - **O nome de um app não pode terminar em `-b`**, reservado para o segundo slot do azul/verde.
 - **Os logs ao vivo têm poucas vagas:** 3 `logs --follow` ao mesmo tempo, 2 por quem chama, e 4 telas no painel, 3 por usuário.

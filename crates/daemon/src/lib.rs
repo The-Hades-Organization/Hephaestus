@@ -258,7 +258,7 @@ async fn serve(config: Config) -> Result<(), DaemonError> {
     };
 
     let http = server::bind_http(config.http_port)?;
-    let unix = server::bind_unix(&config.socket_path)?;
+    let unix = server::bind_unix(&config.socket_path, &config.socket_allowed_uids)?;
     tracing::info!(
         socket = %config.socket_path.display(),
         http_port = config.http_port,
