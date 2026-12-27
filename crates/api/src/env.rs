@@ -21,6 +21,7 @@ pub struct EnvView {
 /// Change to an app's variables: `set` writes or replaces, `unset` removes. A key that appears in
 /// neither stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvChange {
     #[serde(default)]
     pub set: BTreeMap<String, String>,
@@ -120,6 +121,7 @@ pub struct EnvDiffView {
 
 /// Body of `POST /v1/apps/{name}/env/rollback`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EnvRollbackRequest {
     pub version: u32,
     /// Must be the app's name: the rollback replaces all the variables.

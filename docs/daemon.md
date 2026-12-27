@@ -14,7 +14,7 @@ in [health.md](health.md) and `[events]` in [events.md](events.md).
 |---|---|---|
 | `apps_root` | `/srv/apps` | Directory of the apps. |
 | `state_db` | `/var/lib/hephaestus/state.db` | State database. |
-| `socket_path` | `/run/hephaestus/api.sock` | Unix socket of the API. The CLI needs `--socket` if you change it. |
+| `socket_path` | `/run/hephaestus/api.sock` | Unix socket of the API. The CLI needs `--socket` if you change it, and the directory [has to belong to root](#the-directory-of-the-socket). |
 | `socket_allowed_uids` | `[0]` | Users that can open the socket, by uid: see [below](#who-can-open-the-socket). |
 | `http_port` | `8787` | HTTP port, on `127.0.0.1` only. |
 | `systemd_unit_dir` | `/etc/systemd/system` | Where the units of the apps go. |
@@ -24,6 +24,14 @@ in [health.md](health.md) and `[events]` in [events.md](events.md).
 | `[logs] read_timeout_secs` | `30` | Limit of a log reading without `--follow`. |
 
 A path outside the defaults also has to be in `ReadWritePaths` of the unit file.
+
+### The directory of the socket
+
+Every directory in `socket_path` has to belong to root, or to the user that runs the daemon, without write permission
+for the group or others. A directory with the sticky bit, such as `/tmp`, is accepted, and a missing one is created with mode
+0755. From 1.1.0 on, the daemon checks this before it opens anything, and does not start otherwise: the message names the
+directory. Correct it with `chown` and `chmod`, or choose another path. `namei -l <socket_path>` shows them all. The default,
+`/run/hephaestus`, is created by systemd and needs nothing.
 
 ## Who can open the socket
 
@@ -47,8 +55,7 @@ role, and never the account of an app (`hph-<app>`).
 
 On a file system without access lists the socket stays with root, and the journal has a warning that starts with
 `socket_allowed_uids`. Do not change the mode by hand: the daemon creates the socket again at every start. If you
-moved `socket_path`, its directory has to belong to root, without write permission for others, or the socket stays with
-root and the journal says so. The user only needs to be able to enter it (mode 0755).
+moved `socket_path`, the user only needs to be able to enter [its directory](#the-directory-of-the-socket) (mode 0755).
 
 Up to 1.0.0 the other uids had no effect, because the socket stayed 0600 without an access list.
 

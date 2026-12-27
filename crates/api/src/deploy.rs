@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Headers of `POST /v1/apps/{name}/releases`. In lower case, as hyper delivers them.
 pub const HEADER_VERSION: &str = "x-hephaestus-version";
@@ -29,6 +29,7 @@ pub struct ReleaseList {
 
 /// Body of `POST /v1/apps/{name}/rollback`. `release: null` goes back to the previous one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RollbackRequest {
     #[serde(default)]
     pub release: Option<String>,
@@ -36,6 +37,7 @@ pub struct RollbackRequest {
 
 /// Body of `PUT /v1/apps/{name}/domain`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DomainRequest {
     pub domain: String,
 }
@@ -169,6 +171,7 @@ pub struct DeployStrategyView {
 /// Body of `PUT /v1/apps/{name}/deploy-strategy`. `strategy: null` goes back to the configuration
 /// or to the default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeployStrategyRequest {
     #[serde(default)]
     pub strategy: Option<DeployStrategy>,
@@ -231,6 +234,7 @@ pub struct DeployOptionsView {
 /// the choice and goes back to the daemon's file (or to the default). Setting and clearing the same
 /// field is an error.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeployOptionsRequest {
     /// Health URL on loopback; with it the deploy becomes blue/green.
     #[serde(default)]
@@ -238,14 +242,34 @@ pub struct DeployOptionsRequest {
     /// Seconds to drain the old release (0 to 300).
     #[serde(default)]
     pub drain_secs: Option<u64>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "closed_github")]
     pub github: Option<GithubOptions>,
     #[serde(default)]
     pub clear: Vec<DeployOption>,
 }
 
+/// [`GithubOptions`] in a request. The type itself stays open, because it is also part of an answer, where a client
+/// accepts the fields of a newer version.
+#[derive(Deserialize)]
+#[serde(remote = "GithubOptions", deny_unknown_fields)]
+struct ClosedGithub {
+    repo: String,
+    asset_pattern: String,
+    #[serde(default)]
+    checksums_name: Option<String>,
+}
+
+fn closed_github<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<GithubOptions>, D::Error> {
+    #[derive(Deserialize)]
+    struct Closed(#[serde(with = "ClosedGithub")] GithubOptions);
+    Ok(Option::<Closed>::deserialize(deserializer)?.map(|closed| closed.0))
+}
+
 /// Body of `POST /v1/apps/{name}/releases/pull`: pulls a release from the app's GitHub source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PullReleaseRequest {
     /// Release tag, or `latest` for the most recent published one.
     pub release: String,
@@ -303,6 +327,7 @@ pub struct HeaderList {
 
 /// Body of `PUT /v1/apps/{name}/headers`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HeaderRequest {
     pub host: String,
     pub name: String,

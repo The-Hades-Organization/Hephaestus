@@ -94,6 +94,7 @@ pub struct InstanceView {
 
 /// Body of `POST /v1/apps/{name}/scale`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScaleRequest {
     /// How many instances the app should have (from 1 to the daemon's cap).
     pub instances: u8,
@@ -105,6 +106,7 @@ pub struct ScaleRequest {
 /// Body of `PUT /v1/apps/{name}/limits`. An absent field keeps the current value; at least one is
 /// needed.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct LimitsRequest {
     #[serde(default)]
     pub memory_max_mb: Option<u32>,
@@ -118,6 +120,7 @@ pub struct AppList {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateAppRequest {
     pub name: String,
     pub port: u16,
@@ -137,6 +140,7 @@ pub struct CreateAppRequest {
 
 /// Body of `DELETE /v1/apps/{name}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemoveAppRequest {
     /// Must be the app name: the removal deletes releases, env and the unit.
     pub confirm: String,

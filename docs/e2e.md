@@ -2,7 +2,7 @@
 
 The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with systemd and root,
 `ubuntu-24.04` (x86_64) and `ubuntu-24.04-arm` (aarch64), and walks through the life cycle of a real app. It runs on `pull_request`, on `push` to `main`, and on demand
-(`workflow_dispatch`). The target is to finish in about 8 minutes.
+(`workflow_dispatch`). The target is to finish in about 15 minutes.
 
 ## What it covers
 
@@ -13,9 +13,17 @@ The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with
 at that point. It also checks that both READMEs download the unit file of the version under test. The download itself is
 not part of the test.
 
-### Upgrade from the stable release, and back
+### Upgrade from 0.1.0, and panels on different versions
 
-`tests/e2e/from_stable.sh` runs next, on the same clean machine, once from 0.3.3 and once from 1.0.0. It installs that
+`tests/e2e/from_first.sh` follows [upgrade.md](upgrade.md) from 0.1.0 directly to the build under test, with the unit file of 0.1.0 and
+a config of that time: no `language`, a peer token with `role = "leitor"`, a `[[peers]]` entry, a panel user, and a drop-in with
+another `MemoryMax`. Two apps keep their processes, and the roles, the trail and the drop-in stay. Before the upgrade, the panel and
+the CLI of the new build read the 0.1.0 daemon as a peer; after it, the panel and the CLI of 0.1.0 read the new one. Then it goes back
+with the copy, and forward again.
+
+### Upgrade from the stable releases, and back
+
+`tests/e2e/from_stable.sh` runs next, on the same clean machine, from 1.0.1, from 1.0.0 and from 0.3.3. It installs that
 release, downloaded and checked against a fixed SHA-256, with an app, an env value and two roles. Then it replaces only the binary with the build under test, deploys, and
 puts the old release back without a copy. After each change of version the app keeps its process, the roles and grants are the same
 and the trail verifies. At the end, the old release rolls back the release that the new version made.
@@ -121,7 +129,8 @@ that:
 
 `tests/e2e/socket.sh`: with the default config the socket is 0600 without an access list, and two ordinary users cannot
 connect. With the uid of one of them in `socket_allowed_uids`, that user connects, the other one does not, not even with
-the group of root, and the first one can do only what its role allows. Off the list, it is refused again.
+the group of root, and the first one can do only what its role allows. Off the list, it is refused again. With a `socket_path` whose
+directory does not belong to root, the daemon does not start and writes nothing.
 
 ### Health and memory across the slots
 
@@ -129,6 +138,13 @@ the group of root, and the first one can do only what its role allows. Off the l
 restart of the daemon there, and back in slot a after a rollback. With the port of another process in the URL, it is a TCP
 connection to the app. Then another app takes the memory: `plan` and the deploy name `memory_ceiling_mb`, and the deploy by
 restart goes through in slot b.
+
+### Different 1.x versions together
+
+`tests/e2e/mixed_versions.sh` runs the CLI of the new build against the daemons of 1.0.0 and 1.0.1, and the CLI of all three against
+the new daemon: the commands over the socket (except the ones that read releases from GitHub), what an operator can ask of a peer, every MCP tool, and the pages of the panel
+with the daemon as a peer. None of their requests can be refused for a name that the other side does not know. At the end, a made-up
+field and a made-up parameter are.
 
 ## Running locally
 

@@ -52,13 +52,64 @@ pub struct GrantList {
 
 /// Grant or role change. Every change goes through Strig's governance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 #[non_exhaustive]
 pub enum GrantChange {
-    AddGrant { grant: GrantView },
-    RemoveGrant { id: String },
-    AssignRole { subject: String, role: String },
-    RevokeRole { subject: String, role: String },
+    AddGrant {
+        #[serde(deserialize_with = "ClosedGrant::deserialize")]
+        grant: GrantView,
+    },
+    RemoveGrant {
+        id: String,
+    },
+    AssignRole {
+        subject: String,
+        role: String,
+    },
+    RevokeRole {
+        subject: String,
+        role: String,
+    },
+}
+
+/// [`GrantView`] in a request. The type itself stays open, because it is also part of an answer, where a client accepts
+/// the fields of a newer version.
+#[derive(Deserialize)]
+#[serde(remote = "GrantView", deny_unknown_fields)]
+struct ClosedGrant {
+    id: String,
+    #[serde(with = "ClosedSubject")]
+    subject: GrantSubject,
+    permission: String,
+    #[serde(with = "ClosedTarget")]
+    target: GrantTarget,
+    effect: EffectView,
+}
+
+#[derive(Deserialize)]
+#[serde(
+    remote = "GrantSubject",
+    tag = "kind",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+enum ClosedSubject {
+    User {
+        id: String,
+    },
+    Role {
+        id: String,
+    },
+    /// With braces: serde does not look at the other fields of a unit variant.
+    Any {},
+}
+
+#[derive(Deserialize)]
+#[serde(remote = "GrantTarget", deny_unknown_fields)]
+struct ClosedTarget {
+    kind: String,
+    #[serde(default)]
+    id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -8,6 +8,9 @@
 //! 2. Declare the module in `routes/mod.rs`.
 //! 3. Add **one line** `.merge(routes::<module>::routes())` in [`authenticated_routes`].
 //!
+//! A route that reads the query or a body also needs a line in `input::of`. Without it, a request with a parameter or a
+//! field is refused.
+//!
 //! A route outside `authenticated_routes` has no authentication: only `health` and the webhook
 //! (which checks its own signature) are there, on purpose. Even so, the `Authed` extractor answers
 //! 401 if the identity is missing, so a route registered in the wrong place does not open access:
@@ -17,7 +20,7 @@ use std::time::Duration;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
-use axum::middleware::from_fn_with_state;
+use axum::middleware::{from_fn, from_fn_with_state};
 use axum::response::IntoResponse;
 use axum::{Json, Router};
 use hephaestus_api::tr;
@@ -25,6 +28,7 @@ use hephaestus_api::{ErrorBody, ErrorCode};
 
 use crate::auth::{Authenticator, authenticate};
 use crate::error::ApiError;
+use crate::input::refuse_unknown;
 use crate::middleware::{Timeouts, request_context};
 use crate::routes;
 use crate::state::AppState;
@@ -56,6 +60,7 @@ fn authenticated_routes() -> Router<AppState> {
         .merge(routes::metrics::routes())
         .merge(routes::postgres::routes())
         .merge(routes::mcp::routes())
+        .layer(from_fn(refuse_unknown))
 }
 
 enum Kind {
@@ -89,7 +94,7 @@ pub fn build_with_peers(
     let authenticated =
         authenticated_routes().layer(from_fn_with_state(authenticator, authenticate));
     let mut router = Router::new()
-        .merge(routes::health::routes())
+        .merge(routes::health::routes().layer(from_fn(refuse_unknown)))
         .merge(authenticated);
     // Without a configured peer token the route does not even exist (404), instead of existing and
     // denying everything.

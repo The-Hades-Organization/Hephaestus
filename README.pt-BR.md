@@ -17,7 +17,7 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> A release mais recente é a [v1.0.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.1). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
+> A release mais recente é a [v1.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.1.0). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
 
 ## O que ele faz
 
@@ -38,9 +38,9 @@ Você precisa de um host Linux com systemd, de um PostgreSQL nativo se quiser ba
 A release traz dois binários estáticos, para x86_64 e aarch64, e um arquivo `SHA256SUMS`. Num diretório vazio, baixe o binário, os checksums e o arquivo do serviço, confira o binário e instale. Em aarch64, troque `x86_64` por `aarch64`:
 
 ```sh
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/hephaestus-x86_64-unknown-linux-musl
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/SHA256SUMS
-curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.1/packaging/hephaestus.service
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.1.0/hephaestus-x86_64-unknown-linux-musl
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.1.0/SHA256SUMS
+curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.1.0/packaging/hephaestus.service
 sha256sum --check --ignore-missing SHA256SUMS &&
 sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus &&
 hephaestus --version
@@ -172,7 +172,7 @@ O `grants` também concede ou nega uma permissão só, em todos os apps ou em um
 
 ## Compatibilidade
 
-Na 1.x, o que o [compatibility.md](docs/compatibility.md) lista como estável (comandos, códigos de saída, campos do `--json`, a API `/v1`, ferramentas MCP, chaves da config e o layout no disco) só sai ou muda de nome numa nova versão principal, ou quando manter seria inseguro. Um ponto está em aberto: hoje a API ignora a maioria dos campos desconhecidos de uma requisição, e uma versão 1.x pode passar a recusá-los. Envie só os campos da sua versão.
+Na 1.x, o que o [compatibility.md](docs/compatibility.md) lista como estável (comandos, códigos de saída, campos do `--json`, a API `/v1`, ferramentas MCP, chaves da config e o layout no disco) só sai ou muda de nome numa nova versão principal, ou quando manter seria inseguro. A API recusa um campo ou parâmetro de consulta que não conhece, e o erro diz qual é: envie só os da sua versão.
 
 ## Documentação
 
@@ -189,7 +189,7 @@ Na 1.x, o que o [compatibility.md](docs/compatibility.md) lista como estável (c
 | [Painel](docs/panel.md) | Telas, login, sessões |
 | [PostgreSQL](docs/postgres.md) | Bancos gerenciados e backups |
 | [Saúde](docs/health.md) | Checagens contínuas de disponibilidade |
-| [Atualização](docs/upgrade.md) | Da 0.3.x e da 0.2.0: cópia, passos, o que conferir, como voltar |
+| [Atualização](docs/upgrade.md) | Da 1.0.x, da 0.3.x, da 0.2.0 e da 0.1.0: cópia, passos, o que conferir, como voltar |
 | [Compatibilidade](docs/compatibility.md) | O que fica estável a partir da 1.0, nomes antigos, o que quebra e quando |
 | [Teste ponta a ponta](docs/e2e.md) | A execução do CI com systemd de verdade |
 | [Decisões](docs/decisions.md) | Por que o desenho é como é |

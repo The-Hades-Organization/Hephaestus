@@ -55,9 +55,47 @@ fn json_error(rejection: &JsonRejection) -> ApiError {
             ErrorCode::PayloadTooLarge,
             tr("body too large", "corpo grande demais"),
         )
+    } else if let Some((name, accepted)) = unknown_name(&rejection.body_text()) {
+        ApiError::invalid(tr!(
+            "unknown field `{name}` in the body; accepted here: {accepted}",
+            "campo desconhecido `{name}` no corpo; aceitos aqui: {accepted}"
+        ))
     } else {
         ApiError::invalid(tr("invalid JSON body", "corpo JSON inválido"))
     }
+}
+
+/// The name that serde refused, and the ones that it accepts, from its message: "unknown field `x`, expected `a` or
+/// `b`". A name in another place of the message, such as inside a wrong value, is not one.
+fn unknown_name(message: &str) -> Option<(String, String)> {
+    let (_, rest) = message.split_once(": unknown field `")?;
+    let (name, expected) = rest.split_once("`, ")?;
+    let accepted: Vec<String> = expected
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .map(|name| format!("`{name}`"))
+        .collect();
+    let accepted = if accepted.is_empty() {
+        tr("none", "nenhum").to_string()
+    } else {
+        accepted.join(", ")
+    };
+    Some((printable(name), accepted))
+}
+
+/// A name that the client sent, fit for a message of one line.
+pub(crate) fn printable(name: &str) -> String {
+    const MAX: usize = 64;
+    let mut out: String = name
+        .chars()
+        .take(MAX)
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect();
+    if name.chars().nth(MAX).is_some() {
+        out.push_str("...");
+    }
+    out
 }
 
 /// UTF-8 text body with a size cap (the router's `DefaultBodyLimit`) and errors in the API's format.
@@ -102,7 +140,13 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
     }
 }
 
-fn query_error(_rejection: &QueryRejection) -> ApiError {
+fn query_error(rejection: &QueryRejection) -> ApiError {
+    if let Some((name, accepted)) = unknown_name(&rejection.body_text()) {
+        return ApiError::invalid(tr!(
+            "unknown query parameter `{name}`; accepted here: {accepted}",
+            "parâmetro de consulta desconhecido `{name}`; aceitos aqui: {accepted}"
+        ));
+    }
     ApiError::invalid(tr(
         "invalid query parameters",
         "parâmetros de consulta inválidos",

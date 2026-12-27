@@ -21,7 +21,7 @@ hephaestus-painel.workspace = true
 http-body-util.workspace = true
 hephaestus-mcp.workspace = true
 hephaestus-peer.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["process"] }
 rustls.workspace = true
 serde.workspace = true
 ureq.workspace = true

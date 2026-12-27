@@ -244,6 +244,47 @@ async fn reader_peer_reads_apps_through_the_peer_route() {
 }
 
 #[tokio::test]
+async fn the_peer_route_refuses_what_it_does_not_know_and_takes_an_empty_object() {
+    let h = harness(100, true);
+    create_app(&h).await;
+    for (method, path, body) in [
+        (Method::GET, "/peer/v1/apps?made_up=1", ""),
+        (Method::GET, "/peer/v1/daemon?made_up=1", ""),
+        (
+            Method::POST,
+            "/peer/v1/apps/loja/restart",
+            r#"{"made_up":1}"#,
+        ),
+        (Method::POST, "/peer/v1/apps/loja/scale", r#"{"made_up":1}"#),
+    ] {
+        let reply = peer(
+            &h,
+            method,
+            path,
+            "segredo-operador",
+            Some("alice"),
+            body.into(),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{path}");
+        let message = reply.body["message"].as_str().unwrap();
+        assert!(message.contains("`made_up`"), "{path}: {message}");
+    }
+    let path = "/peer/v1/apps/loja/restart";
+    let empty = b"{}".to_vec();
+    let reply = peer(
+        &h,
+        Method::POST,
+        path,
+        "segredo-operador",
+        Some("alice"),
+        empty,
+    )
+    .await;
+    assert_ne!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+}
+
+#[tokio::test]
 async fn reader_peer_cannot_act_but_operator_peer_can_and_the_trail_names_origin() {
     let h = harness(100, true);
     create_app(&h).await;

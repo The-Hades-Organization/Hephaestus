@@ -1260,3 +1260,353 @@ async fn export_of_an_unknown_app_looks_nonexistent() {
     let hidden = get(&h, As::Bearer("segredo-leitor"), "/v1/apps/nada/export").await;
     assert_eq!(hidden.status, StatusCode::NOT_FOUND);
 }
+
+/// Routes whose requests other parties write, so they accept what they do not know.
+const OPEN_ROUTES: [(&str, &str); 2] = [("ANY", "/mcp"), ("POST", "/v1/hooks/github/{app}")];
+/// The body is a file or a text, not a JSON object.
+const RAW_BODIES: [(&str, &str); 3] = [
+    ("POST", "/v1/apps/{name}/releases"),
+    ("POST", "/v1/declarative/apply"),
+    ("POST", "/v1/declarative/plan"),
+];
+
+/// Every `.route(path, methods)` of `src/routes`, from the source: axum does not list the routes of a router.
+fn routes_in_the_source() -> std::collections::BTreeSet<(&'static str, String)> {
+    const METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "ANY"];
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut routes = std::collections::BTreeSet::new();
+    let mut directories = vec![src.clone()];
+    while let Some(directory) = directories.pop() {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                directories.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                !text.contains(".route_service(") && !text.contains(".nest_service("),
+                "{}: the test does not see a route made this way",
+                path.display()
+            );
+            for call in text.split(".route(").skip(1) {
+                assert!(
+                    path.starts_with(src.join("routes")),
+                    "{}: routes belong in src/routes",
+                    path.display()
+                );
+                let call = argument_text(call);
+                let mut quoted = call.splitn(3, '"');
+                assert_eq!(quoted.next().unwrap().trim(), "", "the path is a literal");
+                let route = quoted.next().unwrap();
+                let handlers = quoted.next().unwrap();
+                let mut found = 0;
+                for method in METHODS {
+                    let name = format!("{}(", method.to_lowercase());
+                    let used = handlers.match_indices(&name).any(|(at, _)| {
+                        !handlers[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                    });
+                    if used {
+                        found += 1;
+                        routes.insert((method, route.to_string()));
+                    }
+                }
+                assert!(found > 0, "no method found for {route}");
+            }
+        }
+    }
+    routes
+}
+
+/// The text up to the parenthesis that closes the call.
+fn argument_text(text: &str) -> &str {
+    let mut depth = 1;
+    for (at, c) in text.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return &text[..at];
+        }
+    }
+    panic!("a call without an end")
+}
+
+fn example_path(route: &str) -> String {
+    route
+        .replace("{name}", "shop")
+        .replace("{action}", "start")
+        .replace("{host}", "shop.example.com")
+        .replace("{header}", "x-frame-options")
+}
+
+fn assert_refuses(reply: &Reply, name: &str, context: &str) {
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{context}");
+    assert_eq!(
+        reply.code(),
+        Some(error_code(ErrorCode::InvalidRequest).as_str()),
+        "{context}"
+    );
+    let message = reply.body["message"].as_str().unwrap();
+    assert!(message.contains(name), "{context}: {message}");
+}
+
+/// Only the first level is checked here: nested fields have their own test, to extend with a new nested type.
+/// A new route enters this test by itself. If it fails for one, the type of its query or body lacks
+/// `deny_unknown_fields`, or `input::of` says that it reads something that it does not.
+#[tokio::test]
+async fn every_route_refuses_unknown_parameters_and_fields() {
+    let h = harness();
+    let routes = routes_in_the_source();
+    assert!(routes.len() > 45, "only {} routes found", routes.len());
+    for open in OPEN_ROUTES {
+        assert!(routes.contains(&(open.0, open.1.to_string())), "{open:?}");
+    }
+    for (method, route) in &routes {
+        if OPEN_ROUTES.contains(&(*method, route.as_str())) {
+            continue;
+        }
+        let path = example_path(route);
+        let context = format!("{method} {route}");
+        let method_name = *method;
+        let call_with = |path: String, body| {
+            let h = &h;
+            async move {
+                let method = Method::from_bytes(method_name.as_bytes()).unwrap();
+                call(h, root(), method, &path, body).await
+            }
+        };
+        let reply = call_with(format!("{path}?made_up=1"), None).await;
+        assert_refuses(&reply, "`made_up`", &format!("query of {context}"));
+        if RAW_BODIES.contains(&(*method, route.as_str())) {
+            continue;
+        }
+        // `op` is what tells the kinds of a grant change apart.
+        let body = if route == "/v1/grants" && *method == "POST" {
+            json!({ "op": "remove_grant", "id": "x", "made_up": 1 })
+        } else {
+            json!({ "made_up": 1 })
+        };
+        let reply = call_with(path, Some(serde_json::to_vec(&body).unwrap())).await;
+        assert_refuses(&reply, "`made_up`", &format!("body of {context}"));
+    }
+}
+
+#[tokio::test]
+async fn unknown_fields_inside_other_fields_are_refused() {
+    let h = harness();
+    let grant = |subject: Value, target: Value| {
+        json!({ "op": "add_grant", "grant": {
+            "id": "g", "subject": subject, "permission": "app.read", "target": target, "effect": "allow",
+        }})
+    };
+    let global = json!({ "kind": "global" });
+    let any = json!({ "kind": "any" });
+    let mut extra = grant(any.clone(), global.clone());
+    extra["grant"]["made_up"] = json!(1);
+    for body in [
+        extra,
+        grant(json!({ "kind": "any", "made_up": 1 }), global.clone()),
+        grant(
+            json!({ "kind": "role", "id": "reader", "made_up": 1 }),
+            global.clone(),
+        ),
+        grant(any.clone(), json!({ "kind": "global", "made_up": 1 })),
+    ] {
+        let reply = post(&h, root(), "/v1/grants", &body).await;
+        assert_refuses(&reply, "`made_up`", &body.to_string());
+    }
+    let reply = post(&h, root(), "/v1/grants", &grant(any, global)).await;
+    assert_eq!(reply.status, StatusCode::NO_CONTENT, "{:?}", reply.body);
+
+    let body = json!({ "github": { "repo": "a/b", "asset_pattern": "x-{tag}", "made_up": 1 } });
+    let path = "/v1/apps/shop/deploy-options";
+    let reply = call(
+        &h,
+        root(),
+        Method::PUT,
+        path,
+        Some(serde_json::to_vec(&body).unwrap()),
+    )
+    .await;
+    assert_refuses(&reply, "`made_up`", path);
+}
+
+#[tokio::test]
+async fn the_refusal_names_what_the_route_accepts() {
+    let h = harness();
+    let message = |reply: Reply| reply.body["message"].as_str().unwrap().to_string();
+    let reply = post(
+        &h,
+        root(),
+        "/v1/apps/shop/scale",
+        &json!({ "instnces": 2, "confirm": "shop" }),
+    )
+    .await;
+    assert_eq!(
+        message(reply),
+        "unknown field `instnces` in the body; accepted here: `instances`, `confirm`"
+    );
+    let reply = get(&h, root(), "/v1/daemon?rnge=1h").await;
+    assert_eq!(
+        message(reply),
+        "unknown query parameter `rnge`; accepted here: `range`"
+    );
+    let reply = get(&h, root(), "/v1/apps?limit=1").await;
+    assert_eq!(
+        message(reply),
+        "unknown query parameter `limit`; this route takes none"
+    );
+    let reply = post(&h, root(), "/v1/apps/shop/stop", &json!({ "force": true })).await;
+    assert_eq!(
+        message(reply),
+        "unknown field `force` in the body; this route takes none"
+    );
+    // A long name comes back cut, and on one line.
+    let name = format!("a\n{}", "b".repeat(200));
+    let reply = post(&h, root(), "/v1/apps/shop/stop", &json!({ name: true })).await;
+    let text = message(reply);
+    assert!(text.contains("`a?bbb") && text.len() < 160, "{text}");
+}
+
+/// The refusal comes after the authentication: without an identity there is nothing to learn from it.
+#[tokio::test]
+async fn an_unknown_name_does_not_come_before_the_authentication() {
+    let h = harness();
+    for path in ["/v1/apps?made_up=1", "/v1/daemon?made_up=1"] {
+        let reply = get(&h, As::Nobody, path).await;
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+}
+
+/// Everything that the CLI, the panel and MCP of 1.0.0 and 1.0.1 can send, written out: a field that leaves one of
+/// these types would break them.
+#[tokio::test]
+async fn every_name_that_a_1_0_client_sends_is_accepted() {
+    let h = harness();
+    let app = "/v1/apps/shop";
+    let bodies = [
+        (
+            "POST",
+            "/v1/apps".to_string(),
+            json!({ "name": "other", "port": 9001, "linux_user": null, "memory_max_mb": 64,
+                "cpu_quota_percent": 50, "domain": null, "workdir_data": false }),
+        ),
+        (
+            "DELETE",
+            app.to_string(),
+            json!({ "confirm": "shop", "drop_database": false }),
+        ),
+        (
+            "POST",
+            format!("{app}/scale"),
+            json!({ "instances": 2, "confirm": null }),
+        ),
+        (
+            "PUT",
+            format!("{app}/limits"),
+            json!({ "memory_max_mb": 64, "cpu_quota_percent": null }),
+        ),
+        (
+            "POST",
+            format!("{app}/rollback"),
+            json!({ "release": null }),
+        ),
+        (
+            "POST",
+            format!("{app}/releases/pull"),
+            json!({ "release": "latest" }),
+        ),
+        ("PUT", format!("{app}/domain"), json!({ "domain": "a.b" })),
+        ("POST", format!("{app}/aliases"), json!({ "domain": "a.b" })),
+        (
+            "PUT",
+            format!("{app}/headers"),
+            json!({ "host": "a.b", "name": "cache-control", "value": null }),
+        ),
+        (
+            "PUT",
+            format!("{app}/deploy-strategy"),
+            json!({ "strategy": null }),
+        ),
+        (
+            "PUT",
+            format!("{app}/deploy-options"),
+            json!({ "health_url": null, "drain_secs": 5, "clear": ["health_url"],
+                "github": { "repo": "a/b", "asset_pattern": "x-{tag}", "checksums_name": null } }),
+        ),
+        (
+            "PUT",
+            format!("{app}/env"),
+            json!({ "set": { "ANY_NAME": "x" }, "unset": [], "restart": false, "import": true }),
+        ),
+        (
+            "POST",
+            format!("{app}/env/rollback"),
+            json!({ "version": 1, "confirm": "shop", "restart": false }),
+        ),
+        (
+            "POST",
+            format!("{app}/database/restore"),
+            json!({ "backup": "x", "confirm": "shop" }),
+        ),
+        // What a client sends to a peer when the command has no options.
+        ("POST", format!("{app}/restart"), json!({})),
+        ("POST", format!("{app}/database"), json!({})),
+        ("POST", format!("{app}/database/backups"), json!({})),
+        (
+            "POST",
+            "/v1/grants".to_string(),
+            json!({ "op": "add_grant", "grant": { "id": "g", "subject": { "kind": "user", "id": "cli:a" },
+                "permission": "app.read", "target": { "kind": "global", "id": null }, "effect": "allow" } }),
+        ),
+        (
+            "POST",
+            "/v1/grants".to_string(),
+            json!({ "op": "assign_role", "subject": "cli:a", "role": "reader" }),
+        ),
+        (
+            "POST",
+            "/v1/mcp/refusals".to_string(),
+            json!({ "app": "shop", "action": "stop" }),
+        ),
+    ];
+    for (method, path, body) in bodies {
+        let reply = call(
+            &h,
+            root(),
+            Method::from_bytes(method.as_bytes()).unwrap(),
+            &path,
+            Some(serde_json::to_vec(&body).unwrap()),
+        )
+        .await;
+        assert_understood(&reply, &format!("{method} {path}"));
+    }
+    for path in [
+        "/v1/audit?limit=5&before_id=9&actor=cli%3Aa&operation=app.create&outcome=applied",
+        "/v1/daemon?range=1h",
+        "/v1/events?limit=5&since=1h&types=crash&before_id=9",
+        "/v1/apps/shop/events?limit=5&since=1h&types=crash&before_id=9",
+        "/v1/apps/shop/availability?range=24h",
+        "/v1/apps/shop/metrics?range=1h",
+        "/v1/apps/shop/env/diff?from=1&to=2",
+        "/v1/apps/shop/logs?lines=5&since=1h&follow=false",
+    ] {
+        assert_understood(&get(&h, root(), path).await, path);
+    }
+}
+
+/// The operation can fail, since the app does not exist, but not because of a name or of the format.
+fn assert_understood(reply: &Reply, context: &str) {
+    let message = reply.body["message"].as_str().unwrap_or_default();
+    for sign in [
+        "unknown field",
+        "unknown query",
+        "invalid JSON",
+        "invalid query",
+    ] {
+        assert!(!message.contains(sign), "{context}: {message}");
+    }
+}
