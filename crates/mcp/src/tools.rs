@@ -1,9 +1,9 @@
 //! The tools: name, description, strict input schema and the API call that each one makes.
 //!
 //! Every input has `deny_unknown_fields`: an unknown field is refused, not ignored. Destructive
-//! actions require `confirm` equal to the app name; without it the tool refuses. The refusal of a
-//! control action is also recorded in the audit trail (by the daemon, with the actor of whoever
-//! asked).
+//! actions require `confirm` equal to the app name; without it the tool refuses. Over HTTP,
+//! the refusal of a control action is also recorded in the audit trail (by the daemon, with the actor
+//! of whoever asked).
 
 use hephaestus_api::ControlAction;
 use hephaestus_api::mcp::McpRefusal;

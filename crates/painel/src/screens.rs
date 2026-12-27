@@ -88,7 +88,8 @@ impl RowClass {
             Self::Restarting => "wait",
             Self::NearLimit => "warn",
             Self::Active => "ok",
-            Self::Stopped | Self::Unknown => "idle",
+            Self::Stopped => "idle",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -1503,6 +1504,23 @@ mod tests {
     fn instance_summary_is_empty_for_a_single_instance() {
         assert_eq!(instance_summary(&app_with(&[ObservedState::Running])), "");
         assert_eq!(instance_summary(&app_with(&[])), "");
+    }
+
+    #[test]
+    fn an_unknown_state_is_not_shown_as_a_healthy_row() {
+        let mut app = app_with(&[]);
+        app.memory_bytes = None;
+        app.observed_state = ObservedState::Running;
+        assert_eq!(row_class(&app).css(), "ok");
+        app.observed_state = ObservedState::Unknown;
+        assert_eq!(row_class(&app).css(), "unknown");
+    }
+
+    #[test]
+    fn an_unknown_strategy_source_is_not_shown_as_the_default() {
+        use hephaestus_api::StrategySource;
+        assert_eq!(source_label(StrategySource::Default), "default");
+        assert_eq!(source_label(StrategySource::Unknown), "unknown");
     }
 
     #[test]
