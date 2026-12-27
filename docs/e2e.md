@@ -6,6 +6,12 @@ The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with
 
 ## What it covers
 
+### Clean install
+
+`tests/e2e/clean_install.sh` runs first, on a machine without any Hephaestus file: it takes the install commands and the
+`config.toml` from the README, runs them as they are, and deploys an app. Nothing else in the test creates `/srv/apps`
+at that point.
+
 ### Setup
 
 - **Install:** the binary of 0.2.0, downloaded and checked against a fixed SHA-256, then upgraded to the
@@ -114,6 +120,7 @@ E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/
 E2E_VERSAO=broken E2E_BROKEN=1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-broken
 git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
 # To skip the upgrade, set HEPH_BIN to target/release/hephaestus and leave HEPH_UNIT and upgrade.sh out.
+sudo HEPH_BIN="$PWD/target/release/hephaestus" APPS_DIR="$PWD/target/e2e-apps" tests/e2e/clean_install.sh
 sudo HEPH_BIN="$PWD/target/hephaestus-previous" HEPH_UNIT="$PWD/target/hephaestus-previous.service" \
   tests/e2e/setup.sh   # the binary and the unit file of 0.2.0
 sudo HEPH_ANTIGO="$PWD/target/hephaestus-previous" HEPH_NOVO="$PWD/target/release/hephaestus" \

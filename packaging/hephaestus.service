@@ -6,9 +6,10 @@ Wants=dbus.service
 [Service]
 Type=notify
 NotifyAccess=main
-# Create the state directory and the apps directory before the sandbox: with ProtectSystem=strict, a
-# ReadWritePaths entry that does not exist fails the unit with 226/NAMESPACE. StateDirectory is created
-# before the namespace; the `+` prefix runs install outside the sandbox, also before it.
+# On a new machine nothing exists yet, and a missing ReadWritePaths entry fails the unit with 226/NAMESPACE.
+# systemd creates StateDirectory and RuntimeDirectory before the namespace. The apps directory is created by
+# ExecStartPre: the `+` lets it write outside the sandbox, but systemd still sets up the namespace for it, so the
+# entry below has a `-`, which accepts that the directory is missing. ExecStart gets a new namespace, with it.
 StateDirectory=hephaestus
 StateDirectoryMode=0700
 ExecStartPre=+/usr/bin/install -d -m 0755 /srv/apps
@@ -31,7 +32,7 @@ MemoryMax=64M
 OOMPolicy=continue
 # Hardening compatible with what the daemon does.
 ProtectSystem=strict
-ReadWritePaths=/etc /srv/apps /var/lib/hephaestus /run/hephaestus
+ReadWritePaths=/etc -/srv/apps /var/lib/hephaestus /run/hephaestus
 ProtectHome=true
 PrivateTmp=true
 NoNewPrivileges=true

@@ -57,6 +57,7 @@ UNIT
 
 # 4. Hephaestus with its unit file (MemoryMax=64M included).
 install -m 0755 "${HEPH_BIN}" /usr/local/bin/hephaestus
+# /srv/apps by hand: the unit file of the previous release needs it. clean_install.sh proves the current one.
 mkdir -p /etc/hephaestus /srv/apps /var/lib/hephaestus
 chmod 700 /etc/hephaestus /var/lib/hephaestus
 install -m 0600 "${AQUI}/config.toml" /etc/hephaestus/config.toml
