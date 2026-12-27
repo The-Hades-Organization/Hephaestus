@@ -25,7 +25,7 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
     let apps = match db.list_apps() {
         Ok(apps) => apps,
         Err(error) => {
-            tracing::warn!(error = %error, "amostrador: não consegui listar os apps");
+            tracing::warn!(error = %error, "sampler: could not list the apps");
             return 0;
         }
     };
@@ -34,12 +34,12 @@ pub fn sample_round(db: &Db, services: &dyn ServiceManager, now_ms: i64) -> usiz
         let sample = sample_app(services, &app, now_ms);
         // Eventos observados (queda, falta de memória, reinício do systemd) saem da mesma rodada.
         if let Err(error) = events::observe::record_observation(db, services, &app, now_ms) {
-            tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei eventos");
+            tracing::warn!(app = %app.name, error = %error, "sampler: could not write events");
         }
         match db.insert_sample(&app.name, &sample) {
             Ok(()) => written += 1,
             Err(error) => {
-                tracing::warn!(app = %app.name, error = %error, "amostrador: não gravei a amostra");
+                tracing::warn!(app = %app.name, error = %error, "sampler: could not write the sample");
             }
         }
     }
@@ -119,13 +119,13 @@ pub async fn run(
         let joined = tokio::task::spawn_blocking(move || {
             // O próprio daemon entra na mesma rodada; falha dele não atrasa os apps.
             if let Err(error) = daemon_metrics::record_sample(&db_round, &probe_round, now_ms) {
-                tracing::warn!(error = %error, "amostrador: não gravei a amostra do daemon");
+                tracing::warn!(error = %error, "sampler: could not write the daemon's sample");
             }
             sample_round(&db_round, services_round.as_ref(), now_ms)
         })
         .await;
         if let Err(error) = joined {
-            tracing::error!(error = %error, "amostrador: a rodada terminou sem resultado");
+            tracing::error!(error = %error, "sampler: the round ended without a result");
         }
         round += 1;
         if round.is_multiple_of(PRUNE_EVERY_ROUNDS) {
@@ -138,9 +138,9 @@ pub async fn run(
             })
             .await;
             match pruned {
-                Ok(Ok(count)) => tracing::debug!(count, "amostrador: amostras antigas apagadas"),
-                Ok(Err(error)) => tracing::warn!(error = %error, "amostrador: poda falhou"),
-                Err(error) => tracing::error!(error = %error, "amostrador: poda sem resultado"),
+                Ok(Ok(count)) => tracing::debug!(count, "sampler: old samples deleted"),
+                Ok(Err(error)) => tracing::warn!(error = %error, "sampler: pruning failed"),
+                Err(error) => tracing::error!(error = %error, "sampler: pruning without a result"),
             }
         }
     }

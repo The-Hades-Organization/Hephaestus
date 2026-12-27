@@ -14,6 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
 use hephaestus_api::ErrorCode;
 use hephaestus_api::mcp::McpRefusal;
+use hephaestus_api::tr;
 use hephaestus_core::actor::Actor;
 use hephaestus_mcp::{ApiReply, ApiRequest, Gateway, HttpService, http_service};
 use tower::ServiceExt;
@@ -63,7 +64,10 @@ async fn entry(
     if !is_mcp {
         return ApiError::new(
             ErrorCode::Forbidden,
-            "este endpoint exige um token do tipo mcp",
+            tr(
+                "this endpoint requires a token of kind mcp",
+                "este endpoint exige um token do tipo mcp",
+            ),
         )
         .into_response();
     }
@@ -83,7 +87,10 @@ async fn refuse(
     if !matches!(caller.actor, Actor::Mcp(_)) {
         return Err(ApiError::new(
             ErrorCode::Forbidden,
-            "este endpoint exige um token do tipo mcp",
+            tr(
+                "this endpoint requires a token of kind mcp",
+                "este endpoint exige um token do tipo mcp",
+            ),
         ));
     }
     state
@@ -101,22 +108,23 @@ impl Gateway for InProcessGateway {
         origin: Option<&axum::http::request::Parts>,
         request: ApiRequest,
     ) -> Result<ApiReply, String> {
-        let parts = origin.ok_or("chamada sem contexto de requisição")?;
-        let state = parts
-            .extensions
-            .get::<AppState>()
-            .cloned()
-            .ok_or("estado do daemon indisponível")?;
+        let parts = origin.ok_or(tr(
+            "call without a request context",
+            "chamada sem contexto de requisição",
+        ))?;
+        let state = parts.extensions.get::<AppState>().cloned().ok_or(tr(
+            "daemon state unavailable",
+            "estado do daemon indisponível",
+        ))?;
         let authenticated = parts
             .extensions
             .get::<Authenticated>()
             .cloned()
-            .ok_or("chamada sem identidade")?;
-        let request_id = parts
-            .extensions
-            .get::<RequestId>()
-            .cloned()
-            .ok_or("chamada sem identificador de requisição")?;
+            .ok_or(tr("call without an identity", "chamada sem identidade"))?;
+        let request_id = parts.extensions.get::<RequestId>().cloned().ok_or(tr(
+            "call without a request id",
+            "chamada sem identificador de requisição",
+        ))?;
 
         let body = request.wire_body().map_or_else(Body::empty, Body::from);
         let content_type = request.content_type();
@@ -125,7 +133,9 @@ impl Gateway for InProcessGateway {
             .uri(&request.path)
             .header(header::CONTENT_TYPE, content_type)
             .body(body)
-            .map_err(|_| "requisição interna inválida".to_string())?;
+            .map_err(|_| {
+                tr("invalid internal request", "requisição interna inválida").to_string()
+            })?;
         inner.extensions_mut().insert(authenticated);
         inner.extensions_mut().insert(request_id);
 
@@ -136,11 +146,23 @@ impl Gateway for InProcessGateway {
         let status = response.status().as_u16();
         let bytes = axum::body::to_bytes(response.into_body(), MAX_REPLY_BYTES)
             .await
-            .map_err(|_| "resposta interna acima do teto".to_string())?;
+            .map_err(|_| {
+                tr(
+                    "internal response over the limit",
+                    "resposta interna acima do teto",
+                )
+                .to_string()
+            })?;
         let body = if bytes.is_empty() {
             serde_json::Value::Null
         } else {
-            serde_json::from_slice(&bytes).map_err(|_| "resposta interna não é JSON".to_string())?
+            serde_json::from_slice(&bytes).map_err(|_| {
+                tr(
+                    "internal response is not JSON",
+                    "resposta interna não é JSON",
+                )
+                .to_string()
+            })?
         };
         Ok(ApiReply { status, body })
     }

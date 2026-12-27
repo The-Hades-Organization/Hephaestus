@@ -7,6 +7,7 @@
 use std::time::Instant;
 
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use strig::{Context, Effect, Grant, Request, Subject};
 
 use crate::actor::Actor;
@@ -18,7 +19,7 @@ use crate::manager::Manager;
 const PERM_PANEL_SESSION: &str = "panel.session";
 const OVERRIDE_NAME: &str = "panel_session";
 /// Usuário registrado quando a tentativa de login traz um nome que não é um rótulo válido.
-const UNKNOWN_USER: &str = "desconhecido";
+const UNKNOWN_USER: &str = "unknown";
 
 /// O que aconteceu com a sessão de um usuário do painel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,8 +83,14 @@ impl Manager {
             .decision(&request, &decision, &report.into_meta())
             .map(|_| ())
             .map_err(|error| {
-                tracing::error!(request_id, error = %error, "falha ao auditar evento de sessão");
-                CoreError::Internal("falha ao gravar a auditoria".to_string())
+                tracing::error!(request_id, error = %error, "could not audit the session event");
+                CoreError::Internal(
+                    tr(
+                        "could not write the audit record",
+                        "falha ao gravar a auditoria",
+                    )
+                    .to_string(),
+                )
             })
     }
 }

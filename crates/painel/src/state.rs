@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use hephaestus_api::VerifyReport;
+use hephaestus_api::tr;
 
 use argon2::Argon2;
 use argon2::password_hash::{PasswordVerifier, phc::PasswordHash};
@@ -157,7 +158,11 @@ impl PanelState {
             // Nome inválido para ator derruba a subida: melhor que um usuário que nunca loga.
             Actor::panel(&user.name)?;
             let parsed = PasswordHash::new(&user.password_hash).map_err(|_| {
-                CoreError::invalid(format!("hash de senha inválido para {}", user.name))
+                CoreError::invalid(tr!(
+                    "invalid password hash for {}",
+                    "hash de senha inválido para {}",
+                    user.name
+                ))
             })?;
             warn_if_hash_is_heavy(&user.name, &parsed);
             users.insert(user.name, user.password_hash);
@@ -198,7 +203,7 @@ impl PanelState {
         match tokio::task::spawn_blocking(move || span.in_scope(|| work(&manager))).await {
             Ok(result) => result.map_err(PanelError::from),
             Err(error) => {
-                tracing::error!(error = %error, "tarefa do painel terminou sem resultado");
+                tracing::error!(error = %error, "panel task ended without a result");
                 Err(PanelError::Internal)
             }
         }
@@ -232,7 +237,7 @@ impl PanelState {
                 other => other,
             }),
             Err(error) => {
-                tracing::error!(error = %error, "tarefa do painel terminou sem resultado");
+                tracing::error!(error = %error, "panel task ended without a result");
                 Err(PanelError::Internal)
             }
         }
@@ -256,14 +261,14 @@ impl PanelState {
             return false;
         };
         let Ok(_permit) = self.inner.verifications.acquire().await else {
-            tracing::error!("fila de verificação de senha fechada");
+            tracing::error!("password verification queue closed");
             return false;
         };
         let verdict = tokio::task::spawn_blocking(move || password_matches(&password, &hash)).await;
         match verdict {
             Ok(matched) => matched && exists,
             Err(error) => {
-                tracing::error!(error = %error, "verificação de senha terminou sem resultado");
+                tracing::error!(error = %error, "password verification ended without a result");
                 false
             }
         }
@@ -306,7 +311,7 @@ fn warn_if_hash_is_heavy(user: &str, hash: &PasswordHash) {
         tracing::warn!(
             user,
             memory_mib = kib / 1024,
-            "hash de senha do painel usa muita memória por login; prefira m=4096 a m=19456"
+            "the panel password hash uses a lot of memory per login; prefer m=4096 to m=19456"
         );
     }
 }
@@ -316,7 +321,7 @@ pub fn new_request_id() -> String {
     let mut bytes = [0_u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
         // Sem entropia o identificador perde a unicidade, mas o fato continua auditado.
-        return "req-sem-entropia".to_string();
+        return tr("req-no-entropy", "req-sem-entropia").to_string();
     }
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

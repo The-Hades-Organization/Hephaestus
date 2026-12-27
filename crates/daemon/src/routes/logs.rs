@@ -15,6 +15,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use futures_core::Stream;
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::CoreError;
 use hephaestus_core::logs::{self, LogQuery, Next, OpenedLogs};
 use serde::Deserialize;
@@ -85,7 +86,10 @@ impl FollowSlot {
             Ok(_) => Ok(Self),
             Err(_) => Err(ApiError::new(
                 ErrorCode::Conflict,
-                "acompanhamentos de log demais abertos; tente de novo em instantes",
+                tr(
+                    "too many log follows open; try again in a moment",
+                    "acompanhamentos de log demais abertos; tente de novo em instantes",
+                ),
             )),
         }
     }
@@ -139,7 +143,7 @@ fn pump(mut opened: OpenedLogs, sender: &mpsc::Sender<Result<Event, std::convert
 }
 
 fn log_stream_error(error: &CoreError) {
-    tracing::warn!(error = %error, "fluxo de logs terminou com erro");
+    tracing::warn!(error = %error, "the log stream ended with an error");
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@
 //! entra por parâmetro.
 
 use hephaestus_api::AuditEntryView;
+use hephaestus_api::tr;
 use time::format_description::well_known::Rfc3339;
 use time::{Duration, OffsetDateTime};
 
@@ -56,8 +57,11 @@ pub fn parse_instant(text: &str, now: OffsetDateTime) -> Result<OffsetDateTime, 
 }
 
 fn bad_instant(text: &str) -> CliError {
-    CliError::Usage(format!(
-        "instante inválido: {text:?}. Use RFC 3339 (2026-01-31T12:00:00Z) ou uma janela como 90s, 10m, 2h, 1d"
+    CliError::Usage(tr!(
+        "invalid instant: {text:?}. Use RFC 3339 (2026-01-31T12:00:00Z) or a window such \
+         as 90s, 10m, 2h, 1d",
+        "instante inválido: {text:?}. Use RFC 3339 (2026-01-31T12:00:00Z) ou uma janela \
+         como 90s, 10m, 2h, 1d"
     ))
 }
 
@@ -81,7 +85,11 @@ impl Filter {
             && since > until
         {
             return Err(CliError::Usage(
-                "--since é depois de --until: o intervalo está vazio".to_string(),
+                tr(
+                    "--since is after --until: the range is empty",
+                    "--since é depois de --until: o intervalo está vazio",
+                )
+                .to_string(),
             ));
         }
         Ok(Self {
@@ -127,9 +135,11 @@ impl Filter {
 
 fn instant_of(entry: &AuditEntryView) -> Result<OffsetDateTime, CliError> {
     OffsetDateTime::parse(&entry.at, &Rfc3339).map_err(|error| {
-        CliError::Protocol(format!(
+        CliError::Protocol(tr!(
+            "record {} with an invalid instant {:?}: {error}",
             "registro {} com instante inválido {:?}: {error}",
-            entry.id, entry.at
+            entry.id,
+            entry.at
         ))
     })
 }

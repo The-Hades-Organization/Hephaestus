@@ -8,6 +8,7 @@ mod peers;
 mod tools;
 mod unix;
 
+use hephaestus_api::tr;
 use std::sync::Arc;
 
 use rmcp::ErrorData as McpError;
@@ -27,8 +28,15 @@ pub use tools::{ALL as TOOLS, Failure, Kind, Tool, run as run_tool, valid_app_na
 pub use unix::UnixGateway;
 
 pub const SERVER_NAME: &str = "hephaestus";
-const INSTRUCTIONS: &str = "Opera apps numa VPS pelo Hephaestus. Ações destrutivas (stop, restart) \
-    pedem confirm igual ao nome da app; toda chamada é auditada com o ator deste servidor.";
+fn instructions() -> &'static str {
+    tr(
+        "Operates apps on a VPS through Hephaestus. Destructive actions (stop, restart) \
+ ask for confirm equal to the app name; every call is audited with this server's \
+ actor.",
+        "Opera apps numa VPS pelo Hephaestus. Ações destrutivas (stop, restart) pedem \
+ confirm igual ao nome da app; toda chamada é auditada com o ator deste servidor.",
+    )
+}
 
 /// O servidor MCP, genérico no gateway.
 pub struct McpServer<G> {
@@ -74,7 +82,11 @@ impl<G: Gateway> McpServer<G> {
         };
         if tool.kind() != Kind::Read {
             return Err(Failure::BadArguments(
-                "host só vale para ferramentas de leitura".to_string(),
+                tr(
+                    "host is only valid for read tools",
+                    "host só vale para ferramentas de leitura",
+                )
+                .to_string(),
             ));
         }
         let gateway = peers::gateway_for(self.peers.as_ref(), &host).map_err(Failure::Failed)?;
@@ -110,7 +122,7 @@ fn with_host_property(
 ) -> serde_json::Map<String, Value> {
     let host = serde_json::json!({
         "type": "string",
-        "description": "Nome de um par configurado (`hephaestus peers list`); sem ele, o host local."
+        "description": tr("Name of a configured peer (`hephaestus peers list`); without it, the local host.", "Nome de um par configurado (`hephaestus peers list`); sem ele, o host local.")
     });
     if let Some(Value::Object(properties)) = schema.get_mut("properties") {
         properties.insert(HOST_ARGUMENT.to_string(), host);
@@ -144,7 +156,7 @@ pub fn outcome_to_result(outcome: Result<Value, Failure>) -> Result<CallToolResu
 impl<G: Gateway> ServerHandler for McpServer<G> {
     fn get_info(&self) -> ServerConfig {
         let mut info = ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_instructions(INSTRUCTIONS);
+            .with_instructions(instructions());
         info.server_info = Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION"));
         info
     }
@@ -162,8 +174,9 @@ impl<G: Gateway> ServerHandler for McpServer<G> {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let tool = Tool::parse(&request.name)
-            .ok_or_else(|| McpError::invalid_params("ferramenta desconhecida", None))?;
+        let tool = Tool::parse(&request.name).ok_or_else(|| {
+            McpError::invalid_params(tr("unknown tool", "ferramenta desconhecida"), None)
+        })?;
         let args = Value::Object(request.arguments.unwrap_or_default());
         let origin = context.extensions.get::<::http::request::Parts>();
         let outcome = self.dispatch(origin, tool, args).await;
@@ -180,7 +193,12 @@ pub fn run_stdio(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| format!("não consegui criar o runtime: {error}"))?;
+        .map_err(|error| {
+            tr!(
+                "could not create the runtime: {error}",
+                "não consegui criar o runtime: {error}"
+            )
+        })?;
     runtime.block_on(serve_stdio(socket, peers))
 }
 
@@ -196,10 +214,16 @@ pub async fn serve_stdio(
     let running = server
         .serve(rmcp::transport::stdio())
         .await
-        .map_err(|error| format!("falha ao iniciar o servidor MCP: {error}"))?;
-    running
-        .waiting()
-        .await
-        .map(|_| ())
-        .map_err(|error| format!("o servidor MCP terminou com erro: {error}"))
+        .map_err(|error| {
+            tr!(
+                "could not start the MCP server: {error}",
+                "falha ao iniciar o servidor MCP: {error}"
+            )
+        })?;
+    running.waiting().await.map(|_| ()).map_err(|error| {
+        tr!(
+            "the MCP server ended with an error: {error}",
+            "o servidor MCP terminou com erro: {error}"
+        )
+    })
 }

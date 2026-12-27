@@ -1,137 +1,145 @@
-//! Definição dos argumentos da CLI (clap). Nenhuma regra aqui: só a forma dos comandos.
+//! Arguments of the CLI (clap). No rules here: only the shape of the commands.
 
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use hephaestus_api::Lang;
 use hephaestus_daemon::config::DEFAULT_CONFIG_PATH;
 
 pub const DEFAULT_SOCKET: &str = "/run/hephaestus/api.sock";
 
 #[derive(Debug, Parser)]
-#[command(name = "hephaestus", about = "Gerencia apps Rust numa VPS pequena")]
+#[command(
+    name = "hephaestus",
+    version,
+    about = "Manages Rust apps on a small VPS"
+)]
 pub struct Cli {
-    /// Socket unix do daemon.
+    /// Unix socket of the daemon.
     #[arg(long, global = true, default_value = DEFAULT_SOCKET)]
     pub socket: PathBuf,
-    /// Saída de máquina: um objeto JSON por comando (um por linha em `logs -f`).
+    /// Machine output: one JSON object per command (one per line in `logs -f`).
     #[arg(long, global = true)]
     pub json: bool,
-    /// Fala com o daemon de um par (`[[peers]]` do config) em vez do deste host.
-    #[arg(long, global = true, value_name = "PAR")]
+    /// Talks to the daemon of a peer (`[[peers]]` in the config) instead of the one on this host.
+    #[arg(long, global = true, value_name = "PEER")]
     pub host: Option<String>,
-    /// Config de onde saem os `[[peers]]`.
+    /// Config that the `[[peers]]` come from.
     #[arg(long, global = true, default_value = DEFAULT_CONFIG_PATH)]
     pub peers_config: PathBuf,
+    /// Language of the texts: `en` or `pt-BR`. Without it, `HEPHAESTUS_LANG`, then English.
+    #[arg(long, global = true)]
+    pub lang: Option<Lang>,
     #[command(subcommand)]
     pub command: Command,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Sobe o daemon e só volta quando ele termina.
+    /// Runs the daemon and returns only when it ends.
     Daemon {
         #[arg(long, default_value = DEFAULT_CONFIG_PATH)]
         config: PathBuf,
     },
-    /// Mostra a versão da CLI.
+    /// Shows the version of the CLI.
     Version,
-    /// Serve o MCP em stdin/stdout, falando com o daemon pelo socket unix.
+    /// Serves MCP on stdin/stdout, talking to the daemon over the unix socket.
     Mcp,
-    /// Saúde do daemon e identidade de quem pergunta.
+    /// Health of the daemon and identity of the caller.
     Status,
-    /// Quem o daemon enxerga em você: ator, interface e papéis.
+    /// Who the daemon sees in you: actor, interface and roles.
     Whoami,
-    /// Lista, mostra e cria apps.
+    /// Lists, shows and creates apps.
     #[command(subcommand)]
     Apps(AppsCommand),
-    /// Liga um app.
+    /// Starts an app.
     Start { app: String },
-    /// Desliga um app.
+    /// Stops an app.
     Stop { app: String },
-    /// Reinicia um app.
+    /// Restarts an app.
     Restart { app: String },
-    /// Ativa uma release: envia um binário, ou puxa uma release do GitHub com `--from-release`.
+    /// Activates a release: sends a binary, or pulls a release from GitHub with `--from-release`.
     Deploy(DeployArgs),
-    /// Volta para uma release anterior.
+    /// Goes back to a previous release.
     Rollback(RollbackArgs),
-    /// Estratégia de deploy do app: sem valor, mostra; `blue_green` ou `restart` escolhe;
-    /// `default` volta ao arquivo de configuração ou ao padrão.
+    /// Deploy strategy of the app: without a value, shows it; `blue_green` or `restart` chooses it;
+    /// `default` goes back to the config file or to the default.
     DeployStrategy {
         app: String,
-        /// `blue_green`, `restart` ou `default`.
+        /// `blue_green`, `restart` or `default`.
         #[arg(value_parser = ["blue_green", "restart", "default"])]
         strategy: Option<String>,
     },
-    /// Opções de deploy do app (`health_url`, `drain_secs`, fonte GitHub): sem flag, mostra; com
-    /// flag, guarda por cima do arquivo do daemon.
+    /// Deploy options of the app (`health_url`, `drain_secs`, GitHub source): without a flag, shows
+    /// them; with a flag, stores the choice on top of the daemon's file.
     DeployOptions(DeployOptionsArgs),
-    /// Releases instaladas de um app; com `--remote`, as publicadas na fonte GitHub dele.
+    /// Installed releases of an app; with `--remote`, the ones published in its GitHub source.
     Releases {
         app: String,
-        /// Lista as releases da fonte GitHub em vez das instaladas.
+        /// Lists the releases of the GitHub source instead of the installed ones.
         #[arg(long)]
         remote: bool,
     },
-    /// Variáveis de ambiente de um app.
+    /// Environment variables of an app.
     #[command(subcommand)]
     Env(EnvCommand),
-    /// Domínio público de um app.
+    /// Public domain of an app.
     #[command(subcommand)]
     Domain(DomainCommand),
-    /// Banco Postgres gerenciado de um app.
+    /// Managed Postgres database of an app.
     #[command(subcommand)]
     Db(DbCommand),
-    /// Compara um hephaestus.toml com o estado atual, sem mudar nada. Sai com 0 sem diferença e
-    /// com 2 quando há; erros usam os outros códigos de saída.
+    /// Compares a hephaestus.toml with the current state, without changing anything. Exits with 0
+    /// when nothing differs and with 2 when something does; errors use the other exit codes.
     Plan {
-        /// Arquivo `hephaestus.toml` (um app por arquivo).
+        /// `hephaestus.toml` file (one app per file).
         file: PathBuf,
     },
-    /// Aplica um hephaestus.toml na ordem segura. Parar no meio deixa o que já foi aplicado;
-    /// rodar de novo converge. Nunca faz deploy de release.
+    /// Applies a hephaestus.toml in the safe order. Stopping halfway keeps what was applied;
+    /// running again converges. Never deploys a release.
     Apply {
         file: PathBuf,
-        /// Confirma que o plano pode tirar algo do ar (domínio, instância, cabeçalho).
+        /// Confirms that the plan may take something offline (domain, instance, header).
         #[arg(long)]
         yes: bool,
     },
-    /// Imprime o hephaestus.toml do estado atual de um app.
+    /// Prints the hephaestus.toml of the current state of an app.
     Export { app: String },
-    /// Logs de um app, do journal da unit dele.
+    /// Logs of an app, from the journal of its unit.
     Logs(LogsArgs),
-    /// Disponibilidade de um app: estado, porcentagens, incidentes.
+    /// Availability of an app: state, percentages, incidents.
     Health(HealthArgs),
-    /// Linha do tempo de eventos: deploys, quedas, reinícios, saúde.
+    /// Timeline of events: deploys, crashes, restarts, health.
     Events(EventsArgs),
-    /// Trilha de auditoria.
+    /// Audit trail.
     #[command(subcommand)]
     Audit(AuditCommand),
-    /// Permissões e papéis.
+    /// Permissions and roles.
     #[command(subcommand)]
     Grants(GrantsCommand),
-    /// Pares configurados: outros hosts que esta CLI, o painel e o MCP consultam.
+    /// Configured peers: other hosts that this CLI, the panel and MCP query.
     #[command(subcommand)]
     Peers(PeersCommand),
 }
 
 #[derive(Debug, Subcommand)]
 pub enum PeersCommand {
-    /// Lista os pares do config (sem o token).
+    /// Lists the peers in the config (without the token).
     List,
-    /// Sonda cada par: alcançável, latência e versão.
+    /// Probes each peer: reachable, latency and version.
     Status,
 }
 
 #[derive(Debug, Args)]
 pub struct DeployArgs {
     pub app: String,
-    /// Binário ELF (x86_64 ou aarch64 Linux).
+    /// ELF binary (x86_64 or aarch64 Linux).
     #[arg(required_unless_present = "from_release", requires = "version")]
     pub binary: Option<PathBuf>,
-    /// Versão da release.
+    /// Version of the release.
     #[arg(long, requires = "binary")]
     pub version: Option<String>,
-    /// Puxa da fonte GitHub da app: uma tag, ou `latest`.
+    /// Pulls from the app's GitHub source: a tag, or `latest`.
     #[arg(long, conflicts_with_all = ["binary", "version"])]
     pub from_release: Option<String>,
 }
@@ -139,61 +147,65 @@ pub struct DeployArgs {
 #[derive(Debug, Args)]
 pub struct RollbackArgs {
     pub app: String,
-    /// Release de destino; sem ela, a anterior.
+    /// Target release; without it, the previous one.
     #[arg(long)]
     pub release: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum AppsCommand {
-    /// Lista os apps que você pode ver.
+    /// Lists the apps that you can see.
     List,
-    /// Mostra um app.
+    /// Shows an app.
     Show { app: String },
-    /// Cria um app.
+    /// Creates an app.
     Create(CreateArgs),
-    /// Remove um app: unit, rota, releases, env, diretórios e usuário. O banco fica, salvo `--drop-database`.
+    /// Removes an app: unit, route, releases, env, directories and user. The database stays, unless
+    /// `--drop-database`.
     Remove(RemoveArgs),
-    /// Muda quantas instâncias o app roda. Subir espera a saúde antes de entrar no balanceador;
-    /// reduzir tira do balanceador primeiro e exige `--confirm` com o nome do app.
+    /// Changes how many instances the app runs. Scaling up waits for health before joining the load
+    /// balancer; scaling down leaves the load balancer first and requires `--confirm` with the
+    /// app's name.
     Scale(ScaleArgs),
-    /// Muda os limites de memória e CPU do app: reescreve a unit e reinicia o app. Só admin.
+    /// Changes the memory and CPU limits of the app: rewrites the unit and restarts the app. Admin
+    /// only.
     Limits(LimitsArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct LimitsArgs {
     pub app: String,
-    /// Teto de memória (`MemoryMax`) em MB.
+    /// Memory limit (`MemoryMax`) in MB.
     #[arg(long)]
     pub memory_mb: Option<u32>,
-    /// Quota de CPU (`CPUQuota`) em porcentagem de um núcleo.
+    /// CPU quota (`CPUQuota`) as a percentage of one core.
     #[arg(long)]
     pub cpu_percent: Option<u32>,
 }
 
-/// Campos de `deploy-options` que `--clear` aceita.
+/// Fields of `deploy-options` that `--clear` accepts.
 const DEPLOY_OPTION_FIELDS: [&str; 3] = ["health_url", "drain_secs", "github"];
 
 #[derive(Debug, Args)]
 pub struct DeployOptionsArgs {
     pub app: String,
-    /// URL de saúde em loopback; com ela o deploy passa a ser azul/verde.
+    /// Health URL on loopback; with it, deploys become blue/green.
     #[arg(long)]
     pub health_url: Option<String>,
-    /// Segundos de drenagem da release antiga (0 a 300).
+    /// Seconds to drain the old release (0 to 300).
     #[arg(long)]
     pub drain_secs: Option<u64>,
-    /// Repositório da fonte GitHub (`dono/nome`); exige `--asset-pattern`.
+    /// Repository of the GitHub source (`owner/name`); requires `--asset-pattern`.
     #[arg(long, requires = "asset_pattern")]
     pub github_repo: Option<String>,
-    /// Padrão do asset da release para esta máquina.
+    /// Pattern of the release asset for this machine.
     #[arg(long, requires = "github_repo")]
     pub asset_pattern: Option<String>,
-    /// Nome do arquivo de checksums (padrão `checksums.txt`).
+    /// Name of the checksums file (default `checksums.txt`).
     #[arg(long, requires = "github_repo")]
     pub checksums_name: Option<String>,
-    /// Apaga a escolha guardada e volta ao arquivo do daemon (`health_url`, `drain_secs`, `github`).
+    /// Deletes the stored choice and goes back to the daemon's file (`health_url`, `drain_secs`,
+    /// `github`).
     #[arg(long, value_parser = DEPLOY_OPTION_FIELDS)]
     pub clear: Vec<String>,
 }
@@ -201,9 +213,9 @@ pub struct DeployOptionsArgs {
 #[derive(Debug, Args)]
 pub struct ScaleArgs {
     pub app: String,
-    /// Quantas instâncias o app deve ter (de 1 ao teto do daemon).
+    /// How many instances the app must have (from 1 to the daemon's limit).
     pub instances: u8,
-    /// Repita o nome do app; obrigatório para reduzir o número de instâncias.
+    /// Repeat the app's name; required to reduce the number of instances.
     #[arg(long)]
     pub confirm: Option<String>,
 }
@@ -211,10 +223,10 @@ pub struct ScaleArgs {
 #[derive(Debug, Args)]
 pub struct RemoveArgs {
     pub app: String,
-    /// Repita o nome do app para confirmar a remoção.
+    /// Repeat the app's name to confirm the removal.
     #[arg(long)]
     pub confirm: Option<String>,
-    /// Também remove o banco e o papel do app, depois de um backup final.
+    /// Also removes the app's database and role, after a final backup.
     #[arg(long)]
     pub drop_database: bool,
 }
@@ -222,56 +234,59 @@ pub struct RemoveArgs {
 #[derive(Debug, Args)]
 pub struct CreateArgs {
     pub name: String,
-    /// Porta em que o app escuta em 127.0.0.1.
+    /// Port where the app listens on 127.0.0.1.
     #[arg(long)]
     pub port: u16,
-    /// Teto de memória do cgroup, em MB.
+    /// Memory limit of the cgroup, in MB.
     #[arg(long, default_value_t = 128)]
     pub memory_mb: u32,
-    /// Teto de CPU em % de um núcleo.
+    /// CPU limit in % of one core.
     #[arg(long, default_value_t = 50)]
     pub cpu_percent: u32,
     #[arg(long)]
     pub domain: Option<String>,
-    /// Roda o processo com `data/` como diretório de trabalho (cria `data/files` e `data/logs`).
+    /// Runs the process with `data/` as the working directory (creates `data/files` and
+    /// `data/logs`).
     #[arg(long)]
     pub workdir_data: bool,
-    /// Usuário Linux do app; padrão `hph-<nome>`.
+    /// Linux user of the app; default `hph-<name>`.
     #[arg(long)]
     pub linux_user: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum EnvCommand {
-    /// Lista os nomes das variáveis; os valores nunca saem pela API.
+    /// Lists the names of the variables; the values never leave through the API.
     Get { app: String },
-    /// Grava variáveis. Valores na linha de comando aparecem no `ps`: prefira `--stdin`.
+    /// Writes variables. Values on the command line show up in `ps`: prefer `--stdin`.
     Set(EnvSetArgs),
-    /// Remove variáveis.
+    /// Removes variables.
     Unset(EnvUnsetArgs),
-    /// Grava as variáveis de um arquivo `.env`. Os valores não aparecem na saída nem nos erros.
+    /// Writes the variables of a `.env` file. The values do not appear in the output or in the
+    /// errors.
     Import(EnvImportArgs),
-    /// Versões do env do app: quando, quem, por qual interface e quais nomes mudaram (nunca valores).
+    /// Versions of the app's env: when, who, through which interface and which names changed (never
+    /// values).
     History { app: String },
-    /// Nomes que diferem entre duas versões; sem a segunda, compara com a mais recente.
+    /// Names that differ between two versions; without the second one, compares with the latest.
     Diff {
         app: String,
         from: u32,
         to: Option<u32>,
     },
-    /// Volta o env para uma versão. Grava uma versão nova; o histórico não é reescrito.
+    /// Takes the env back to a version. Writes a new version; the history is not rewritten.
     Rollback(EnvRollbackArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct EnvRollbackArgs {
     pub app: String,
-    /// Número da versão de `env history`.
+    /// Version number from `env history`.
     pub version: u32,
-    /// Repita o nome do app para confirmar que todas as variáveis serão trocadas.
+    /// Repeat the app's name to confirm that every variable will be replaced.
     #[arg(long)]
     pub confirm: Option<String>,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[arg(long)]
     pub restart: bool,
 }
@@ -279,9 +294,9 @@ pub struct EnvRollbackArgs {
 #[derive(Debug, Args)]
 pub struct EnvImportArgs {
     pub app: String,
-    /// Arquivo `.env` (`NOME=valor`, aspas simples ou duplas, `#` de comentário).
+    /// `.env` file (`NAME=value`, single or double quotes, `#` for comments).
     pub file: std::path::PathBuf,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[arg(long)]
     pub restart: bool,
 }
@@ -289,12 +304,12 @@ pub struct EnvImportArgs {
 #[derive(Debug, Args)]
 pub struct EnvSetArgs {
     pub app: String,
-    /// Pares `NOME=valor`.
+    /// `NAME=value` pairs.
     pub pairs: Vec<String>,
-    /// Lê pares `NOME=valor`, um por linha, da entrada padrão.
+    /// Reads `NAME=value` pairs, one per line, from standard input.
     #[arg(long)]
     pub stdin: bool,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[arg(long)]
     pub restart: bool,
 }
@@ -304,92 +319,93 @@ pub struct EnvUnsetArgs {
     pub app: String,
     #[arg(required = true)]
     pub keys: Vec<String>,
-    /// Reinicia o app depois de gravar.
+    /// Restarts the app after writing.
     #[arg(long)]
     pub restart: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum DomainCommand {
-    /// Lista os domínios com o estado do certificado TLS de cada um; sem app, os de todos.
+    /// Lists the domains with the state of each one's TLS certificate; without an app, those of all
+    /// apps.
     List { app: Option<String> },
-    /// Define o domínio do app.
+    /// Sets the app's domain.
     Set {
         app: String,
         #[arg(id = "domain_host", value_name = "HOST")]
         host: String,
     },
-    /// Remove o domínio do app, e os aliases junto.
+    /// Removes the app's domain, and its aliases with it.
     Unset { app: String },
-    /// Acrescenta um alias: outro host para o mesmo app (exige o domínio principal).
+    /// Adds an alias: another host for the same app (requires the primary domain).
     AliasAdd {
         app: String,
         #[arg(id = "domain_host", value_name = "HOST")]
         host: String,
     },
-    /// Remove um alias.
+    /// Removes an alias.
     AliasRemove {
         app: String,
         #[arg(id = "domain_host", value_name = "HOST")]
         host: String,
     },
-    /// Cabeçalhos de resposta de um domínio do app (principal ou alias).
+    /// Response headers of one of the app's domains (primary or alias).
     #[command(subcommand)]
     Header(HeaderCommand),
 }
 
 #[derive(Debug, Subcommand)]
 pub enum HeaderCommand {
-    /// Define um cabeçalho na resposta do domínio (só nomes da lista permitida).
+    /// Sets a header in the domain's response (only names on the allowed list).
     Set {
         app: String,
         #[arg(id = "header_host", value_name = "HOST")]
         host: String,
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: String,
-        #[arg(value_name = "VALOR")]
+        #[arg(value_name = "VALUE")]
         value: String,
     },
-    /// Manda remover o cabeçalho da resposta que o app devolve.
+    /// Removes the header from the response that the app returns.
     Strip {
         app: String,
         #[arg(id = "header_host", value_name = "HOST")]
         host: String,
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Tira a regra do cabeçalho: ele volta a vir do app.
+    /// Drops the header's rule: the header comes from the app again.
     Unset {
         app: String,
         #[arg(id = "header_host", value_name = "HOST")]
         host: String,
-        #[arg(value_name = "NOME")]
+        #[arg(value_name = "NAME")]
         name: String,
     },
-    /// Lista os cabeçalhos configurados do app.
+    /// Lists the app's configured headers.
     List { app: String },
 }
 
 #[derive(Debug, Subcommand)]
 pub enum DbCommand {
-    /// Cria o banco do app (não faz nada se já existir).
+    /// Creates the app's database (does nothing if it already exists).
     Provision { app: String },
-    /// Mostra o banco do app.
+    /// Shows the app's database.
     Show { app: String },
-    /// Faz um backup agora.
+    /// Takes a backup now.
     Backup { app: String },
-    /// Lista os backups, do mais novo para o mais antigo.
+    /// Lists the backups, newest first.
     Backups { app: String },
-    /// Restaura um backup, sobrescrevendo o banco atual.
+    /// Restores a backup, overwriting the current database.
     Restore(RestoreArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct RestoreArgs {
     pub app: String,
-    /// Id de um backup de `db backups`.
+    /// Id of a backup from `db backups`.
     pub backup: String,
-    /// Repita o nome do app para confirmar que o banco será sobrescrito.
+    /// Repeat the app's name to confirm that the database will be overwritten.
     #[arg(long)]
     pub confirm: Option<String>,
 }
@@ -397,22 +413,22 @@ pub struct RestoreArgs {
 #[derive(Debug, Args)]
 pub struct HealthArgs {
     pub app: String,
-    /// Janela da série e dos incidentes: `24h`, `7d` ou `30d`.
+    /// Window of the series and of the incidents: `24h`, `7d` or `30d`.
     #[arg(long, default_value = "24h")]
     pub range: String,
 }
 
 #[derive(Debug, Args)]
 pub struct EventsArgs {
-    /// App; sem ele, os eventos de todos os apps que você pode ler.
+    /// App; without it, the events of every app that you can read.
     pub app: Option<String>,
-    /// Desde quando: instante RFC 3339 ou janela (`90s`, `10m`, `2h`, `1d`).
+    /// Since when: RFC 3339 instant or window (`90s`, `10m`, `2h`, `1d`).
     #[arg(long)]
     pub since: Option<String>,
-    /// Só estes tipos (repita ou separe por vírgula): `deploy`, `crash`, `oom_kill`…
+    /// Only these types (repeat or separate with commas): `deploy`, `crash`, `oom_kill`…
     #[arg(long = "type", value_delimiter = ',')]
     pub types: Vec<String>,
-    /// Quantos eventos trazer (1 a 200).
+    /// How many events to bring (1 to 200).
     #[arg(short = 'n', long, default_value_t = 50)]
     pub limit: usize,
 }
@@ -420,42 +436,42 @@ pub struct EventsArgs {
 #[derive(Debug, Args)]
 pub struct LogsArgs {
     pub app: String,
-    /// Quantas linhas finais trazer.
+    /// How many of the last lines to bring.
     #[arg(short = 'n', long, default_value_t = 100)]
     pub lines: usize,
-    /// Desde quando: instante RFC 3339 ou janela (`90s`, `10m`, `2h`, `1d`).
+    /// Since when: RFC 3339 instant or window (`90s`, `10m`, `2h`, `1d`).
     #[arg(long)]
     pub since: Option<String>,
-    /// Acompanha até você sair (Ctrl+C).
+    /// Follows until you quit (Ctrl+C).
     #[arg(short = 'f', long)]
     pub follow: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum AuditCommand {
-    /// Registros da trilha, do mais novo para o mais antigo.
+    /// Records of the trail, newest first.
     List(AuditListArgs),
-    /// Exporta a trilha em ordem cronológica.
+    /// Exports the trail in chronological order.
     Export(AuditExportArgs),
-    /// Confere a cadeia de hashes da trilha.
+    /// Checks the trail's hash chain.
     Verify,
 }
 
 #[derive(Debug, Clone, Args)]
 pub struct AuditFilterArgs {
-    /// Só registros desse app.
+    /// Only records of this app.
     #[arg(long)]
     pub app: Option<String>,
-    /// Só registros desse ator (`cli:alice`).
+    /// Only records of this actor (`cli:alice`).
     #[arg(long)]
     pub actor: Option<String>,
-    /// Só registros dessa operação (`app.create`).
+    /// Only records of this operation (`app.create`).
     #[arg(long)]
     pub op: Option<String>,
-    /// A partir de: instante RFC 3339 ou janela (`2h`, `7d`).
+    /// From: RFC 3339 instant or window (`2h`, `7d`).
     #[arg(long)]
     pub since: Option<String>,
-    /// Até: instante RFC 3339 ou janela.
+    /// Until: RFC 3339 instant or window.
     #[arg(long)]
     pub until: Option<String>,
 }
@@ -464,7 +480,7 @@ pub struct AuditFilterArgs {
 pub struct AuditListArgs {
     #[command(flatten)]
     pub filter: AuditFilterArgs,
-    /// Quantos registros mostrar.
+    /// How many records to show.
     #[arg(long, default_value_t = 50)]
     pub limit: usize,
 }
@@ -485,21 +501,21 @@ pub enum ExportFormat {
 
 #[derive(Debug, Subcommand)]
 pub enum GrantsCommand {
-    /// Grants e papéis atribuídos.
+    /// Grants and assigned roles.
     List,
-    /// Acrescenta um grant ou atribui um papel.
+    /// Adds a grant or assigns a role.
     #[command(subcommand)]
     Add(GrantsAdd),
-    /// Remove um grant ou revoga um papel.
+    /// Removes a grant or revokes a role.
     #[command(subcommand)]
     Remove(GrantsRemove),
 }
 
 #[derive(Debug, Subcommand)]
 pub enum GrantsAdd {
-    /// `ID` (letras, dígitos, `.`, `_`, `-`), `SUBJECT` (`user:<ator>`, `role:<papel>` ou `any`).
+    /// `ID` (letters, digits, `.`, `_`, `-`), `SUBJECT` (`user:<actor>`, `role:<role>` or `any`).
     Grant(AddGrantArgs),
-    /// Atribui o papel ao ator.
+    /// Assigns the role to the actor.
     Role { actor: String, role: String },
 }
 
@@ -508,10 +524,10 @@ pub struct AddGrantArgs {
     pub id: String,
     pub subject: String,
     pub permission: String,
-    /// Onde vale: `global`, `app`, `app:<nome>` ou `<tipo>:<id>`.
+    /// Where it applies: `global`, `app`, `app:<name>` or `<type>:<id>`.
     #[arg(long, default_value = "global")]
     pub on: String,
-    /// Nega em vez de permitir.
+    /// Denies instead of allowing.
     #[arg(long)]
     pub deny: bool,
 }

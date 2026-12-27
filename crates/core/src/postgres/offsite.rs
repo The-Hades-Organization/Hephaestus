@@ -7,16 +7,22 @@ use std::time::Duration;
 
 use crate::app::AppName;
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 use super::backups::BackupId;
 use super::runner::{CommandRunner, CommandSpec, RunError};
 
-const PLACEHOLDER_FILE: &str = "{arquivo}";
+const PLACEHOLDER_FILE: &str = "{file}";
 const PLACEHOLDER_APP: &str = "{app}";
-const PLACEHOLDER_NAME: &str = "{nome}";
+const PLACEHOLDER_NAME: &str = "{name}";
+/// Names used up to 0.2, still accepted in a config: old name, current name.
+const OLD_PLACEHOLDERS: [(&str, &str); 2] = [
+    ("{arquivo}", PLACEHOLDER_FILE),
+    ("{nome}", PLACEHOLDER_NAME),
+];
 const KNOWN_PLACEHOLDERS: [&str; 3] = [PLACEHOLDER_FILE, PLACEHOLDER_APP, PLACEHOLDER_NAME];
 
-/// Comando de cópia já validado: `{arquivo}` (caminho do dump), `{app}` e `{nome}` (nome do
+/// Comando de cópia já validado: `{file}` (caminho do dump), `{app}` e `{name}` (nome do
 /// arquivo no destino).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OffsiteCommand {
@@ -42,25 +48,35 @@ pub enum OffsiteFailure {
 
 impl OffsiteCommand {
     pub fn parse(template: &str) -> Result<Self, CoreError> {
+        let template = OLD_PLACEHOLDERS
+            .iter()
+            .fold(template.to_string(), |text, (old, new)| {
+                text.replace(old, new)
+            });
         let mut tokens = template.split_whitespace().map(str::to_string);
-        let program = tokens
-            .next()
-            .ok_or_else(|| CoreError::invalid("offsite_command está vazio"))?;
+        let program = tokens.next().ok_or_else(|| {
+            CoreError::invalid(tr("offsite_command is empty", "offsite_command está vazio"))
+        })?;
         let args: Vec<String> = tokens.collect();
         if program.contains('{') {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "offsite_command: the program cannot have a placeholder",
                 "offsite_command: o programa não pode ter placeholder",
-            ));
+            )));
         }
         for token in &args {
             let mut rest = token.as_str();
             while let Some(start) = rest.find('{') {
                 let tail = &rest[start..];
                 let end = tail.find('}').ok_or_else(|| {
-                    CoreError::invalid("offsite_command: chave aberta sem fechar")
+                    CoreError::invalid(tr(
+                        "offsite_command: unclosed brace",
+                        "offsite_command: chave aberta sem fechar",
+                    ))
                 })?;
                 if !KNOWN_PLACEHOLDERS.contains(&&tail[..=end]) {
-                    return Err(CoreError::invalid(format!(
+                    return Err(CoreError::invalid(tr!(
+                        "offsite_command: unknown placeholder {}",
                         "offsite_command: placeholder desconhecido {}",
                         &tail[..=end]
                     )));
@@ -69,9 +85,10 @@ impl OffsiteCommand {
             }
         }
         if !args.iter().any(|a| a.contains(PLACEHOLDER_FILE)) {
-            return Err(CoreError::invalid(
-                "offsite_command: falta o placeholder {arquivo}",
-            ));
+            return Err(CoreError::invalid(tr(
+                "offsite_command: missing placeholder {file}",
+                "offsite_command: falta o placeholder {file}",
+            )));
         }
         Ok(Self { program, args })
     }
@@ -111,15 +128,15 @@ impl OffsiteCommand {
         match runner.run(&spec) {
             Ok(output) if output.success => OffsiteOutcome::Copied,
             Ok(output) => {
-                tracing::warn!(app = %app, backup = %id, code = ?output.code, "cópia externa recusada");
+                tracing::warn!(app = %app, backup = %id, code = ?output.code, "off-site copy refused");
                 OffsiteOutcome::Failed(OffsiteFailure::Rejected)
             }
             Err(RunError::TimedOut) => {
-                tracing::warn!(app = %app, backup = %id, "cópia externa passou do tempo");
+                tracing::warn!(app = %app, backup = %id, "off-site copy ran out of time");
                 OffsiteOutcome::Failed(OffsiteFailure::TimedOut)
             }
             Err(RunError::Spawn(detail)) => {
-                tracing::warn!(app = %app, backup = %id, detail = %detail, "cópia externa não iniciou");
+                tracing::warn!(app = %app, backup = %id, detail = %detail, "off-site copy did not start");
                 OffsiteOutcome::Failed(OffsiteFailure::NotStarted)
             }
         }
@@ -135,7 +152,7 @@ mod tests {
     use super::super::runner::ProcessRunner;
     use super::*;
 
-    const RCLONE: &str = "rclone copyto {arquivo} remoto:hephaestus/{app}/{nome}";
+    const RCLONE: &str = "rclone copyto {file} remoto:hephaestus/{app}/{name}";
 
     fn app() -> AppName {
         AppName::parse("loja").unwrap()
@@ -161,6 +178,15 @@ mod tests {
     }
 
     #[test]
+    fn the_placeholder_names_of_older_configs_still_work() {
+        let old = "rclone copyto {arquivo} remoto:hephaestus/{app}/{nome}";
+        assert_eq!(
+            OffsiteCommand::parse(old).unwrap(),
+            OffsiteCommand::parse(RCLONE).unwrap()
+        );
+    }
+
+    #[test]
     fn a_value_with_spaces_or_shell_syntax_stays_one_argument() {
         let command = OffsiteCommand::parse(RCLONE).unwrap();
         let (_, args) = command.render(Path::new("/var/b/a b; rm -rf x.dump"), &app(), id());
@@ -171,11 +197,11 @@ mod tests {
     #[test]
     fn invalid_templates_are_refused_with_the_reason() {
         for (template, fragment) in [
-            ("", "vazio"),
-            ("rclone copyto remoto:x", "{arquivo}"),
-            ("rclone copyto {arquivo} {destino}", "{destino}"),
-            ("{arquivo} copyto", "programa"),
-            ("rclone copyto {arquivo", "chave"),
+            ("", "empty"),
+            ("rclone copyto remoto:x", "{file}"),
+            ("rclone copyto {file} {destino}", "{destino}"),
+            ("{file} copyto", "program"),
+            ("rclone copyto {file", "brace"),
         ] {
             let error = OffsiteCommand::parse(template).unwrap_err().to_string();
             assert!(error.contains(fragment), "{template}: {error}");
@@ -184,7 +210,7 @@ mod tests {
 
     #[test]
     fn a_successful_command_is_copied_and_a_failing_one_is_reported() {
-        let ok = OffsiteCommand::parse("test -e {arquivo}").unwrap();
+        let ok = OffsiteCommand::parse("test -e {file}").unwrap();
         let present = PathBuf::from("/");
         let outcome = ok.copy(
             &ProcessRunner,
@@ -207,7 +233,7 @@ mod tests {
 
     #[test]
     fn a_command_that_hangs_times_out_and_the_missing_program_is_reported() {
-        let slow = OffsiteCommand::parse("sleep {arquivo}").unwrap();
+        let slow = OffsiteCommand::parse("sleep {file}").unwrap();
         let outcome = slow.copy(
             &ProcessRunner,
             Duration::from_millis(200),
@@ -216,7 +242,7 @@ mod tests {
             id(),
         );
         assert_eq!(outcome, OffsiteOutcome::Failed(OffsiteFailure::TimedOut));
-        let none = OffsiteCommand::parse("hephaestus-nao-existe {arquivo}").unwrap();
+        let none = OffsiteCommand::parse("hephaestus-nao-existe {file}").unwrap();
         let outcome = none.copy(
             &ProcessRunner,
             Duration::from_secs(1),

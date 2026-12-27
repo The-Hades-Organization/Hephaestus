@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{DeployOutcome, DesiredState, DrainReport, EventKind};
 
 use super::blue_green::{Plan, PlanInput, plan};
@@ -133,12 +134,16 @@ impl Manager {
             drain,
         ) {
             self.discard_slot(&app.name, &new_unit);
-            trail.step(started, format!("subida falhou: {reason}"));
+            trail.step(
+                started,
+                tr!("start failed: {reason}", "subida falhou: {reason}"),
+            );
             return Ok((self.untouched(layout, reason), trail));
         }
         trail.step(
             started,
-            format!(
+            tr!(
+                "start and health ok: slot {} on port {new_port}",
                 "subida e saúde ok: slot {} na porta {new_port}",
                 new_slot.as_str()
             ),
@@ -147,25 +152,46 @@ impl Manager {
             app,
             stage,
             EventKind::DeployStaged,
-            format!(
+            tr!(
+                "started in slot {} (port {new_port}) and passed the health check",
                 "subiu no slot {} (porta {new_port}) e passou na saúde",
                 new_slot.as_str()
             ),
         );
 
         if let Err(error) = self.sync_route_to(app, &[new_port]) {
-            tracing::warn!(app = %app.name, error = %error, "o Caddy recusou a troca da rota");
+            tracing::warn!(app = %app.name, error = %error, "Caddy refused the route switch");
             self.discard_slot(&app.name, &new_unit);
-            trail.step(started, "troca de rota recusada pelo Caddy");
-            let reason = "o Caddy recusou a troca da rota".to_string();
+            trail.step(
+                started,
+                tr(
+                    "route switch refused by Caddy",
+                    "troca de rota recusada pelo Caddy",
+                ),
+            );
+            let reason = tr(
+                "Caddy refused the route switch",
+                "o Caddy recusou a troca da rota",
+            )
+            .to_string();
             return Ok((self.untouched(layout, reason), trail));
         }
-        trail.step(started, format!("rota na porta {new_port}"));
+        trail.step(
+            started,
+            tr!("route on port {new_port}", "rota na porta {new_port}"),
+        );
         self.record_stage(
             app,
             stage,
             EventKind::DeploySwitched,
-            "a rota passou para a release nova".to_string(),
+            tr(
+                "the route moved to the new release",
+                tr(
+                    "the route moved to the new release",
+                    "a rota passou para a release nova",
+                ),
+            )
+            .to_string(),
         );
 
         if let Err(reason) = self.watch_slot(
@@ -175,11 +201,14 @@ impl Manager {
             new_port,
             runtime.settings.switch_watch,
         ) {
-            trail.step(started, format!("vigia falhou: {reason}"));
+            trail.step(
+                started,
+                tr!("watch failed: {reason}", "vigia falhou: {reason}"),
+            );
             let activation = self.back_to_old(app, layout, &new_unit, reason);
             return Ok((activation, trail));
         }
-        trail.step(started, "vigia ok");
+        trail.step(started, tr("watch ok", "vigia ok"));
 
         if let Err(reason) = self.confirm(
             app,
@@ -188,11 +217,23 @@ impl Manager {
             (old_slot, &old_unit),
             (new_slot, &new_unit),
         ) {
-            trail.step(started, format!("confirmação falhou: {reason}"));
+            trail.step(
+                started,
+                tr!(
+                    "confirmation failed: {reason}",
+                    "confirmação falhou: {reason}"
+                ),
+            );
             let activation = self.back_to_old(app, layout, &new_unit, reason);
             return Ok((activation, trail));
         }
-        trail.step(started, "slot, links e boot confirmados");
+        trail.step(
+            started,
+            tr(
+                "slot, links and boot confirmed",
+                "slot, links e boot confirmados",
+            ),
+        );
 
         let report = self.drain_slot(
             runtime,
@@ -208,7 +249,8 @@ impl Manager {
         );
         trail.step(
             started,
-            format!(
+            tr!(
+                "drain: {} connections at the start, {} ms, {} cut; slot {} stopped",
                 "drenagem: {} conexões no início, {} ms, {} cortadas; slot {} parado",
                 count_text(report.connections_at_start),
                 report.drained_ms,
@@ -220,8 +262,11 @@ impl Manager {
             app,
             stage,
             EventKind::DeployDrained,
-            format!(
-                "a release antiga foi drenada em {} ms ({} conexões no início, {} cortadas pelo prazo)",
+            tr!(
+                "the old release was drained in {} ms ({} connections at the start, {} cut by \
+                 the limit)",
+                "a release antiga foi drenada em {} ms ({} conexões no início, {} cortadas pelo \
+                 prazo)",
                 report.drained_ms,
                 count_text(report.connections_at_start),
                 count_text(report.connections_cut)
@@ -255,32 +300,42 @@ impl Manager {
                 .as_ref()
                 .filter(|old| **old != stage.version);
             if let Err(error) = point_links(layout, &stage.version, previous) {
-                tracing::warn!(app = %app.name, error = %error, "não consegui trocar o current");
+                tracing::warn!(app = %app.name, error = %error, "could not switch current");
                 self.restore_links_if(stage.move_current, layout, &undo);
-                return Err("não consegui trocar o current".to_string());
+                return Err(
+                    tr("could not switch current", "não consegui trocar o current").to_string(),
+                );
             }
         }
         if let Err(error) = self.db.swap_slot(&app.name, old.0, new.0) {
-            tracing::warn!(app = %app.name, error = %error, "não consegui gravar o slot");
+            tracing::warn!(app = %app.name, error = %error, "could not write the slot");
             self.restore_links_if(stage.move_current, layout, &undo);
-            return Err("não consegui gravar o slot ativo".to_string());
+            return Err(tr(
+                "could not write the active slot",
+                "não consegui gravar o slot ativo",
+            )
+            .to_string());
         }
         if let Err(error) = self.sync_boot(new.1, DesiredState::Running) {
-            tracing::warn!(app = %app.name, error = %error, "não consegui habilitar a unit nova no boot");
+            tracing::warn!(app = %app.name, error = %error, "could not enable the new unit at boot");
             self.undo_swap(app, new.0, old.0);
             self.restore_links_if(stage.move_current, layout, &undo);
-            return Err("não consegui habilitar a unit nova no boot".to_string());
+            return Err(tr(
+                "could not enable the new unit at boot",
+                "não consegui habilitar a unit nova no boot",
+            )
+            .to_string());
         }
         if let Err(error) = self.sync_boot(old.1, DesiredState::Stopped) {
             // A antiga vai parar de qualquer jeito; no boot a unit nova já está habilitada.
-            tracing::warn!(app = %app.name, error = %error, "não consegui desabilitar a unit antiga");
+            tracing::warn!(app = %app.name, error = %error, "could not disable the old unit");
         }
         Ok(())
     }
 
     fn undo_swap(&self, app: &App, from: Slot, to: Slot) {
         if let Err(error) = self.db.swap_slot(&app.name, from, to) {
-            tracing::error!(app = %app.name, error = %error, "não consegui desfazer a troca de slot");
+            tracing::error!(app = %app.name, error = %error, "could not undo the slot switch");
         }
     }
 
@@ -324,8 +379,11 @@ impl Manager {
             }
             Err(error) => {
                 // A rota segue no slot novo: parar a unit dele a deixaria sem resposta.
-                tracing::error!(app = %app.name, error = %error, "não consegui devolver a rota à release anterior");
-                format!("{reason}; a rota não voltou para a release anterior")
+                tracing::error!(app = %app.name, error = %error, "could not give the route back to the previous release");
+                tr!(
+                    "{reason}; the route did not go back to the previous release",
+                    "{reason}; a rota não voltou para a release anterior"
+                )
             }
         };
         Activation {
@@ -355,8 +413,8 @@ impl Manager {
         self.install_slot_unit(app, layout, slot, release_dir, port, drain)?;
         self.reset_failed(&unit);
         self.services.start(&unit).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "a unit do slot novo não iniciou");
-            "a unit do slot novo não iniciou".to_string()
+            tracing::warn!(app = %app.name, error = %error, "the unit of the new slot did not start");
+            tr("the unit of the new slot did not start", "a unit do slot novo não iniciou").to_string()
         })?;
         if config.health_url.is_none() {
             self.await_port(port)?;
@@ -374,8 +432,12 @@ impl Manager {
         drain: Duration,
     ) -> Result<(), String> {
         let with_database = self.has_database(&app.name).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "banco do app indisponível");
-            "não consegui conferir o banco do app".to_string()
+            tracing::warn!(app = %app.name, error = %error, "app database unavailable");
+            tr(
+                "could not check the app's database",
+                "não consegui conferir o banco do app",
+            )
+            .to_string()
         })?;
         let timeout = (drain + STOP_GRACE).as_secs().max(1);
         let contents = render_slot_unit(
@@ -391,8 +453,12 @@ impl Manager {
         self.services
             .install_unit(&slot_unit_name(&app.name, slot), &contents)
             .map_err(|error| {
-                tracing::warn!(app = %app.name, error = %error, "não consegui gravar a unit do slot");
-                "não consegui gravar a unit do slot".to_string()
+                tracing::warn!(app = %app.name, error = %error, "could not write the slot's unit");
+                tr(
+                    "could not write the slot's unit",
+                    "não consegui gravar a unit do slot",
+                )
+                .to_string()
             })
     }
 
@@ -433,7 +499,7 @@ impl Manager {
             && let Ok(dir) = layout.release_dir(release)
             && let Err(reason) = self.install_slot_unit(app, layout, slot, &dir, port, deadline)
         {
-            tracing::warn!(app = %app.name, %reason, "unit antiga mantida com o prazo anterior");
+            tracing::warn!(app = %app.name, %reason, "old unit kept with the previous limit");
         }
         let at_start = runtime.connections.established(port);
         let latest = AtomicU32::new(at_start.unwrap_or(0));
@@ -449,10 +515,10 @@ impl Manager {
                 }
             });
             if let Err(error) = self.services.stop(unit) {
-                tracing::warn!(app = %app.name, error = %error, "não consegui parar a unit antiga");
+                tracing::warn!(app = %app.name, error = %error, "could not stop the old unit");
             }
             if let Err(error) = self.await_stopped_within(unit, deadline + STOP_GRACE) {
-                tracing::warn!(app = %app.name, error = %error, "a unit antiga não confirmou a parada");
+                tracing::warn!(app = %app.name, error = %error, "the old unit did not confirm that it stopped");
             }
             done.store(true, Ordering::Release);
         });
@@ -487,7 +553,7 @@ impl Manager {
             }
             if Instant::now() >= deadline {
                 return Err(CoreError::Unavailable(
-                    "a unit não parou a tempo".to_string(),
+                    tr("the unit did not stop in time", "a unit não parou a tempo").to_string(),
                 ));
             }
             std::thread::sleep(POLL);
@@ -498,13 +564,13 @@ impl Manager {
     /// nada aqui pode derrubar o deploy. O arquivo da unit fica: o próximo ciclo o regrava.
     fn discard_slot(&self, app: &AppName, unit: &str) {
         if let Err(error) = self.services.stop(unit) {
-            tracing::warn!(app = %app, error = %error, "não consegui parar a unit do slot");
+            tracing::warn!(app = %app, error = %error, "could not stop the slot's unit");
         }
     }
 
     fn restore_links_logged(&self, layout: &AppLayout, undo: &super::install::SwitchUndo) {
         if let Err(error) = restore_links(layout, undo) {
-            tracing::error!(error = %error, "não consegui restaurar os links depois da falha");
+            tracing::error!(error = %error, "could not restore the links after the failure");
         }
     }
 
@@ -513,7 +579,7 @@ impl Manager {
         let at_ms = match now_ms(&self.clock) {
             Ok(at_ms) => at_ms,
             Err(error) => {
-                tracing::warn!(app = %app.name, error = %error, "evento de etapa sem relógio");
+                tracing::warn!(app = %app.name, error = %error, "stage event without a clock");
                 return;
             }
         };
@@ -528,7 +594,7 @@ impl Manager {
             dedup: format!("stage:{}:{}:{at_ms}", stage.version, kind.as_str()),
         };
         if let Err(error) = self.db.insert_event(&event) {
-            tracing::warn!(app = %app.name, error = %error, "não consegui gravar o evento de etapa");
+            tracing::warn!(app = %app.name, error = %error, "could not write the stage event");
         }
     }
 }

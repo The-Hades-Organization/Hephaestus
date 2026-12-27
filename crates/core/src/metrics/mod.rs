@@ -7,6 +7,7 @@
 
 mod series;
 
+use hephaestus_api::tr;
 use hephaestus_api::{HealthResult, MetricsRange, MetricsSeries};
 use rusqlite::params;
 
@@ -48,14 +49,23 @@ fn health_parse(text: &str) -> Result<HealthResult, CoreError> {
         "healthy" => Ok(HealthResult::Healthy),
         "unhealthy" => Ok(HealthResult::Unhealthy),
         "not_running" => Ok(HealthResult::NotRunning),
-        other => Err(CoreError::Internal(format!(
+        other => Err(CoreError::Internal(tr!(
+            "invalid health in the database: {other}",
             "health inválido no banco: {other}"
         ))),
     }
 }
 
 fn to_i64(value: u64) -> Result<i64, CoreError> {
-    i64::try_from(value).map_err(|_| CoreError::Internal("valor de métrica fora da faixa".into()))
+    i64::try_from(value).map_err(|_| {
+        CoreError::Internal(
+            tr(
+                "metric value out of range",
+                "valor de métrica fora da faixa",
+            )
+            .into(),
+        )
+    })
 }
 
 impl Db {
@@ -110,8 +120,9 @@ impl Db {
 
     /// Apaga amostras mais velhas que a retenção. Devolve quantas.
     pub fn prune_samples(&self, now_ms: i64) -> Result<usize, CoreError> {
-        let limit = i64::try_from(RETENTION_SECS * 1_000)
-            .map_err(|_| CoreError::Internal("retenção fora da faixa".into()))?;
+        let limit = i64::try_from(RETENTION_SECS * 1_000).map_err(|_| {
+            CoreError::Internal(tr("retention out of range", "retenção fora da faixa").into())
+        })?;
         self.with(|conn| {
             Ok(conn.execute(
                 "DELETE FROM metric_samples WHERE at_ms < ?1",
@@ -128,11 +139,13 @@ pub fn series_for(
     range: MetricsRange,
     now_ms: i64,
 ) -> Result<MetricsSeries, CoreError> {
-    let window_ms = i64::try_from(range.duration_secs() * 1_000)
-        .map_err(|_| CoreError::Internal("janela fora da faixa".into()))?;
+    let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {
+        CoreError::Internal(tr("window out of range", "janela fora da faixa").into())
+    })?;
     // Uma amostra a mais antes da janela, para a CPU do primeiro ponto ter com o que comparar.
-    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000)
-        .map_err(|_| CoreError::Internal("intervalo fora da faixa".into()))?;
+    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000).map_err(|_| {
+        CoreError::Internal(tr("interval out of range", "intervalo fora da faixa").into())
+    })?;
     let since = now_ms.saturating_sub(window_ms).saturating_sub(lead_ms);
     let samples = db.samples_since(app, since)?;
     Ok(build_series(app.as_str(), range, now_ms, &samples))
@@ -141,10 +154,12 @@ pub fn series_for(
 /// Série de 24 h em 30 pontos de um app, para o resumo da frota.
 pub fn summary_for(db: &Db, app: &AppName, now_ms: i64) -> Result<MetricsSeries, CoreError> {
     let range = MetricsRange::Day;
-    let window_ms = i64::try_from(range.duration_secs() * 1_000)
-        .map_err(|_| CoreError::Internal("janela fora da faixa".into()))?;
-    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000)
-        .map_err(|_| CoreError::Internal("intervalo fora da faixa".into()))?;
+    let window_ms = i64::try_from(range.duration_secs() * 1_000).map_err(|_| {
+        CoreError::Internal(tr("window out of range", "janela fora da faixa").into())
+    })?;
+    let lead_ms = i64::try_from(SAMPLE_INTERVAL_SECS * 2_000).map_err(|_| {
+        CoreError::Internal(tr("interval out of range", "intervalo fora da faixa").into())
+    })?;
     let samples = db.samples_since(
         app,
         now_ms.saturating_sub(window_ms).saturating_sub(lead_ms),

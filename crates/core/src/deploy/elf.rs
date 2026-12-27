@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::app::Arch;
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 const ELF_MAGIC: [u8; 4] = *b"\x7fELF";
 const CLASS_64: u8 = 2;
@@ -24,29 +25,42 @@ const DATA_OFFSET: usize = 5;
 /// Arquitetura do executável ELF de 64 bits little-endian em `path`.
 pub fn elf_arch(path: &Path) -> Result<Arch, CoreError> {
     let mut header = [0_u8; HEADER_LEN];
-    File::open(path)?
-        .read_exact(&mut header)
-        .map_err(|_| CoreError::invalid("o artefato não é um executável ELF"))?;
+    File::open(path)?.read_exact(&mut header).map_err(|_| {
+        CoreError::invalid(tr(
+            "the artifact is not an ELF executable",
+            "o artefato não é um executável ELF",
+        ))
+    })?;
     parse_header(&header)
 }
 
 fn parse_header(header: &[u8; HEADER_LEN]) -> Result<Arch, CoreError> {
     if header[..4] != ELF_MAGIC {
-        return Err(CoreError::invalid("o artefato não é um executável ELF"));
+        return Err(CoreError::invalid(tr(
+            "the artifact is not an ELF executable",
+            "o artefato não é um executável ELF",
+        )));
     }
     if header[CLASS_OFFSET] != CLASS_64 || header[DATA_OFFSET] != DATA_LITTLE_ENDIAN {
-        return Err(CoreError::invalid(
+        return Err(CoreError::invalid(tr(
+            "the ELF must be 64-bit little-endian",
             "o ELF precisa ser de 64 bits little-endian",
-        ));
+        )));
     }
     let word = |offset: usize| u16::from_le_bytes([header[offset], header[offset + 1]]);
     if !matches!(word(TYPE_OFFSET), TYPE_EXEC | TYPE_DYN) {
-        return Err(CoreError::invalid("o ELF não é um executável"));
+        return Err(CoreError::invalid(tr(
+            "the ELF is not an executable",
+            "o ELF não é um executável",
+        )));
     }
     match word(MACHINE_OFFSET) {
         MACHINE_X86_64 => Ok(Arch::X86_64),
         MACHINE_AARCH64 => Ok(Arch::Aarch64),
-        _ => Err(CoreError::invalid("arquitetura do ELF não suportada")),
+        _ => Err(CoreError::invalid(tr(
+            "unsupported ELF architecture",
+            "arquitetura do ELF não suportada",
+        ))),
     }
 }
 

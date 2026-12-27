@@ -4,6 +4,7 @@
 use std::io::Write;
 use std::time::Instant;
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     DeployReport, ErrorCode, PullReleaseRequest, RemoteReleaseList, RemoteReleaseView,
 };
@@ -45,9 +46,12 @@ impl Write for SessionSink {
             Ok(()) => Ok(buf.len()),
             Err(UploadError::TooLarge) => {
                 self.too_large = true;
-                Err(std::io::Error::other("teto de tamanho"))
+                Err(std::io::Error::other(tr("size limit", "teto de tamanho")))
             }
-            Err(UploadError::Incomplete) => Err(std::io::Error::other("sessão fechada")),
+            Err(UploadError::Incomplete) => Err(std::io::Error::other(tr(
+                "session closed",
+                "sessão fechada",
+            ))),
             Err(UploadError::Core(error)) => Err(std::io::Error::other(error.to_string())),
         }
     }
@@ -60,11 +64,12 @@ impl Write for SessionSink {
 impl Manager {
     fn github_of(&self, name: &AppName) -> Result<GithubSource, CoreError> {
         let runtime = self.deploy_runtime()?;
-        runtime
-            .settings
-            .app(name)
-            .github
-            .ok_or_else(|| CoreError::invalid("a app não tem fonte github configurada"))
+        runtime.settings.app(name).github.ok_or_else(|| {
+            CoreError::invalid(tr(
+                "the app has no github source configured",
+                "a app não tem fonte github configurada",
+            ))
+        })
     }
 
     /// As últimas releases da fonte da app, com o asset que serve a esta máquina.
@@ -142,7 +147,7 @@ impl Manager {
                     started,
                     Err(error.code()),
                 ) {
-                    tracing::error!(error = %audit, "não consegui auditar a recusa do deploy");
+                    tracing::error!(error = %audit, "could not audit the refused deploy");
                 }
             })?;
         let ticket = UploadTicket {
@@ -175,23 +180,31 @@ impl Manager {
         let release = runtime.releases.resolve(github, tag)?;
         let version = Version::parse(&release.tag)?;
         if layout.release_dir(&version)?.exists() {
-            return Err(CoreError::Conflict("versão já publicada".to_string()));
+            return Err(CoreError::Conflict(
+                tr("version already published", "versão já publicada").to_string(),
+            ));
         }
         let asset_name = github.asset_name(&release.tag, runtime.settings.host_arch);
         let missing = |what: &str, asset: &str| {
             CoreError::source(
                 ErrorCode::ReleaseNotFound,
-                format!("a release não publica {what} ({asset})"),
+                tr!(
+                    "the release does not publish {what} ({asset})",
+                    "a release não publica {what} ({asset})"
+                ),
             )
         };
         let asset = release
             .asset(&asset_name)
-            .ok_or_else(|| missing("o asset", &asset_name))?;
+            .ok_or_else(|| missing(tr("the asset", "o asset"), &asset_name))?;
         let max = runtime.settings.max_release_bytes;
         if asset.size > max {
             return Err(CoreError::source(
                 ErrorCode::PayloadTooLarge,
-                "asset maior que o teto de release",
+                tr(
+                    "asset larger than the release limit",
+                    "asset maior que o teto de release",
+                ),
             ));
         }
         let sums = self.fetch_checksums(runtime, github, &release)?;
@@ -209,7 +222,7 @@ impl Manager {
             "asset": asset.name,
             "signed": github.minisign_key.is_some(),
         });
-        tracing::info!(app = %name, tag = %release.tag, "release baixada e conferida");
+        tracing::info!(app = %name, tag = %release.tag, "release downloaded and checked");
         Ok(Fetched {
             version,
             received,
@@ -227,7 +240,10 @@ impl Manager {
         let sums_asset = release.asset(&github.checksums_name).ok_or_else(|| {
             CoreError::source(
                 ErrorCode::ChecksumMismatch,
-                "a release não publica o arquivo de checksums",
+                tr(
+                    "the release does not publish the checksums file",
+                    "a release não publica o arquivo de checksums",
+                ),
             )
         })?;
         let bytes = download_small(runtime, github, sums_asset, CHECKSUMS_MAX_BYTES)?;
@@ -236,19 +252,28 @@ impl Manager {
             let signature = release.asset(&signature_name).ok_or_else(|| {
                 CoreError::source(
                     ErrorCode::SignatureInvalid,
-                    "a release não publica a assinatura",
+                    tr(
+                        "the release does not publish the signature",
+                        "a release não publica a assinatura",
+                    ),
                 )
             })?;
             let text = download_small(runtime, github, signature, SIGNATURE_MAX_BYTES)?;
             let text = String::from_utf8(text).map_err(|_| {
-                CoreError::source(ErrorCode::SignatureInvalid, "assinatura minisign inválida")
+                CoreError::source(
+                    ErrorCode::SignatureInvalid,
+                    tr("invalid minisign signature", "assinatura minisign inválida"),
+                )
             })?;
             verify_signature(key, &bytes, &text)?;
         }
         let text = String::from_utf8(bytes).map_err(|_| {
             CoreError::source(
                 ErrorCode::ChecksumMismatch,
-                "arquivo de checksums malformado",
+                tr(
+                    "malformed checksums file",
+                    "arquivo de checksums malformado",
+                ),
             )
         })?;
         parse_checksums(&text)
@@ -275,7 +300,10 @@ impl Manager {
             return Err(if too_large {
                 CoreError::source(
                     ErrorCode::PayloadTooLarge,
-                    "asset maior que o teto de release",
+                    tr(
+                        "asset larger than the release limit",
+                        "asset maior que o teto de release",
+                    ),
                 )
             } else {
                 error
@@ -310,7 +338,7 @@ fn remove_quiet(path: &std::path::Path) {
     if let Err(error) = std::fs::remove_file(path)
         && error.kind() != std::io::ErrorKind::NotFound
     {
-        tracing::warn!(error = %error, "não consegui apagar o download parcial");
+        tracing::warn!(error = %error, "could not delete the partial download");
     }
 }
 
@@ -318,11 +346,15 @@ fn upload_error(error: UploadError) -> CoreError {
     match error {
         UploadError::TooLarge => CoreError::source(
             ErrorCode::PayloadTooLarge,
-            "asset maior que o teto de release",
+            tr(
+                "asset larger than the release limit",
+                "asset maior que o teto de release",
+            ),
         ),
-        UploadError::Incomplete => {
-            CoreError::source(ErrorCode::UpstreamUnavailable, "download interrompido")
-        }
+        UploadError::Incomplete => CoreError::source(
+            ErrorCode::UpstreamUnavailable,
+            tr("download interrupted", "download interrompido"),
+        ),
         UploadError::Core(error) => error,
     }
 }

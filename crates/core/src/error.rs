@@ -1,27 +1,34 @@
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 
 /// Erro do núcleo. O daemon traduz para [`ErrorCode`] e esconde o detalhe de `Internal`.
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
-    #[error("entrada inválida: {0}")]
+    #[error("{}", hephaestus_api::tr!("invalid input: {}", "entrada inválida: {}", .0))]
     Invalid(String),
-    #[error("não encontrado")]
+    #[error("{}", hephaestus_api::tr("not found", "não encontrado"))]
     NotFound,
-    #[error("acesso negado")]
+    #[error("{}", hephaestus_api::tr("access denied", "acesso negado"))]
     Forbidden,
-    #[error("conflito: {0}")]
+    #[error("{}", hephaestus_api::tr!("conflict: {}", "conflito: {}", .0))]
     Conflict(String),
-    #[error("systemd indisponível: {0}")]
+    #[error("{}", hephaestus_api::tr!("systemd unavailable: {}", "systemd indisponível: {}", .0))]
     Unavailable(String),
-    #[error("o systemd recusou iniciar a unit: reinícios demais num intervalo curto")]
+    #[error(
+        "{}",
+        hephaestus_api::tr(
+            "systemd refused to start the unit: too many restarts in a short time",
+            "o systemd recusou iniciar a unit: reinícios demais num intervalo curto"
+        )
+    )]
     StartLimitHit,
-    #[error("mudança de permissão recusada: {0}")]
+    #[error("{}", hephaestus_api::tr!("permission change refused: {}", "mudança de permissão recusada: {}", .0))]
     GrantRejected(String),
     /// Falha ao puxar uma release da fonte: o código é estável e a mensagem não leva URL nem token.
     #[error("{1}")]
     Source(ErrorCode, String),
     /// Detalhe interno (driver do banco, caminho, E/S): só vai para o log.
-    #[error("erro interno: {0}")]
+    #[error("{}", hephaestus_api::tr!("internal error: {}", "erro interno: {}", .0))]
     Internal(String),
 }
 
@@ -54,7 +61,7 @@ impl From<rusqlite::Error> for CoreError {
         if let rusqlite::Error::SqliteFailure(failure, _) = &error
             && failure.code == rusqlite::ErrorCode::ConstraintViolation
         {
-            return Self::Conflict("valor já em uso".to_string());
+            return Self::Conflict(tr("value already in use", "valor já em uso").to_string());
         }
         Self::Internal(error.to_string())
     }

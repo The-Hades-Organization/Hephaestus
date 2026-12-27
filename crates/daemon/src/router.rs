@@ -19,6 +19,7 @@ use axum::http::StatusCode;
 use axum::middleware::from_fn_with_state;
 use axum::response::IntoResponse;
 use axum::{Json, Router};
+use hephaestus_api::tr;
 use hephaestus_api::{ErrorBody, ErrorCode};
 
 use crate::auth::{Authenticator, authenticate};
@@ -136,7 +137,7 @@ async fn method_not_allowed() -> impl IntoResponse {
         StatusCode::METHOD_NOT_ALLOWED,
         Json(ErrorBody {
             code: ErrorCode::InvalidRequest,
-            message: "método não permitido".to_string(),
+            message: tr("method not allowed", "método não permitido").to_string(),
         }),
     )
 }

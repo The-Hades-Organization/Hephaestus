@@ -4,6 +4,7 @@
 use askama::Template;
 use axum::extract::{Query, State};
 use axum::response::Html;
+use hephaestus_api::tr;
 use hephaestus_api::{
     BackupView, DaemonStatus, DatabaseView, EffectView, GrantList, GrantSubject, MetricsRange,
     ObservedState, WhoAmI,
@@ -20,7 +21,7 @@ use crate::state::{Chrome, PanelState};
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }
@@ -44,24 +45,26 @@ fn ago(iso: &str, now: OffsetDateTime) -> String {
     };
     let elapsed = now - at;
     match (elapsed.whole_days(), elapsed.whole_hours()) {
-        (days, _) if days >= 1 => format!("há {days} dia{}", if days == 1 { "" } else { "s" }),
-        (_, hours) if hours >= 1 => format!("há {hours} h"),
-        _ => "agora".to_string(),
+        (days, _) if days >= 1 => tr!(
+            "{days} day{} ago",
+            "há {days} dia{}",
+            if days == 1 { "" } else { "s" }
+        ),
+        (_, hours) if hours >= 1 => tr!("{hours} h ago", "há {hours} h"),
+        _ => tr("now", "agora").to_string(),
     }
 }
 
-/// "23/11/2026 04:12 UTC" a partir de um instante ISO 8601; sem leitura possível, o texto original.
+/// "2026-11-23 04:12 UTC" (dia primeiro em português) a partir de um instante ISO 8601; sem leitura possível, o texto original.
 pub fn when_text(iso: &str) -> String {
     crate::screens::parse_time(iso).map_or_else(
         || iso.to_string(),
         |at| {
-            format!(
-                "{:02}/{:02}/{} {:02}:{:02} UTC",
-                at.day(),
-                u8::from(at.month()),
-                at.year(),
-                at.hour(),
-                at.minute()
+            let (year, month, day) = (at.year(), u8::from(at.month()), at.day());
+            let (hour, minute) = (at.hour(), at.minute());
+            tr!(
+                "{year}-{month:02}-{day:02} {hour:02}:{minute:02} UTC",
+                "{day:02}/{month:02}/{year} {hour:02}:{minute:02} UTC"
             )
         },
     )
@@ -99,7 +102,7 @@ fn bank_row(app: String, view: &DatabaseView, now: OffsetDateTime) -> BankRow {
         database: view.name.clone(),
         size: size_text(view.size_bytes),
         backup: backup.map_or_else(
-            || "nenhum backup".to_string(),
+            || tr("no backups", "nenhum backup").to_string(),
             |backup| {
                 format!(
                     "{} · {}",
@@ -182,8 +185,8 @@ fn grant_rows(list: GrantList) -> (Vec<GrantRow>, Vec<Assignment>) {
         .map(|grant| GrantRow {
             subject: match grant.subject {
                 GrantSubject::User { id } => id,
-                GrantSubject::Role { id } => format!("papel {id}"),
-                GrantSubject::Any => "qualquer ator".to_string(),
+                GrantSubject::Role { id } => tr!("role {id}", "papel {id}"),
+                GrantSubject::Any => tr("any actor", "qualquer ator").to_string(),
             },
             permission: grant.permission,
             target: match grant.target.id {
@@ -280,12 +283,12 @@ fn pct(ratio: f64) -> String {
 fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
     let mut facts = vec![
         Fact {
-            label: "Versão",
+            label: tr("Version", "Versão"),
             value: format!("v{}", status.version),
             mark: Some(true),
         },
         Fact {
-            label: "No ar há",
+            label: tr("Up for", "No ar há"),
             value: host::duration_text(status.uptime_secs),
             mark: None,
         },
@@ -293,7 +296,7 @@ fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
     if let Some(current) = &status.current {
         if let Some(rss) = current.rss_bytes {
             facts.push(Fact {
-                label: "Memória do processo",
+                label: tr("Process memory", "Memória do processo"),
                 value: size_text(rss),
                 mark: None,
             });
@@ -307,22 +310,22 @@ fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
         }
         if let (Some(threads), Some(fds)) = (current.threads, current.open_fds) {
             facts.push(Fact {
-                label: "Threads · descritores",
+                label: tr("Threads · descriptors", "Threads · descritores"),
                 value: format!("{threads} · {fds}"),
                 mark: None,
             });
         }
         if let Some(db) = current.db_bytes {
             facts.push(Fact {
-                label: "Banco",
+                label: tr("Database", "Banco"),
                 value: size_text(db),
                 mark: None,
             });
         }
         if let Some(entries) = current.audit_entries {
             facts.push(Fact {
-                label: "Trilha",
-                value: format!("{entries} registros"),
+                label: tr("Trail", "Trilha"),
+                value: tr!("{entries} records", "{entries} registros"),
                 mark: None,
             });
         }
@@ -332,13 +335,14 @@ fn daemon_facts(status: &DaemonStatus) -> Vec<Fact> {
 
 fn peak_text(status: &DaemonStatus) -> String {
     match (status.memory_peak_bytes, status.memory_limit_bytes) {
-        (Some(peak), Some(limit)) => format!(
+        (Some(peak), Some(limit)) => tr!(
+            "{} of {} ({})",
             "{} de {} ({})",
             size_text(peak),
             size_text(limit),
             pct(status.peak_ratio.unwrap_or_default())
         ),
-        (Some(peak), None) => format!("{} (sem teto)", size_text(peak)),
+        (Some(peak), None) => tr!("{} (no limit)", "{} (sem teto)", size_text(peak)),
         _ => String::new(),
     }
 }
@@ -353,10 +357,10 @@ fn load_text() -> Option<String> {
 
 fn service_word(state: ObservedState) -> (&'static str, Option<bool>) {
     match state {
-        ObservedState::Running => ("ativo", Some(true)),
-        ObservedState::Unknown => ("não instalado", None),
-        ObservedState::Failed => ("falhou", Some(false)),
-        _ => ("parado", Some(false)),
+        ObservedState::Running => (tr("active", "ativo"), Some(true)),
+        ObservedState::Unknown => (tr("not installed", "não instalado"), None),
+        ObservedState::Failed => (tr("failed", "falhou"), Some(false)),
+        _ => (tr("stopped", "parado"), Some(false)),
     }
 }
 
@@ -373,46 +377,46 @@ pub async fn system(
     let daemon_caller = caller.clone();
     let info = HostInfo::read();
     let mut host = vec![Fact {
-        label: "Nome",
+        label: tr("Name", "Nome"),
         value: info.name.clone(),
         mark: None,
     }];
     if let Some(secs) = host::uptime_secs() {
         host.push(Fact {
-            label: "Ligado há",
+            label: tr("On for", "Ligado há"),
             value: host::duration_text(secs),
             mark: None,
         });
     }
     if let Some(load) = load_text() {
         host.push(Fact {
-            label: "Carga (1 · 5 · 15 min)",
+            label: tr("Load (1 · 5 · 15 min)", "Carga (1 · 5 · 15 min)"),
             value: load,
             mark: None,
         });
     }
     if let Some((used, total)) = info.ram_mb {
         host.push(Fact {
-            label: "Memória",
-            value: format!("{used} de {total} MB"),
+            label: tr("Memory", "Memória"),
+            value: tr!("{used} of {total} MB", "{used} de {total} MB"),
             mark: None,
         });
     }
     if let Some((used, total)) = info.disk_gb {
         host.push(Fact {
-            label: "Disco",
-            value: format!("{used} de {total} GB"),
+            label: tr("Disk", "Disco"),
+            value: tr!("{used} of {total} GB", "{used} de {total} GB"),
             mark: None,
         });
     }
     let mut daemon = vec![Fact {
-        label: "Versão",
+        label: tr("Version", "Versão"),
         value: format!("v{}", env!("CARGO_PKG_VERSION")),
         mark: Some(true),
     }];
     if let Some(mb) = host::own_rss_mb() {
         daemon.push(Fact {
-            label: "Memória do daemon",
+            label: tr("Daemon memory", "Memória do daemon"),
             value: format!("{mb} MB"),
             mark: None,
         });
@@ -487,6 +491,6 @@ mod tests {
         };
         let row = bank_row("x".into(), &view, OffsetDateTime::now_utc());
         assert!(row.stale);
-        assert_eq!(row.backup, "nenhum backup");
+        assert_eq!(row.backup, "no backups");
     }
 }

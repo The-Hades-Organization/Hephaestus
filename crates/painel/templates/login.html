@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Entrar · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr("Log in", "Entrar") }} · Hephaestus{% endblock %}
 {% block header %}
 <header class="cab">
 <span class="marca">{% include "marca.html" %}Hephaestus</span>
@@ -8,13 +8,13 @@
 {% block main_attrs %} class="centro"{% endblock %}
 {% block content %}
 <section class="cartao" aria-labelledby="entrar">
-<h1 id="entrar">Entrar</h1>
-<p>Painel do servidor. Use o usuário e a senha que o admin configurou.</p>
+<h1 id="entrar">{{ crate::tr("Log in", "Entrar") }}</h1>
+<p>{{ crate::tr("Server panel. Use the user name and password that the admin configured.", "Painel do servidor. Use o usuário e a senha que o admin configurou.") }}</p>
 <form method="post" action="/login">
 {% if let Some(message) = error %}<p role="alert">{{ message }}</p>{% endif %}
-<label>Usuário <input name="user" autocomplete="username" required maxlength="256" autofocus></label>
-<label>Senha <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
-<button type="submit">Entrar</button>
+<label>{{ crate::tr("User", "Usuário") }} <input name="user" autocomplete="username" required maxlength="256" autofocus></label>
+<label>{{ crate::tr("Password", "Senha") }} <input name="password" type="password" autocomplete="current-password" required maxlength="256"></label>
+<button type="submit">{{ crate::tr("Log in", "Entrar") }}</button>
 </form>
 </section>
 {% endblock %}

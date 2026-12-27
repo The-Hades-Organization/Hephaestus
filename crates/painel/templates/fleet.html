@@ -1,68 +1,68 @@
 {% extends "layout.html" %}
 {% block nav_frota %} aria-current="page"{% endblock %}
-{% block title %}Frota · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr("Fleet", "Frota") }} · Hephaestus{% endblock %}
 {% block body_class %}{% if trail.is_some() %} class="com-friso"{% endif %}{% endblock %}
 {% block main_attrs %} class="frota"{% endblock %}
 {% block content %}
 {% if unreachable %}
-<p class="banner" role="alert">O systemd não respondeu. A lista abaixo pode estar incompleta; tente de novo em instantes.</p>
+<p class="banner" role="alert">{{ crate::tr("systemd did not answer. The list below may be incomplete; try again in a moment.", "O systemd não respondeu. A lista abaixo pode estar incompleta; tente de novo em instantes.") }}</p>
 {% endif %}
 <div class="titulo">
-<h1>Frota <span class="cont">{{ total }} apps · {{ running }} ativas</span></h1>
+<h1>{{ crate::tr("Fleet", "Frota") }} <span class="cont">{{ crate::tr!("{} apps · {} active", "{} apps · {} ativas", self.total, self.running) }}</span></h1>
 {% if total > 0 %}<p class="sub">{% for problem in problems %}{% if !loop.first %} · {% endif %}{% if problem.strong %}<b>{{ problem.text }}</b>{% else if problem.warn %}<b class="aviso">{{ problem.text }}</b>{% else %}{{ problem.text }}{% endif %}{% endfor %}</p>{% endif %}
-{% if chrome.selected.is_empty() %}<div class="acoes"><a class="btn" href="/apps/nova">Nova app</a></div>{% endif %}
+{% if chrome.selected.is_empty() %}<div class="acoes"><a class="btn" href="/apps/nova">{{ crate::tr("New app", "Nova app") }}</a></div>{% endif %}
 </div>
 {% if let Some(focus) = focus %}
 <section class="foco foco-prob" aria-labelledby="foco-titulo">
 <h2 id="foco-titulo">{% if focus.failed %}<i class="d" aria-hidden="true"></i>{% endif %}{{ focus.title }}</h2>
 <p class="d">{{ focus.summary }}</p>
 <p class="m">{{ focus.summary_short }}</p>
-<dl><dt>Release</dt><dd>{{ focus.release }}</dd><dt>Última saída</dt><dd>{{ focus.exit_code }}</dd><dt>Reinícios</dt><dd>{{ focus.restarts }}</dd><dt>Porta</dt><dd>{{ focus.port }}</dd></dl>
+<dl><dt>Release</dt><dd>{{ focus.release }}</dd><dt>{{ crate::tr("Last exit", "Última saída") }}</dt><dd>{{ focus.exit_code }}</dd><dt>{{ crate::tr("Restarts", "Reinícios") }}</dt><dd>{{ focus.restarts }}</dd><dt>{{ crate::tr("Port", "Porta") }}</dt><dd>{{ focus.port }}</dd></dl>
 <div class="bts">
-<button class="btn btn-pri" hx-post="/apps/{{ focus.name }}/restart" hx-confirm="Reiniciar {{ focus.name }}?">Reiniciar</button>
-<a class="btn" href="/apps/{{ focus.name }}/logs">Ver logs</a>
+<button class="btn btn-pri" hx-post="/apps/{{ focus.name }}/restart" hx-confirm="{{ crate::tr!("Restart {}?", "Reiniciar {}?", focus.name) }}">{{ crate::tr("Restart", "Reiniciar") }}</button>
+<a class="btn" href="/apps/{{ focus.name }}/logs">{{ crate::tr("See logs", "Ver logs") }}</a>
 <a class="btn" href="/apps/{{ focus.name }}/releases">Releases</a>
 </div>
 </section>
 {% endif %}
-<dl class="strip" aria-label="Saúde do host e do Hephaestus">
-{% for cell in strip %}<div class="cel"><dt>{{ cell.label }}</dt><dd>{% if let Some(ok) = cell.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ cell.text }}</dd>{% if let Some(pct) = cell.pct %}<span class="bar" role="img" aria-label="{{ pct }}% usado"><i style="width:{{ pct }}%"></i></span>{% endif %}</div>
+<dl class="strip" aria-label="{{ crate::tr("Health of the host and of Hephaestus", "Saúde do host e do Hephaestus") }}">
+{% for cell in strip %}<div class="cel"><dt>{{ cell.label }}</dt><dd>{% if let Some(ok) = cell.mark %}<span class="{% if ok %}ok-mark{% else %}bad-mark{% endif %}" aria-hidden="true"></span>{% endif %}{{ cell.text }}</dd>{% if let Some(pct) = cell.pct %}<span class="bar" role="img" aria-label="{{ crate::tr!("{}% used", "{}% usado", pct) }}"><i style="width:{{ pct }}%"></i></span>{% endif %}</div>
 {% endfor %}</dl>
 {% if total == 0 %}
-<p class="sub">Nenhum app ainda</p>
-<div class="vazio">Esta frota está vazia. As apps que você criar aparecem aqui, com estado, release e memória. <a href="/apps/nova">Criar a primeira app</a>.</div>
+<p class="sub">{{ crate::tr("No apps yet", "Nenhum app ainda") }}</p>
+<div class="vazio">{{ crate::tr("This fleet is empty. The apps that you create show up here, with state, release and memory. ", "Esta frota está vazia. As apps que você criar aparecem aqui, com estado, release e memória. ") }}<a href="/apps/nova">{{ crate::tr("Create the first app", "Criar a primeira app") }}</a>.</div>
 {% else %}
-<div class="filtros" role="group" aria-label="Filtrar a frota">{% for filter in filters %}<a href="{{ filter.href }}"{% if filter.current %} aria-current="true"{% endif %}>{{ filter.label }} {{ filter.count }}</a>{% endfor %}</div>
+<div class="filtros" role="group" aria-label="{{ crate::tr("Filter the fleet", "Filtrar a frota") }}">{% for filter in filters %}<a href="{{ filter.href }}"{% if filter.current %} aria-current="true"{% endif %}>{{ filter.label }} {{ filter.count }}</a>{% endfor %}</div>
 <ul class="lista">
-<li class="cab-col" aria-hidden="true"><span>App</span><span>Estado</span><span>Release</span><span>Memória (24 h)</span><span>CPU (24 h)</span><span>Health (24 h)</span><span>Domínio</span></li>
+<li class="cab-col" aria-hidden="true"><span>App</span><span>{{ crate::tr("State", "Estado") }}</span><span>Release</span><span>{{ crate::tr("Memory (24 h)", "Memória (24 h)") }}</span><span>CPU (24 h)</span><span>Health (24 h)</span><span>{{ crate::tr("Domain", "Domínio") }}</span></li>
 {% for app in apps %}
 <li class="app {{ app.class }}"><a class="nome" href="/apps/{{ app.name }}">{{ app.name }}</a>
-<span class="est"><span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>{% if !app.health_text.is_empty() && app.pill_class != "pill-wait" %}<small class="desde">{% if app.pill_class.is_empty() %}há {% endif %}{{ app.health_text }}</small>{% endif %}{% if !app.instances.is_empty() %}<small class="inst">{{ app.instances }}</small>{% endif %}</span>
+<span class="est"><span class="pill {{ app.pill_class }}"><i></i>{{ app.state_label }}</span>{% if !app.health_text.is_empty() && app.pill_class != "pill-wait" %}<small class="desde">{% if app.pill_class.is_empty() %}{{ crate::tr("for ", "há ") }}{% endif %}{{ app.health_text }}</small>{% endif %}{% if !app.instances.is_empty() %}<small class="inst">{{ app.instances }}</small>{% endif %}</span>
 <span class="rel"><b>{{ app.release }}</b><small>{{ app.release_when }}</small></span>
 {% if let Some(spark) = app.spark %}
-<span class="g mem"><span class="gl">Memória</span>{{ spark.memory|safe }}<span class="gv">{% if app.mem_now.is_empty() %}—{% else %}<b>{{ app.mem_now }}</b> {{ app.mem_limit }}{% endif %}</span></span>
+<span class="g mem"><span class="gl">{{ crate::tr("Memory", "Memória") }}</span>{{ spark.memory|safe }}<span class="gv">{% if app.mem_now.is_empty() %}—{% else %}<b>{{ app.mem_now }}</b> {{ app.mem_limit }}{% endif %}</span></span>
 <span class="g cpu"><span class="gl">CPU</span>{{ spark.cpu|safe }}<span class="gv">{% if app.cpu_now.is_empty() %}—{% else %}<b>{{ app.cpu_now }}</b>{% endif %}</span></span>
-<span class="g saude"><span class="gl">Health 24 h</span>{{ spark.health|safe }}{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}">{% if avail.look.class != "disp-ok" %}<b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} {% else %}<b aria-hidden="true">{{ avail.look.glyph }}</b><span class="sr-only">{{ avail.look.label }} </span>{% endif %}<small>{{ avail.percent }} em 24 h</small></span>{% endif %}</span>
+<span class="g saude"><span class="gl">Health 24 h</span>{{ spark.health|safe }}{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}">{% if avail.look.class != "disp-ok" %}<b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} {% else %}<b aria-hidden="true">{{ avail.look.glyph }}</b><span class="sr-only">{{ avail.look.label }} </span>{% endif %}<small>{{ crate::tr!("{} in 24 h", "{} em 24 h", avail.percent) }}</small></span>{% endif %}</span>
 {% else %}
-<span class="g mem"><span class="gv">sem dados de 24 h</span></span><span class="g cpu"></span><span class="g saude">{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}">{% if avail.look.class != "disp-ok" %}<b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} {% else %}<b aria-hidden="true">{{ avail.look.glyph }}</b><span class="sr-only">{{ avail.look.label }} </span>{% endif %}<small>{{ avail.percent }} em 24 h</small></span>{% endif %}</span>
+<span class="g mem"><span class="gv">{{ crate::tr("no data for 24 h", "sem dados de 24 h") }}</span></span><span class="g cpu"></span><span class="g saude">{% if let Some(avail) = app.avail %}<span class="disp {{ avail.look.class }}">{% if avail.look.class != "disp-ok" %}<b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }} {% else %}<b aria-hidden="true">{{ avail.look.glyph }}</b><span class="sr-only">{{ avail.look.label }} </span>{% endif %}<small>{{ crate::tr!("{} in 24 h", "{} em 24 h", avail.percent) }}</small></span>{% endif %}</span>
 {% endif %}
 {% if let Some(avail) = app.avail %}{% if avail.look.class != "disp-ok" && app.class != "idle" %}<span class="disp disp-m {{ avail.look.class }}"><b aria-hidden="true">{{ avail.look.glyph }}</b>{{ avail.look.label }}</span>{% endif %}{% endif %}
-<span class="dom">{% if app.domain.is_empty() %}<span class="mut">sem domínio</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
-{% if app.alert.is_none() && app.class != "ok" %}{% if let Some(last) = app.last_event %}<p class="ev-ultimo {{ last.tone }}"><b aria-hidden="true">{{ last.glyph }}</b> <span>Último evento: {{ last.label }}, {{ last.at }}. <a href="/apps/{{ app.name }}/eventos">Ver eventos</a></span></p>{% endif %}{% endif %}
-{% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">Ver logs</a>{% endif %}</span></p>{% endif %}
+<span class="dom">{% if app.domain.is_empty() %}<span class="mut">{{ crate::tr("no domain", "sem domínio") }}</span>{% else %}<a href="https://{{ app.domain }}">{{ app.domain }}</a>{% endif %}</span>
+{% if app.alert.is_none() && app.class != "ok" %}{% if let Some(last) = app.last_event %}<p class="ev-ultimo {{ last.tone }}"><b aria-hidden="true">{{ last.glyph }}</b> <span>{{ crate::tr!("Last event: {}, {}. ", "Último evento: {}, {}. ", last.label, last.at) }}<a href="/apps/{{ app.name }}/eventos">{{ crate::tr("See events", "Ver eventos") }}</a></span></p>{% endif %}{% endif %}
+{% if let Some(alert) = app.alert %}<p class="al{% if !alert.failed %} aviso{% endif %}">{% if alert.failed %}<span class="d" aria-hidden="true"></span>{% endif %}<span>{{ alert.text }}{% if alert.failed %} <a href="/apps/{{ app.name }}/logs">{{ crate::tr("See logs", "Ver logs") }}</a>{% endif %}</span></p>{% endif %}
 </li>
 {% else %}
-<li class="vazio-filtro">Nenhuma app neste filtro.</li>
+<li class="vazio-filtro">{{ crate::tr("No apps in this filter.", "Nenhuma app neste filtro.") }}</li>
 {% endfor %}
 </ul>
-<p class="rodape-lista">Gráficos desenhados no servidor, uma amostra por minuto. Linha tracejada: limite de memória da app.</p>
+<p class="rodape-lista">{{ crate::tr("Charts drawn on the server, one sample per minute. Dashed line: the app's memory limit.", "Gráficos desenhados no servidor, uma amostra por minuto. Linha tracejada: limite de memória da app.") }}</p>
 {% endif %}
 {% endblock %}
 {% block footer %}
 {% if let Some(trail) = trail %}
 <section class="friso" aria-labelledby="friso-titulo">
-<h3 id="friso-titulo">Trilha de auditoria <span>{{ trail.caption }}</span></h3>
-{% if let Some(last) = trail.entries.last() %}<p class="m"><b><a href="/auditoria/{{ last.id }}">#{{ last.id }}</a> · {{ last.text }}</b><span>{% if trail.broken %}cadeia quebrada{% else %}cadeia íntegra{% endif %}</span></p>{% endif %}
+<h3 id="friso-titulo">{{ crate::tr("Audit trail", "Trilha de auditoria") }} <span>{{ trail.caption }}</span></h3>
+{% if let Some(last) = trail.entries.last() %}<p class="m"><b><a href="/auditoria/{{ last.id }}">#{{ last.id }}</a> · {{ last.text }}</b><span>{% if trail.broken %}{{ crate::tr("broken chain", "cadeia quebrada") }}{% else %}{{ crate::tr("intact chain", "cadeia íntegra") }}{% endif %}</span></p>{% endif %}
 <div class="meandro{% if trail.broken %} meandro-quebrado{% endif %}" style="--corte:{{ trail.cut_pct }}%" aria-hidden="true"></div>
 <div class="ev">
 {% for entry in trail.entries %}

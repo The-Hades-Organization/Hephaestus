@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_core::CoreError;
 use hephaestus_core::app::LinuxUser;
 use hephaestus_core::host::UserProvisioner;
@@ -23,8 +24,12 @@ impl UseraddProvisioner {
 
     fn ids_of(&self, user: &LinuxUser) -> Result<(u32, u32), CoreError> {
         let passwd = std::fs::read_to_string(&self.passwd_file)?;
-        passwd_ids(&passwd, user.as_str())
-            .ok_or_else(|| CoreError::Internal(format!("usuário {user} não está no passwd")))
+        passwd_ids(&passwd, user.as_str()).ok_or_else(|| {
+            CoreError::Internal(tr!(
+                "user {user} is not in passwd",
+                "usuário {user} não está no passwd"
+            ))
+        })
     }
 }
 
@@ -90,13 +95,17 @@ fn run_with_timeout(command: &mut Command, what: &str) -> Result<(), CoreError> 
             return if status.success() {
                 Ok(())
             } else {
-                Err(CoreError::Internal(format!("{what} terminou com {status}")))
+                Err(CoreError::Internal(tr!(
+                    "{what} ended with {status}",
+                    "{what} terminou com {status}"
+                )))
             };
         }
         if started.elapsed() > USERADD_TIMEOUT {
             child.kill()?;
             child.wait()?;
-            return Err(CoreError::Internal(format!(
+            return Err(CoreError::Internal(tr!(
+                "{what} went over the time limit",
                 "{what} excedeu o tempo limite"
             )));
         }

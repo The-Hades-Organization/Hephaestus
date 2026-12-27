@@ -16,6 +16,7 @@ use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use hephaestus_core::actor::{Actor, PeerRole};
 use hephaestus_core::net::client_ip;
 
@@ -253,8 +254,14 @@ pub async fn auth_fail_guard(
 }
 
 pub(crate) fn too_many(wait: Duration) -> Response {
-    let mut response =
-        ApiError::new(ErrorCode::RateLimited, "pedidos demais; tente de novo").into_response();
+    let mut response = ApiError::new(
+        ErrorCode::RateLimited,
+        tr(
+            "too many requests; try again",
+            "pedidos demais; tente de novo",
+        ),
+    )
+    .into_response();
     let seconds = wait.as_secs().max(1).to_string();
     if let Ok(value) = HeaderValue::from_str(&seconds) {
         response.headers_mut().insert(RETRY_AFTER, value);

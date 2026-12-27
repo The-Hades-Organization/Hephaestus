@@ -1,6 +1,6 @@
 {% if let Some(rows) = rows %}
 <ul class="lista">
-{% for row in rows %}<li class="cert"><span class="mono">{{ row.host }}</span><span class="pill {{ row.pill_class }}"><i></i>{{ row.label }}</span><span class="mut">{% if row.not_after != "—" %}até {{ row.not_after }} · {{ row.issuer }}{% endif %}{% if !row.hint.is_empty() %} {{ row.hint }}{% endif %}</span></li>
+{% for row in rows %}<li class="cert"><span class="mono">{{ row.host }}</span><span class="pill {{ row.pill_class }}"><i></i>{{ row.label }}</span><span class="mut">{% if row.not_after != "—" %}{{ crate::tr!("until {} · {}", "até {} · {}", row.not_after, row.issuer) }}{% endif %}{% if !row.hint.is_empty() %} {{ row.hint }}{% endif %}</span></li>
 {% endfor %}</ul>
-{% else %}<p class="legend">Sem dados de certificado neste host.</p>
+{% else %}<p class="legend">{{ crate::tr("No certificate data on this host.", "Sem dados de certificado neste host.") }}</p>
 {% endif %}

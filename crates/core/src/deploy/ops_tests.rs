@@ -526,10 +526,10 @@ fn a_failing_health_check_rolls_back_to_the_previous_release() {
 fn a_probe_error_is_the_rollback_reason() {
     let fx = fixture();
     publish(&fx, "1");
-    fx.probe.push(Err("conexão recusada".to_string()));
+    fx.probe.push(Err("connection refused".to_string()));
     let report = publish(&fx, "2");
     assert_eq!(report.outcome, DeployOutcome::RolledBack);
-    assert_eq!(report.reason.as_deref(), Some("conexão recusada"));
+    assert_eq!(report.reason.as_deref(), Some("connection refused"));
 }
 
 #[test]
@@ -1664,7 +1664,7 @@ fn without_room_for_two_versions_the_deploy_restarts_and_says_why() {
     assert_eq!(report.outcome, DeployOutcome::Activated);
     assert_eq!(report.strategy, Some(DeployStrategy::Restart));
     let notice = report.notice.expect("aviso de memória");
-    assert!(notice.contains("memória"), "{notice}");
+    assert!(notice.contains("memory"), "{notice}");
     assert!(fx.caddy.ports.lock().unwrap().is_empty());
 }
 

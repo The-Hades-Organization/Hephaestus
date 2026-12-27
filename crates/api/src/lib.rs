@@ -15,6 +15,7 @@ mod domains;
 mod env;
 mod error;
 mod events;
+mod lang;
 mod logs;
 pub mod mcp;
 mod metrics;
@@ -56,6 +57,7 @@ pub use events::{
     DEFAULT_EVENTS_PAGE, EventKind, EventPage, EventSummary, EventSummaryRow, EventView,
     MAX_EVENTS_PAGE,
 };
+pub use lang::{Lang, lang, set_lang, tr};
 pub use logs::{LogLine, LogPage};
 pub use metrics::{HealthResult, MetricPoint, MetricsRange, MetricsSeries, MetricsSummary};
 pub use postgres::{BackupKind, BackupList, BackupView, DatabaseView, RestoreRequest, RestoreView};

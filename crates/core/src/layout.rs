@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::app::{AppName, Version};
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 pub const ENV_FILE_MODE: u32 = 0o600;
 const DIR_MODE: u32 = 0o755;
@@ -28,9 +29,10 @@ impl AppsRoot {
     /// Cria a raiz se não existir e a resolve. Falha cedo se o caminho não for absoluto.
     pub fn open(path: &Path) -> Result<Self, CoreError> {
         if !path.is_absolute() {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "the apps root must be an absolute path",
                 "a raiz dos apps deve ser um caminho absoluto",
-            ));
+            )));
         }
         fs::create_dir_all(path)?;
         Ok(Self(path.canonicalize()?))
@@ -108,7 +110,12 @@ impl AppLayout {
 /// Confere que `candidate` fica dentro de `root`: sem `..`, com o prefixo certo e, no trecho que já
 /// existe, sem escapar por symlink. `root` precisa ser canônica.
 pub fn contain(root: &Path, candidate: &Path) -> Result<PathBuf, CoreError> {
-    let escapes = || CoreError::invalid("caminho fora da raiz configurada");
+    let escapes = || {
+        CoreError::invalid(tr(
+            "path outside the configured root",
+            "caminho fora da raiz configurada",
+        ))
+    };
     if candidate
         .components()
         .any(|c| matches!(c, Component::ParentDir | Component::CurDir))

@@ -4,6 +4,7 @@
 use std::fmt::Write;
 
 use hephaestus_api::DECLARATIVE_FORMAT_VERSION;
+use hephaestus_api::tr;
 
 use super::AppState;
 
@@ -46,8 +47,12 @@ pub fn export(state: &AppState) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "# hephaestus.toml: estado de {} (segredos ficam fora)",
-        state.name
+        "{}",
+        tr!(
+            "# hephaestus.toml: state of {} (secrets are left out)",
+            "# hephaestus.toml: estado de {} (segredos ficam fora)",
+            state.name
+        )
     );
     let _ = writeln!(out, "version = {DECLARATIVE_FORMAT_VERSION}\n");
     let _ = writeln!(out, "[app]\nname = {}", quote(state.name.as_str()));
@@ -80,7 +85,11 @@ pub fn export(state: &AppState) -> String {
         None => {
             let _ = writeln!(
                 out,
-                "\n# [env] omitido: o token não tem a permissão app.env"
+                "{}",
+                tr!(
+                    "\n# [env] left out: the token does not have the app.env permission",
+                    "\n# [env] omitido: o token não tem a permissão app.env"
+                )
             );
         }
     }

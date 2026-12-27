@@ -3,6 +3,7 @@
 //! virarem um jeito de reescrever qualquer resposta (`Set-Cookie`, `Location`...).
 
 use hephaestus_api::ErrorCode;
+use hephaestus_api::tr;
 use serde_json::{Map, Value, json};
 
 use crate::app::Domain;
@@ -58,9 +59,14 @@ pub fn parse_name(name: &str) -> Result<String, CoreError> {
     } else {
         Err(CoreError::source(
             ErrorCode::HeaderNotAllowed,
-            "cabeçalho fora da lista permitida (Access-Control-Allow-*, Cache-Control, \
+            tr(
+                "header not on the allowed list (Access-Control-Allow-*, Cache-Control, \
              X-Frame-Options, Content-Security-Policy, Strict-Transport-Security, \
              Referrer-Policy, Permissions-Policy, X-Content-Type-Options)",
+                "cabeçalho fora da lista permitida (Access-Control-Allow-*, Cache-Control, \
+             X-Frame-Options, Content-Security-Policy, Strict-Transport-Security, \
+             Referrer-Policy, Permissions-Policy, X-Content-Type-Options)",
+            ),
         ))
     }
 }
@@ -73,7 +79,8 @@ pub fn parse_value(value: &str) -> Result<String, CoreError> {
     if value.is_empty() || value.len() > MAX_VALUE_LEN || !printable {
         return Err(CoreError::source(
             ErrorCode::HeaderValueInvalid,
-            format!(
+            tr!(
+                "header value: printable ASCII, no CR/LF, 1 to {MAX_VALUE_LEN} bytes",
                 "valor do cabeçalho: ASCII imprimível, sem CR/LF, de 1 a {MAX_VALUE_LEN} bytes"
             ),
         ));

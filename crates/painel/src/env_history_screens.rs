@@ -123,7 +123,7 @@ pub async fn version(
         can_restore: version != latest,
     };
     Ok(Html(page.render().map_err(|error| {
-        tracing::error!(error = %error, "falha ao montar a página de versão do env");
+        tracing::error!(error = %error, "could not build the env version page");
         PanelError::Internal
     })?))
 }

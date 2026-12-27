@@ -7,6 +7,7 @@ use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 const URL_MAX: usize = 512;
 const DEFAULT_PORT: u16 = 80;
@@ -25,7 +26,10 @@ pub struct LoopbackUrl {
 impl LoopbackUrl {
     pub fn parse(text: &str) -> Result<Self, CoreError> {
         let invalid = || {
-            CoreError::invalid("URL deve ser http://127.0.0.1, http://localhost ou http://[::1]")
+            CoreError::invalid(tr(
+                "the URL must be http://127.0.0.1, http://localhost or http://[::1]",
+                "URL deve ser http://127.0.0.1, http://localhost ou http://[::1]",
+            ))
         };
         if text.len() > URL_MAX || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return Err(invalid());
@@ -142,7 +146,12 @@ pub fn exchange(
 }
 
 fn read_capped(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec<u8>> {
-    let timed_out = || std::io::Error::new(std::io::ErrorKind::TimedOut, "tempo esgotado");
+    let timed_out = || {
+        std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            tr("timed out", tr("timed out", "tempo esgotado")),
+        )
+    };
     let mut raw = Vec::new();
     let mut chunk = [0_u8; READ_CHUNK];
     loop {
@@ -160,8 +169,12 @@ fn read_capped(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<Vec
 }
 
 fn parse_reply(raw: &[u8]) -> std::io::Result<HttpReply> {
-    let malformed =
-        || std::io::Error::new(std::io::ErrorKind::InvalidData, "resposta HTTP inválida");
+    let malformed = || {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            tr("invalid HTTP response", "resposta HTTP inválida"),
+        )
+    };
     let head_end = raw
         .windows(4)
         .position(|window| window == b"\r\n\r\n")
@@ -191,7 +204,7 @@ impl HealthProbe for HttpProbe {
     fn get(&self, url: &LoopbackUrl, timeout: Duration) -> Result<u16, String> {
         exchange(url, "GET", None, timeout)
             .map(|reply| reply.status)
-            .map_err(|error| format!("sem resposta ({})", error.kind()))
+            .map_err(|error| tr!("no answer ({})", "sem resposta ({})", error.kind()))
     }
 }
 

@@ -130,7 +130,7 @@ impl ReleaseSource for OneRelease {
         } else {
             Err(CoreError::source(
                 ErrorCode::ReleaseNotFound,
-                "release não encontrada",
+                "release not found",
             ))
         }
     }

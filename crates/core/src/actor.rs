@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 const MAX_LABEL: usize = 64;
 
@@ -100,7 +101,10 @@ impl Actor {
         if crate::deploy::github::valid_repo(repo) {
             Ok(Self::Github(repo.to_string()))
         } else {
-            Err(CoreError::invalid("nome de repositório inválido"))
+            Err(CoreError::invalid(tr(
+                "invalid repository name",
+                "nome de repositório inválido",
+            )))
         }
     }
 
@@ -108,7 +112,10 @@ impl Actor {
         if valid_label(label) {
             Ok(label.to_string())
         } else {
-            Err(CoreError::invalid("nome de ator inválido"))
+            Err(CoreError::invalid(tr(
+                "invalid actor name",
+                "nome de ator inválido",
+            )))
         }
     }
 
@@ -119,7 +126,7 @@ impl Actor {
             Some(("mcp", name)) => Self::mcp(name),
             Some(("github", repo)) => Self::github(repo),
             None if text == "system" => Ok(Self::System),
-            _ => Err(CoreError::invalid("ator desconhecido")),
+            _ => Err(CoreError::invalid(tr("unknown actor", "ator desconhecido"))),
         }
     }
 

@@ -8,6 +8,7 @@ use std::time::Duration;
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::Html;
+use hephaestus_api::tr;
 use hephaestus_api::{EventKind, EventView};
 use hephaestus_core::logs::Since;
 use hephaestus_core::manager::EventsQuery;
@@ -70,31 +71,91 @@ const fn look_of(
     }
 }
 
-pub const fn look(kind: EventKind) -> Look {
+pub fn look(kind: EventKind) -> Look {
     match kind {
         EventKind::Deploy => look_of("▲", "Deploy", Shape::TriUp, false, "ev-ok"),
-        EventKind::DeployFailed => look_of("△", "Deploy falhou", Shape::TriUp, true, "ev-bad"),
+        EventKind::DeployFailed => look_of(
+            "△",
+            tr("Deploy failed", "Deploy falhou"),
+            Shape::TriUp,
+            true,
+            "ev-bad",
+        ),
         EventKind::Rollback => look_of("▼", "Rollback", Shape::TriDown, false, "ev-warn"),
-        EventKind::Start => look_of("●", "Início", Shape::Circle, false, "ev-ok"),
-        EventKind::Stop => look_of("■", "Parada", Shape::Square, false, "ev-idle"),
-        EventKind::Restart => look_of("○", "Reinício", Shape::Circle, true, "ev-idle"),
-        EventKind::Crash => look_of("✕", "Queda", Shape::Cross, false, "ev-bad"),
-        EventKind::OomKill => look_of("◆", "Sem memória (OOM)", Shape::Diamond, false, "ev-bad"),
-        EventKind::HealthDown => look_of("▽", "Fora do ar", Shape::TriDown, true, "ev-bad"),
-        EventKind::HealthUp => look_of("◇", "Voltou ao ar", Shape::Diamond, true, "ev-ok"),
-        EventKind::EnvChanged => look_of("□", "Ambiente alterado", Shape::Square, true, "ev-idle"),
-        EventKind::RestartBurst => {
-            look_of("✚", "Reinícios em sequência", Shape::Plus, false, "ev-warn")
-        }
-        EventKind::DeployStaged => {
-            look_of("▭", "Release nova em teste", Shape::Dash, false, "ev-idle")
-        }
-        EventKind::DeploySwitched => look_of("›", "Rota trocada", Shape::Chevron, false, "ev-ok"),
-        EventKind::DeployDrained => {
-            look_of("¦", "Release antiga drenada", Shape::Pipe, false, "ev-idle")
-        }
+        EventKind::Start => look_of("●", tr("Start", "Início"), Shape::Circle, false, "ev-ok"),
+        EventKind::Stop => look_of(
+            "■",
+            tr("Stopped", "Parada"),
+            Shape::Square,
+            false,
+            "ev-idle",
+        ),
+        EventKind::Restart => look_of(
+            "○",
+            tr("Restart", "Reinício"),
+            Shape::Circle,
+            true,
+            "ev-idle",
+        ),
+        EventKind::Crash => look_of("✕", tr("Crash", "Queda"), Shape::Cross, false, "ev-bad"),
+        EventKind::OomKill => look_of(
+            "◆",
+            tr("Out of memory (OOM)", "Sem memória (OOM)"),
+            Shape::Diamond,
+            false,
+            "ev-bad",
+        ),
+        EventKind::HealthDown => look_of(
+            "▽",
+            tr("Down", "Fora do ar"),
+            Shape::TriDown,
+            true,
+            "ev-bad",
+        ),
+        EventKind::HealthUp => look_of(
+            "◇",
+            tr("Back up", "Voltou ao ar"),
+            Shape::Diamond,
+            true,
+            "ev-ok",
+        ),
+        EventKind::EnvChanged => look_of(
+            "□",
+            tr("Environment changed", "Ambiente alterado"),
+            Shape::Square,
+            true,
+            "ev-idle",
+        ),
+        EventKind::RestartBurst => look_of(
+            "✚",
+            tr("Restart loop", "Reinícios em sequência"),
+            Shape::Plus,
+            false,
+            "ev-warn",
+        ),
+        EventKind::DeployStaged => look_of(
+            "▭",
+            tr("New release under test", "Release nova em teste"),
+            Shape::Dash,
+            false,
+            "ev-idle",
+        ),
+        EventKind::DeploySwitched => look_of(
+            "›",
+            tr("Route switched", "Rota trocada"),
+            Shape::Chevron,
+            false,
+            "ev-ok",
+        ),
+        EventKind::DeployDrained => look_of(
+            "¦",
+            tr("Old release drained", "Release antiga drenada"),
+            Shape::Pipe,
+            false,
+            "ev-idle",
+        ),
         // O enum cresce; um tipo novo ainda aparece, sem forma própria.
-        _ => look_of("•", "Evento", Shape::Circle, true, "ev-idle"),
+        _ => look_of("•", tr("Event", "Evento"), Shape::Circle, true, "ev-idle"),
     }
 }
 
@@ -259,7 +320,7 @@ pub async fn events(
         next_before_id: next,
     };
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }

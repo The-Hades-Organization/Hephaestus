@@ -3,11 +3,14 @@ use hephaestus_api::ErrorCode;
 /// Falha ao falar com um par. A mensagem é curta e nunca leva o token nem a URL completa.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PeerError {
-    #[error("configuração de par inválida: {0}")]
+    #[error("{}", hephaestus_api::tr!("invalid peer configuration: {}", "configuração de par inválida: {}", .0))]
     Config(String),
-    #[error("par inalcançável: {0}")]
+    #[error("{}", hephaestus_api::tr!("peer unreachable: {}", "par inalcançável: {}", .0))]
     Unreachable(String),
-    #[error("tempo limite esgotado")]
+    #[error(
+        "{}",
+        hephaestus_api::tr("time limit reached", "tempo limite esgotado")
+    )]
     Timeout,
     /// O par respondeu com erro; `code` é o código estável do contrato, quando veio.
     #[error("{message}")]
@@ -16,7 +19,7 @@ pub enum PeerError {
         code: Option<ErrorCode>,
         message: String,
     },
-    #[error("resposta do par fora do contrato: {0}")]
+    #[error("{}", hephaestus_api::tr!("peer response outside the contract: {}", "resposta do par fora do contrato: {}", .0))]
     Protocol(String),
 }
 

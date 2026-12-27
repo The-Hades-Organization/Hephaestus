@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::app::{App, ObservedState};
 use crate::error::CoreError;
 use crate::layout::AppLayout;
+use hephaestus_api::tr;
 
 const UNIT_PREFIX: &str = "hephaestus-";
 const CGROUP_READ_CAP: u64 = 4096;
@@ -206,7 +207,10 @@ fn render(app: &App, layout: &AppLayout, with_database: bool, kind: &UnitKind<'_
     };
     let (description, port_lines) = match kind {
         UnitKind::Template => (
-            format!("Hephaestus app {name} (instância %i)"),
+            tr!(
+                "Hephaestus app {name} (instance %i)",
+                "Hephaestus app {name} (instância %i)"
+            ),
             format!(
                 "EnvironmentFile={app_dir}/{INSTANCE_ENV_DIR}/%i.env\n\
                  Environment=HEPHAESTUS_INSTANCE=%i\n"
@@ -437,7 +441,7 @@ mod tests {
         let layout = root.layout(&name).unwrap();
         let unit = render_template_unit(&app, &layout, false);
         for needle in [
-            "instância %i",
+            "instance %i",
             "/instances/%i.env\n",
             "MemoryMax=64M",
             "CPUQuota=50%",

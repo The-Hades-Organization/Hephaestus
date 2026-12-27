@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use hephaestus_api::tr;
 use hephaestus_api::{ChangeAction, DeployOption, DeployStrategy, FieldChange, PlanReport};
 
 use super::{AppState, Spec};
@@ -12,8 +13,13 @@ use crate::authz::{
 };
 use crate::error::CoreError;
 
-const NOTE_CREATE_ONLY: &str =
-    "só se define na criação do app; ainda não há operação para mudar num app existente";
+fn note_create_only() -> &'static str {
+    tr(
+        "only set when the app is created; there is no operation yet to change it on an \
+     existing app",
+        "só se define na criação do app; ainda não há operação para mudar num app existente",
+    )
+}
 
 /// A operação que o `apply` chama para uma mudança. A ordem das variantes é a ordem segura do
 /// `apply` (app → instâncias → banco → domínio → aliases → cabeçalhos → estratégia): ele ordena
@@ -196,7 +202,8 @@ pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreEr
             .filter_map(|(field, absent)| absent.then_some(field))
             .collect();
             if !missing.is_empty() {
-                return Err(CoreError::invalid(format!(
+                return Err(CoreError::invalid(tr!(
+                    "app {} does not exist; to create it, the file needs {}",
                     "o app {} não existe; para criá-lo o arquivo precisa de {}",
                     spec.name,
                     missing.join(", ")
@@ -224,7 +231,7 @@ pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreEr
         spec.port,
         current.map(|s| s.port),
         |_| create_only(current),
-        NOTE_CREATE_ONLY,
+        note_create_only(),
     );
     rows.scalar(
         "app.memory_max_mb",
@@ -245,7 +252,7 @@ pub fn diff(spec: &Spec, state: Option<&AppState>) -> Result<Vec<Change>, CoreEr
         spec.workdir_data,
         current.map(|s| s.workdir_data),
         |_| create_only(current),
-        NOTE_CREATE_ONLY,
+        note_create_only(),
     );
     instances(&mut rows, spec, current);
     database(&mut rows, spec, current);
@@ -318,7 +325,11 @@ fn database(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
         target,
     );
     if !wanted && exists {
-        rows.note("o banco existe e fica: o arquivo nunca remove banco (use o comando de remoção)");
+        rows.note(tr(
+            "the database exists and stays: the file never removes a database (use the \
+         remove command)",
+            "o banco existe e fica: o arquivo nunca remove banco (use o comando de remoção)",
+        ));
     }
 }
 
@@ -377,7 +388,7 @@ fn domains(rows: &mut Rows, spec: &Spec, current: Option<&AppState>) {
 fn show(value: &Option<String>) -> String {
     value
         .clone()
-        .unwrap_or_else(|| "(remover da resposta)".to_string())
+        .unwrap_or_else(|| tr("(remove from the response)", "(remover da resposta)").to_string())
 }
 
 /// Os cabeçalhos de um host listado no arquivo são exaustivos: regra que existe e não está no
@@ -469,21 +480,28 @@ pub fn env_warnings(spec: &Spec, current: Option<&AppState>) -> Vec<String> {
         return Vec::new();
     };
     let have = match current {
-        Some(state) => match &state.env_names {
-            Some(names) => Some(names),
-            None => {
-                return vec![
-                    "sem a permissão app.env não confiro as variáveis de env declaradas"
+        Some(state) => {
+            match &state.env_names {
+                Some(names) => Some(names),
+                None => {
+                    return vec![
+                    tr("without the app.env permission the declared env variables are not checked", "sem a permissão app.env não confiro as variáveis de env declaradas")
                         .to_string(),
                 ];
+                }
             }
-        },
+        }
         None => None,
     };
     expected
         .iter()
         .filter(|name| !have.is_some_and(|have| have.contains(*name)))
-        .map(|name| format!("variável de env declarada e ausente: {name}"))
+        .map(|name| {
+            tr!(
+                "env variable declared and missing: {name}",
+                "variável de env declarada e ausente: {name}"
+            )
+        })
         .collect()
 }
 

@@ -962,7 +962,7 @@ async fn rollback_is_audited_without_values_and_emits_an_env_changed_event() {
     assert!(!text.contains(SECRET_VALUE) && !text.contains(OTHER_VALUE));
     let events = get(&h, As::Root, "/v1/apps/loja/events").await;
     assert!(
-        events.body.to_string().contains("versão 1 restaurada"),
+        events.body.to_string().contains("version 1 restored"),
         "{:?}",
         events.body
     );

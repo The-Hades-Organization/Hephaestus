@@ -34,7 +34,7 @@ impl Manager {
         {
             Ok(config) => Some(config),
             Err(error) => {
-                tracing::warn!(app = %name, %error, "opções de deploy do banco ilegíveis; uso o arquivo");
+                tracing::warn!(app = %name, %error, "unreadable deploy options in the database; using the file");
                 Some(file)
             }
         }

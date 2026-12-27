@@ -1,5 +1,6 @@
 //! Saída humana dos comandos. Funções puras: recebem os tipos da API e devolvem texto.
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, AuditEntryView, AvailabilityReport, AvailabilityState, BackupView, DaemonStatus,
     DatabaseView, DeployOutcome, DeployReport, EffectView, EnvDiffView, EnvHistoryView,
@@ -21,7 +22,8 @@ fn dash(value: Option<&str>) -> &str {
 }
 
 pub fn status(health: &Health, me: &WhoAmI, daemon: Option<&DaemonStatus>) -> String {
-    let mut text = format!(
+    let mut text = tr!(
+        "daemon: {} (version {})\n{}",
         "daemon: {} (versão {})\n{}",
         health.status,
         health.version,
@@ -35,7 +37,8 @@ pub fn status(health: &Health, me: &WhoAmI, daemon: Option<&DaemonStatus>) -> St
 }
 
 fn daemon_block(daemon: &DaemonStatus) -> String {
-    let mut lines = vec![format!(
+    let mut lines = vec![tr!(
+        "up for: {} (pid {}, since {})",
         "no ar há: {} (pid {}, desde {})",
         uptime(daemon.uptime_secs),
         daemon.pid,
@@ -43,25 +46,39 @@ fn daemon_block(daemon: &DaemonStatus) -> String {
     )];
     if let Some(current) = &daemon.current {
         if let Some(rss) = current.rss_bytes {
-            lines.push(format!("memória do processo: {}", human_size(rss)));
+            lines.push(tr!(
+                "process memory: {}",
+                "memória do processo: {}",
+                human_size(rss)
+            ));
         }
         if let Some(cpu) = current.cpu_percent {
             lines.push(format!("CPU: {cpu:.1}%"));
         }
     }
     let peak = match (daemon.memory_peak_bytes, daemon.memory_limit_bytes) {
-        (Some(peak), Some(limit)) => format!(
+        (Some(peak), Some(limit)) => tr!(
+            "{} of {} ({:.0}%)",
             "{} de {} ({:.0}%)",
             human_size(peak),
             human_size(limit),
             daemon.peak_ratio.unwrap_or_default() * 100.0
         ),
-        (Some(peak), None) => format!("{} (sem teto)", human_size(peak)),
+        (Some(peak), None) => tr!("{} (no limit)", "{} (sem teto)", human_size(peak)),
         _ => "-".to_string(),
     };
-    lines.push(format!("pico de memória desde a subida: {peak}"));
+    lines.push(tr!(
+        "peak memory since startup: {peak}",
+        "pico de memória desde a subida: {peak}"
+    ));
     if daemon.peak_warning {
-        lines.push("AVISO: o pico passou de 80% do MemoryMax".to_string());
+        lines.push(
+            tr(
+                "WARNING: the peak went over 80% of MemoryMax",
+                "AVISO: o pico passou de 80% do MemoryMax",
+            )
+            .to_string(),
+        );
     }
     lines.join("\n")
 }
@@ -81,15 +98,17 @@ pub fn whoami(me: &WhoAmI) -> String {
     } else {
         me.roles.join(", ")
     };
-    format!(
+    tr!(
+        "actor: {}\ninterface: {}\nroles: {roles}",
         "ator: {}\ninterface: {}\npapéis: {roles}",
-        me.actor, me.interface
+        me.actor,
+        me.interface
     )
 }
 
 pub fn app_table(apps: &[AppView]) -> String {
     if apps.is_empty() {
-        return "nenhum app".to_string();
+        return tr("no apps", "nenhum app").to_string();
     }
     let rows: Vec<[String; 6]> = apps
         .iter()
@@ -105,7 +124,14 @@ pub fn app_table(apps: &[AppView]) -> String {
         })
         .collect();
     table(
-        ["NOME", "ESTADO", "DESEJADO", "INST.", "PORTA", "RELEASE"],
+        [
+            "NOME",
+            tr("STATE", "ESTADO"),
+            tr("DESIRED", "DESEJADO"),
+            "INST.",
+            tr("PORT", "PORTA"),
+            "RELEASE",
+        ],
         &rows,
     )
 }
@@ -142,11 +168,19 @@ fn instance_lines(app: &AppView) -> Vec<String> {
             ]
         })
         .collect();
-    let mut lines = vec![format!("instâncias: {}", instance_ratio(app))];
+    let mut lines = vec![tr!("instances: {}", "instâncias: {}", instance_ratio(app))];
     lines.extend(
-        table(["#", "PORTA", "ESTADO", "MEMÓRIA"], &rows)
-            .lines()
-            .map(|line| format!("  {line}")),
+        table(
+            [
+                "#",
+                tr("PORT", "PORTA"),
+                tr("STATE", "ESTADO"),
+                tr("MEMORY", "MEMÓRIA"),
+            ],
+            &rows,
+        )
+        .lines()
+        .map(|line| format!("  {line}")),
     );
     lines
 }
@@ -156,9 +190,9 @@ pub fn plan_report(report: &hephaestus_api::PlanReport) -> String {
         "app {} ({})",
         report.app,
         if report.app_exists {
-            "existe"
+            tr("exists", "existe")
         } else {
-            "será criado"
+            tr("will be created", "será criado")
         }
     )];
     let rows: Vec<[String; 4]> = report
@@ -175,21 +209,36 @@ pub fn plan_report(report: &hephaestus_api::PlanReport) -> String {
         })
         .collect();
     if rows.is_empty() {
-        lines.push("sem mudança".to_string());
+        lines.push(tr("no change", "sem mudança").to_string());
     } else {
-        lines.push(table(["AÇÃO", "CAMPO", "DE", "PARA"], &rows));
-        lines.push(format!(
+        lines.push(table(
+            [
+                tr("ACTION", "AÇÃO"),
+                tr("FIELD", "CAMPO"),
+                tr("FROM", "DE"),
+                tr("TO", "PARA"),
+            ],
+            &rows,
+        ));
+        lines.push(tr!(
+            "{} to apply, {} out of the API's reach, {} take something offline",
             "{} a aplicar, {} fora do alcance da API, {} tiram algo do ar",
-            report.pending, report.not_applicable, report.removals
+            report.pending,
+            report.not_applicable,
+            report.removals
         ));
     }
     for change in report.changes.iter().filter(|c| !c.applicable) {
         if let Some(note) = &change.note {
-            lines.push(format!("não aplicável: {}: {note}", change.field));
+            lines.push(tr!(
+                "not applicable: {}: {note}",
+                "não aplicável: {}: {note}",
+                change.field
+            ));
         }
     }
     for warning in &report.warnings {
-        lines.push(format!("aviso: {warning}"));
+        lines.push(tr!("warning: {warning}", "aviso: {warning}"));
     }
     lines.join("\n")
 }
@@ -198,10 +247,10 @@ pub fn apply_report(report: &hephaestus_api::ApplyReport) -> String {
     let mut lines = Vec::new();
     for step in &report.steps {
         let status = match step.status {
-            hephaestus_api::StepStatus::Applied => "aplicado",
-            hephaestus_api::StepStatus::Skipped => "pulado",
-            hephaestus_api::StepStatus::Failed => "falhou",
-            _ => "desconhecido",
+            hephaestus_api::StepStatus::Applied => tr("applied", "aplicado"),
+            hephaestus_api::StepStatus::Skipped => tr("skipped", "pulado"),
+            hephaestus_api::StepStatus::Failed => tr("failed", "falhou"),
+            _ => tr("unknown", "desconhecido"),
         };
         lines.push(match &step.detail {
             Some(detail) => format!("{status:<9} {}: {detail}", step.field),
@@ -209,17 +258,17 @@ pub fn apply_report(report: &hephaestus_api::ApplyReport) -> String {
         });
     }
     if lines.is_empty() {
-        lines.push("nada a aplicar".to_string());
+        lines.push(tr("nothing to apply", "nada a aplicar").to_string());
     }
     for warning in &report.plan.warnings {
-        lines.push(format!("aviso: {warning}"));
+        lines.push(tr!("warning: {warning}", "aviso: {warning}"));
     }
     lines.join("\n")
 }
 
 pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
     if list.headers.is_empty() {
-        return "nenhum cabeçalho".to_string();
+        return tr("no headers", "nenhum cabeçalho").to_string();
     }
     let rows: Vec<[String; 3]> = list
         .headers
@@ -228,19 +277,18 @@ pub fn header_list(list: &hephaestus_api::HeaderList) -> String {
             [
                 header.host.clone(),
                 header.name.clone(),
-                header
-                    .value
-                    .clone()
-                    .unwrap_or_else(|| "(removido da resposta)".to_string()),
+                header.value.clone().unwrap_or_else(|| {
+                    tr("(removed from the response)", "(removido da resposta)").to_string()
+                }),
             ]
         })
         .collect();
-    table(["HOST", "CABEÇALHO", "VALOR"], &rows)
+    table(["HOST", tr("HEADER", "CABEÇALHO"), "VALOR"], &rows)
 }
 
 pub fn domain_list(list: &hephaestus_api::DomainList) -> String {
     if list.domains.is_empty() {
-        return "nenhum domínio".to_string();
+        return tr("no domains", "nenhum domínio").to_string();
     }
     let rows: Vec<[String; 5]> = list
         .domains
@@ -257,24 +305,35 @@ pub fn domain_list(list: &hephaestus_api::DomainList) -> String {
         })
         .collect();
     table(
-        ["HOST", "APP", "CERTIFICADO", "VÁLIDO ATÉ", "EMISSOR"],
+        [
+            "HOST",
+            "APP",
+            tr("CERTIFICATE", "CERTIFICADO"),
+            tr("VALID UNTIL", "VÁLIDO ATÉ"),
+            tr("ISSUER", "EMISSOR"),
+        ],
         &rows,
     )
 }
 
 pub fn app_detail(app: &AppView) -> String {
     let mut lines = vec![
-        format!("nome: {}", app.name),
-        format!(
+        tr!("name: {}", "nome: {}", app.name),
+        tr!(
+            "state: {} (desired: {})",
             "estado: {} (desejado: {})",
             label(&app.observed_state),
             label(&app.desired_state)
         ),
-        format!("porta: {}", app.port),
-        format!("usuário: {}", app.linux_user),
-        format!("memória máx.: {} MB", app.memory_max_mb),
-        format!("CPU máx.: {}%", app.cpu_quota_percent),
-        format!("domínio: {}", dash(app.domain.as_deref())),
+        tr!("port: {}", "porta: {}", app.port),
+        tr!("user: {}", "usuário: {}", app.linux_user),
+        tr!(
+            "max memory: {} MB",
+            "memória máx.: {} MB",
+            app.memory_max_mb
+        ),
+        tr!("max CPU: {}%", "CPU máx.: {}%", app.cpu_quota_percent),
+        tr!("domain: {}", "domínio: {}", dash(app.domain.as_deref())),
         format!(
             "aliases: {}",
             dash(
@@ -284,10 +343,14 @@ pub fn app_detail(app: &AppView) -> String {
             )
         ),
         format!("release: {}", dash(app.current_release.as_deref())),
-        format!("criado em: {}", app.created_at),
+        tr!("created at: {}", "criado em: {}", app.created_at),
     ];
     if let Some(bytes) = app.memory_bytes {
-        lines.push(format!("memória em uso: {}", human_size(bytes)));
+        lines.push(tr!(
+            "memory in use: {}",
+            "memória em uso: {}",
+            human_size(bytes)
+        ));
     }
     lines.extend(instance_lines(app));
     lines.join("\n")
@@ -295,7 +358,7 @@ pub fn app_detail(app: &AppView) -> String {
 
 pub fn env_view(view: &EnvView) -> String {
     if view.vars.is_empty() {
-        return "nenhuma variável".to_string();
+        return tr("no variables", "nenhuma variável").to_string();
     }
     view.vars
         .iter()
@@ -321,9 +384,15 @@ fn name_changes(added: &[String], removed: &[String], changed: &[String]) -> Vec
 
 pub fn env_history(view: &EnvHistoryView) -> String {
     if view.versions.is_empty() {
-        return "nenhuma versão".to_string();
+        return tr("no versions", "nenhuma versão").to_string();
     }
-    let mut lines = vec!["VERSÃO  QUANDO  QUEM  VIA  ORIGEM  NOMES".to_string()];
+    let mut lines = vec![
+        tr(
+            "VERSION  WHEN  WHO  VIA  ORIGIN  NAMES",
+            "VERSÃO  QUANDO  QUEM  VIA  ORIGEM  NOMES",
+        )
+        .to_string(),
+    ];
     for version in &view.versions {
         let origin = match version.restored_from {
             Some(from) => format!("{} (v{from})", version.origin.as_str()),
@@ -340,7 +409,11 @@ pub fn env_history(view: &EnvHistoryView) -> String {
             dash(Some(names.as_str()).filter(|names| !names.is_empty())),
         ));
     }
-    lines.push(format!("retenção: últimas {} versões", view.retention));
+    lines.push(tr!(
+        "retention: last {} versions",
+        "retenção: últimas {} versões",
+        view.retention
+    ));
     lines.join("\n")
 }
 
@@ -348,16 +421,21 @@ pub fn env_diff(view: &EnvDiffView) -> String {
     let changes = name_changes(&view.added, &view.removed, &view.changed);
     let head = format!("v{} → v{}", view.from, view.to);
     if changes.is_empty() {
-        return format!("{head}: sem diferença de nomes ou valores");
+        return tr!(
+            "{head}: no difference in names or values",
+            "{head}: sem diferença de nomes ou valores"
+        );
     }
     format!("{head}\n{}", changes.join("\n"))
 }
 
 pub fn env_rollback(view: &EnvRollbackView) -> String {
     let changes = name_changes(&view.added, &view.removed, &view.changed);
-    let mut text = format!(
+    let mut text = tr!(
+        "env restored from version {}; new version {}",
         "env restaurado da versão {}; nova versão {}",
-        view.restored_from, view.version
+        view.restored_from,
+        view.version
     );
     if !changes.is_empty() {
         text.push('\n');
@@ -368,9 +446,15 @@ pub fn env_rollback(view: &EnvRollbackView) -> String {
 
 pub fn release_table(releases: &[ReleaseView]) -> String {
     if releases.is_empty() {
-        return "nenhuma release".to_string();
+        return tr("no releases", "nenhuma release").to_string();
     }
-    let mut lines = vec!["ATUAL  VERSÃO  ARQ  TAMANHO  CRIADA EM  POR".to_string()];
+    let mut lines = vec![
+        tr(
+            "CURRENT  VERSION  ARCH  SIZE  CREATED AT  BY",
+            "ATUAL  VERSÃO  ARQ  TAMANHO  CRIADA EM  POR",
+        )
+        .to_string(),
+    ];
     for release in releases {
         lines.push(format!(
             "{}  {}  {}  {} MB  {}  {}",
@@ -387,12 +471,16 @@ pub fn release_table(releases: &[ReleaseView]) -> String {
 
 pub fn remote_release_table(list: &RemoteReleaseList) -> String {
     if list.releases.is_empty() {
-        return format!("nenhuma release em {}", list.repo);
+        return tr!("no releases in {}", "nenhuma release em {}", list.repo);
     }
-    let mut lines = vec![format!("{}\nTAG  PUBLICADA  ASSET  INSTALADA", list.repo)];
+    let mut lines = vec![tr!(
+        "{}\nTAG  PUBLISHED  ASSET  INSTALLED",
+        "{}\nTAG  PUBLICADA  ASSET  INSTALADA",
+        list.repo
+    )];
     for release in &list.releases {
         let tag = if release.prerelease {
-            format!("{} (pré)", release.tag)
+            tr!("{} (pre)", "{} (pré)", release.tag)
         } else {
             release.tag.clone()
         };
@@ -403,8 +491,12 @@ pub fn remote_release_table(list: &RemoteReleaseList) -> String {
             release
                 .asset
                 .as_deref()
-                .unwrap_or("sem asset para este host"),
-            if release.installed { "sim" } else { "não" },
+                .unwrap_or(tr("no asset for this host", "sem asset para este host")),
+            if release.installed {
+                tr("yes", "sim")
+            } else {
+                tr("no", "não")
+            },
         ));
     }
     lines.join("\n")
@@ -412,41 +504,59 @@ pub fn remote_release_table(list: &RemoteReleaseList) -> String {
 
 pub fn deploy_report(report: &DeployReport) -> String {
     let mut lines = vec![match report.outcome {
-        DeployOutcome::Activated => format!("release {} ativa", report.release.version),
-        DeployOutcome::RolledBack => format!(
+        DeployOutcome::Activated => tr!(
+            "release {} active",
+            "release {} ativa",
+            report.release.version
+        ),
+        DeployOutcome::RolledBack => tr!(
+            "release {} did not come up; running: {}",
             "release {} não subiu; no ar: {}",
             report.release.version,
             dash(report.current.as_deref())
         ),
-        _ => format!("release {}: resultado desconhecido", report.release.version),
+        _ => tr!(
+            "release {}: unknown outcome",
+            "release {}: resultado desconhecido",
+            report.release.version
+        ),
     }];
-    lines.push(format!(
+    lines.push(tr!(
+        "health: {}",
         "saúde: {}",
-        if report.health_ok { "ok" } else { "falhou" }
+        if report.health_ok {
+            "ok"
+        } else {
+            tr("failed", "falhou")
+        }
     ));
     if let Some(strategy) = report.strategy {
-        lines.push(format!("estratégia: {}", strategy.as_str()));
+        lines.push(tr!("strategy: {}", "estratégia: {}", strategy.as_str()));
     }
     if let Some(notice) = &report.notice {
-        lines.push(format!("aviso: {notice}"));
+        lines.push(tr!("notice: {notice}", "aviso: {notice}"));
     }
     if let Some(reason) = &report.reason {
-        lines.push(format!("motivo: {reason}"));
+        lines.push(tr!("reason: {reason}", "motivo: {reason}"));
     }
     if let Some(drain) = &report.drain {
         lines.push(drain_line(drain));
     }
     if let Some(warning) = &report.migration_warning {
-        lines.push(format!("aviso de migração: {warning}"));
+        lines.push(tr!(
+            "migration warning: {warning}",
+            "aviso de migração: {warning}"
+        ));
     }
     if !report.migration_check.is_empty() {
-        lines.push(format!(
+        lines.push(tr!(
+            "migration check:\n{}",
             "checagem da migração:\n{}",
             report.migration_check.join("\n")
         ));
     }
     if let Some(output) = &report.migration_output {
-        lines.push(format!("migração:\n{output}"));
+        lines.push(tr!("migration:\n{output}", "migração:\n{output}"));
     }
     lines.join("\n")
 }
@@ -454,7 +564,8 @@ pub fn deploy_report(report: &DeployReport) -> String {
 /// Uma linha com as medidas da drenagem; `?` onde a contagem de conexões não pôde ser lida.
 pub fn drain_line(drain: &hephaestus_api::DrainReport) -> String {
     let count = |value: Option<u32>| value.map_or_else(|| "?".to_string(), |n| n.to_string());
-    format!(
+    tr!(
+        "drain: {} connections at the start, {} ms (limit {} ms), {} cut by the limit",
         "drenagem: {} conexões no início, {} ms (prazo {} ms), {} cortadas pelo prazo",
         count(drain.connections_at_start),
         drain.drained_ms,
@@ -466,11 +577,12 @@ pub fn drain_line(drain: &hephaestus_api::DrainReport) -> String {
 pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
     use hephaestus_api::StrategySource;
     let source = match view.source {
-        StrategySource::Chosen => "escolhida",
-        StrategySource::Config => "do arquivo de configuração",
-        _ => "padrão",
+        StrategySource::Chosen => tr("chosen", "escolhida"),
+        StrategySource::Config => tr("from the configuration file", "do arquivo de configuração"),
+        _ => tr("default", "padrão"),
     };
-    let mut text = format!(
+    let mut text = tr!(
+        "deploy strategy: {} ({source})",
         "estratégia de deploy: {} ({source})",
         view.strategy.as_str()
     );
@@ -478,10 +590,13 @@ pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
         .effective
         .filter(|effective| *effective != view.strategy)
     {
-        text.push_str(&format!(
+        text.push_str(&tr!(
+            "\nin effect today: {}, because {}",
             "\nvale hoje: {}, porque {}",
             effective.as_str(),
-            view.reason.as_deref().unwrap_or("uma condição não vale")
+            view.reason
+                .as_deref()
+                .unwrap_or(tr("one condition does not hold", "uma condição não vale"))
         ));
     }
     text
@@ -490,9 +605,9 @@ pub fn strategy_view(view: &hephaestus_api::DeployStrategyView) -> String {
 pub fn deploy_options_view(view: &hephaestus_api::DeployOptionsView) -> String {
     use hephaestus_api::StrategySource;
     let source = |source: StrategySource| match source {
-        StrategySource::Chosen => "escolhida",
-        StrategySource::Config => "do arquivo de configuração",
-        _ => "padrão",
+        StrategySource::Chosen => tr("chosen", "escolhida"),
+        StrategySource::Config => tr("from the configuration file", "do arquivo de configuração"),
+        _ => tr("default", "padrão"),
     };
     let github = match &view.github.value {
         Some(github) => format!(
@@ -501,22 +616,30 @@ pub fn deploy_options_view(view: &hephaestus_api::DeployOptionsView) -> String {
             github.asset_pattern,
             github.checksums_name.as_deref().unwrap_or("checksums.txt")
         ),
-        None => "não definida".to_string(),
+        None => tr("not set", "não definida").to_string(),
     };
     [
         format!(
             "health_url: {} ({})",
-            view.health_url.value.as_deref().unwrap_or("não definida"),
+            view.health_url
+                .value
+                .as_deref()
+                .unwrap_or(tr("not set", "não definida")),
             source(view.health_url.source)
         ),
         format!(
             "drain_secs: {} ({})",
             view.drain_secs
                 .value
-                .map_or("não definida".to_string(), |secs| secs.to_string()),
+                .map_or(tr("not set", "não definida").to_string(), |secs| secs
+                    .to_string()),
             source(view.drain_secs.source)
         ),
-        format!("fonte GitHub: {github} ({})", source(view.github.source)),
+        tr!(
+            "GitHub source: {github} ({})",
+            "fonte GitHub: {github} ({})",
+            source(view.github.source)
+        ),
     ]
     .join("\n")
 }
@@ -527,7 +650,7 @@ pub fn log_line(line: &LogLine) -> String {
 
 pub fn audit_table(entries: &[AuditEntryView]) -> String {
     if entries.is_empty() {
-        return "nenhum registro".to_string();
+        return tr("no records", "nenhum registro").to_string();
     }
     let rows: Vec<[String; 6]> = entries
         .iter()
@@ -543,16 +666,28 @@ pub fn audit_table(entries: &[AuditEntryView]) -> String {
         })
         .collect();
     table(
-        ["ID", "QUANDO", "ATOR", "OPERAÇÃO", "OBJETO", "RESULTADO"],
+        [
+            "ID",
+            tr("WHEN", "QUANDO"),
+            tr("ACTOR", "ATOR"),
+            tr("OPERATION", "OPERAÇÃO"),
+            tr("OBJECT", "OBJETO"),
+            tr("RESULT", "RESULTADO"),
+        ],
         &rows,
     )
 }
 
 pub fn verify(report: &VerifyReport) -> String {
     if report.ok {
-        return format!("trilha íntegra: {} registros conferidos", report.checked);
+        return tr!(
+            "intact trail: {} records checked",
+            "trilha íntegra: {} registros conferidos",
+            report.checked
+        );
     }
-    format!(
+    tr!(
+        "trail with a problem: {} at record {} ({} checked before it)",
         "trilha com problema: {} no registro {} ({} conferidos antes)",
         dash(report.reason.as_deref()),
         report
@@ -565,7 +700,7 @@ pub fn verify(report: &VerifyReport) -> String {
 pub fn grants(list: &GrantList) -> String {
     let mut lines = vec!["GRANTS".to_string()];
     if list.grants.is_empty() {
-        lines.push("  nenhum".to_string());
+        lines.push(tr("  none", "  nenhum").to_string());
     }
     for grant in &list.grants {
         let target = match &grant.target.id {
@@ -576,16 +711,17 @@ pub fn grants(list: &GrantList) -> String {
             EffectView::Allow => "allow",
             EffectView::Deny => "deny",
         };
-        lines.push(format!(
+        lines.push(tr!(
+            "  {}  {effect}  {}  {}  on {target}",
             "  {}  {effect}  {}  {}  em {target}",
             grant.id,
             subject(&grant.subject),
             grant.permission
         ));
     }
-    lines.push("PAPÉIS".to_string());
+    lines.push(tr("ROLES", "PAPÉIS").to_string());
     if list.assignments.is_empty() {
-        lines.push("  nenhum".to_string());
+        lines.push(tr("  none", "  nenhum").to_string());
     }
     for assignment in &list.assignments {
         lines.push(format!("  {}  {}", assignment.subject, assignment.role));
@@ -633,16 +769,17 @@ pub fn database_view(view: &DatabaseView) -> String {
         |backup| format!("{} ({})", backup.id, backup.created_at),
     );
     [
-        format!("banco: {}", view.name),
-        format!("papel: {}", view.role),
-        format!("tamanho: {}", human_size(view.size_bytes)),
-        format!("último backup: {last_backup}"),
+        tr!("database: {}", "banco: {}", view.name),
+        tr!("role: {}", "papel: {}", view.role),
+        tr!("size: {}", "tamanho: {}", human_size(view.size_bytes)),
+        tr!("last backup: {last_backup}", "último backup: {last_backup}"),
     ]
     .join("\n")
 }
 
 pub fn backup_view(backup: &BackupView) -> String {
-    format!(
+    tr!(
+        "backup {} ({}, {}) at {}",
         "backup {} ({}, {}) em {}",
         backup.id,
         label(&backup.kind),
@@ -653,7 +790,7 @@ pub fn backup_view(backup: &BackupView) -> String {
 
 pub fn backup_table(backups: &[BackupView]) -> String {
     if backups.is_empty() {
-        return "nenhum backup".to_string();
+        return tr("no backups", "nenhum backup").to_string();
     }
     let rows: Vec<[String; 4]> = backups
         .iter()
@@ -666,27 +803,47 @@ pub fn backup_table(backups: &[BackupView]) -> String {
             ]
         })
         .collect();
-    table(["ID", "TIPO", "TAMANHO", "CRIADO EM"], &rows)
+    table(
+        [
+            "ID",
+            tr("KIND", "TIPO"),
+            tr("SIZE", "TAMANHO"),
+            tr("CREATED AT", "CRIADO EM"),
+        ],
+        &rows,
+    )
 }
 
 pub fn remove_report(report: &RemoveAppReport) -> String {
-    let mut lines = vec![format!("removido: {}", report.name)];
+    let mut lines = vec![tr!("removed: {}", "removido: {}", report.name)];
     if report.database_dropped {
-        lines.push("banco: removido".to_string());
+        lines.push(tr("database: removed", "banco: removido").to_string());
         if let Some(backup) = &report.final_backup {
-            lines.push(format!("backup final: {backup}"));
+            lines.push(tr!("final backup: {backup}", "backup final: {backup}"));
         }
     } else {
-        lines.push("banco: mantido".to_string());
+        lines.push(tr("database: kept", "banco: mantido").to_string());
     }
     lines.join("\n")
 }
 
 pub fn restore_view(view: &RestoreView) -> String {
     [
-        format!("restaurado: {}", view.restored_backup),
-        format!("backup de segurança: {}", view.safety_backup),
-        format!("saúde: {}", if view.healthy { "ok" } else { "falhou" }),
+        tr!("restored: {}", "restaurado: {}", view.restored_backup),
+        tr!(
+            "safety backup: {}",
+            "backup de segurança: {}",
+            view.safety_backup
+        ),
+        tr!(
+            "health: {}",
+            "saúde: {}",
+            if view.healthy {
+                "ok"
+            } else {
+                tr("failed", "falhou")
+            }
+        ),
     ]
     .join("\n")
 }
@@ -704,17 +861,17 @@ fn human_size(bytes: u64) -> String {
     }
     if bytes < 10 * MB {
         let tenths = bytes * 10 / MB;
-        return format!("{},{} MB", tenths / 10, tenths % 10);
+        return tr!("{}.{} MB", "{},{} MB", tenths / 10, tenths % 10);
     }
     format!("{} MB", bytes / MB)
 }
 
 fn state_label(state: AvailabilityState) -> &'static str {
     match state {
-        AvailabilityState::Healthy => "saudável",
-        AvailabilityState::Unhealthy => "fora do ar",
-        AvailabilityState::Stopped => "parada",
-        _ => "sem checagem",
+        AvailabilityState::Healthy => tr("healthy", "saudável"),
+        AvailabilityState::Unhealthy => tr("down", "fora do ar"),
+        AvailabilityState::Stopped => tr("stopped", "parada"),
+        _ => tr("no checks", "sem checagem"),
     }
 }
 
@@ -734,7 +891,7 @@ fn duration(secs: u64) -> String {
 /// Linha do tempo: um evento por linha, do mais novo para o mais antigo.
 pub fn events(page: &EventPage, with_app: bool) -> String {
     if page.events.is_empty() {
-        return "nenhum evento no período".to_string();
+        return tr("no events in the period", "nenhum evento no período").to_string();
     }
     let mut out = String::new();
     for event in &page.events {
@@ -755,7 +912,9 @@ pub fn events(page: &EventPage, with_app: bool) -> String {
         out.push('\n');
     }
     if let Some(next) = page.next_before_id {
-        out.push_str(&format!(
+        out.push_str(&tr!(
+            "there are more events: use a larger --limit or narrow it with --since (next id: \
+             {next})",
             "há mais eventos: use --limit maior ou estreite com --since (próximo id: {next})"
         ));
     }
@@ -766,33 +925,35 @@ pub fn events(page: &EventPage, with_app: bool) -> String {
 pub fn availability(report: &AvailabilityReport) -> String {
     let mut out = format!("{}: {}", report.app, state_label(report.state));
     if let Some(since) = &report.since {
-        out.push_str(&format!(" desde {since}"));
+        out.push_str(&tr!(" since {since}", " desde {since}"));
     }
     if let Some(detail) = &report.detail {
         out.push_str(&format!(" ({detail})"));
     }
-    out.push_str(&format!(
+    out.push_str(&tr!(
+        "\nlast check: {}",
         "\núltima checagem: {}",
         dash(report.last_check_at.as_deref())
     ));
     if let Some(latency) = report.latency_ms {
         out.push_str(&format!(" ({latency} ms)"));
     }
-    out.push_str(&format!(
+    out.push_str(&tr!(
+        "\navailability: 24h {}  7d {}  30d {}",
         "\ndisponibilidade: 24h {}  7d {}  30d {}",
         percent(report.availability.last_24h),
         percent(report.availability.last_7d),
         percent(report.availability.last_30d)
     ));
     if report.incidents.is_empty() {
-        out.push_str("\nincidentes: nenhum");
+        out.push_str(tr("\nincidents: none", "\nincidentes: nenhum"));
     } else {
-        out.push_str("\nincidentes:");
+        out.push_str(tr("\nincidents:", "\nincidentes:"));
         for incident in &report.incidents {
-            let end = incident
-                .ended_at
-                .as_deref()
-                .map_or_else(|| "em aberto".to_string(), |at| format!("até {at}"));
+            let end = incident.ended_at.as_deref().map_or_else(
+                || tr("ongoing", "em aberto").to_string(),
+                |at| tr!("until {at}", "até {at}"),
+            );
             out.push_str(&format!(
                 "\n  {} {end} ({}) {}",
                 incident.started_at,
@@ -820,14 +981,14 @@ mod tests {
         };
         assert_eq!(
             drain_line(&measured),
-            "drenagem: 4 conexões no início, 1200 ms (prazo 30000 ms), 0 cortadas pelo prazo"
+            "drain: 4 connections at the start, 1200 ms (limit 30000 ms), 0 cut by the limit"
         );
         let unmeasured = hephaestus_api::DrainReport {
             connections_at_start: None,
             connections_cut: None,
             ..measured
         };
-        assert!(drain_line(&unmeasured).contains("? conexões no início"));
+        assert!(drain_line(&unmeasured).contains("? connections at the start"));
         assert!(drain_line(&unmeasured).contains("? cortadas"));
     }
 
@@ -842,15 +1003,15 @@ mod tests {
         };
         assert_eq!(
             strategy_view(&view(DeployStrategy::BlueGreen, StrategySource::Chosen)),
-            "estratégia de deploy: blue_green (escolhida)"
+            "deploy strategy: blue_green (chosen)"
         );
         assert_eq!(
             strategy_view(&view(DeployStrategy::Restart, StrategySource::Config)),
-            "estratégia de deploy: restart (do arquivo de configuração)"
+            "deploy strategy: restart (from the configuration file)"
         );
         assert_eq!(
             strategy_view(&view(DeployStrategy::Restart, StrategySource::Default)),
-            "estratégia de deploy: restart (padrão)"
+            "deploy strategy: restart (default)"
         );
     }
 
@@ -896,14 +1057,14 @@ mod tests {
     fn status_shows_uptime_peak_and_the_warning_only_when_set() {
         let (health, me) = health_and_me();
         let calm = status(&health, &me, Some(&daemon(20 * 1024 * 1024, 0.31, false)));
-        assert!(calm.contains("no ar há: 1 d 1 h"), "{calm}");
+        assert!(calm.contains("up for: 1 d 1 h"), "{calm}");
         assert!(
-            calm.contains("pico de memória desde a subida: 20 MB de 64 MB (31%)"),
+            calm.contains("peak memory since startup: 20 MB of 64 MB (31%)"),
             "{calm}"
         );
-        assert!(!calm.contains("AVISO"));
+        assert!(!calm.contains("WARNING"));
         let hot = status(&health, &me, Some(&daemon(60 * 1024 * 1024, 0.94, true)));
-        assert!(hot.contains("AVISO"), "{hot}");
+        assert!(hot.contains("WARNING"), "{hot}");
     }
 
     fn app(name: &str, release: Option<&str>) -> AppView {
@@ -934,13 +1095,10 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(
             lines[0],
-            "NOME         ESTADO  DESEJADO  INST.  PORTA  RELEASE"
+            "NAME         STATE   DESIRED  INST.  PORT  RELEASE"
         );
-        assert_eq!(
-            lines[1],
-            "blog         failed  running   0/1    8080   1.2.0"
-        );
-        assert_eq!(lines[2], "api-gateway  failed  running   0/1    8080   -");
+        assert_eq!(lines[1], "blog         failed  running  0/1    8080  1.2.0");
+        assert_eq!(lines[2], "api-gateway  failed  running  0/1    8080  -");
     }
 
     fn instance(index: u8, state: ObservedState) -> hephaestus_api::InstanceView {
@@ -969,21 +1127,21 @@ mod tests {
     #[test]
     fn app_detail_lists_instances_only_when_there_are_several() {
         let mut scaled = app("blog", None);
-        assert!(!app_detail(&scaled).contains("instâncias"));
+        assert!(!app_detail(&scaled).contains("instances"));
         scaled.instances = vec![
             instance(0, ObservedState::Running),
             instance(1, ObservedState::Failed),
         ];
         let text = app_detail(&scaled);
-        assert!(text.contains("instâncias: 1/2"), "{text}");
+        assert!(text.contains("instances: 1/2"), "{text}");
         assert!(text.contains("20001"), "{text}");
     }
 
     #[test]
     fn empty_collections_say_so() {
-        assert_eq!(app_table(&[]), "nenhum app");
-        assert_eq!(audit_table(&[]), "nenhum registro");
-        assert_eq!(env_view(&EnvView { vars: vec![] }), "nenhuma variável");
+        assert_eq!(app_table(&[]), "no apps");
+        assert_eq!(audit_table(&[]), "no records");
+        assert_eq!(env_view(&EnvView { vars: vec![] }), "no variables");
     }
 
     #[test]
@@ -1005,7 +1163,7 @@ mod tests {
             first_bad_id: None,
             reason: None,
         };
-        assert_eq!(verify(&ok), "trilha íntegra: 12 registros conferidos");
+        assert_eq!(verify(&ok), "intact trail: 12 records checked");
         let bad = VerifyReport {
             ok: false,
             checked: 3,
@@ -1014,7 +1172,7 @@ mod tests {
         };
         assert_eq!(
             verify(&bad),
-            "trilha com problema: tampered no registro 4 (3 conferidos antes)"
+            "trail with a problem: tampered at record 4 (3 checked before it)"
         );
     }
 
@@ -1037,10 +1195,10 @@ mod tests {
         };
         let text = grants(&list);
         assert!(
-            text.contains("g1  deny  role:operator  app.manage  em app:blog"),
+            text.contains("g1  deny  role:operator  app.manage  on app:blog"),
             "{text}"
         );
-        assert!(text.ends_with("PAPÉIS\n  nenhum"), "{text}");
+        assert!(text.ends_with("ROLES\n  none"), "{text}");
     }
 
     #[test]
@@ -1050,9 +1208,9 @@ mod tests {
         assert_eq!(human_size(1024), "1 KB");
         assert_eq!(human_size(266_240), "260 KB");
         assert_eq!(human_size(1024 * 1024 - 1), "1023 KB");
-        assert_eq!(human_size(1024 * 1024), "1,0 MB");
-        assert_eq!(human_size(3 * 1024 * 1024 + 600 * 1024), "3,5 MB");
-        assert_eq!(human_size(10 * 1024 * 1024 - 1), "9,9 MB");
+        assert_eq!(human_size(1024 * 1024), "1.0 MB");
+        assert_eq!(human_size(3 * 1024 * 1024 + 600 * 1024), "3.5 MB");
+        assert_eq!(human_size(10 * 1024 * 1024 - 1), "9.9 MB");
         assert_eq!(human_size(10 * 1024 * 1024), "10 MB");
         assert_eq!(human_size(300 * 1024 * 1024), "300 MB");
     }
@@ -1084,10 +1242,10 @@ mod tests {
     #[test]
     fn availability_shows_state_windows_and_no_incidents() {
         let text = availability(&report(AvailabilityState::Healthy));
-        assert!(text.starts_with("loja: saudável desde 2026-03-10T10:00:00Z"));
+        assert!(text.starts_with("loja: healthy since 2026-03-10T10:00:00Z"));
         assert!(text.contains("24h 99.50%  7d -  30d 100.00%"));
         assert!(text.contains("(12 ms)"));
-        assert!(text.ends_with("incidentes: nenhum"));
+        assert!(text.ends_with("incidents: none"));
     }
 
     #[test]
@@ -1108,9 +1266,9 @@ mod tests {
             },
         ];
         let text = availability(&view);
-        assert!(text.starts_with("loja: fora do ar"));
-        assert!(text.contains("a em aberto (1min) status 503"));
-        assert!(text.contains("b até c (2h01min)"));
+        assert!(text.starts_with("loja: down"));
+        assert!(text.contains("a ongoing (1min) status 503"));
+        assert!(text.contains("b until c (2h01min)"));
     }
 
     #[test]
@@ -1132,7 +1290,7 @@ mod tests {
         let text = env_history(&view);
         assert!(text.contains("rollback (v2)"), "{text}");
         assert!(text.contains("+ A; ~ B, C"), "{text}");
-        assert!(text.ends_with("retenção: últimas 50 versões"), "{text}");
+        assert!(text.ends_with("retention: last 50 versions"), "{text}");
     }
 
     #[test]
@@ -1144,10 +1302,7 @@ mod tests {
             removed: Vec::new(),
             changed: Vec::new(),
         };
-        assert_eq!(
-            env_diff(&view),
-            "v1 → v2: sem diferença de nomes ou valores"
-        );
+        assert_eq!(env_diff(&view), "v1 → v2: no difference in names or values");
     }
 
     #[test]

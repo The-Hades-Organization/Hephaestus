@@ -3,6 +3,7 @@
 //! da app cujo segredo assinou o corpo (o segredo é a credencial, o repo configurado é o escopo).
 
 use hephaestus_api::DeployReport;
+use hephaestus_api::tr;
 use rusqlite::params;
 use strig::Effect;
 
@@ -66,7 +67,10 @@ impl Manager {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !valid {
-            return Err(CoreError::invalid("X-GitHub-Delivery inválido"));
+            return Err(CoreError::invalid(tr(
+                "invalid X-GitHub-Delivery",
+                "X-GitHub-Delivery inválido",
+            )));
         }
         let now = now_ms(&self.clock)?;
         self.db.with(|conn| {

@@ -595,7 +595,7 @@ async fn fleet_lists_apps_and_shows_the_empty_state() {
     let h = default_harness();
     let cookie = session(&h, "ana").await;
     let empty = get(&h, Some(&cookie), "/").await;
-    assert!(empty.body.contains("Nenhum app ainda"));
+    assert!(empty.body.contains("No apps yet"));
     create_app(&h, "loja", 3001);
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("loja"));
@@ -608,7 +608,7 @@ async fn metrics_page_shows_the_empty_state_and_rejects_a_bad_range() {
     let cookie = session(&h, "ana").await;
     let page = get(&h, Some(&cookie), "/apps/loja/metricas?range=24h").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Ainda não há amostras"));
+    assert!(page.body.contains("There are no samples"));
     let bad = get(&h, Some(&cookie), "/apps/loja/metricas?range=1y").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
 }
@@ -620,13 +620,13 @@ async fn health_tab_shows_state_with_label_and_glyph_and_rejects_a_bad_range() {
     let cookie = session(&h, "ana").await;
     let page = get(&h, Some(&cookie), "/apps/loja/saude?range=7d").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Sem checagem"));
-    assert!(page.body.contains("Ainda não há checagens"));
-    assert!(page.body.contains("Nenhum incidente"));
+    assert!(page.body.contains("No checks"));
+    assert!(page.body.contains("There are no checks"));
+    assert!(page.body.contains("No incidents"));
     let bad = get(&h, Some(&cookie), "/apps/loja/saude?range=1y").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     let fleet = get(&h, Some(&cookie), "/").await;
-    assert!(fleet.body.contains("Sem checagem"));
+    assert!(fleet.body.contains("No checks"));
 }
 
 #[tokio::test]
@@ -712,7 +712,7 @@ async fn env_screen_lists_names_with_redacted_values_and_edits_through_the_manag
     assert_eq!(page.status, StatusCode::OK);
     assert!(page.body.contains("API_KEY"), "{}", page.body);
     assert!(!page.body.contains("segredo-123"));
-    assert!(!page.body.contains("Indisponível nesta versão"));
+    assert!(!page.body.contains("Unavailable in this version"));
     let unset = post_form(&h, &cookie, &csrf, env, "op=unset&name=API_KEY").await;
     assert!(unset.status.is_success() || unset.status.is_redirection());
     let page = get(&h, Some(&cookie), env).await;
@@ -751,7 +751,7 @@ async fn logs_page_and_stream_read_through_the_manager() {
     let cookie = session(&h, "ana").await;
     let page = get(&h, Some(&cookie), "/apps/loja/logs").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(!page.body.contains("Indisponível nesta versão"));
+    assert!(!page.body.contains("Unavailable in this version"));
     let response = h
         .app
         .clone()
@@ -928,7 +928,7 @@ async fn releases_screen_reads_through_the_manager() {
     let cookie = session(&h, "ana").await;
     let page = get(&h, Some(&cookie), "/apps/loja/releases").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Nenhuma release instalada"));
+    assert!(page.body.contains("No releases installed"));
 }
 
 #[tokio::test]
@@ -1042,7 +1042,7 @@ async fn fleet_shows_the_focus_and_the_audit_trail() {
     create_app(&h, "loja", 3001);
     let cookie = session(&h, "ana").await;
     let fleet = get(&h, Some(&cookie), "/").await;
-    assert!(fleet.body.contains("Trilha de auditoria"), "{}", fleet.body);
+    assert!(fleet.body.contains("Audit trail"), "{}", fleet.body);
 }
 
 /// Sobe o painel numa porta local para conferir o visual no navegador:
@@ -1096,12 +1096,12 @@ async fn demo_mode_shows_the_health_tab_with_an_incident() {
     let cookie = session(&h, "ana").await;
     let page = get(&h, Some(&cookie), "/apps/api-rust/saude").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Fora do ar"), "{}", page.body);
+    assert!(page.body.contains("Down"), "{}", page.body);
     assert!(page.body.contains("ConnectionRefused"));
-    assert!(page.body.contains("em andamento"));
+    assert!(page.body.contains("ongoing"));
     let fleet = get(&h, Some(&cookie), "/").await;
-    assert!(fleet.body.contains("Fora do ar") && fleet.body.contains("Saudável"));
-    assert!(fleet.body.contains("Parada"));
+    assert!(fleet.body.contains("Down") && fleet.body.contains("Healthy"));
+    assert!(fleet.body.contains("Stopped"));
     let unknown = get(&h, Some(&cookie), "/apps/nao-existe/saude").await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 }
@@ -1112,28 +1112,28 @@ async fn demo_mode_serves_sample_data_read_only() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     let fleet = get(&h, Some(&cookie), "/").await;
-    assert!(fleet.body.contains("dados de exemplo"), "{}", fleet.body);
+    assert!(fleet.body.contains("example data"), "{}", fleet.body);
     assert!(fleet.body.contains("api-rust"), "{}", fleet.body);
     assert!(
-        fleet.body.contains("Memória nas últimas 24 horas"),
+        fleet.body.contains("Memory over the last 24 hours"),
         "a linha da Frota traz a sparkline com nome acessível"
     );
     assert!(
-        fleet.body.contains("Falhou"),
+        fleet.body.contains("Failed"),
         "falha e parada são estados distintos"
     );
     assert!(
-        fleet.body.contains("1 falhou") && fleet.body.contains("1 parada"),
+        fleet.body.contains("1 failed") && fleet.body.contains("1 stopped"),
         "o resumo do topo usa as mesmas palavras do selo: {}",
         fleet.body
     );
-    assert!(!fleet.body.contains("api-rust parada"));
+    assert!(!fleet.body.contains("api-rust stopped"));
     for part in [
-        "Memória (24 h)",
-        "Todas 6",
-        "Com problema 2",
-        "Paradas 1",
-        "Nova app",
+        "Memory (24 h)",
+        "All 6",
+        "With a problem 2",
+        "Stopped 1",
+        "New app",
         "41 MB",
     ] {
         assert!(fleet.body.contains(part), "falta {part} na Frota");
@@ -1142,7 +1142,7 @@ async fn demo_mode_serves_sample_data_read_only() {
     assert!(stopped.body.contains("assessor") && !stopped.body.contains("vps-a"));
     let act = post(&h, &cookie, Some(&csrf), "/apps/api-rust/restart").await;
     assert!(
-        act.body.contains("modo demonstração"),
+        act.body.contains("demo mode"),
         "{} {}",
         act.status,
         act.body
@@ -1167,7 +1167,7 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
         (
             "/sistema",
             "href=\"/sistema\" aria-current=\"page\"",
-            "Serviços de apoio",
+            "Supporting services",
         ),
     ] {
         let page = get(&h, Some(&cookie), path).await;
@@ -1177,7 +1177,7 @@ async fn global_screens_show_demo_data_and_mark_their_own_nav_item() {
     }
     let banks = get(&h, Some(&cookie), "/bancos").await;
     assert!(
-        banks.body.contains("nenhum backup"),
+        banks.body.contains("no backups"),
         "banco sem backup é dito, não escondido"
     );
 }
@@ -1188,12 +1188,12 @@ async fn system_screen_shows_the_daemon_series_only_with_system_read() {
     let reader = session(&h, "leo").await;
     let page = get(&h, Some(&reader), "/sistema?range=24h").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("No ar há"), "{}", page.body);
+    assert!(page.body.contains("Up for"), "{}", page.body);
     assert!(page.body.contains("href=\"?range=7d\""));
     let none = session(&h, "sem-papel").await;
     let page = get(&h, Some(&none), "/sistema").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(!page.body.contains("No ar há"));
+    assert!(!page.body.contains("Up for"));
     assert!(!page.body.contains("href=\"?range=7d\""));
     let bad = get(&h, Some(&reader), "/sistema?range=30d").await;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
@@ -1214,7 +1214,7 @@ async fn header_shows_the_host_and_no_demo_mark_by_default() {
     let cookie = session(&h, "ana").await;
     let fleet = get(&h, Some(&cookie), "/").await;
     assert!(fleet.body.contains("RAM "), "{}", fleet.body);
-    assert!(!fleet.body.contains("dados de exemplo"));
+    assert!(!fleet.body.contains("example data"));
 }
 
 #[tokio::test]
@@ -1291,7 +1291,7 @@ async fn database_tab_renders_and_hides_apps_the_user_cannot_read() {
     let admin = session(&h, "adm").await;
     let page = get(&h, Some(&admin), "/apps/loja/banco").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Banco"));
+    assert!(page.body.contains("Database"));
     let stranger = session(&h, "sem-papel").await;
     assert_eq!(
         get(&h, Some(&stranger), "/apps/loja/banco").await.status,
@@ -1340,7 +1340,7 @@ async fn demo_mode_lists_the_header_rules_but_refuses_to_change_them() {
     let csrf = csrf_of(&h, &cookie).await;
     let page = get(&h, Some(&cookie), "/apps/vps-a").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Cabeçalhos de resposta"));
+    assert!(page.body.contains("Response headers"));
     assert!(page.body.contains("access-control-allow-origin"));
     let form = "host=vps-a.example.com&name=Cache-Control&value=no-store";
     let reply = post_form(&h, &cookie, &csrf, "/apps/vps-a/headers", form).await;
@@ -1354,7 +1354,7 @@ async fn demo_mode_shows_the_database_tab_but_refuses_every_new_action() {
     let csrf = csrf_of(&h, &cookie).await;
     let page = get(&h, Some(&cookie), "/apps/vps-a/banco").await;
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
-    assert!(page.body.contains("Restaurar"));
+    assert!(page.body.contains("Restore"));
     let backup = post_form(&h, &cookie, &csrf, "/apps/vps-a/banco/backup", "").await;
     assert_eq!(backup.status, StatusCode::NOT_IMPLEMENTED);
     let removed = post_form(&h, &cookie, &csrf, "/apps/vps-a/remover", "confirm=vps-a").await;
@@ -1381,7 +1381,7 @@ async fn env_versions_list_names_only_and_the_version_page_diffs_without_values(
     set_env(&h, &cookie, &csrf, "op=set&name=OUTRA&value=segredo-ccc").await;
     let page = get(&h, Some(&cookie), "/apps/loja/env").await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("Versões"), "{}", page.body);
+    assert!(page.body.contains("Versions"), "{}", page.body);
     assert!(
         page.body.contains("/apps/loja/env/versoes/1"),
         "{}",
@@ -1480,7 +1480,7 @@ async fn env_history_in_demo_mode_is_read_only() {
     let csrf = csrf_of(&h, &cookie).await;
     let list = get(&h, Some(&cookie), "/apps/api-rust/env").await;
     assert_eq!(list.status, StatusCode::OK, "{}", list.body);
-    assert!(list.body.contains("Versões"), "{}", list.body);
+    assert!(list.body.contains("Versions"), "{}", list.body);
     let back = post_form(
         &h,
         &cookie,
@@ -1549,7 +1549,7 @@ async fn hosts_page_lists_a_reachable_peer_and_an_unreachable_one_without_failin
         page.body
     );
     assert!(
-        page.body.contains("beta") && page.body.contains("Indisponível"),
+        page.body.contains("beta") && page.body.contains("Unavailable"),
         "{}",
         page.body
     );
@@ -1705,7 +1705,7 @@ async fn deploy_strategy_section_saves_through_the_manager() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     let page = get(&h, Some(&cookie), "/apps/loja").await;
-    assert!(page.body.contains("Estratégia de deploy"), "{}", page.body);
+    assert!(page.body.contains("Deploy strategy"), "{}", page.body);
     let saved = post_form(
         &h,
         &cookie,
@@ -1720,7 +1720,7 @@ async fn deploy_strategy_section_saves_through_the_manager() {
         saved.body
     );
     let page = get(&h, Some(&cookie), "/apps/loja").await;
-    assert!(page.body.contains("escolhida aqui"), "{}", page.body);
+    assert!(page.body.contains("chosen here"), "{}", page.body);
     let back = post_form(
         &h,
         &cookie,
@@ -1731,7 +1731,7 @@ async fn deploy_strategy_section_saves_through_the_manager() {
     .await;
     assert!(back.status.is_success() || back.status.is_redirection());
     let page = get(&h, Some(&cookie), "/apps/loja").await;
-    assert!(!page.body.contains("escolhida aqui"), "{}", page.body);
+    assert!(!page.body.contains("chosen here"), "{}", page.body);
 }
 
 #[tokio::test]
@@ -1881,7 +1881,7 @@ async fn deploy_strategy_in_demo_mode_is_shown_but_never_written() {
     let cookie = session(&h, "ana").await;
     let csrf = csrf_of(&h, &cookie).await;
     let page = get(&h, Some(&cookie), "/apps/api-rust").await;
-    assert!(page.body.contains("Estratégia de deploy"), "{}", page.body);
+    assert!(page.body.contains("Deploy strategy"), "{}", page.body);
     let write = post_form(
         &h,
         &cookie,
@@ -1985,8 +1985,8 @@ async fn domains_show_the_certificates_and_a_host_without_a_proxy_says_so() {
         "vps-a.example.com",
         "www.example.com",
         "Encrypt, R11",
-        "Sem certificado",
-        "Renovação atrasada",
+        "No certificate",
+        "Renewal is late",
     ] {
         assert!(page.body.contains(part), "{part}: {}", page.body);
     }
@@ -1999,7 +1999,7 @@ async fn domains_show_the_certificates_and_a_host_without_a_proxy_says_so() {
     let page = get(&real, Some(&cookie), "/domains").await;
     assert_eq!(page.status, StatusCode::OK);
     assert!(
-        page.body.contains("Indisponível nesta versão"),
+        page.body.contains("Unavailable in this version"),
         "{}",
         page.body
     );

@@ -1,20 +1,20 @@
 {% extends "layout.html" %}
 {% block nav_frota %} aria-current="page"{% endblock %}
-{% block title %}Métricas de {{ name }} · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr!("Metrics of {}", "Métricas de {}", self.name) }} · Hephaestus{% endblock %}
 {% block content %}
 <h1>{{ name }}</h1>
 {% include "app_tabs.html" %}
-<nav aria-label="Janela" class="ranges">
+<nav aria-label="{{ crate::tr("Window", "Janela") }}" class="ranges">
 <a href="?range=1h"{% if range == "1h" %} aria-current="page"{% endif %}>1 h</a>
 <a href="?range=24h"{% if range == "24h" %} aria-current="page"{% endif %}>24 h</a>
 <a href="?range=7d"{% if range == "7d" %} aria-current="page"{% endif %}>7 d</a>
 </nav>
 {% if charts.empty %}
-<p role="status">Ainda não há amostras nesta janela. O daemon coleta uma por minuto.</p>
+<p role="status">{{ crate::tr("There are no samples in this window yet. The daemon takes one per minute.", "Ainda não há amostras nesta janela. O daemon coleta uma por minuto.") }}</p>
 {% else %}
-<section aria-labelledby="mem"><h2 id="mem">Memória</h2>{{ charts.memory|safe }}<p class="legend">A linha tracejada é o limite do app.</p></section>
-<section aria-labelledby="evs"><h2 id="evs">Eventos</h2>{% include "event_strip.html" %}</section>
-<section aria-labelledby="cpu"><h2 id="cpu">CPU</h2>{{ charts.cpu|safe }}<p class="legend">Porcentagem de um núcleo.</p></section>
-<section aria-labelledby="health"><h2 id="health">Saúde</h2>{{ charts.health|safe }}<p class="legend">Verde: respondeu. Vermelho: não respondeu. Cinza: parado.</p></section>
+<section aria-labelledby="mem"><h2 id="mem">{{ crate::tr("Memory", "Memória") }}</h2>{{ charts.memory|safe }}<p class="legend">{{ crate::tr("The dashed line is the app's limit.", "A linha tracejada é o limite do app.") }}</p></section>
+<section aria-labelledby="evs"><h2 id="evs">{{ crate::tr("Events", "Eventos") }}</h2>{% include "event_strip.html" %}</section>
+<section aria-labelledby="cpu"><h2 id="cpu">CPU</h2>{{ charts.cpu|safe }}<p class="legend">{{ crate::tr("Percentage of one core.", "Porcentagem de um núcleo.") }}</p></section>
+<section aria-labelledby="health"><h2 id="health">{{ crate::tr("Health", "Saúde") }}</h2>{{ charts.health|safe }}<p class="legend">{{ crate::tr("Green: answered. Red: did not answer. Gray: stopped.", "Verde: respondeu. Vermelho: não respondeu. Cinza: parado.") }}</p></section>
 {% endif %}
 {% endblock %}

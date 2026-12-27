@@ -5,6 +5,7 @@
 use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::response::Html;
+use hephaestus_api::tr;
 use hephaestus_api::{
     AvailabilityPercent, AvailabilityRange, AvailabilityReport, AvailabilityState, CheckResult,
 };
@@ -25,26 +26,26 @@ pub struct StateLook {
     pub class: &'static str,
 }
 
-pub const fn state_look(state: AvailabilityState) -> StateLook {
+pub fn state_look(state: AvailabilityState) -> StateLook {
     match state {
         AvailabilityState::Healthy => StateLook {
             glyph: "✓",
-            label: "Saudável",
+            label: tr("Healthy", "Saudável"),
             class: "disp-ok",
         },
         AvailabilityState::Unhealthy => StateLook {
             glyph: "✕",
-            label: "Fora do ar",
+            label: tr("Down", "Fora do ar"),
             class: "disp-bad",
         },
         AvailabilityState::Stopped => StateLook {
             glyph: "❚❚",
-            label: "Parada",
+            label: tr("Stopped", "Parada"),
             class: "disp-idle",
         },
         _ => StateLook {
             glyph: "–",
-            label: "Sem checagem",
+            label: tr("No checks", "Sem checagem"),
             class: "disp-idle",
         },
     }
@@ -135,7 +136,7 @@ fn build(
             ended: incident
                 .ended_at
                 .as_deref()
-                .map_or_else(|| "em andamento".into(), when_text),
+                .map_or_else(|| tr("ongoing", "em andamento").into(), when_text),
             duration: duration_text(incident.duration_secs),
             detail: incident.detail.clone().unwrap_or_default(),
         })
@@ -148,8 +149,8 @@ fn build(
             ok: check.result == CheckResult::Ok,
             label: match check.result {
                 CheckResult::Ok => "ok",
-                CheckResult::Failed => "falhou",
-                _ => "parada",
+                CheckResult::Failed => tr("failed", "falhou"),
+                _ => tr("stopped", "parada"),
             },
             probe: check.probe.as_str(),
             latency: check
@@ -168,7 +169,7 @@ fn build(
         last_check: report
             .last_check_at
             .as_deref()
-            .map_or_else(|| "nenhuma ainda".into(), when_text),
+            .map_or_else(|| tr("none yet", "nenhuma ainda").into(), when_text),
         p24: percent_text(report.availability.last_24h),
         p7: percent_text(report.availability.last_7d),
         p30: percent_text(report.availability.last_30d),
@@ -207,7 +208,7 @@ pub async fn availability(
     );
     let page = build(state.chrome(&session.info), &report, events);
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }

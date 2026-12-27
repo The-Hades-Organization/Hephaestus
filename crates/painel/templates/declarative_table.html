@@ -1,9 +1,9 @@
-<h2>{% if plan.app_exists %}Plano para {{ plan.app }}{% else %}Plano: criar {{ plan.app }}{% endif %}</h2>
-<p class="legend">{{ plan.pending }} a aplicar, {{ plan.not_applicable }} que a API não aplica, {{ plan.removals }} que tiram algo do ar.</p>
+<h2>{% if plan.app_exists %}{{ crate::tr!("Plan for {}", "Plano para {}", self.plan.app) }}{% else %}{{ crate::tr!("Plan: create {}", "Plano: criar {}", self.plan.app) }}{% endif %}</h2>
+<p class="legend">{{ crate::tr!("{} to apply, {} that the API does not apply, {} that take something offline.", "{} a aplicar, {} que a API não aplica, {} que tiram algo do ar.", self.plan.pending, self.plan.not_applicable, self.plan.removals) }}</p>
 {% for warning in plan.warnings %}<p class="notice" role="status">{{ warning }}</p>
 {% endfor %}
-{% if plan.rows.is_empty() %}<p class="notice" role="status">Nada a comparar.</p>{% else %}
-<table><thead><tr><th>Campo</th><th>Ação</th><th>Atual</th><th>Pedido</th><th>Nota</th></tr></thead><tbody>
-{% for row in plan.rows %}<tr><td><code>{{ row.field }}</code></td><td>{{ row.action }}{% if !row.applicable %} (não aplicável){% endif %}</td><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.note }}</td></tr>
+{% if plan.rows.is_empty() %}<p class="notice" role="status">{{ crate::tr("Nothing to compare.", "Nada a comparar.") }}</p>{% else %}
+<table><thead><tr><th>{{ crate::tr("Field", "Campo") }}</th><th>{{ crate::tr("Action", "Ação") }}</th><th>{{ crate::tr("Current", "Atual") }}</th><th>{{ crate::tr("Requested", "Pedido") }}</th><th>{{ crate::tr("Note", "Nota") }}</th></tr></thead><tbody>
+{% for row in plan.rows %}<tr><td><code>{{ row.field }}</code></td><td>{{ row.action }}{% if !row.applicable %}{{ crate::tr(" (not applicable)", " (não aplicável)") }}{% endif %}</td><td>{{ row.from }}</td><td>{{ row.to }}</td><td>{{ row.note }}</td></tr>
 {% endfor %}</tbody></table>
 {% endif %}

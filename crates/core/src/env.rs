@@ -12,6 +12,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     ControlAction, ENV_REDACTED, EnvChange, EnvDiffView, EnvHistoryView, EnvOrigin,
     EnvRollbackRequest, EnvRollbackView, EnvVarView, EnvView,
@@ -92,14 +93,16 @@ fn render(lines: &[Line]) -> String {
 /// seguros, entre aspas duplas (com `\` e `"` escapados) nos demais casos.
 fn encode_value(value: &str) -> Result<String, CoreError> {
     if value.len() > MAX_VALUE_LEN {
-        return Err(CoreError::invalid(format!(
+        return Err(CoreError::invalid(tr!(
+            "value over {MAX_VALUE_LEN} bytes",
             "valor acima de {MAX_VALUE_LEN} bytes"
         )));
     }
     if value.chars().any(|c| matches!(c, '\n' | '\r' | '\0')) {
-        return Err(CoreError::invalid(
+        return Err(CoreError::invalid(tr(
+            "a value cannot have a line break or a null byte",
             "valor não pode ter quebra de linha nem byte nulo",
-        ));
+        )));
     }
     let safe = !value.is_empty()
         && value.chars().all(|c| {
@@ -115,19 +118,24 @@ fn encode_value(value: &str) -> Result<String, CoreError> {
 
 fn validate(change: &EnvChange) -> Result<(), CoreError> {
     if change.set.len() + change.unset.len() > MAX_CHANGES {
-        return Err(CoreError::invalid(format!(
+        return Err(CoreError::invalid(tr!(
+            "at most {MAX_CHANGES} changes per request",
             "no máximo {MAX_CHANGES} alterações por pedido"
         )));
     }
     if change.set.is_empty() && change.unset.is_empty() {
-        return Err(CoreError::invalid(
+        return Err(CoreError::invalid(tr(
+            "nothing to change: pass set or unset",
             "nada para alterar: informe set ou unset",
-        ));
+        )));
     }
     for key in change.set.keys().chain(change.unset.iter()) {
         if !valid_key(key) {
-            return Err(CoreError::invalid(format!(
-                "nome de variável inválido: use letras, dígitos e _, sem começar por dígito, até {MAX_KEY_LEN} caracteres"
+            return Err(CoreError::invalid(tr!(
+                "invalid variable name: use letters, digits and _, not starting with a digit, up \
+                 to {MAX_KEY_LEN} characters",
+                "nome de variável inválido: use letras, dígitos e _, sem começar por dígito, até \
+                 {MAX_KEY_LEN} caracteres"
             )));
         }
     }
@@ -136,7 +144,8 @@ fn validate(change: &EnvChange) -> Result<(), CoreError> {
         .iter()
         .find(|key| change.set.contains_key(*key))
     {
-        return Err(CoreError::invalid(format!(
+        return Err(CoreError::invalid(tr!(
+            "{key} appears in both set and unset",
             "{key} aparece em set e em unset"
         )));
     }
@@ -244,7 +253,8 @@ pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
         Err(error) => return Err(error.into()),
     };
     if !meta.file_type().is_file() {
-        return Err(CoreError::Internal(format!(
+        return Err(CoreError::Internal(tr!(
+            "{} is not a regular file",
             "{} não é um arquivo comum",
             path.display()
         )));
@@ -254,7 +264,8 @@ pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
         .take(MAX_FILE_BYTES + 1)
         .read_to_string(&mut text)?;
     if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(CoreError::Internal(format!(
+        return Err(CoreError::Internal(tr!(
+            "{} over {MAX_FILE_BYTES} bytes",
             "{} acima de {MAX_FILE_BYTES} bytes",
             path.display()
         )));
@@ -266,13 +277,16 @@ pub(crate) fn read_text(path: &Path) -> Result<String, CoreError> {
 /// antigo inteiro ou o novo inteiro, nunca um pedaço.
 fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
     if contents.len() as u64 > MAX_FILE_BYTES {
-        return Err(CoreError::invalid(format!(
+        return Err(CoreError::invalid(tr!(
+            "the variables file would go over {MAX_FILE_BYTES} bytes",
             "o arquivo de variáveis passaria de {MAX_FILE_BYTES} bytes"
         )));
     }
-    let dir = path
-        .parent()
-        .ok_or_else(|| CoreError::Internal("env sem diretório pai".to_string()))?;
+    let dir = path.parent().ok_or_else(|| {
+        CoreError::Internal(
+            tr("env without a parent directory", "env sem diretório pai").to_string(),
+        )
+    })?;
     let temp = dir.join(format!(
         ".env.tmp-{}-{}",
         std::process::id(),
@@ -293,7 +307,7 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), CoreError> {
         if let Err(cleanup) = fs::remove_file(&temp)
             && cleanup.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(error = %cleanup, "não consegui apagar o arquivo temporário do env");
+            tracing::warn!(error = %cleanup, "could not delete the temporary env file");
         }
         return Err(error.into());
     }
@@ -388,7 +402,7 @@ impl Manager {
             if let (Some(history), Some(version)) = (&self.env_history, recorded)
                 && let Err(cleanup) = history.discard(&self.db, name.as_str(), version)
             {
-                tracing::warn!(error = %cleanup, "não consegui desfazer a versão do env");
+                tracing::warn!(error = %cleanup, "could not undo the env version");
             }
             return Err(error);
         }
@@ -448,14 +462,20 @@ impl Manager {
                 &after,
             )
         {
-            tracing::warn!(app = name.as_str(), %error, "não consegui registrar a versão do env");
+            tracing::warn!(app = name.as_str(), %error, "could not record the env version");
         }
         Ok(out)
     }
 
     fn history(&self) -> Result<&Arc<EnvHistory>, CoreError> {
         self.env_history.as_ref().ok_or_else(|| {
-            CoreError::Conflict("o histórico de env não está configurado neste daemon".to_string())
+            CoreError::Conflict(
+                tr(
+                    "the env history is not configured on this daemon",
+                    "o histórico de env não está configurado neste daemon",
+                )
+                .to_string(),
+            )
         })
     }
 
@@ -520,9 +540,10 @@ impl Manager {
             params,
             |stages| {
                 if request.confirm != name.as_str() {
-                    return Err(CoreError::invalid(
+                    return Err(CoreError::invalid(tr(
+                        "the confirmation does not match: pass the app name",
                         "confirmação não confere: informe o nome do app",
-                    ));
+                    )));
                 }
                 let restored = history.open_text(&self.db, name.as_str(), request.version)?;
                 let (before_version, version) = {
@@ -576,7 +597,7 @@ impl Manager {
             let text = match read_text(&layout.env_file) {
                 Ok(text) => text,
                 Err(error) => {
-                    tracing::warn!(app = %app.name, error = %error, "histórico de env: pulei o app");
+                    tracing::warn!(app = %app.name, error = %error, "env history: skipped the app");
                     continue;
                 }
             };
@@ -590,9 +611,9 @@ impl Manager {
 }
 
 fn lock_writes() -> Result<std::sync::MutexGuard<'static, ()>, CoreError> {
-    WRITE_LOCK
-        .lock()
-        .map_err(|_| CoreError::Internal("trava do env envenenada".to_string()))
+    WRITE_LOCK.lock().map_err(|_| {
+        CoreError::Internal(tr("poisoned env lock", "trava do env envenenada").to_string())
+    })
 }
 
 fn change_origin(change: &EnvChange) -> EnvOrigin {

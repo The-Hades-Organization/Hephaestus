@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, DeployOutcome, DeployReport, DeployStrategy, DesiredState, DomainRequest, DrainReport,
     ErrorCode, ObservedState, ReleaseList, ReleaseView, RollbackRequest,
@@ -38,10 +39,20 @@ const HEALTH_OK_RANGE: std::ops::RangeInclusive<u16> = 200..=299;
 /// Teto da espera até a unit reiniciada ser outra instância, e o passo da checagem.
 const NEW_INSTANCE_TIMEOUT: Duration = Duration::from_secs(30);
 const NEW_INSTANCE_POLL: Duration = Duration::from_millis(100);
-const MSG_MIGRATION_TWO_VERSIONS: &str = "a migração rodou com a release antiga ainda no ar: o \
-    esquema precisa servir às duas versões (expandir, depois contrair)";
-const MSG_START_LIMIT: &str =
-    "o systemd recusou iniciar a unit: reinícios demais num intervalo curto";
+fn msg_migration_two_versions() -> &'static str {
+    tr(
+        "the migration ran with the old release still up: the schema has to serve both \
+ versions (expand, then contract)",
+        "a migração rodou com a release antiga ainda no ar: o esquema precisa servir às \
+ duas versões (expandir, depois contrair)",
+    )
+}
+fn msg_start_limit() -> &'static str {
+    tr(
+        "systemd refused to start the unit: too many restarts in a short time",
+        "o systemd recusou iniciar a unit: reinícios demais num intervalo curto",
+    )
+}
 
 /// Cabeçalhos do upload, ainda como texto.
 pub struct ReleaseHeaders<'a> {
@@ -95,7 +106,7 @@ impl Drop for UploadTicket {
         if let Err(error) = std::fs::remove_file(&self.temp_path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(app = %self.app, error = %error, "não consegui apagar o upload parcial");
+            tracing::warn!(app = %self.app, error = %error, "could not delete the partial upload");
         }
     }
 }
@@ -176,13 +187,18 @@ impl Manager {
         let sha256 = Sha256Hex::parse(headers.sha256)?;
         let arch = Arch::parse(headers.arch)?;
         if arch != runtime.settings.host_arch {
-            return Err(CoreError::invalid("arquitetura diferente da desta máquina"));
+            return Err(CoreError::invalid(tr(
+                "architecture different from this machine's",
+                "arquitetura diferente da desta máquina",
+            )));
         }
         self.load_app(name)?;
         let guard = runtime.locks.acquire_queued(name, runtime.settings.queue)?;
         let layout = self.apps_root.layout(name)?;
         if layout.release_dir(&version)?.exists() {
-            return Err(CoreError::Conflict("versão já publicada".to_string()));
+            return Err(CoreError::Conflict(
+                tr("version already published", "versão já publicada").to_string(),
+            ));
         }
         let incoming = ensure_incoming_dir(&layout)?;
         let temp_path = incoming.join(format!("{version}{PART_SUFFIX}"));
@@ -278,12 +294,16 @@ impl Manager {
         extras: &mut DeployExtras,
     ) -> Result<DeployReport, CoreError> {
         if received.sha256 != ticket.sha256.as_str() {
-            return Err(CoreError::invalid("sha256 do corpo diverge do informado"));
+            return Err(CoreError::invalid(tr(
+                "the body's sha256 differs from the one given",
+                "sha256 do corpo diverge do informado",
+            )));
         }
         if elf_arch(&ticket.temp_path)? != ticket.arch {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "the binary is not of the given architecture",
                 "o binário não é da arquitetura informada",
-            ));
+            )));
         }
         let runtime = Arc::clone(self.deploy_runtime()?);
         let app = self.load_app(&ticket.app)?;
@@ -305,7 +325,7 @@ impl Manager {
                     self.switch_slot(&runtime, &config, &app, &layout, &stage)?;
                 extras.stages = trail.into_lines();
                 if config.migrate.is_some() && activation.outcome == DeployOutcome::Activated {
-                    migration_warning = Some(MSG_MIGRATION_TWO_VERSIONS.to_string());
+                    migration_warning = Some(msg_migration_two_versions().to_string());
                 }
                 activation
             }
@@ -409,10 +429,13 @@ impl Manager {
         if !report.success {
             // A saída não entra na trilha, que todo `leitor` lê e que não pode ser corrigida depois.
             // Sem release não há relatório de deploy: ela só existe no log do daemon.
-            tracing::warn!(app = %app.name, output = %report.output, "a migração falhou");
+            tracing::warn!(app = %app.name, output = %report.output, "the migration failed");
             self.discard_release(layout, &app.name, &release.version);
-            let reason = report.reason.as_deref().unwrap_or("falhou");
-            return Err(CoreError::Conflict(format!("migração {reason}")));
+            let reason = report.reason.as_deref().unwrap_or(tr("failed", "falhou"));
+            return Err(CoreError::Conflict(tr!(
+                "migration: {reason}",
+                "migração {reason}"
+            )));
         }
         extras.migration_output = (!report.output.is_empty()).then_some(report.output);
         Ok(())
@@ -420,7 +443,7 @@ impl Manager {
 
     fn discard_release(&self, layout: &AppLayout, app: &AppName, version: &Version) {
         if let Err(error) = remove_release(layout, &self.db, app, version) {
-            tracing::error!(app = %app, version = %version, error = %error, "não consegui remover a release descartada");
+            tracing::error!(app = %app, version = %version, error = %error, "could not remove the discarded release");
         }
     }
 
@@ -473,7 +496,7 @@ impl Manager {
                     .await_new_instance(&unit, entered_before)
                     .and_then(|()| self.await_port(port));
                 if let Err(reason) = ready {
-                    tracing::warn!(app = %app.name, %unit, %reason, "release anterior sem confirmação de reinício");
+                    tracing::warn!(app = %app.name, %unit, %reason, "previous release without confirmation of the restart");
                 }
             }
         } else {
@@ -495,7 +518,7 @@ impl Manager {
 
     fn restore_after_failure(&self, layout: &AppLayout, undo: &SwitchUndo) {
         if let Err(error) = restore_links(layout, undo) {
-            tracing::error!(error = %error, "não consegui restaurar os links depois da falha");
+            tracing::error!(error = %error, "could not restore the links after the failure");
         }
     }
 
@@ -523,8 +546,8 @@ impl Manager {
         self.db
             .set_desired(&app.name, DesiredState::Running)
             .map_err(|error| {
-                tracing::warn!(app = %app.name, error = %error, "não consegui gravar o estado desejado");
-                "não consegui gravar o estado desejado".to_string()
+                tracing::warn!(app = %app.name, error = %error, "could not write the desired state");
+                tr("could not write the desired state", "não consegui gravar o estado desejado").to_string()
             })?;
         Ok(())
     }
@@ -533,22 +556,26 @@ impl Manager {
     /// O reinício simples troca só o link: sem refazer a unit, ele subiria o binário antigo.
     fn repin_active_unit(&self, runtime: &DeployRuntime, app: &App) -> Result<(), String> {
         let slots_used = self.db.standby_port(&app.name).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "não consegui ler os slots do app");
-            "não consegui ler os slots do app".to_string()
+            tracing::warn!(app = %app.name, error = %error, "could not read the app's slots");
+            tr(
+                "could not read the app's slots",
+                "não consegui ler os slots do app",
+            )
+            .to_string()
         })?;
         if slots_used.is_none() {
             return Ok(());
         }
         let layout = self.apps_root.layout(&app.name).map_err(|error| {
-            tracing::warn!(app = %app.name, error = %error, "layout do app indisponível");
-            "layout do app indisponível".to_string()
+            tracing::warn!(app = %app.name, error = %error, "app layout unavailable");
+            tr("app layout unavailable", "layout do app indisponível").to_string()
         })?;
         let Some(current) = layout.current_release() else {
             return Ok(());
         };
-        let dir = layout
-            .release_dir(&current)
-            .map_err(|_| "release atual indisponível".to_string())?;
+        let dir = layout.release_dir(&current).map_err(|_| {
+            tr("current release unavailable", "release atual indisponível").to_string()
+        })?;
         self.install_slot_unit(
             app,
             &layout,
@@ -571,12 +598,12 @@ impl Manager {
         let entered_before = self.services.details(unit).active_since_ms;
         self.sync_boot(unit, DesiredState::Running)
             .map_err(|error| {
-                tracing::warn!(app = %app.name, %unit, error = %error, "não consegui habilitar a unit no boot");
-                "não consegui habilitar a unit no boot".to_string()
+                tracing::warn!(app = %app.name, %unit, error = %error, "could not enable the unit at boot");
+                tr("could not enable the unit at boot", "não consegui habilitar a unit no boot").to_string()
             })?;
         self.services.restart(unit).map_err(|error| {
-            tracing::warn!(app = %app.name, %unit, error = %error, "reinício falhou no deploy");
-            "o reinício da unit falhou".to_string()
+            tracing::warn!(app = %app.name, %unit, error = %error, "restart failed during the deploy");
+            tr("the unit failed to restart", "o reinício da unit falhou").to_string()
         })?;
         self.await_new_instance(unit, entered_before)?;
         if config.health_url.is_none() {
@@ -602,7 +629,7 @@ impl Manager {
         loop {
             let details = self.services.details(unit);
             if details.start_limit_hit {
-                return Err(MSG_START_LIMIT.to_string());
+                return Err(msg_start_limit().to_string());
             }
             let entered = details.active_since_ms;
             let active = matches!(
@@ -613,7 +640,11 @@ impl Manager {
                 return Ok(());
             }
             if Instant::now() >= deadline {
-                return Err("a unit não trocou de processo a tempo".to_string());
+                return Err(tr(
+                    "the unit did not switch processes in time",
+                    "a unit não trocou de processo a tempo",
+                )
+                .to_string());
             }
             std::thread::sleep(NEW_INSTANCE_POLL);
         }
@@ -627,7 +658,7 @@ impl Manager {
         health_port: Option<u16>,
     ) -> Result<(), String> {
         let policy = runtime.settings.health_for(config);
-        let mut last = String::from("sem tentativas de saúde");
+        let mut last = String::from(tr("no health attempts", "sem tentativas de saúde"));
         for attempt in 0..policy.attempts.max(1) {
             if attempt > 0 {
                 std::thread::sleep(policy.interval);
@@ -652,16 +683,21 @@ impl Manager {
             let url = health_port.map_or_else(|| url.clone(), |port| url.with_port(port));
             return match runtime.probe.get(&url, timeout) {
                 Ok(status) if HEALTH_OK_RANGE.contains(&status) => Ok(()),
-                Ok(status) => Err(format!("a saúde respondeu o status {status}")),
+                Ok(status) => Err(tr!(
+                    "the health check answered status {status}",
+                    "a saúde respondeu o status {status}"
+                )),
                 Err(reason) => Err(reason),
             };
         }
         match self.services.status(unit) {
             Ok(status) if observed_from(&status) == ObservedState::Running => Ok(()),
-            Ok(_) => Err("a unit não ficou ativa".to_string()),
+            Ok(_) => {
+                Err(tr("the unit did not become active", "a unit não ficou ativa").to_string())
+            }
             Err(error) => {
-                tracing::warn!(%unit, error = %error, "estado da unit indisponível");
-                Err("estado da unit indisponível".to_string())
+                tracing::warn!(%unit, error = %error, "unit state unavailable");
+                Err(tr("unit state unavailable", "estado da unit indisponível").to_string())
             }
         }
     }
@@ -671,7 +707,7 @@ impl Manager {
         let releases = match self.db.list_releases(app) {
             Ok(releases) => releases,
             Err(error) => {
-                tracing::warn!(app = %app, error = %error, "retenção ignorada: lista indisponível");
+                tracing::warn!(app = %app, error = %error, "retention skipped: list unavailable");
                 return;
             }
         };
@@ -725,13 +761,20 @@ impl Manager {
         let undo = read_undo(&layout);
         let target = match &request.release {
             Some(text) => Version::parse(text)?,
-            None => undo
-                .old_previous
-                .clone()
-                .ok_or_else(|| CoreError::Conflict("não há release anterior".to_string()))?,
+            None => undo.old_previous.clone().ok_or_else(|| {
+                CoreError::Conflict(
+                    tr("there is no previous release", "não há release anterior").to_string(),
+                )
+            })?,
         };
         if undo.old_current.as_ref() == Some(&target) {
-            return Err(CoreError::Conflict("essa release já é a atual".to_string()));
+            return Err(CoreError::Conflict(
+                tr(
+                    "that release is already the current one",
+                    "essa release já é a atual",
+                )
+                .to_string(),
+            ));
         }
         let release = self
             .db
@@ -836,17 +879,27 @@ impl Manager {
                 let app = self.load_app(&name)?;
                 let Some(primary) = app.domain.clone() else {
                     return Err(CoreError::Conflict(
-                        "defina o domínio principal antes de acrescentar um alias".to_string(),
+                        tr(
+                            "set the primary domain before adding an alias",
+                            "defina o domínio principal antes de acrescentar um alias",
+                        )
+                        .to_string(),
                     ));
                 };
                 if alias == primary {
-                    return Err(CoreError::invalid("o alias é o próprio domínio principal"));
+                    return Err(CoreError::invalid(tr(
+                        "the alias is the primary domain itself",
+                        "o alias é o próprio domínio principal",
+                    )));
                 }
                 if app.aliases.contains(&alias) {
                     return Ok(());
                 }
                 if app.aliases.len() >= MAX_ALIASES {
-                    return Err(CoreError::invalid("alias demais para este app"));
+                    return Err(CoreError::invalid(tr(
+                        "too many aliases for this app",
+                        "alias demais para este app",
+                    )));
                 }
                 let mut aliases = app.aliases.clone();
                 aliases.push(alias);
@@ -911,14 +964,19 @@ impl Manager {
         aliases: Vec<Domain>,
     ) -> Result<(), CoreError> {
         let runtime = self.deploy_runtime()?;
-        let caddy = runtime
-            .caddy
-            .as_ref()
-            .ok_or_else(|| CoreError::Unavailable("Caddy não configurado".to_string()))?;
+        let caddy = runtime.caddy.as_ref().ok_or_else(|| {
+            CoreError::Unavailable(
+                tr("Caddy is not configured", "Caddy não configurado").to_string(),
+            )
+        })?;
         for host in primary.iter().chain(&aliases) {
             if self.db.host_taken_by_other(&app.name, host)? {
                 return Err(CoreError::Conflict(
-                    "domínio já usado por outra app".to_string(),
+                    tr(
+                        "domain already used by another app",
+                        "domínio já usado por outra app",
+                    )
+                    .to_string(),
                 ));
             }
         }
@@ -942,7 +1000,7 @@ impl Manager {
                 .replace_hosts(&app.name, app.domain.as_ref(), &app.aliases, now)
                 .and_then(|()| self.db.replace_headers(&app.name, &saved_headers, now));
             if let Err(revert) = revert {
-                tracing::error!(app = %app.name, error = %revert, "não consegui desfazer o domínio");
+                tracing::error!(app = %app.name, error = %revert, "could not undo the domain");
             }
             return Err(error);
         }
@@ -972,14 +1030,18 @@ fn check_migration(
                 return Ok(findings);
             }
             tracing::warn!(app = %app.name, ?findings, "the migration check refused the deploy");
-            Err(CoreError::Conflict(format!(
+            Err(CoreError::Conflict(tr!(
                 "the migration check refused the deploy: {}",
+                "a checagem da migração recusou o deploy: {}",
                 findings.join("; ")
             )))
         }
         CheckOutcome::Failed(reason) => {
             tracing::warn!(app = %app.name, %reason, "the migration was not checked");
-            let text = format!("the migration was not checked: {reason}");
+            let text = tr!(
+                "the migration was not checked: {reason}",
+                "a migração não foi checada: {reason}"
+            );
             if lint.block {
                 Err(CoreError::Conflict(text))
             } else {

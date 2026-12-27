@@ -1,6 +1,7 @@
 //! Recusa de ação destrutiva sem confirmação, vinda do servidor MCP.
 
 use hephaestus_api::ControlAction;
+use hephaestus_api::tr;
 
 use super::Manager;
 use crate::actor::Caller;
@@ -27,7 +28,12 @@ impl Manager {
             &allowed.explanation,
             Operation::from_control(action),
             params,
-            || Err::<(), _>(CoreError::invalid("confirmação ausente")),
+            || {
+                Err::<(), _>(CoreError::invalid(tr(
+                    "missing confirmation",
+                    "confirmação ausente",
+                )))
+            },
         );
         match outcome {
             // A recusa é o resultado esperado: o registro foi gravado.

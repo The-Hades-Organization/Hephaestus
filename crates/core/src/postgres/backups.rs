@@ -7,6 +7,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use hephaestus_api::BackupKind;
+use hephaestus_api::tr;
 use time::{Date, Month, OffsetDateTime, PrimitiveDateTime, Time};
 
 use crate::app::AppName;
@@ -44,7 +45,7 @@ impl BackupId {
     }
 
     pub fn parse(text: &str) -> Result<Self, CoreError> {
-        let invalid = || CoreError::invalid("id de backup inválido");
+        let invalid = || CoreError::invalid(tr("invalid backup id", "id de backup inválido"));
         let (stamp, kind) = text.split_once('-').ok_or_else(invalid)?;
         let kind = BackupKind::ALL
             .into_iter()
@@ -132,9 +133,10 @@ impl BackupStore {
     /// Cria a raiz (0700) se faltar e a resolve. Falha cedo se o caminho não for absoluto.
     pub fn open(root: &Path) -> Result<Self, CoreError> {
         if !root.is_absolute() {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "backup_dir must be an absolute path",
                 "backup_dir deve ser um caminho absoluto",
-            ));
+            )));
         }
         fs::DirBuilder::new()
             .recursive(true)
@@ -172,7 +174,11 @@ impl BackupStore {
         let target = self.path_of(app, id)?;
         if target.exists() {
             return Err(CoreError::Conflict(
-                "já existe um backup neste instante".to_string(),
+                tr(
+                    "there is already a backup at this instant",
+                    "já existe um backup neste instante",
+                )
+                .to_string(),
             ));
         }
         Ok((self.partial_path(app, id)?, target))

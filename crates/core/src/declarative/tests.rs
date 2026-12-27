@@ -370,7 +370,7 @@ fn missing_env_names_become_warnings_not_changes() {
     let warnings = env_warnings(&spec, Some(&current));
     assert_eq!(
         warnings,
-        ["variável de env declarada e ausente: SESSION_SECRET"]
+        ["env variable declared and missing: SESSION_SECRET"]
     );
     assert!(
         diff(&spec, Some(&current))

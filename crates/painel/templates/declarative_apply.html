@@ -1,6 +1,6 @@
-{% if complete %}<p class="notice" role="status">Aplicado. O arquivo e o estado de {{ plan.app }} batem.</p>{% else %}<p class="notice" role="status">O apply não terminou tudo. O que já foi aplicado fica; corrija e rode de novo, ele converge.</p>{% endif %}
-<h2>Passos</h2>
-<table><thead><tr><th>Campo</th><th>Resultado</th><th>Detalhe</th></tr></thead><tbody>
+{% if complete %}<p class="notice" role="status">{{ crate::tr!("Applied. The file and the state of {} match.", "Aplicado. O arquivo e o estado de {} batem.", self.plan.app) }}</p>{% else %}<p class="notice" role="status">{{ crate::tr("The apply did not finish everything. What was applied stays; fix the cause and run it again, it converges.", "O apply não terminou tudo. O que já foi aplicado fica; corrija e rode de novo, ele converge.") }}</p>{% endif %}
+<h2>{{ crate::tr("Steps", "Passos") }}</h2>
+<table><thead><tr><th>{{ crate::tr("Field", "Campo") }}</th><th>{{ crate::tr("Result", "Resultado") }}</th><th>{{ crate::tr("Detail", "Detalhe") }}</th></tr></thead><tbody>
 {% for step in steps %}<tr><td><code>{{ step.field }}</code></td><td>{{ step.status }}</td><td>{{ step.detail }}</td></tr>
 {% endfor %}</tbody></table>
 {% include "declarative_table.html" %}

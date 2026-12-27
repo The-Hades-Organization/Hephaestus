@@ -4,6 +4,7 @@ use askama::Template;
 use axum::extract::{Path, Query, State};
 use axum::http::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::{Html, IntoResponse, Redirect, Response};
+use hephaestus_api::tr;
 use hephaestus_api::{
     AppView, AuditEntryView, AuditPage, ControlAction, DesiredState, EventView, MetricsRange,
     ObservedState, VerifyReport,
@@ -25,18 +26,18 @@ const EXPORT_MAX_ENTRIES: usize = 1000;
 
 fn render<T: Template>(page: &T) -> Result<Html<String>, PanelError> {
     page.render().map(Html).map_err(|error| {
-        tracing::error!(%error, "falha ao renderizar o template");
+        tracing::error!(%error, "could not render the template");
         PanelError::Internal
     })
 }
 
-pub(crate) const fn state_label(state: ObservedState) -> &'static str {
+pub(crate) fn state_label(state: ObservedState) -> &'static str {
     match state {
-        ObservedState::Running => "Ativa",
-        ObservedState::Stopped => "Parada",
-        ObservedState::Failed => "Falhou",
-        ObservedState::Transitioning => "Reiniciando",
-        _ => "Desconhecida",
+        ObservedState::Running => tr("Active", "Ativa"),
+        ObservedState::Stopped => tr("Stopped", "Parada"),
+        ObservedState::Failed => tr("Failed", "Falhou"),
+        ObservedState::Transitioning => tr("Restarting", "Reiniciando"),
+        _ => tr("Unknown", "Desconhecida"),
     }
 }
 
@@ -55,9 +56,14 @@ fn when_label(iso: Option<&str>, now: OffsetDateTime) -> String {
         return String::new();
     };
     match (now - at).whole_days() {
-        1 => "há 1 dia".to_string(),
-        n if n > 1 => format!("há {n} dias"),
-        _ => format!("hoje {:02}:{:02}", at.hour(), at.minute()),
+        1 => tr("1 day ago", "há 1 dia").to_string(),
+        n if n > 1 => tr!("{n} days ago", "há {n} dias"),
+        _ => tr!(
+            "today {:02}:{:02}",
+            "hoje {:02}:{:02}",
+            at.hour(),
+            at.minute()
+        ),
     }
 }
 
@@ -188,7 +194,9 @@ struct FleetPage {
 }
 
 const TRAIL_ENTRIES: usize = 6;
-const UNKNOWN: &str = "indisponível";
+fn unknown() -> &'static str {
+    tr("unavailable", "indisponível")
+}
 
 pub(crate) const fn pill_class(state: ObservedState) -> &'static str {
     match state {
@@ -209,7 +217,11 @@ pub(crate) fn instance_summary(app: &AppView) -> String {
         .iter()
         .filter(|instance| instance.observed_state == ObservedState::Running)
         .count();
-    format!("{running}/{} saudáveis", app.instances.len())
+    tr!(
+        "{running}/{} healthy",
+        "{running}/{} saudáveis",
+        app.instances.len()
+    )
 }
 
 fn near_limit(app: &AppView) -> bool {
@@ -236,19 +248,22 @@ fn health_text(app: &AppView, now: OffsetDateTime) -> String {
         ObservedState::Running => at.map_or_else(String::new, |at| {
             crate::host::duration_text(u64::try_from((now - at).whole_seconds()).unwrap_or(0))
         }),
-        ObservedState::Failed => app
-            .active_since
-            .as_deref()
-            .and_then(clock)
-            .map_or_else(|| "caiu".to_string(), |hhmm| format!("caiu às {hhmm}")),
+        ObservedState::Failed => app.active_since.as_deref().and_then(clock).map_or_else(
+            || tr("crashed", "caiu").to_string(),
+            |hhmm| tr!("went down at {hhmm}", "caiu às {hhmm}"),
+        ),
         ObservedState::Stopped => at.map_or_else(
-            || "parada".to_string(),
+            || tr("stopped", "parada").to_string(),
             |at| {
                 let seconds = u64::try_from((now - at).whole_seconds()).unwrap_or(0);
-                format!("parada há {}", crate::host::duration_text(seconds))
+                tr!(
+                    "stopped for {}",
+                    "parada há {}",
+                    crate::host::duration_text(seconds)
+                )
             },
         ),
-        ObservedState::Transitioning => "reiniciando".to_string(),
+        ObservedState::Transitioning => tr("restarting", "reiniciando").to_string(),
         _ => String::new(),
     }
 }
@@ -263,17 +278,19 @@ fn fleet_row(
     let class = row_class(app);
     let alert = match class {
         RowClass::Failed => Some(RowAlert {
-            text: format!(
+            text: tr!(
+                "Exited with code {} after {} restarts.",
                 "Saiu com código {} depois de {} reinícios.",
                 app.exit_code
-                    .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
+                    .map_or_else(|| unknown().to_string(), |n| n.to_string()),
                 app.restarts
-                    .map_or_else(|| UNKNOWN.to_string(), |n| n.to_string()),
+                    .map_or_else(|| unknown().to_string(), |n| n.to_string()),
             ),
             failed: true,
         }),
         RowClass::NearLimit => app.memory_bytes.map(|bytes| RowAlert {
-            text: format!(
+            text: tr!(
+                "Memory at {}% of the limit.",
                 "Memória a {}% do limite.",
                 (bytes / (1024 * 1024) * 100 + u64::from(app.memory_max_mb) / 2)
                     / u64::from(app.memory_max_mb).max(1)
@@ -307,7 +324,7 @@ fn fleet_row(
         release: app
             .current_release
             .clone()
-            .unwrap_or_else(|| "sem release".into()),
+            .unwrap_or_else(|| tr("no release", "sem release").into()),
         release_when: when_label(app.active_since.as_deref(), now),
         state_label: state_label(app.observed_state),
         pill_class: pill_class(app.observed_state),
@@ -316,7 +333,7 @@ fn fleet_row(
         mem_limit: if mem_now.is_empty() {
             String::new()
         } else {
-            format!("de {}", app.memory_max_mb)
+            tr!("of {}", "de {}", app.memory_max_mb)
         },
         mem_now,
         cpu_now,
@@ -345,26 +362,39 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
     let release = app
         .current_release
         .clone()
-        .unwrap_or_else(|| "sem release".into());
+        .unwrap_or_else(|| tr("no release", "sem release").into());
     let at = app.active_since.as_deref().and_then(clock);
     let (summary, summary_short) = if failed {
-        let when = at.map_or_else(String::new, |hhmm| format!(" às {hhmm}"));
+        let when = at.map_or_else(String::new, |hhmm| tr!(" at {hhmm}", " às {hhmm}"));
         let tries = app.restarts.map_or_else(String::new, |n| {
-            format!(" e o systemd desistiu depois de {n} tentativas")
+            tr!(
+                " and systemd gave up after {n} attempts",
+                " e o systemd desistiu depois de {n} tentativas"
+            )
         });
         let exit = app
             .exit_code
-            .map_or_else(|| UNKNOWN.to_string(), |n| format!("exit {n}"));
+            .map_or_else(|| unknown().to_string(), |n| format!("exit {n}"));
         (
-            format!("A unidade falhou{when}{tries}. Veja os logs antes de reiniciar."),
-            format!(
+            tr!(
+                "The unit failed{when}{tries}. See the logs before restarting.",
+                "A unidade falhou{when}{tries}. Veja os logs antes de reiniciar."
+            ),
+            tr!(
+                "{}Last exit: {exit} · release {release}.",
                 "{}Última saída: {exit} · release {release}.",
-                app.restarts
-                    .map_or_else(String::new, |n| format!("Depois de {n} reinícios. "))
+                app.restarts.map_or_else(String::new, |n| tr!(
+                    "After {n} restarts. ",
+                    "Depois de {n} reinícios. "
+                ))
             ),
         )
     } else {
-        let text = "Ela devia estar rodando e está parada.".to_string();
+        let text = tr(
+            "It should be running and it is stopped.",
+            "Ela devia estar rodando e está parada.",
+        )
+        .to_string();
         (text.clone(), text)
     };
     Some(Focus {
@@ -372,7 +402,11 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
         title: format!(
             "{} {}",
             app.name,
-            if failed { "falhou" } else { "está parada" }
+            if failed {
+                tr("failed", "falhou")
+            } else {
+                tr("is stopped", "está parada")
+            }
         ),
         summary,
         summary_short,
@@ -380,10 +414,10 @@ fn pick_focus(apps: &[AppView]) -> Option<Focus> {
         release,
         exit_code: app
             .exit_code
-            .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+            .map_or_else(|| unknown().into(), |n| n.to_string()),
         restarts: app
             .restarts
-            .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+            .map_or_else(|| unknown().into(), |n| n.to_string()),
         port: app.port,
     })
 }
@@ -394,7 +428,11 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
     let mut out = Vec::new();
     let failed = count(RowClass::Failed);
     if failed > 0 {
-        let word = if failed == 1 { "falhou" } else { "falharam" };
+        let word = if failed == 1 {
+            tr("failed", "falhou")
+        } else {
+            tr("failed", "falharam")
+        };
         out.push(Problem {
             text: format!("{failed} {word}"),
             strong: true,
@@ -404,14 +442,18 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
     let restarting = count(RowClass::Restarting);
     if restarting > 0 {
         out.push(Problem {
-            text: format!("{restarting} reiniciando"),
+            text: tr!("{restarting} restarting", "{restarting} reiniciando"),
             strong: false,
             warn: false,
         });
     }
     let stopped = count(RowClass::Stopped);
     if stopped > 0 {
-        let word = if stopped == 1 { "parada" } else { "paradas" };
+        let word = if stopped == 1 {
+            tr("stopped", "parada")
+        } else {
+            "paradas"
+        };
         out.push(Problem {
             text: format!("{stopped} {word}"),
             strong: false,
@@ -421,7 +463,7 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
     let near = count(RowClass::NearLimit);
     if near > 0 {
         out.push(Problem {
-            text: format!("{near} perto do limite"),
+            text: tr!("{near} near the limit", "{near} perto do limite"),
             strong: false,
             warn: true,
         });
@@ -432,7 +474,7 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
 /// `4,5 de 15,7 GB` a partir de MB.
 fn gb_pair(used_mb: u64, total_mb: u64) -> String {
     let gb = |mb: u64| format!("{:.1}", mb as f64 / 1024.0).replace('.', ",");
-    format!("{} de {} GB", gb(used_mb), gb(total_mb))
+    tr!("{} of {} GB", "{} de {} GB", gb(used_mb), gb(total_mb))
 }
 
 fn percent(used: u64, total: u64) -> u32 {
@@ -450,7 +492,7 @@ fn health_strip(
     let mut cells = Vec::new();
     if let Some(host) = host {
         let uptime = crate::host::uptime_secs()
-            .map(|secs| format!(" · {} ligado", crate::host::duration_text(secs)))
+            .map(|secs| tr!(" · up {}", " · {} ligado", crate::host::duration_text(secs)))
             .unwrap_or_default();
         cells.push(Cell {
             label: "Host",
@@ -460,7 +502,7 @@ fn health_strip(
         });
         if let Some((used, total)) = host.ram_mb {
             cells.push(Cell {
-                label: "Memória",
+                label: tr("Memory", "Memória"),
                 text: gb_pair(used, total),
                 pct: Some(percent(used, total)),
                 mark: None,
@@ -468,8 +510,8 @@ fn health_strip(
         }
         if let Some((used, total)) = host.disk_gb {
             cells.push(Cell {
-                label: "Disco",
-                text: format!("{used} de {total} GB"),
+                label: tr("Disk", "Disco"),
+                text: tr!("{used} of {total} GB", "{used} de {total} GB"),
                 pct: Some(percent(used, total)),
                 mark: None,
             });
@@ -484,10 +526,10 @@ fn health_strip(
     }
     if let Some(services) = services {
         let word = |state: ObservedState| match state {
-            ObservedState::Running => "ativo",
-            ObservedState::Unknown => "não instalado",
-            ObservedState::Failed => "falhou",
-            _ => "parado",
+            ObservedState::Running => tr("active", "ativo"),
+            ObservedState::Unknown => tr("not installed", "não instalado"),
+            ObservedState::Failed => tr("failed", "falhou"),
+            _ => tr("stopped", "parado"),
         };
         let all_up = services
             .iter()
@@ -505,11 +547,15 @@ fn health_strip(
     }
     if chain.known {
         cells.push(Cell {
-            label: "Cadeia",
+            label: tr("Chain", "Cadeia"),
             text: if chain.ok {
-                format!("íntegra · {} registros", chain.checked)
+                tr!(
+                    "intact · {} records",
+                    "íntegra · {} registros",
+                    chain.checked
+                )
             } else {
-                format!("quebrada · {}", chain.reason)
+                tr!("broken · {}", "quebrada · {}", chain.reason)
             },
             pct: None,
             mark: Some(chain.ok),
@@ -529,14 +575,19 @@ fn build_trail(entries: Vec<AuditEntryView>, chain: &ChainView) -> Trail {
             u32::try_from(index * 100 / entries.len().max(1)).unwrap_or(85)
         });
     let caption = if !chain.known {
-        "cadeia não verificada".to_string()
+        tr("chain not verified", "cadeia não verificada").to_string()
     } else if chain.ok {
-        format!(
+        tr!(
+            "unbroken meander: no broken link in {} records",
             "meandro contínuo: nenhum elo quebrado em {} registros",
             chain.checked
         )
     } else {
-        format!("meandro interrompido: {}", chain.reason)
+        tr!(
+            "broken meander: {}",
+            "meandro interrompido: {}",
+            chain.reason
+        )
     };
     Trail {
         caption,
@@ -673,15 +724,15 @@ pub async fn fleet(
     let is_problem = |class: RowClass| matches!(class, RowClass::Failed | RowClass::Restarting);
     let wanted = query.filtro.as_deref().unwrap_or_default();
     let filters = [
-        ("Todas", "/", "", classes.len()),
+        (tr("All", "Todas"), "/", "", classes.len()),
         (
-            "Com problema",
+            tr("With a problem", "Com problema"),
             "/?filtro=problema",
             "problema",
             classes.iter().filter(|class| is_problem(**class)).count(),
         ),
         (
-            "Paradas",
+            tr("Stopped", "Paradas"),
             "/?filtro=paradas",
             "paradas",
             classes
@@ -821,13 +872,16 @@ fn instance_rows(app: &AppView) -> Vec<InstanceRow> {
             memory: format_memory(instance.memory_bytes),
             restarts: instance
                 .restarts
-                .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+                .map_or_else(|| unknown().into(), |n| n.to_string()),
         })
         .collect()
 }
 
 fn format_memory(bytes: Option<u64>) -> String {
-    bytes.map_or_else(|| "indisponível".to_string(), format_memory_bytes)
+    bytes.map_or_else(
+        || tr("unavailable", "indisponível").to_string(),
+        format_memory_bytes,
+    )
 }
 
 /// Memória em uso com unidade legível: KB abaixo de 1 MB, MB com uma casa abaixo de 10 MB e
@@ -840,7 +894,7 @@ fn format_memory_bytes(bytes: u64) -> String {
     }
     if bytes < 10 * MB {
         let tenths = bytes * 10 / MB;
-        return format!("{},{} MB", tenths / 10, tenths % 10);
+        return tr!("{}.{} MB", "{},{} MB", tenths / 10, tenths % 10);
     }
     format!("{} MB", bytes / MB)
 }
@@ -900,7 +954,8 @@ async fn strategy_panel(
             } else {
                 hephaestus_api::DeployStrategy::BlueGreen
             }),
-            reason: (name == "bot-avisos").then(|| "o app não tem health_url".to_string()),
+            reason: (name == "bot-avisos")
+                .then(|| tr("the app has no health_url", "o app não tem health_url").to_string()),
         }
     } else {
         let caller = session.caller()?;
@@ -910,18 +965,23 @@ async fn strategy_panel(
             .await?
     };
     let source = match view.source {
-        hephaestus_api::StrategySource::Chosen => "escolhida aqui",
-        hephaestus_api::StrategySource::Config => "do arquivo de configuração",
-        _ => "padrão",
+        hephaestus_api::StrategySource::Chosen => tr("chosen here", "escolhida aqui"),
+        hephaestus_api::StrategySource::Config => {
+            tr("from the configuration file", "do arquivo de configuração")
+        }
+        _ => tr("default", "padrão"),
     };
     let fallback = view
         .effective
         .filter(|effective| *effective != view.strategy)
         .map(|effective| {
-            format!(
+            tr!(
+                "In effect today: {}, because {}.",
                 "Vale hoje: {}, porque {}.",
                 effective.as_str(),
-                view.reason.as_deref().unwrap_or("uma condição não vale")
+                view.reason
+                    .as_deref()
+                    .unwrap_or(tr("one condition does not hold", "uma condição não vale"))
             )
         });
     Ok(Some(StrategyPanel {
@@ -938,9 +998,11 @@ async fn strategy_panel(
 
 fn source_label(source: hephaestus_api::StrategySource) -> &'static str {
     match source {
-        hephaestus_api::StrategySource::Chosen => "escolhida aqui",
-        hephaestus_api::StrategySource::Config => "do arquivo de configuração",
-        _ => "padrão",
+        hephaestus_api::StrategySource::Chosen => tr("chosen here", "escolhida aqui"),
+        hephaestus_api::StrategySource::Config => {
+            tr("from the configuration file", "do arquivo de configuração")
+        }
+        _ => tr("default", "padrão"),
     }
 }
 
@@ -1009,14 +1071,14 @@ pub async fn app(
         memory: format_memory(view.memory_bytes),
         restarts: view
             .restarts
-            .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+            .map_or_else(|| unknown().into(), |n| n.to_string()),
         exit_code: view
             .exit_code
-            .map_or_else(|| UNKNOWN.into(), |n| n.to_string()),
+            .map_or_else(|| unknown().into(), |n| n.to_string()),
         active_since: view
             .active_since
             .as_deref()
-            .map_or_else(|| UNKNOWN.into(), crate::global_screens::when_text),
+            .map_or_else(|| unknown().into(), crate::global_screens::when_text),
         can_start: view.observed_state != ObservedState::Running,
         can_stop: view.observed_state != ObservedState::Stopped,
         instances_summary: instance_summary(&view),
@@ -1058,12 +1120,15 @@ pub struct ChainView {
 
 fn reason_label(reason: Option<&str>) -> &'static str {
     match reason {
-        Some("tampered") => "registro alterado",
-        Some("broken_link") => "elo quebrado com o registro anterior",
-        Some("unchained") => "registro fora da cadeia",
-        Some("gap") => "registro faltando",
-        Some("truncated") => "registros finais removidos",
-        _ => "causa desconhecida",
+        Some("tampered") => tr("altered record", "registro alterado"),
+        Some("broken_link") => tr(
+            "broken link with the previous record",
+            "elo quebrado com o registro anterior",
+        ),
+        Some("unchained") => tr("record outside the chain", "registro fora da cadeia"),
+        Some("gap") => tr("missing record", "registro faltando"),
+        Some("truncated") => tr("last records removed", "registros finais removidos"),
+        _ => tr("unknown cause", "causa desconhecida"),
     }
 }
 
@@ -1202,7 +1267,10 @@ fn csv_cell(text: &str) -> String {
 }
 
 fn entries_csv(entries: &[AuditEntryView]) -> String {
-    let mut out = String::from("id,quando,quem,acao,objeto,resultado\n");
+    let mut out = String::from(tr(
+        "id,when,who,action,object,result\n",
+        "id,quando,quem,acao,objeto,resultado\n",
+    ));
     for entry in entries {
         out.push_str(&format!(
             "{},{},{},{},{},{}\n",
@@ -1360,7 +1428,7 @@ mod tests {
 
     #[test]
     fn memory_is_shown_with_a_fitting_unit_or_marked_unavailable() {
-        assert_eq!(format_memory(Some(3 * 1024 * 1024)), "3,0 MB");
+        assert_eq!(format_memory(Some(3 * 1024 * 1024)), "3.0 MB");
         assert_eq!(format_memory(Some(266_240)), "260 KB");
         assert_eq!(format_memory(None), "indisponível");
     }
@@ -1380,8 +1448,8 @@ mod tests {
 
     #[test]
     fn chain_reasons_have_labels() {
-        assert_eq!(reason_label(Some("gap")), "registro faltando");
-        assert_eq!(reason_label(None), "causa desconhecida");
+        assert_eq!(reason_label(Some("gap")), "missing record");
+        assert_eq!(reason_label(None), "unknown cause");
     }
 
     fn app_with(states: &[ObservedState]) -> AppView {
@@ -1408,7 +1476,7 @@ mod tests {
             ObservedState::Running,
             ObservedState::Failed,
         ]);
-        assert_eq!(instance_summary(&app), "2/3 saudáveis");
+        assert_eq!(instance_summary(&app), "2/3 healthy");
     }
 
     #[test]

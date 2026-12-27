@@ -177,7 +177,7 @@ fn plan_with_a_missing_file_exits_one_without_calling_the_daemon() {
     let daemon = FakeDaemon::start(vec![]);
     let output = daemon.run(&["plan", "/nao/existe/hephaestus.toml"]);
     assert_eq!(output.status.code(), Some(EXIT_FILE));
-    assert!(stderr(&output).contains("não consegui abrir"));
+    assert!(stderr(&output).contains("could not open"));
     assert!(daemon.finish().is_empty());
 }
 
@@ -212,7 +212,7 @@ fn apply_exits_sixteen_when_a_step_failed() {
     let daemon = FakeDaemon::start(vec![(200, APPLY_FAILED)]);
     let output = daemon.run(&["apply", file.to_str().expect("path"), "--yes"]);
     assert_eq!(output.status.code(), Some(EXIT_APPLY_INCOMPLETE));
-    assert!(stderr(&output).contains("passo que falhou"));
+    assert!(stderr(&output).contains("step that failed"));
     daemon.finish();
     let _ = std::fs::remove_file(file);
 }

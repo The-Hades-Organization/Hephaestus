@@ -249,7 +249,7 @@ async fn destructive_tool_without_confirm_is_refused_and_recorded() {
     let Err(Failure::Failed(message)) = outcome else {
         panic!("esperava recusa");
     };
-    assert!(message.starts_with("recusado:"), "{message}");
+    assert!(message.starts_with("refused:"), "{message}");
     assert!(message.contains("confirm: \"web\""), "{message}");
     // A única chamada é o registro da recusa; nada para/reinicia a app.
     let calls = fake.calls();
@@ -361,7 +361,7 @@ async fn unset_domain_needs_a_matching_confirm_and_calls_nothing_without_it() {
         let Err(Failure::Failed(message)) = run(&fake, Tool::UnsetDomain, args).await else {
             panic!("esperava recusa");
         };
-        assert!(message.starts_with("recusado:"), "{message}");
+        assert!(message.starts_with("refused:"), "{message}");
     }
     assert!(fake.calls().is_empty());
     run(
@@ -456,7 +456,7 @@ async fn set_limits_without_confirm_is_refused_without_calling_the_api() {
     let Err(Failure::Failed(message)) = outcome else {
         panic!("esperava recusa");
     };
-    assert!(message.starts_with("recusado:"), "{message}");
+    assert!(message.starts_with("refused:"), "{message}");
     assert!(fake.calls().is_empty(), "a recusa não chama a API");
 }
 

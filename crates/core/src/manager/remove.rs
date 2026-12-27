@@ -4,6 +4,7 @@
 
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{ObservedState, RemoveAppReport, RemoveAppRequest};
 
 use super::{Caller, CoreError, Manager, Operation, PERM_APP_CREATE, access_meta, now_ms};
@@ -13,8 +14,18 @@ use crate::systemd::{observed_from, slot_unit_name, template_unit_name};
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_POLL: Duration = Duration::from_millis(100);
-const MSG_CONFIRM: &str = "confirm deve ser o nome da app";
-const MSG_NO_DATABASE_SERVICE: &str = "banco gerenciado não configurado";
+fn msg_confirm() -> &'static str {
+    tr(
+        "confirm must be the app name",
+        "confirm deve ser o nome da app",
+    )
+}
+fn msg_no_database_service() -> &'static str {
+    tr(
+        "managed database is not configured",
+        "banco gerenciado não configurado",
+    )
+}
 
 impl Manager {
     /// Remove o app (`app.create`, só o admin: criar e remover são o mesmo ciclo de vida). O banco só sai com `drop_database`, depois de um backup final.
@@ -37,7 +48,7 @@ impl Manager {
             params,
             || {
                 if request.confirm != name.as_str() {
-                    return Err(CoreError::invalid(MSG_CONFIRM));
+                    return Err(CoreError::invalid(msg_confirm()));
                 }
                 self.tear_down(caller, &app, request.drop_database)
             },
@@ -52,7 +63,7 @@ impl Manager {
     ) -> Result<RemoveAppReport, CoreError> {
         let name = &app.name;
         if drop_database && self.postgres.is_none() {
-            return Err(CoreError::Conflict(MSG_NO_DATABASE_SERVICE.to_string()));
+            return Err(CoreError::Conflict(msg_no_database_service().to_string()));
         }
         let _guard = match &self.deploy {
             Some(runtime) => Some(runtime.locks.acquire(name)?),
@@ -91,7 +102,7 @@ impl Manager {
         if app.linux_user.is_default_for(name) {
             self.users.remove_user(&app.linux_user)?;
         } else {
-            tracing::warn!(app = %name, user = %app.linux_user, "a conta Linux escolhida para o app ficou no sistema");
+            tracing::warn!(app = %name, user = %app.linux_user, "the Linux account chosen for the app stayed on the system");
         }
         let meta = access_meta(caller.actor.interface(), &caller.request_id);
         self.authz.remove_app_grants(name.as_str(), &meta)?;
@@ -123,7 +134,7 @@ impl Manager {
         let postgres = self
             .postgres
             .as_ref()
-            .ok_or_else(|| CoreError::Conflict(MSG_NO_DATABASE_SERVICE.to_string()))?;
+            .ok_or_else(|| CoreError::Conflict(msg_no_database_service().to_string()))?;
         Ok(postgres
             .drop_database(name, now_ms(&self.clock)?)?
             .map(|entry| entry.id))
@@ -155,7 +166,7 @@ impl Manager {
             }
             if Instant::now() >= deadline {
                 return Err(CoreError::Unavailable(
-                    "a unit não parou a tempo".to_string(),
+                    tr("the unit did not stop in time", "a unit não parou a tempo").to_string(),
                 ));
             }
             std::thread::sleep(STOP_POLL);

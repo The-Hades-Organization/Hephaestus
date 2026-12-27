@@ -1,14 +1,14 @@
 {% extends "layout.html" %}
 {% block nav_audit %} aria-current="page"{% endblock %}
-{% block title %}Auditoria · Hephaestus{% endblock %}
+{% block title %}{{ crate::tr("Audit", "Auditoria") }} · Hephaestus{% endblock %}
 {% block content %}
-<h1>Auditoria</h1>
-{% if chain.known %}{% if chain.ok %}<p role="status" class="chain-ok">Cadeia íntegra: {{ chain.checked }} registros verificados.</p>{% else %}<p role="alert" class="chain-broken">Cadeia quebrada{% if let Some(id) = chain.first_bad_id %} no registro <a href="/auditoria/{{ id }}">{{ id }}</a>{% endif %}: {{ chain.reason }}.</p>{% endif %}{% endif %}
-<form class="filtro" method="get" action="/auditoria"><label>Filtrar <input name="q" value="{{ query }}" maxlength="100"></label> <button class="btn" type="submit">Filtrar</button></form>
-<p class="links"><a href="/auditoria/exportar?format=csv">Exportar CSV</a> · <a href="/auditoria/exportar?format=json">Exportar JSON</a></p>
+<h1>{{ crate::tr("Audit", "Auditoria") }}</h1>
+{% if chain.known %}{% if chain.ok %}<p role="status" class="chain-ok">{{ crate::tr!("Intact chain: {} records checked.", "Cadeia íntegra: {} registros verificados.", self.chain.checked) }}</p>{% else %}<p role="alert" class="chain-broken">{{ crate::tr("Broken chain", "Cadeia quebrada") }}{% if let Some(id) = chain.first_bad_id %}{{ crate::tr(" at record ", " no registro ") }}<a href="/auditoria/{{ id }}">{{ id }}</a>{% endif %}: {{ chain.reason }}.</p>{% endif %}{% endif %}
+<form class="filtro" method="get" action="/auditoria"><label>{{ crate::tr("Filter", "Filtrar") }} <input name="q" value="{{ query }}" maxlength="100"></label> <button class="btn" type="submit">{{ crate::tr("Filter", "Filtrar") }}</button></form>
+<p class="links"><a href="/auditoria/exportar?format=csv">{{ crate::tr("Export CSV", "Exportar CSV") }}</a> · <a href="/auditoria/exportar?format=json">{{ crate::tr("Export JSON", "Exportar JSON") }}</a></p>
 <div class="rolagem">
 <table>
-<thead><tr><th>#</th><th>Quando</th><th>Quem</th><th>Ação</th><th>Objeto</th><th>Resultado</th></tr></thead>
+<thead><tr><th>#</th><th>{{ crate::tr("When", "Quando") }}</th><th>{{ crate::tr("Who", "Quem") }}</th><th>{{ crate::tr("Action", "Ação") }}</th><th>{{ crate::tr("Object", "Objeto") }}</th><th>{{ crate::tr("Result", "Resultado") }}</th></tr></thead>
 <tbody>
 {% for entry in entries %}
 <tr><td><a href="/auditoria/{{ entry.id }}">{{ entry.id }}</a></td><td>{{ entry.at }}</td><td>{{ entry.actor }}</td><td>{{ entry.action }}</td><td>{{ entry.object }}</td><td>{{ entry.outcome }}</td></tr>
@@ -16,5 +16,5 @@
 </tbody>
 </table>
 </div>
-{% if let Some(next) = next_before_id %}<p class="links"><a href="/auditoria?before_id={{ next }}">Mais antigos</a></p>{% endif %}
+{% if let Some(next) = next_before_id %}<p class="links"><a href="/auditoria?before_id={{ next }}">{{ crate::tr("Older", "Mais antigos") }}</a></p>{% endif %}
 {% endblock %}

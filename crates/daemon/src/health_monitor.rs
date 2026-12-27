@@ -79,11 +79,11 @@ pub async fn run_round(monitor: &Arc<Monitor>, warned: &Arc<Mutex<HashSet<String
     let apps = match tokio::task::spawn_blocking(move || db.list_apps()).await {
         Ok(Ok(apps)) => apps,
         Ok(Err(error)) => {
-            tracing::warn!(error = %error, "saúde: não consegui listar os apps");
+            tracing::warn!(error = %error, "health: could not list the apps");
             return 0;
         }
         Err(error) => {
-            tracing::error!(error = %error, "saúde: a listagem terminou sem resultado");
+            tracing::error!(error = %error, "health: the listing ended without a result");
             return 0;
         }
     };
@@ -129,7 +129,7 @@ fn health_url_for(monitor: &Monitor, app: &hephaestus_core::app::App) -> Option<
         Ok(Some(url)) => Some(url),
         Ok(None) => monitor.health_urls.get(app.name.as_str()).cloned(),
         Err(error) => {
-            tracing::warn!(app = %app.name, error = %error, "saúde: override de health_url ilegível; usando o do arquivo");
+            tracing::warn!(app = %app.name, error = %error, "health: unreadable health_url override; using the one in the file");
             monitor.health_urls.get(app.name.as_str()).cloned()
         }
     }
@@ -148,7 +148,8 @@ fn check_one(
     {
         tracing::warn!(
             app = %app.name,
-            "saúde: o health_url aponta para outra porta que a do app; checando por TCP na porta do app"
+            "health: health_url points to a port other than the app's; checking over TCP on \
+             the app's port"
         );
     }
     match check_app(
@@ -167,7 +168,7 @@ fn check_one(
                     from = ?change.from,
                     to = ?change.to,
                     detail = change.detail.as_deref().unwrap_or(""),
-                    "saúde: o estado do app mudou"
+                    "health: the app's state changed"
                 );
                 for observer in &monitor.observers {
                     observer.on_change(&change);
@@ -176,7 +177,7 @@ fn check_one(
             true
         }
         Err(error) => {
-            tracing::warn!(app = %app.name, error = %error, "saúde: não gravei a checagem");
+            tracing::warn!(app = %app.name, error = %error, "health: could not write the check");
             false
         }
     }
@@ -186,8 +187,8 @@ fn prune(monitor: &Monitor) {
     let raw = i64::try_from(monitor.config.raw_retention().as_millis()).unwrap_or(i64::MAX);
     let kept = i64::try_from(monitor.config.retention().as_millis()).unwrap_or(i64::MAX);
     match monitor.db.prune_availability(monitor.now_ms(), raw, kept) {
-        Ok(pruned) => tracing::debug!(?pruned, "saúde: histórico antigo apagado"),
-        Err(error) => tracing::warn!(error = %error, "saúde: poda falhou"),
+        Ok(pruned) => tracing::debug!(?pruned, "health: old history deleted"),
+        Err(error) => tracing::warn!(error = %error, "health: pruning failed"),
     }
 }
 
@@ -207,7 +208,7 @@ pub async fn run(monitor: Arc<Monitor>, mut stopped: watch::Receiver<bool>) {
         if round.is_multiple_of(prune_every) {
             let for_prune = Arc::clone(&monitor);
             if let Err(error) = tokio::task::spawn_blocking(move || prune(&for_prune)).await {
-                tracing::error!(error = %error, "saúde: a poda terminou sem resultado");
+                tracing::error!(error = %error, "health: the pruning ended without a result");
             }
         }
         round += 1;

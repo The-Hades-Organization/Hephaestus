@@ -4,6 +4,7 @@
 use askama::Template;
 use axum::extract::{Path, State};
 use axum::response::Html;
+use hephaestus_api::tr;
 use hephaestus_api::{CertificateState, DomainList, DomainView, ErrorCode};
 use hephaestus_core::CoreError;
 
@@ -39,45 +40,68 @@ struct DomainBlock {
     rows: Option<Vec<DomainRow>>,
 }
 
-const fn state_text(state: CertificateState) -> (&'static str, &'static str, &'static str) {
+fn state_text(state: CertificateState) -> (&'static str, &'static str, &'static str) {
     match state {
-        CertificateState::Valid => ("", "Válido", ""),
+        CertificateState::Valid => ("", tr("Valid", "Válido"), ""),
         CertificateState::Expiring => (
             "pill-wait",
-            "Renovação atrasada",
-            "O Caddy já devia ter renovado: veja o log dele.",
+            tr("Renewal is late", "Renovação atrasada"),
+            tr(
+                "Caddy should have renewed it already: see its log.",
+                "O Caddy já devia ter renovado: veja o log dele.",
+            ),
         ),
         CertificateState::Expired => (
             "pill-err",
-            "Vencido",
-            "O Caddy não conseguiu renovar: veja o log dele.",
+            tr("Expired", "Vencido"),
+            tr(
+                "Caddy could not renew it: see its log.",
+                "O Caddy não conseguiu renovar: veja o log dele.",
+            ),
         ),
         CertificateState::NotYetValid => (
             "pill-err",
-            "Ainda não vale",
-            "A validade começa no futuro: confira o relógio do servidor.",
+            tr("Not valid yet", "Ainda não vale"),
+            tr(
+                "It becomes valid in the future: check the server's clock.",
+                "A validade começa no futuro: confira o relógio do servidor.",
+            ),
         ),
         CertificateState::Missing => (
             "pill-err",
-            "Sem certificado",
-            "Confira se o DNS aponta para este servidor e se as portas 80 e 443 estão abertas.",
+            tr("No certificate", "Sem certificado"),
+            tr(
+                "Check that DNS points to this server and that ports 80 and 443 are open.",
+                "Confira se o DNS aponta para este servidor e se as portas 80 e 443 estão abertas.",
+            ),
         ),
         CertificateState::WrongHost => (
             "pill-err",
-            "De outro domínio",
-            "O Caddy respondeu com o certificado de outro domínio.",
+            tr("For another domain", "De outro domínio"),
+            tr(
+                "Caddy answered with the certificate of another domain.",
+                "O Caddy respondeu com o certificado de outro domínio.",
+            ),
         ),
         CertificateState::Untrusted => (
             "pill-wait",
-            "Autoridade privada",
-            "Os navegadores não reconhecem o emissor. Normal com CA interna ou certificado de origem de CDN.",
+            tr("Private authority", "Autoridade privada"),
+            tr(
+                "Browsers do not know the issuer. Normal with an internal CA or a CDN origin \
+             certificate.",
+                "Os navegadores não reconhecem o emissor. Normal com CA interna ou certificado \
+             de origem de CDN.",
+            ),
         ),
         CertificateState::Unreachable => (
             "pill-idle",
-            "Sem resposta",
-            "Nada respondeu em TLS no endereço do Caddy (caddy_tls_addr).",
+            tr("No answer", "Sem resposta"),
+            tr(
+                "Nothing answered TLS at Caddy's address (caddy_tls_addr).",
+                "Nada respondeu em TLS no endereço do Caddy (caddy_tls_addr).",
+            ),
         ),
-        _ => ("pill-idle", "Desconhecido", ""),
+        _ => ("pill-idle", tr("Unknown", "Desconhecido"), ""),
     }
 }
 
@@ -120,18 +144,27 @@ pub async fn domains(
     } else {
         state
             .read(&session, move |backend| {
-                match backend.list_domains(&caller) {
-                    Ok(list) => Ok(Some(list)),
-                    Err(error) if no_domains_here(&error) => Ok(None),
-                    Err(error) => Err(error),
-                }
+                answer(backend.list_domains(&caller))
             })
-            .await?
+            .await??
     };
     render(&DomainsPage {
         chrome: state.chrome(&session.info),
         rows: found.map(rows),
     })
+}
+
+/// The inner result is what the page shows: no list where the host has none, and its own message
+/// when too many checks are running (the general one for a conflict talks about form fields).
+fn answer(
+    result: Result<DomainList, CoreError>,
+) -> Result<Result<Option<DomainList>, PanelError>, CoreError> {
+    match result {
+        Ok(list) => Ok(Ok(Some(list))),
+        Err(CoreError::Conflict(_)) => Ok(Err(PanelError::Busy)),
+        Err(error) if no_domains_here(&error) => Ok(Ok(None)),
+        Err(error) => Err(error),
+    }
 }
 
 /// A peer from before this route answers 404, and one without a proxy says that it is unavailable.
@@ -159,15 +192,25 @@ pub async fn app_domains(
         state
             .read(&session, move |backend| {
                 backend.get_app(&caller, &name)?;
-                match backend.app_domains(&caller, &name) {
-                    Ok(list) => Ok(Some(list)),
-                    Err(error) if no_domains_here(&error) => Ok(None),
-                    Err(error) => Err(error),
-                }
+                answer(backend.app_domains(&caller, &name))
             })
-            .await?
+            .await??
     };
     render(&DomainBlock {
         rows: found.map(rows),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn too_many_checks_ask_to_try_again_instead_of_blaming_a_form() {
+        let busy = answer(Err(CoreError::Conflict("another check".into())));
+        assert!(matches!(busy, Ok(Err(PanelError::Busy))));
+        let absent = answer(Err(CoreError::NotFound));
+        assert!(matches!(absent, Ok(Ok(None))));
+        assert!(answer(Err(CoreError::Forbidden)).is_err());
+    }
 }

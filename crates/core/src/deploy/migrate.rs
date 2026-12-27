@@ -14,6 +14,7 @@ use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
 
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 /// Teto do que é lido de cada fluxo e do resumo que volta para quem pediu o deploy.
 const CAPTURE_CAP: usize = 16 * 1024;
@@ -91,18 +92,26 @@ impl MigrationRunner for CommandMigration {
         let mut command = app_command(run, &run.argv, &env)?;
         let (status, streams) =
             execute(&mut command, None, run.timeout, CAPTURE_CAP).map_err(|error| match error {
-                ExecError::Spawn(error) => {
-                    CoreError::Conflict(format!("não consegui iniciar a migração: {error}"))
-                }
+                ExecError::Spawn(error) => CoreError::Conflict(tr!(
+                    "could not start the migration: {error}",
+                    "não consegui iniciar a migração: {error}"
+                )),
                 ExecError::Io(error) => error,
             })?;
         let output = captured_text(&streams, &env);
         let (success, reason) = match status {
             Some(status) if status.success() => (true, None),
-            Some(status) => (false, Some(format!("a migração saiu com {status}"))),
+            Some(status) => (
+                false,
+                Some(tr!(
+                    "the migration ended with {status}",
+                    "a migração saiu com {status}"
+                )),
+            ),
             None => (
                 false,
-                Some(format!(
+                Some(tr!(
+                    "the migration took more than {}s and was stopped",
                     "a migração passou de {}s e foi encerrada",
                     run.timeout.as_secs()
                 )),
@@ -129,9 +138,9 @@ fn app_command(
     argv: &[String],
     env: &[(String, String)],
 ) -> Result<Command, CoreError> {
-    let (program, args) = argv
-        .split_first()
-        .ok_or_else(|| CoreError::invalid("comando de migração vazio"))?;
+    let (program, args) = argv.split_first().ok_or_else(|| {
+        CoreError::invalid(tr("empty migration command", "comando de migração vazio"))
+    })?;
     let mut command = Command::new(resolve_program(&run.release_dir, program));
     command
         .args(args)
@@ -236,13 +245,17 @@ fn pending_sql(run: &MigrationRun, check: &MigrationCheck) -> Result<Vec<u8>, St
         Some(status) => {
             // Its stderr stays in the daemon's log, like the output of a failed migration.
             tracing::warn!(output = %captured_text(&rest, &env), "migration_sql failed");
-            return Err(format!("migration_sql ended with {status}"));
+            return Err(tr!(
+                "migration_sql ended with {status}",
+                "migration_sql saiu com {status}"
+            ));
         }
         None => return Err(timed_out("migration_sql", run.timeout)),
     }
     match sql {
-        Some(sql) if sql.truncated => Err(format!(
+        Some(sql) if sql.truncated => Err(tr!(
             "migration_sql printed more than {} MiB",
+            "migration_sql imprimiu mais de {} MiB",
             SQL_CAP / 1024 / 1024
         )),
         Some(sql) => Ok(sql.kept),
@@ -273,7 +286,10 @@ fn lint(run: &MigrationRun, check: &MigrationCheck, sql: Vec<u8>) -> Result<Vec<
             // The message can quote the SQL, so it goes only to the log.
             let env = read_env_file(&run.env_file);
             tracing::warn!(output = %captured_text(&streams, &env), "eugene could not read the SQL");
-            return Err(format!("eugene ended with {status}"));
+            return Err(tr!(
+                "eugene ended with {status}",
+                "o eugene saiu com {status}"
+            ));
         }
         None => return Err(timed_out("eugene", timeout)),
     }
@@ -284,13 +300,23 @@ fn lint(run: &MigrationRun, check: &MigrationCheck, sql: Vec<u8>) -> Result<Vec<
 
 fn exec_reason(what: &str, error: &ExecError) -> String {
     match error {
-        ExecError::Spawn(error) => format!("could not start {what}: {error}"),
-        ExecError::Io(error) => format!("could not read {what}: {error}"),
+        ExecError::Spawn(error) => tr!(
+            "could not start {what}: {error}",
+            "não consegui iniciar {what}: {error}"
+        ),
+        ExecError::Io(error) => tr!(
+            "could not read {what}: {error}",
+            "não consegui ler {what}: {error}"
+        ),
     }
 }
 
 fn timed_out(what: &str, limit: Duration) -> String {
-    format!("{what} took more than {}s and was stopped", limit.as_secs())
+    tr!(
+        "{what} took more than {}s and was stopped",
+        "{what} passou de {}s e foi encerrado",
+        limit.as_secs()
+    )
 }
 
 /// One finding per line, `stdin:<line> <id> <text> <url>` in Eugene and `line <line>: ...` here.
@@ -303,7 +329,7 @@ fn findings(plain: &str, cut: bool) -> Vec<String> {
         .filter(|line| !line.is_empty())
         .map(|line| match line.strip_prefix("stdin:") {
             Some(rest) => match rest.split_once(' ') {
-                Some((number, text)) => format!("line {number}: {text}"),
+                Some((number, text)) => tr!("line {number}: {text}", "linha {number}: {text}"),
                 None => rest.to_string(),
             },
             None => line.to_string(),
@@ -311,10 +337,17 @@ fn findings(plain: &str, cut: bool) -> Vec<String> {
     let mut found: Vec<String> = lines.by_ref().take(MAX_FINDINGS).collect();
     let more = lines.count();
     if more > 0 {
-        found.push(format!("and {more} more"));
+        found.push(tr!("and {more} more", "e mais {more}"));
     }
     if cut {
-        found.insert(0, "the first findings were too many to keep".to_string());
+        found.insert(
+            0,
+            tr(
+                "the first findings were too many to keep",
+                "os primeiros achados não couberam",
+            )
+            .to_string(),
+        );
     }
     found
 }
@@ -354,7 +387,7 @@ fn supervise(
 fn stop(child: &mut Child) {
     kill_group(child.id());
     if let Err(error) = child.kill().and_then(|()| child.wait()) {
-        tracing::warn!(error = %error, "não consegui encerrar a migração");
+        tracing::warn!(error = %error, "could not stop the migration");
     }
 }
 
@@ -362,7 +395,7 @@ fn stop(child: &mut Child) {
 fn kill_group(pid: u32) {
     let target = format!("-{pid}");
     if let Err(error) = Command::new("kill").args(["-KILL", "--", &target]).status() {
-        tracing::warn!(error = %error, "não consegui matar o grupo da migração");
+        tracing::warn!(error = %error, "could not kill the migration's process group");
     }
 }
 
@@ -597,7 +630,7 @@ mod tests {
         );
         assert!(!report.success);
         assert!(report.output.contains("falhou"));
-        assert!(report.reason.unwrap().contains("saiu"));
+        assert!(report.reason.unwrap().contains("exited"));
     }
 
     #[test]

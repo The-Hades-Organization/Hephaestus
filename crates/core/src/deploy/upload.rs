@@ -95,7 +95,7 @@ impl UploadSession {
         if let Err(error) = std::fs::remove_file(&self.path)
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            tracing::warn!(error = %error, "não consegui apagar o upload parcial");
+            tracing::warn!(error = %error, "could not delete the partial upload");
         }
     }
 }

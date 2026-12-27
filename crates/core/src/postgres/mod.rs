@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use crate::app::AppName;
 use crate::error::CoreError;
+use hephaestus_api::tr;
 
 use self::backups::RetentionPolicy;
 use self::runner::{CommandRunner, CommandSpec, RunError};
@@ -53,11 +54,21 @@ pub struct PostgresSettings {
 impl PostgresSettings {
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.admin_user.is_empty() || !self.admin_user.chars().all(is_identifier_char) {
-            return Err(CoreError::Invalid("postgres.admin_user inválido".into()));
+            return Err(CoreError::Invalid(
+                tr(
+                    "invalid postgres.admin_user",
+                    "postgres.admin_user inválido",
+                )
+                .into(),
+            ));
         }
         if self.default_backup_hour_utc >= HOURS_PER_DAY {
             return Err(CoreError::Invalid(
-                "postgres.default_backup_hour_utc deve estar entre 0 e 23".into(),
+                tr(
+                    "postgres.default_backup_hour_utc must be between 0 and 23",
+                    "postgres.default_backup_hour_utc deve estar entre 0 e 23",
+                )
+                .into(),
             ));
         }
         if let Some((app, _)) = self
@@ -65,18 +76,27 @@ impl PostgresSettings {
             .iter()
             .find(|(_, hour)| **hour >= HOURS_PER_DAY)
         {
-            return Err(CoreError::Invalid(format!(
+            return Err(CoreError::Invalid(tr!(
+                "postgres.app_backup_hours: invalid hour for {app}",
                 "postgres.app_backup_hours: hora inválida para {app}"
             )));
         }
         if self.retention.daily == 0 && self.retention.weekly == 0 {
             return Err(CoreError::Invalid(
-                "postgres.retention precisa guardar ao menos um backup".into(),
+                tr(
+                    "postgres.retention must keep at least one backup",
+                    "postgres.retention precisa guardar ao menos um backup",
+                )
+                .into(),
             ));
         }
         if self.health_attempts == 0 {
             return Err(CoreError::Invalid(
-                "postgres.health_attempts deve ser maior que zero".into(),
+                tr(
+                    "postgres.health_attempts must be greater than zero",
+                    "postgres.health_attempts deve ser maior que zero",
+                )
+                .into(),
             ));
         }
         if let Some(template) = &self.offsite_command {
@@ -233,16 +253,21 @@ impl CliPgAdmin {
                     Some(p) => scrub(&output.stderr, p),
                     None => output.stderr,
                 };
-                Err(CoreError::Internal(format!(
+                Err(CoreError::Internal(tr!(
+                    "{what} failed (code {:?}): {}",
                     "{what} falhou (código {:?}): {}",
                     output.code,
                     stderr.trim()
                 )))
             }
-            Err(RunError::TimedOut) => Err(CoreError::Internal(format!("{what} passou do tempo"))),
-            Err(RunError::Spawn(detail)) => {
-                Err(CoreError::Internal(format!("{what} não iniciou: {detail}")))
-            }
+            Err(RunError::TimedOut) => Err(CoreError::Internal(tr!(
+                "{what} ran out of time",
+                "{what} passou do tempo"
+            ))),
+            Err(RunError::Spawn(detail)) => Err(CoreError::Internal(tr!(
+                "{what} did not start: {detail}",
+                "{what} não iniciou: {detail}"
+            ))),
         }
     }
 }
@@ -354,9 +379,13 @@ impl PgAdmin for CliPgAdmin {
             return Ok(());
         }
         Err(CoreError::Conflict(
-            "o banco tem permissões concedidas por um papel que não é o dono do objeto, e a \
-             restauração não consegue recriá-las; veja docs/postgres.md"
-                .to_string(),
+            tr(
+                "the database has permissions granted by a role that does not own the object, \
+             and the restore cannot recreate them; see docs/postgres.md",
+                "o banco tem permissões concedidas por um papel que não é o dono do objeto, e a \
+             restauração não consegue recriá-las; veja docs/postgres.md",
+            )
+            .to_string(),
         ))
     }
 }
@@ -445,7 +474,7 @@ impl CliPgAdmin {
         let temp = sql_ident(&ident.restore_role());
         let warn = |result: Result<(), CoreError>| {
             if let Err(error) = result {
-                tracing::warn!(%error, "não consegui desfazer o papel temporário da restauração");
+                tracing::warn!(%error, "could not undo the temporary role of the restore");
             }
         };
         warn(self.open_restore_role(ident, password));

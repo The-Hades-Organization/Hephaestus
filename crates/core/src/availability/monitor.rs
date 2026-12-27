@@ -5,6 +5,7 @@ use std::io::ErrorKind;
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
+use hephaestus_api::tr;
 use hephaestus_api::{CheckResult, DesiredState, ObservedState, ProbeKind};
 
 use super::{CheckOutcome, StateChange};
@@ -113,9 +114,9 @@ fn outcome(
 fn failure(probe: ProbeKind, error: &std::io::Error, latency: u64) -> CheckOutcome {
     let timed_out = matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock);
     let detail = if timed_out {
-        "tempo esgotado".to_string()
+        tr("timed out", tr("timed out", "tempo esgotado")).to_string()
     } else {
-        format!("sem resposta ({})", error.kind())
+        tr!("no answer ({})", "sem resposta ({})", error.kind())
     };
     outcome(
         CheckResult::Failed,
@@ -201,7 +202,10 @@ fn check_instances(
         None => outcomes.swap_remove(0),
     };
     if healthy > 0 && healthy < total {
-        chosen.detail = Some(format!("{healthy}/{total} instâncias saudáveis"));
+        chosen.detail = Some(tr!(
+            "{healthy}/{total} healthy instances",
+            "{healthy}/{total} instâncias saudáveis"
+        ));
     }
     chosen
 }

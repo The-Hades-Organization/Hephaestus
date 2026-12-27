@@ -1,6 +1,7 @@
 //! Decisão pura do deploy azul/verde: qual estratégia vale para o app e se o deploy pode usá-la
 //! agora. Sem I/O: o `Manager` junta os fatos (banco, config, memória) e executa o plano.
 
+use hephaestus_api::tr;
 use hephaestus_api::{DeployStrategy, StrategySource};
 
 use crate::error::CoreError;
@@ -77,8 +78,12 @@ pub fn plan(input: &PlanInput<'_>) -> Plan {
 fn plan_blue_green(input: &PlanInput<'_>, source: StrategySource) -> Plan {
     let explicit = source != StrategySource::Default;
     if let Some(missing) = missing_precondition(input) {
-        let notice = explicit
-            .then(|| format!("deploy azul/verde indisponível: {missing}; seguiu pelo reinício"));
+        let notice = explicit.then(|| {
+            tr!(
+                "blue/green deploy unavailable: {missing}; went on with a restart",
+                "deploy azul/verde indisponível: {missing}; seguiu pelo reinício"
+            )
+        });
         return Plan::Restart { notice };
     }
     match input
@@ -87,12 +92,14 @@ fn plan_blue_green(input: &PlanInput<'_>, source: StrategySource) -> Plan {
     {
         Ok(()) => Plan::BlueGreen,
         Err(CoreError::Conflict(reason)) => Plan::Restart {
-            notice: Some(format!(
+            notice: Some(tr!(
+                "blue/green deploy refused: two versions running, {reason}; went on with a restart",
                 "deploy azul/verde recusado: duas versões no ar, {reason}; seguiu pelo reinício"
             )),
         },
         Err(other) => Plan::Restart {
-            notice: Some(format!(
+            notice: Some(tr!(
+                "blue/green deploy refused: {other}; went on with a restart",
                 "deploy azul/verde recusado: {other}; seguiu pelo reinício"
             )),
         },
@@ -114,7 +121,10 @@ pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
         .check_memory(input.other_apps_mb, input.app_memory_mb, VERSIONS_IN_WINDOW)
         .err()
         .map(|error| match error {
-            CoreError::Conflict(reason) => format!("duas versões no ar, {reason}"),
+            CoreError::Conflict(reason) => tr!(
+                "two versions running, {reason}",
+                "duas versões no ar, {reason}"
+            ),
             other => other.to_string(),
         })
 }
@@ -122,13 +132,22 @@ pub fn blue_green_blocker(input: &PlanInput<'_>) -> Option<String> {
 /// Azul/verde vale para um app de uma instância que já serve por uma rota do Caddy.
 fn missing_precondition(input: &PlanInput<'_>) -> Option<&'static str> {
     if input.instances != 1 {
-        return Some("o app tem mais de uma instância (o reinício já é em sequência)");
+        return Some(tr(
+            "the app has more than one instance (the restart is already one at a time)",
+            "o app tem mais de uma instância (o reinício já é em sequência)",
+        ));
     }
     if !input.has_route {
-        return Some("o app não tem domínio no Caddy");
+        return Some(tr(
+            "the app has no domain in Caddy",
+            "o app não tem domínio no Caddy",
+        ));
     }
     if !input.has_live_release {
-        return Some("não há release em execução para manter no ar");
+        return Some(tr(
+            "there is no running release to keep up",
+            "não há release em execução para manter no ar",
+        ));
     }
     None
 }
@@ -152,7 +171,7 @@ mod tests {
         input.has_route = false;
         assert_eq!(
             blue_green_blocker(&input).as_deref(),
-            Some("o app não tem domínio no Caddy")
+            Some("the app has no domain in Caddy")
         );
         input.has_health_url = false;
         assert_eq!(blue_green_blocker(&input), None, "o padrão já é o reinício");
@@ -246,7 +265,7 @@ mod tests {
         let Plan::Restart { notice } = plan(&without_route) else {
             panic!("devia cair no reinício");
         };
-        assert!(notice.unwrap().contains("domínio"));
+        assert!(notice.unwrap().contains("domain"));
     }
 
     #[test]

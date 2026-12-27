@@ -1,6 +1,7 @@
 //! Regras puras que transformam um fato em evento: uma operação auditada ou uma mudança de saúde.
 //! Sem banco nem relógio: quem chama grava.
 
+use hephaestus_api::tr;
 use hephaestus_api::{AvailabilityState, DeployOutcome, ErrorCode, EventKind};
 
 use super::{NewEvent, shorten};
@@ -40,17 +41,17 @@ fn env_detail(params: &serde_json::Value) -> Option<String> {
     let (set, unset) = (names(params, "set"), names(params, "unset"));
     let mut parts = Vec::new();
     if !set.is_empty() {
-        parts.push(format!("definidas: {}", set.join(", ")));
+        parts.push(tr!("set: {}", "definidas: {}", set.join(", ")));
     }
     if !unset.is_empty() {
-        parts.push(format!("removidas: {}", unset.join(", ")));
+        parts.push(tr!("removed: {}", "removidas: {}", unset.join(", ")));
     }
     (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 fn rollback_env_detail(params: &serde_json::Value) -> Option<String> {
     let version = params.get("to_version")?.as_u64()?;
-    let mut text = format!("versão {version} restaurada");
+    let mut text = tr!("version {version} restored", "versão {version} restaurada");
     if let Some(rest) = env_detail(params) {
         text.push_str("; ");
         text.push_str(&rest);
@@ -76,7 +77,7 @@ pub fn from_operation(audited: &Audited<'_>) -> Option<NewEvent> {
         (Operation::DeployRelease, Ok(())) => deploy_outcome(audited.params, version),
         (Operation::DeployRelease, Err(code)) => (
             EventKind::DeployFailed,
-            Some(format!("recusado ({})", code.as_str())),
+            Some(tr!("refused ({})", "recusado ({})", code.as_str())),
             version,
         ),
         (Operation::DeployRollback, Ok(())) => (
@@ -107,8 +108,13 @@ pub fn from_operation(audited: &Audited<'_>) -> Option<NewEvent> {
 }
 
 fn reconcile_detail(params: &serde_json::Value) -> Option<String> {
-    (text(params, "reason") == Some("reconcile"))
-        .then(|| "religado na subida do daemon".to_string())
+    (text(params, "reason") == Some("reconcile")).then(|| {
+        tr(
+            "started again when the daemon came up",
+            "religado na subida do daemon",
+        )
+        .to_string()
+    })
 }
 
 fn deploy_outcome(
@@ -120,26 +126,39 @@ fn deploy_outcome(
         .and_then(|value| serde_json::from_value::<DeployOutcome>(value.clone()).ok())
         == Some(DeployOutcome::RolledBack);
     if rolled_back {
-        let reason = text(params, "reason").unwrap_or("a release nova não subiu");
+        let reason = text(params, "reason").unwrap_or(tr(
+            "the new release did not come up",
+            "a release nova não subiu",
+        ));
         return (EventKind::DeployFailed, Some(reason.to_string()), version);
     }
     let detail = (params.get("health_ok").and_then(serde_json::Value::as_bool) == Some(false))
-        .then(|| "ativada, mas a checagem de saúde não respondeu".to_string());
+        .then(|| {
+            tr(
+                "activated, but the health check did not answer",
+                "ativada, mas a checagem de saúde não respondeu",
+            )
+            .to_string()
+        });
     (EventKind::Deploy, detail, version)
 }
 
 fn rollback_detail(params: &serde_json::Value) -> Option<String> {
     match (text(params, "from"), text(params, "to")) {
-        (Some(from), Some(to)) => Some(format!("de {from} para {to}")),
-        (None, Some(to)) => Some(format!("para {to}")),
+        (Some(from), Some(to)) => Some(tr!("from {from} to {to}", "de {from} para {to}")),
+        (None, Some(to)) => Some(tr!("to {to}", "para {to}")),
         _ => None,
     }
 }
 
 fn automatic_detail(params: &serde_json::Value) -> String {
     match text(params, "reason") {
-        Some(reason) => format!("automático: {reason}"),
-        None => "automático: a release nova não subiu".to_string(),
+        Some(reason) => tr!("automatic: {reason}", "automático: {reason}"),
+        None => tr(
+            "automatic: the new release did not come up",
+            "automático: a release nova não subiu",
+        )
+        .to_string(),
     }
 }
 

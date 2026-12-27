@@ -22,6 +22,7 @@ pub mod screens;
 pub mod session;
 pub mod state;
 
+pub use hephaestus_api::tr;
 pub use manager_ops::ManagerOps;
 pub use ops::{AppOps, EnvEdit, EnvRow, LogRow, OpsError, ReleaseRow, Unavailable};
 pub use router::router;

@@ -11,6 +11,7 @@
 pub mod derive;
 pub mod observe;
 
+use hephaestus_api::tr;
 use hephaestus_api::{EventKind, EventView};
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
@@ -107,7 +108,11 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
 
 fn view(row: Row) -> Result<EventView, CoreError> {
     let kind = EventKind::parse(&row.kind).ok_or_else(|| {
-        CoreError::Internal(format!("tipo de evento inválido no banco: {}", row.kind))
+        CoreError::Internal(tr!(
+            "invalid event kind in the database: {}",
+            "tipo de evento inválido no banco: {}",
+            row.kind
+        ))
     })?;
     Ok(EventView {
         id: row.id,
@@ -155,7 +160,7 @@ impl Db {
             return Ok(Vec::new());
         }
         let fetch = i64::try_from(limit.saturating_add(1))
-            .map_err(|_| CoreError::invalid("limit fora da faixa"))?;
+            .map_err(|_| CoreError::invalid(tr("limit out of range", "limit fora da faixa")))?;
         let mut bind: Vec<Box<dyn rusqlite::ToSql>> = vec![
             Box::new(filter.since_ms),
             Box::new(filter.before_id),
@@ -260,7 +265,7 @@ impl TransitionObserver for HealthEvents {
             return;
         };
         if let Err(error) = self.db.insert_event(&event) {
-            tracing::warn!(app = %change.app, error = %error, "eventos: não gravei a mudança de saúde");
+            tracing::warn!(app = %change.app, error = %error, "events: could not write the health change");
         }
     }
 }

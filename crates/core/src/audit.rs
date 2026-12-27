@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use hephaestus_api::tr;
 use hephaestus_api::{AuditEntryView, AuditPage, ControlAction, ErrorCode, VerifyReport};
 use rusqlite::{OptionalExtension, params};
 use strig::audit::{ChainError, record_hash, verify_chain_anchored};
@@ -205,10 +206,17 @@ impl SqliteAuditSink {
 impl AuditSink for SqliteAuditSink {
     fn write(&self, record: &AuditRecord) -> Result<(), AuditError> {
         let hash = record.hash.as_deref().ok_or_else(|| {
-            AuditError::Sink("registro sem hash: a trilha exige o nível forensic".into())
+            AuditError::Sink(
+                tr(
+                    "record without a hash: the trail requires the forensic level",
+                    "registro sem hash: a trilha exige o nível forensic",
+                )
+                .into(),
+            )
         })?;
-        let at_ms = i64::try_from(record.at)
-            .map_err(|_| AuditError::Sink("instante fora da faixa".into()))?;
+        let at_ms = i64::try_from(record.at).map_err(|_| {
+            AuditError::Sink(tr("instant out of range", "instante fora da faixa").into())
+        })?;
         let json = serde_json::to_string(record)?;
         self.db
             .with(|conn| {
@@ -376,9 +384,13 @@ pub fn page_filtered(
     filter: &AuditFilter,
 ) -> Result<AuditPage, CoreError> {
     if limit == 0 || limit > MAX_PAGE {
-        return Err(CoreError::invalid("limit fora de 1..=200"));
+        return Err(CoreError::invalid(tr(
+            "limit out of 1..=200",
+            "limit fora de 1..=200",
+        )));
     }
-    let fetch = i64::try_from(limit + 1).map_err(|_| CoreError::invalid("limit fora da faixa"))?;
+    let fetch = i64::try_from(limit + 1)
+        .map_err(|_| CoreError::invalid(tr("limit out of range", "limit fora da faixa")))?;
     let mut rows = read_rows(
         db,
         "SELECT id, at_ms, hash, record FROM audit_log \

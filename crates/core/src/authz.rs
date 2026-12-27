@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     EffectView, GrantChange, GrantList, GrantSubject, GrantTarget, GrantView, RoleAssignmentView,
 };
@@ -53,7 +54,7 @@ fn role_named(name: &str) -> Result<&'static str, CoreError> {
     former
         .map(|(_, current)| *current)
         .or_else(|| ROLES.into_iter().find(|role| *role == name))
-        .ok_or_else(|| CoreError::invalid("papel desconhecido"))
+        .ok_or_else(|| CoreError::invalid(tr("unknown role", "papel desconhecido")))
 }
 
 /// The current id of an initial grant given by the id it had up to 0.2 (`seed-leitor-app.read`).
@@ -115,7 +116,12 @@ pub fn catalog() -> Result<Catalog, CoreError> {
         .permission(PermissionDef::new(PERM_GRANTS_READ).targets([KIND_SYSTEM]))
         .permission(PermissionDef::new(PERM_GRANTS_MANAGE).targets([KIND_SYSTEM]))
         .build()
-        .map_err(|errors| CoreError::Internal(format!("catálogo de permissões inválido: {errors}")))
+        .map_err(|errors| {
+            CoreError::Internal(tr!(
+                "invalid permission catalog: {errors}",
+                "catálogo de permissões inválido: {errors}"
+            ))
+        })
 }
 
 fn role_graph() -> Result<RoleGraph, CoreError> {
@@ -123,7 +129,12 @@ fn role_graph() -> Result<RoleGraph, CoreError> {
         .inherit(ROLE_OPERATOR, ROLE_READER)
         .inherit(ROLE_ADMIN, ROLE_OPERATOR)
         .build()
-        .map_err(|error| CoreError::Internal(format!("grafo de papéis inválido: {error}")))
+        .map_err(|error| {
+            CoreError::Internal(tr!(
+                "invalid role graph: {error}",
+                "grafo de papéis inválido: {error}"
+            ))
+        })
 }
 
 pub fn build_engine() -> Result<Engine, CoreError> {
@@ -132,7 +143,12 @@ pub fn build_engine() -> Result<Engine, CoreError> {
         // O padrão do Strig 1.0 é `DenyOverrides`; aqui o grant mais perto do recurso decide.
         .strategy(MostSpecific)
         .build()
-        .map_err(|error| CoreError::Internal(format!("motor de autorização inválido: {error}")))
+        .map_err(|error| {
+            CoreError::Internal(tr!(
+                "invalid authorization engine: {error}",
+                "motor de autorização inválido: {error}"
+            ))
+        })
 }
 
 /// Troca o resultado de uma decisão do motor pelo de uma regra do próprio Hephaestus (`name`), para a
@@ -234,11 +250,16 @@ pub struct Authz {
 }
 
 fn json_error(error: serde_json::Error) -> CoreError {
-    CoreError::Internal(format!("grant ilegível no banco: {error}"))
+    CoreError::Internal(tr!(
+        "unreadable grant in the database: {error}",
+        "grant ilegível no banco: {error}"
+    ))
 }
 
 fn now_ms(clock: &Clock) -> Result<i64, CoreError> {
-    i64::try_from(clock()).map_err(|_| CoreError::Internal("relógio fora da faixa".to_string()))
+    i64::try_from(clock()).map_err(|_| {
+        CoreError::Internal(tr("clock out of range", "relógio fora da faixa").to_string())
+    })
 }
 
 impl Authz {
@@ -469,7 +490,10 @@ impl Authz {
                 let mutation = self.role_mutation(subject, role, false)?;
                 self.govern(&access, &mutation, meta)
             }
-            _ => Err(CoreError::invalid("mudança de permissão desconhecida")),
+            _ => Err(CoreError::invalid(tr(
+                "unknown permission change",
+                "mudança de permissão desconhecida",
+            ))),
         }
     }
 
@@ -622,7 +646,10 @@ impl Authz {
             .role_change(actor, assigned, change, outcome, meta)
             .map(|_| ())
             .map_err(|error| {
-                CoreError::Internal(format!("falha ao auditar mudança de papel: {error}"))
+                CoreError::Internal(tr!(
+                    "could not audit the role change: {error}",
+                    "falha ao auditar mudança de papel: {error}"
+                ))
             })
     }
 
@@ -636,7 +663,12 @@ impl Authz {
     ) -> Result<Mutation, CoreError> {
         let role = role_named(role)?;
         let id = match Actor::parse(subject)? {
-            Actor::System => return Err(CoreError::invalid("o ator system não recebe papel")),
+            Actor::System => {
+                return Err(CoreError::invalid(tr(
+                    "the system actor does not take a role",
+                    "o ator system não recebe papel",
+                )));
+            }
             parsed => parsed.to_string(),
         };
         let current = self.roles_of(&id)?;
@@ -679,7 +711,10 @@ impl Invariant for NoSelfRoleChange {
         if target.id.is_some() && target.id == proposal.actor.id {
             Err(Violation::new(
                 self.name(),
-                "não é permitido gerenciar os próprios papéis",
+                tr(
+                    "managing your own roles is not allowed",
+                    "não é permitido gerenciar os próprios papéis",
+                ),
             ))
         } else {
             Ok(())
@@ -704,11 +739,19 @@ fn grant_from_view(view: &GrantView) -> Result<Grant, CoreError> {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
     if !id_ok {
-        return Err(CoreError::invalid("id de grant inválido"));
+        return Err(CoreError::invalid(tr(
+            "invalid grant id",
+            "id de grant inválido",
+        )));
     }
     let subject = match &view.subject {
         GrantSubject::User { id } => match Actor::parse(id)? {
-            Actor::System => return Err(CoreError::invalid("o ator system não recebe grant")),
+            Actor::System => {
+                return Err(CoreError::invalid(tr(
+                    "the system actor does not take a grant",
+                    "o ator system não recebe grant",
+                )));
+            }
             parsed => SubjectMatcher::user(parsed.to_string()),
         },
         GrantSubject::Role { id } => SubjectMatcher::role(role_named(id)?),
@@ -717,7 +760,10 @@ fn grant_from_view(view: &GrantView) -> Result<Grant, CoreError> {
     let target = match (view.target.kind.as_str(), &view.target.id) {
         (kind, None) if kind == strig::GLOBAL => TargetSelector::global(),
         (kind, _) if kind == strig::GLOBAL => {
-            return Err(CoreError::invalid("alvo global não tem id"));
+            return Err(CoreError::invalid(tr(
+                "a global target has no id",
+                "alvo global não tem id",
+            )));
         }
         (kind, None) => TargetSelector::kind(kind),
         (kind, Some(id)) => TargetSelector::exact(kind, id.clone()),
@@ -742,7 +788,11 @@ fn grant_view(grant: &Grant) -> Result<GrantView, CoreError> {
         SubjectMatcher::Any => GrantSubject::Any,
         SubjectMatcher::Principal { .. } | SubjectMatcher::Relation { .. } => {
             return Err(CoreError::Internal(
-                "grant com sujeito que a API não expõe".to_string(),
+                tr(
+                    "grant with a subject that the API does not expose",
+                    "grant com sujeito que a API não expõe",
+                )
+                .to_string(),
             ));
         }
     };

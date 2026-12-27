@@ -8,6 +8,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use hephaestus_api::tr;
 use hephaestus_core::CoreError;
 use hephaestus_core::systemd::{
     CgroupReader, ResourceUsage, ServiceManager, UnitDetails, UnitStatus,
@@ -56,7 +57,11 @@ impl DbusServiceManager {
             Ok(Ok(value)) => Ok(value),
             Ok(Err(error)) => Err(CoreError::Unavailable(error.to_string())),
             Err(_) => Err(CoreError::Unavailable(
-                "tempo limite na chamada ao systemd".to_string(),
+                tr(
+                    "time limit in the call to systemd",
+                    "tempo limite na chamada ao systemd",
+                )
+                .to_string(),
             )),
         }
     }
@@ -131,7 +136,10 @@ fn check_unit_name(unit: &str) -> Result<(), CoreError> {
     if valid {
         Ok(())
     } else {
-        Err(CoreError::invalid("nome de unit inválido"))
+        Err(CoreError::invalid(tr(
+            "invalid unit name",
+            "nome de unit inválido",
+        )))
     }
 }
 
@@ -154,7 +162,12 @@ fn property_text(
 ) -> Result<String, CoreError> {
     let value = properties
         .get(key)
-        .ok_or_else(|| CoreError::Unavailable(format!("o systemd não informou {key}")))?
+        .ok_or_else(|| {
+            CoreError::Unavailable(tr!(
+                "systemd did not report {key}",
+                "o systemd não informou {key}"
+            ))
+        })?
         .try_clone()
         .map_err(|error| CoreError::Unavailable(error.to_string()))?;
     String::try_from(value).map_err(|error| CoreError::Unavailable(error.to_string()))
@@ -223,7 +236,7 @@ impl ServiceManager for DbusServiceManager {
             .and_then(|()| std::fs::rename(&temp_path, &final_path));
         if let Err(error) = written {
             if let Err(cleanup) = std::fs::remove_file(&temp_path) {
-                tracing::debug!(error = %cleanup, "arquivo temporário da unit já não existia");
+                tracing::debug!(error = %cleanup, "the unit's temporary file no longer existed");
             }
             return Err(error.into());
         }
@@ -318,7 +331,7 @@ impl ServiceManager for DbusServiceManager {
         let unit_props = self.unit_properties(unit, UNIT_INTERFACE);
         let service_props = self.unit_properties(unit, SERVICE_INTERFACE);
         if let (Err(error), Err(_)) = (&unit_props, &service_props) {
-            tracing::debug!(%unit, %error, "detalhes da unit indisponíveis");
+            tracing::debug!(%unit, %error, "unit details unavailable");
         }
         UnitDetails {
             restarts: service_props

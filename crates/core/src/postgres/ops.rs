@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use hephaestus_api::tr;
 use hephaestus_api::{
     BackupKind, BackupList, BackupView, DatabaseView, EnvOrigin, RestoreRequest, RestoreView,
 };
@@ -20,10 +21,24 @@ use crate::postgres::offsite::OffsiteOutcome;
 use crate::postgres::service::{BackupOutcome, PostgresService, RestoreTarget};
 use crate::systemd::unit_name;
 
-const MSG_NOT_CONFIGURED: &str = "banco gerenciado não configurado";
-const MSG_RESTORE_NEEDS_SINGLE_INSTANCE: &str =
-    "restaurar o banco exige 1 instância: reduza com apps scale antes";
-const MSG_OFFSITE_FAILED: &str = "cópia externa do backup falhou";
+fn msg_not_configured() -> &'static str {
+    tr(
+        "managed database is not configured",
+        "banco gerenciado não configurado",
+    )
+}
+fn msg_restore_needs_single_instance() -> &'static str {
+    tr(
+        "restoring the database requires 1 instance: scale down with apps scale first",
+        "restaurar o banco exige 1 instância: reduza com apps scale antes",
+    )
+}
+fn msg_offsite_failed() -> &'static str {
+    tr(
+        "off-site copy of the backup failed",
+        "cópia externa do backup falhou",
+    )
+}
 const SCHEDULER_OVERRIDE: &str = "hephaestus-scheduler";
 
 fn backup_view(entry: &BackupEntry) -> BackupView {
@@ -39,7 +54,7 @@ fn backup_view(entry: &BackupEntry) -> BackupView {
 fn offsite_result(outcome: &OffsiteOutcome) -> Result<(), CoreError> {
     match outcome {
         OffsiteOutcome::Copied | OffsiteOutcome::Skipped => Ok(()),
-        OffsiteOutcome::Failed(_) => Err(CoreError::Internal(MSG_OFFSITE_FAILED.to_string())),
+        OffsiteOutcome::Failed(_) => Err(CoreError::Internal(msg_offsite_failed().to_string())),
     }
 }
 
@@ -47,7 +62,7 @@ impl Manager {
     fn postgres(&self) -> Result<&Arc<PostgresService>, CoreError> {
         self.postgres
             .as_ref()
-            .ok_or_else(|| CoreError::Conflict(MSG_NOT_CONFIGURED.to_string()))
+            .ok_or_else(|| CoreError::Conflict(msg_not_configured().to_string()))
     }
 
     fn database_view(&self, name: &AppName) -> Result<DatabaseView, CoreError> {
@@ -133,7 +148,7 @@ impl Manager {
             || postgres.backup(name, kind, now),
         )?;
         if !pruned.is_empty() {
-            tracing::info!(app = %name, removed = pruned.len(), "retenção apagou backups antigos");
+            tracing::info!(app = %name, removed = pruned.len(), "retention deleted old backups");
         }
         if offsite != OffsiteOutcome::Skipped {
             let params =
@@ -165,7 +180,7 @@ impl Manager {
         let postgres = self.postgres()?;
         if app.instance_count() > 1 {
             return Err(CoreError::Conflict(
-                MSG_RESTORE_NEEDS_SINGLE_INSTANCE.to_string(),
+                msg_restore_needs_single_instance().to_string(),
             ));
         }
         let unit = unit_name(&name);
@@ -177,7 +192,10 @@ impl Manager {
             params,
             || {
                 if request.confirm != name.as_str() {
-                    return Err(CoreError::invalid("confirm deve ser o nome da app"));
+                    return Err(CoreError::invalid(tr(
+                        "confirm must be the app name",
+                        "confirm deve ser o nome da app",
+                    )));
                 }
                 let backup = BackupId::parse(&request.backup)?;
                 let target = RestoreTarget {
@@ -207,12 +225,12 @@ impl Manager {
                 Ok(true) => {}
                 Ok(false) => continue,
                 Err(error) => {
-                    tracing::warn!(app = %app.name, %error, "agendador não conseguiu avaliar o app");
+                    tracing::warn!(app = %app.name, %error, "the scheduler could not evaluate the app");
                     continue;
                 }
             }
             if let Err(error) = self.scheduled_backup(&app.name, now) {
-                tracing::warn!(app = %app.name, %error, "backup agendado falhou");
+                tracing::warn!(app = %app.name, %error, "scheduled backup failed");
             }
         }
         Ok(())

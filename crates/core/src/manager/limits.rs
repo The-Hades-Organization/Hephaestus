@@ -1,6 +1,7 @@
 //! `app.limits.set`: muda memória e CPU de um app que já existe. Reescreve as units e reinicia
 //! pelo mesmo fluxo do `restart` (sem downtime quando o plano é azul/verde).
 
+use hephaestus_api::tr;
 use hephaestus_api::{AppView, ControlAction, DesiredState, LimitsRequest};
 
 use super::Manager;
@@ -19,9 +20,10 @@ impl Manager {
     ) -> Result<AppView, CoreError> {
         let (name, allowed) = self.guard_app(caller, name, PERM_APP_LIMITS)?;
         if request.memory_max_mb.is_none() && request.cpu_quota_percent.is_none() {
-            return Err(CoreError::invalid(
+            return Err(CoreError::invalid(tr(
+                "pass memory_max_mb, cpu_quota_percent or both",
                 "informe memory_max_mb, cpu_quota_percent ou os dois",
-            ));
+            )));
         }
         let app = self.load_app(&name)?;
         let limits = Limits::new(

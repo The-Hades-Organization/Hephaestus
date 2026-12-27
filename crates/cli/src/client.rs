@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::CliError;
+use hephaestus_api::tr;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Quem acompanha logs recebe um sinal de vida do servidor a cada 15 s; sem nada em 60 s, caiu.
@@ -71,7 +72,8 @@ impl Client {
             "POST" => peer.post(path, body),
             "PUT" => peer.put(path, body),
             _ => {
-                return Some(Err(CliError::Usage(format!(
+                return Some(Err(CliError::Usage(tr!(
+                    "method {method} is not supported",
                     "método {method} não suportado"
                 ))));
             }
@@ -89,7 +91,8 @@ impl Client {
         let value = match serde_json::to_value(body) {
             Ok(value) => value,
             Err(error) => {
-                return Some(Err(CliError::Protocol(format!(
+                return Some(Err(CliError::Protocol(tr!(
+                    "could not build the body: {error}",
                     "não consegui montar o corpo: {error}"
                 ))));
             }
@@ -100,7 +103,11 @@ impl Client {
     fn peer_unsupported(&self) -> Result<(), CliError> {
         if self.peer.is_some() {
             return Err(CliError::Usage(
-                "esta operação só funciona no host local (sem --host)".to_string(),
+                tr(
+                    "this operation only works on the local host (without --host)",
+                    "esta operação só funciona no host local (sem --host)",
+                )
+                .to_string(),
             ));
         }
         Ok(())
@@ -145,8 +152,12 @@ impl Client {
         if let Some(result) = self.peer_json(method, path, body) {
             return result;
         }
-        let bytes = serde_json::to_vec(body)
-            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        let bytes = serde_json::to_vec(body).map_err(|error| {
+            CliError::Protocol(tr!(
+                "could not build the body: {error}",
+                "não consegui montar o corpo: {error}"
+            ))
+        })?;
         self.send_slow(method, path, Some(&bytes), DEPLOY_TIMEOUT)
     }
 
@@ -178,8 +189,12 @@ impl Client {
         if let Some(result) = self.peer_json(method, path, body) {
             return result;
         }
-        let bytes = serde_json::to_vec(body)
-            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        let bytes = serde_json::to_vec(body).map_err(|error| {
+            CliError::Protocol(tr!(
+                "could not build the body: {error}",
+                "não consegui montar o corpo: {error}"
+            ))
+        })?;
         decode(&self.send(method, path, Some(&bytes))?)
     }
 
@@ -208,8 +223,12 @@ impl Client {
         if let Some(result) = self.peer_json::<serde_json::Value>(method, path, body) {
             return result.map(|_| ());
         }
-        let bytes = serde_json::to_vec(body)
-            .map_err(|error| CliError::Protocol(format!("não consegui montar o corpo: {error}")))?;
+        let bytes = serde_json::to_vec(body).map_err(|error| {
+            CliError::Protocol(tr!(
+                "could not build the body: {error}",
+                "não consegui montar o corpo: {error}"
+            ))
+        })?;
         self.send(method, path, Some(&bytes)).map(|_| ())
     }
 
@@ -235,7 +254,11 @@ impl Client {
         let sent = std::io::copy(&mut file.take(length), &mut stream).map_err(io)?;
         if sent != length {
             return Err(CliError::Usage(
-                "o arquivo mudou durante o envio; tente de novo".to_string(),
+                tr(
+                    "the file changed while it was being sent; try again",
+                    "o arquivo mudou durante o envio; tente de novo",
+                )
+                .to_string(),
             ));
         }
         let mut reader = BufReader::new(stream);
@@ -250,8 +273,10 @@ impl Client {
 
     fn connect(&self, timeout: Duration) -> Result<UnixStream, CliError> {
         let stream = UnixStream::connect(&self.socket).map_err(|error| {
-            CliError::Unreachable(format!(
-                "não consegui falar com o daemon em {}: {error}. Ele está de pé? (`hephaestus daemon`)",
+            CliError::Unreachable(tr!(
+                "could not reach the daemon at {}: {error}. Is it running? (`hephaestus daemon`)",
+                "não consegui falar com o daemon em {}: {error}. Ele está de pé? (`hephaestus \
+                 daemon`)",
                 self.socket.display()
             ))
         })?;
@@ -345,7 +370,11 @@ fn read_line_capped(reader: &mut impl BufRead) -> Result<String, CliError> {
         .map_err(io)?;
     if read == 0 {
         return Err(CliError::Protocol(
-            "o daemon fechou a conexão sem responder".to_string(),
+            tr(
+                "the daemon closed the connection without answering",
+                "o daemon fechou a conexão sem responder",
+            )
+            .to_string(),
         ));
     }
     Ok(line.trim_end().to_string())
@@ -357,7 +386,9 @@ fn read_head(reader: &mut impl BufRead) -> Result<Head, CliError> {
         .split_whitespace()
         .nth(1)
         .and_then(|code| code.parse().ok())
-        .ok_or_else(|| CliError::Protocol("linha de status inválida".to_string()))?;
+        .ok_or_else(|| {
+            CliError::Protocol(tr("invalid status line", "linha de status inválida").to_string())
+        })?;
     let mut head = Head {
         status,
         content_length: None,
@@ -378,7 +409,11 @@ fn read_head(reader: &mut impl BufRead) -> Result<Head, CliError> {
         }
     }
     Err(CliError::Protocol(
-        "cabeçalhos demais na resposta".to_string(),
+        tr(
+            "too many headers in the response",
+            "cabeçalhos demais na resposta",
+        )
+        .to_string(),
     ))
 }
 
@@ -398,23 +433,38 @@ fn read_body(head: &Head, reader: &mut impl BufRead) -> Result<Vec<u8>, CliError
     .map_err(io)?;
     if bytes.len() as u64 > MAX_RESPONSE {
         return Err(CliError::Protocol(
-            "resposta do daemon acima do teto".to_string(),
+            tr(
+                "the daemon's response is over the limit",
+                "resposta do daemon acima do teto",
+            )
+            .to_string(),
         ));
     }
     Ok(bytes)
 }
 
 fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CliError> {
-    serde_json::from_slice(bytes)
-        .map_err(|error| CliError::Protocol(format!("corpo inesperado do daemon: {error}")))
+    serde_json::from_slice(bytes).map_err(|error| {
+        CliError::Protocol(tr!(
+            "unexpected body from the daemon: {error}",
+            "corpo inesperado do daemon: {error}"
+        ))
+    })
 }
 
 fn io(error: std::io::Error) -> CliError {
     match error.kind() {
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-            CliError::Unreachable("o daemon não respondeu a tempo".to_string())
-        }
-        _ => CliError::Unreachable(format!("falha de I/O com o daemon: {error}")),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => CliError::Unreachable(
+            tr(
+                "the daemon did not answer in time",
+                "o daemon não respondeu a tempo",
+            )
+            .to_string(),
+        ),
+        _ => CliError::Unreachable(tr!(
+            "I/O failure with the daemon: {error}",
+            "falha de I/O com o daemon: {error}"
+        )),
     }
 }
 
@@ -442,7 +492,10 @@ impl<R: BufRead> Chunked<R> {
             .read_line(&mut line)?;
         let size_text = line.trim().split(';').next().unwrap_or("");
         u64::from_str_radix(size_text, 16).map_err(|_| {
-            std::io::Error::new(std::io::ErrorKind::InvalidData, "tamanho de chunk inválido")
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                tr("invalid chunk size", "tamanho de chunk inválido"),
+            )
         })
     }
 }
@@ -560,7 +613,7 @@ mod tests {
             .get::<serde_json::Value>("/v1/apps/x")
             .unwrap_err();
         assert_eq!(error.code(), "not_found");
-        assert_eq!(error.message(), "não encontrado");
+        assert_eq!(error.message(), "not found");
         daemon.join().unwrap();
         std::fs::remove_file(path).ok();
     }
