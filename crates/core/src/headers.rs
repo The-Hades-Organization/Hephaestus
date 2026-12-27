@@ -2,8 +2,8 @@
 //! antes de entregar a resposta do app. Só nomes de uma lista fechada, para o painel e a API não
 //! virarem um jeito de reescrever qualquer resposta (`Set-Cookie`, `Location`...).
 
-use hephaestus_api::ErrorCode;
 use hephaestus_api::tr;
+use hephaestus_api::{ErrorCode, header_value_has_braces};
 use serde_json::{Map, Value, json};
 
 use crate::app::Domain;
@@ -42,6 +42,11 @@ impl ResponseHeader {
             value: value.map(parse_value).transpose()?,
         })
     }
+
+    /// Stored before braces were refused: kept in the database, never sent to Caddy.
+    pub fn is_ignored(&self) -> bool {
+        self.value.as_deref().is_some_and(header_value_has_braces)
+    }
 }
 
 /// Nome normalizado para minúsculas, só se estiver na lista permitida.
@@ -71,17 +76,21 @@ pub fn parse_name(name: &str) -> Result<String, CoreError> {
     }
 }
 
-/// ASCII imprimível (e tab), sem CR/LF, de 1 a `MAX_VALUE_LEN` bytes.
+/// ASCII imprimível (e tab), sem CR/LF nem chaves, de 1 a `MAX_VALUE_LEN` bytes.
 pub fn parse_value(value: &str) -> Result<String, CoreError> {
     let printable = value
         .bytes()
         .all(|b| b == b'\t' || (0x20..0x7f).contains(&b));
-    if value.is_empty() || value.len() > MAX_VALUE_LEN || !printable {
+    if value.is_empty()
+        || value.len() > MAX_VALUE_LEN
+        || !printable
+        || header_value_has_braces(value)
+    {
         return Err(CoreError::source(
             ErrorCode::HeaderValueInvalid,
             tr!(
-                "header value: printable ASCII, no CR/LF, 1 to {MAX_VALUE_LEN} bytes",
-                "valor do cabeçalho: ASCII imprimível, sem CR/LF, de 1 a {MAX_VALUE_LEN} bytes"
+                "header value: printable ASCII, no CR/LF, no {{ or }}, 1 to {MAX_VALUE_LEN} bytes",
+                "valor do cabeçalho: ASCII imprimível, sem CR/LF, sem {{ ou }}, de 1 a {MAX_VALUE_LEN} bytes"
             ),
         ));
     }
@@ -92,8 +101,9 @@ pub fn parse_value(value: &str) -> Result<String, CoreError> {
 /// Um `subroute` por host: o handler `headers` não casa host, e o subroute não encerra a cadeia,
 /// então o `reverse_proxy` seguinte continua valendo para todos os hosts.
 pub fn caddy_handlers(headers: &[ResponseHeader]) -> Vec<Value> {
+    let headers: Vec<&ResponseHeader> = headers.iter().filter(|h| !h.is_ignored()).collect();
     let mut hosts: Vec<&Domain> = Vec::new();
-    for header in headers {
+    for header in &headers {
         if !hosts.contains(&&header.host) {
             hosts.push(&header.host);
         }
@@ -172,6 +182,10 @@ mod tests {
             "",
             "caf\u{e9}",
             &"x".repeat(MAX_VALUE_LEN + 1),
+            "{a}",
+            "a{",
+            "}",
+            "\\{a\\}",
         ] {
             let error = parse_value(bad).unwrap_err();
             assert_eq!(error.code(), ErrorCode::HeaderValueInvalid, "{bad:?}");
@@ -183,6 +197,22 @@ mod tests {
     #[test]
     fn no_rules_produce_no_handler() {
         assert!(caddy_handlers(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_stored_value_with_braces_never_reaches_the_route() {
+        let stored = |name: &str, value: &str| ResponseHeader {
+            host: host("media.exemplo.com"),
+            name: name.into(),
+            value: Some(value.into()),
+        };
+        assert!(caddy_handlers(&[stored("cache-control", "{a.b}")]).is_empty());
+        let handlers = caddy_handlers(&[
+            stored("cache-control", "x {a.b}"),
+            stored("x-frame-options", "DENY"),
+        ]);
+        let set = &handlers[0]["routes"][0]["handle"][0]["response"]["set"];
+        assert_eq!(*set, json!({ "x-frame-options": ["DENY"] }));
     }
 
     #[test]

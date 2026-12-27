@@ -279,6 +279,10 @@ pub struct OpenedLogs {
 }
 
 impl OpenedLogs {
+    pub fn new(stream: Box<dyn LogStream>) -> Self {
+        Self { stream }
+    }
+
     pub fn next(&mut self, wait: Duration) -> Result<Next, CoreError> {
         self.stream.next(wait)
     }
@@ -352,7 +356,15 @@ impl Manager {
         }
         let now_ms = i64::try_from((self.clock)()).unwrap_or(i64::MAX);
         let stream = self.logs.open(&unit, query, now_ms)?;
-        self.collect_page(OpenedLogs { stream }, query.lines)
+        let page = self.collect_page(OpenedLogs { stream }, query.lines)?;
+        // The reading can take as long as `log_read_timeout`: access is checked again after it.
+        self.check_logs_access(caller, name.as_str())?;
+        Ok(page)
+    }
+
+    /// Whether the caller may (still) read the logs of the app. Writes to the trail only a denial.
+    pub fn check_logs_access(&self, caller: &Caller, name: &str) -> Result<(), CoreError> {
+        self.guard_app(caller, name, PERM_APP_LOGS).map(|_| ())
     }
 
     /// Abre o fluxo de `follow`. Exige `app.logs`; a abertura entra na trilha.

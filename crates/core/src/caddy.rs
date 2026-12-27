@@ -132,7 +132,7 @@ pub fn route_json(
     }
     if let (Some(uri), true) = (&upstreams.health_uri, upstreams.ports.len() > 1) {
         proxy["health_checks"]["active"] = json!({
-            "uri": uri,
+            "uri": uri.replace('{', "%7B").replace('}', "%7D"),
             "interval": ACTIVE_INTERVAL,
             "timeout": ACTIVE_TIMEOUT,
         });
@@ -353,6 +353,19 @@ mod tests {
         );
         assert_eq!(proxy["health_checks"]["active"]["uri"], "/saude");
         assert_eq!(proxy["health_checks"]["passive"]["max_fails"], 3);
+    }
+
+    #[test]
+    fn braces_in_the_health_path_are_percent_encoded() {
+        let (app, domain) = names();
+        let upstreams = Upstreams {
+            ports: vec![8080, 20_000],
+            policy: LbPolicy::default(),
+            health_uri: Some("/a/{b}?c={d}".into()),
+        };
+        let route = route_json(&app, &[domain], &upstreams, &[]);
+        let uri = &route["handle"][0]["health_checks"]["active"]["uri"];
+        assert_eq!(uri, "/a/%7Bb%7D?c=%7Bd%7D");
     }
 
     #[test]

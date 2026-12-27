@@ -1296,6 +1296,53 @@ fn a_header_outside_the_list_is_refused_with_its_stable_code_and_changes_nothing
 }
 
 #[test]
+fn a_header_value_with_braces_is_refused_and_changes_nothing() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    let calls = fx.caddy.calls.lock().unwrap().len();
+    let request = header("media.exemplo.com", "Cache-Control", Some("{a.b}"));
+    let error = fx
+        .manager
+        .set_header(&root(), "loja", &request)
+        .unwrap_err();
+    assert_eq!(error.code(), hephaestus_api::ErrorCode::HeaderValueInvalid);
+    assert_eq!(fx.caddy.calls.lock().unwrap().len(), calls);
+}
+
+#[test]
+fn a_stored_header_that_is_no_longer_applied_is_listed_and_its_route_rebuilt() {
+    let fx = fixture();
+    app_with_domain(&fx);
+    assert!(fx.manager.ignored_headers().unwrap().is_empty());
+    let name = crate::app::AppName::parse("loja").unwrap();
+    let stored = crate::headers::ResponseHeader {
+        host: crate::app::Domain::parse("media.exemplo.com").unwrap(),
+        name: "cache-control".into(),
+        value: Some("{a.b}".into()),
+    };
+    fx.manager.db.put_header(&name, &stored, 1).unwrap();
+    let found = fx.manager.ignored_headers().unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].1, ["media.exemplo.com: cache-control"]);
+
+    let calls = fx.caddy.calls.lock().unwrap().len();
+    *fx.caddy.refuse.lock().unwrap() = true;
+    assert!(fx.manager.rebuild_route(&name).is_err());
+    *fx.caddy.refuse.lock().unwrap() = false;
+    assert!(fx.manager.rebuild_route(&name).unwrap());
+    let gone = crate::app::AppName::parse("gone").unwrap();
+    assert!(!fx.manager.rebuild_route(&gone).unwrap());
+    assert_eq!(fx.caddy.calls.lock().unwrap().len(), calls + 2);
+    // The rule stays listed until someone removes it.
+    let list = fx.manager.list_headers(&root(), "loja").unwrap();
+    assert!(list.headers[0].is_ignored());
+    fx.manager
+        .unset_header(&root(), "loja", "media.exemplo.com", "cache-control")
+        .unwrap();
+    assert!(fx.manager.ignored_headers().unwrap().is_empty());
+}
+
+#[test]
 fn a_header_for_a_host_the_app_does_not_own_conflicts() {
     let fx = fixture();
     app_with_domain(&fx);

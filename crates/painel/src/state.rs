@@ -97,9 +97,48 @@ const LOGIN_LIMITS: ThrottleLimits = ThrottleLimits {
 /// Acima disto (20 MiB) um login passa de um terço do `MemoryMax` de 64 MiB do daemon.
 const HEAVY_HASH_KIB: u32 = 20 * 1024;
 const MAX_CONCURRENT_VERIFICATIONS: usize = 1;
-/// Live log pages open at the same time. Each one reads the journal every 2 s on the few blocking
+/// Live log pages open at the same time, of which one user has at most
+/// [`MAX_LOG_STREAMS_PER_USER`]. Each one reads the journal every 2 s on the few blocking
 /// threads that the daemon shares with the API.
 pub const MAX_LOG_STREAMS: usize = 4;
+pub const MAX_LOG_STREAMS_PER_USER: usize = 3;
+
+/// Open live log pages by user.
+#[derive(Default)]
+pub struct LogSlots(Mutex<HashMap<String, usize>>);
+
+/// The place of one live log page; dropping it frees the place.
+pub(crate) struct LogSlot {
+    slots: Arc<LogSlots>,
+    user: String,
+}
+
+impl LogSlots {
+    pub(crate) fn take(self: &Arc<Self>, user: &str) -> Option<LogSlot> {
+        let mut open = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mine = open.get(user).copied().unwrap_or(0);
+        if mine >= MAX_LOG_STREAMS_PER_USER || open.values().sum::<usize>() >= MAX_LOG_STREAMS {
+            return None;
+        }
+        open.insert(user.to_string(), mine + 1);
+        Some(LogSlot {
+            slots: Arc::clone(self),
+            user: user.to_string(),
+        })
+    }
+}
+
+impl Drop for LogSlot {
+    fn drop(&mut self) {
+        let mut open = self.slots.0.lock().unwrap_or_else(|p| p.into_inner());
+        match open.get_mut(&self.user) {
+            Some(count) if *count > 1 => *count -= 1,
+            _ => {
+                open.remove(&self.user);
+            }
+        }
+    }
+}
 
 pub struct Inner {
     pub manager: Arc<Manager>,
@@ -117,7 +156,7 @@ pub struct Inner {
     /// `None` só sem nenhum usuário configurado, caso em que ninguém existe para vazar.
     decoy_hash: Option<String>,
     verifications: Semaphore,
-    pub(crate) log_streams: Arc<Semaphore>,
+    pub(crate) log_streams: Arc<LogSlots>,
 }
 
 #[derive(Clone)]
@@ -192,7 +231,7 @@ impl PanelState {
                 chain_cache: Mutex::new(HashMap::new()),
                 decoy_hash,
                 verifications: Semaphore::new(MAX_CONCURRENT_VERIFICATIONS),
-                log_streams: Arc::new(Semaphore::new(MAX_LOG_STREAMS)),
+                log_streams: Arc::default(),
             }),
         })
     }

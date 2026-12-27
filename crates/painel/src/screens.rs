@@ -852,6 +852,8 @@ struct HeaderRule {
     name: String,
     /// `None`: o cabeçalho é removido da resposta do app.
     value: Option<String>,
+    /// Stored by an earlier version and no longer applied.
+    ignored: bool,
 }
 
 /// Uma linha da tabela de instâncias da tela do app.
@@ -935,6 +937,7 @@ async fn header_hosts(
                 .map(|header| HeaderRule {
                     name: header.name.clone(),
                     value: header.value.clone(),
+                    ignored: header.is_ignored(),
                 })
                 .collect(),
             host,

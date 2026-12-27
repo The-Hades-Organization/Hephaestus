@@ -274,6 +274,18 @@ pub struct HeaderView {
     pub value: Option<String>,
 }
 
+impl HeaderView {
+    /// A rule stored by an earlier version that this one does not send to Caddy.
+    pub fn is_ignored(&self) -> bool {
+        self.value.as_deref().is_some_and(header_value_has_braces)
+    }
+}
+
+/// `{` and `}` are not accepted in the value of a response header.
+pub fn header_value_has_braces(value: &str) -> bool {
+    value.contains(['{', '}'])
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeaderList {
     pub headers: Vec<HeaderView>,
