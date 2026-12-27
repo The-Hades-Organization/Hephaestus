@@ -91,7 +91,7 @@ All three call the same `/v1` API. The daemon decides access and writes the audi
 
 Every mutation is authorized and recorded by [Strig](https://github.com/The-Hades-Organization/Strig), the authorization library from the same organization. The trail is append-only and chained by SHA-256 hashes at Strig's `forensic` level, so a changed or removed record breaks the chain. `hephaestus audit verify` (and `GET /v1/audit/verify`) rechecks it and names the kind of break.
 
-Roles are `admin`, `operador` (operator) and `leitor` (reader). A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. Environment variable values never appear in the API, the audit trail or the panel. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
+Roles are `admin`, `operator` and `reader`. A resource the caller cannot see answers as if it did not exist, and a decision that cannot be evaluated denies. Environment variable values never appear in the API, the audit trail or the panel. See [architecture.md](docs/architecture.md) and [decisions.md](docs/decisions.md).
 
 ## Documentation
 

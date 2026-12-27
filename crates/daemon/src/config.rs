@@ -58,7 +58,7 @@ pub struct TokenConfig {
     pub kind: TokenKind,
     /// SHA-256 do token em hexadecimal minúsculo (64 caracteres).
     pub sha256: String,
-    /// Só para `kind = "peer"`: o papel que o par recebe (`leitor`, o padrão, ou `operador`).
+    /// Só para `kind = "peer"`: o papel que o par recebe (`reader`, o padrão, ou `operator`).
     #[serde(default)]
     pub role: Option<PeerRoleConfig>,
 }
@@ -67,8 +67,12 @@ pub struct TokenConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PeerRoleConfig {
-    Leitor,
-    Operador,
+    /// Named `leitor` up to 0.2; the old name is still read.
+    #[serde(alias = "leitor")]
+    Reader,
+    /// Named `operador` up to 0.2; the old name is still read.
+    #[serde(alias = "operador")]
+    Operator,
 }
 
 impl TokenConfig {
@@ -81,8 +85,8 @@ impl TokenConfig {
 impl PeerRoleConfig {
     pub const fn role(self) -> hephaestus_core::actor::PeerRole {
         match self {
-            Self::Leitor => hephaestus_core::actor::PeerRole::Reader,
-            Self::Operador => hephaestus_core::actor::PeerRole::Operator,
+            Self::Reader => hephaestus_core::actor::PeerRole::Reader,
+            Self::Operator => hephaestus_core::actor::PeerRole::Operator,
         }
     }
 }
@@ -1277,10 +1281,18 @@ mod tests {
             "[[tokens]]\nname = \"m\"\nkind = \"mcp\"\nrole = \"operador\"\nsha256 = \"{DIGEST}\"\n"
         );
         assert!(Config::parse(&role_on_mcp).is_err());
-        let role_on_peer = format!(
-            "[[tokens]]\nname = \"p\"\nkind = \"peer\"\nrole = \"operador\"\nsha256 = \"{DIGEST}\"\n"
-        );
-        assert!(Config::parse(&role_on_peer).is_ok());
+        for (written, role) in [
+            ("reader", PeerRoleConfig::Reader),
+            ("leitor", PeerRoleConfig::Reader),
+            ("operator", PeerRoleConfig::Operator),
+            ("operador", PeerRoleConfig::Operator),
+        ] {
+            let text = format!(
+                "[[tokens]]\nname = \"p\"\nkind = \"peer\"\nrole = \"{written}\"\nsha256 = \"{DIGEST}\"\n"
+            );
+            let parsed = Config::parse(&text).unwrap();
+            assert_eq!(parsed.tokens[0].role, Some(role), "{written}");
+        }
     }
 
     #[test]

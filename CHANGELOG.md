@@ -10,6 +10,10 @@ All notable changes to this project are documented here. The format follows [Kee
 - Domains page in the panel, and `hephaestus domain list` (`GET /v1/domains`): the state, end of validity and issuer of the TLS certificate that Caddy serves for each host. The address is `caddy_tls_addr`, `127.0.0.1:443` by default.
 - `migration_lock_timeout_ms`, for all apps or for one: how long a statement of the migration may wait for a lock. Off by default.
 
+### Changed
+
+- The roles `operador` and `leitor` are now `operator` and `reader`. The upgrade renames the stored assignments and grants (schema migration 18). The old names are still accepted in `grants add` and `grants remove`, in the API and in `role` of a peer token. The audit trail keeps the names it was written with. To go back to 0.2.0 you need a copy of the database from before the upgrade: the older binary refuses the new schema.
+
 ## [0.2.0] - 2026-12-27
 
 Security fixes and dependency updates. The database schema and the config file format did not change. Read [the upgrade guide](docs/upgrade.md) first: the unit file changed, and some of the fixes need you to check roles and rotate secrets.

@@ -204,8 +204,8 @@ fn build_harness_with_peers(
     }
     let manager = Arc::new(manager);
     for (subject, role) in [
-        ("panel:ana", "operador"),
-        ("panel:leo", "leitor"),
+        ("panel:ana", "operator"),
+        ("panel:leo", "reader"),
         ("panel:adm", "admin"),
     ] {
         manager
@@ -895,7 +895,7 @@ fn revoking_the_role_mid_session_cuts_the_next_poll() {
             &root(),
             &GrantChange::RevokeRole {
                 subject: "panel:ana".into(),
-                role: "operador".into(),
+                role: "operator".into(),
             },
         )
         .unwrap();

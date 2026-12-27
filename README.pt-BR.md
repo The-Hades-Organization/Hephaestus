@@ -91,7 +91,7 @@ As três chamam a mesma API `/v1`. O daemon decide o acesso e grava o registro d
 
 Toda mudança é autorizada e registrada pela [Strig](https://github.com/The-Hades-Organization/Strig), a biblioteca de autorização da mesma organização. A trilha só cresce e é encadeada por hashes SHA-256 no nível `forensic` da Strig, então um registro alterado ou removido quebra a cadeia. O `hephaestus audit verify` (e o `GET /v1/audit/verify`) reconfere a cadeia e diz o tipo de quebra.
 
-Os papéis são `admin`, `operador` e `leitor`. Um recurso que o chamador não pode ver responde como se não existisse, e uma decisão que não pode ser avaliada nega. Os valores das variáveis de ambiente nunca aparecem na API, na trilha nem no painel. Veja [architecture.md](docs/architecture.md) e [decisions.md](docs/decisions.md).
+Os papéis são `admin`, `operator` (operador) e `reader` (leitor). Um recurso que o chamador não pode ver responde como se não existisse, e uma decisão que não pode ser avaliada nega. Os valores das variáveis de ambiente nunca aparecem na API, na trilha nem no painel. Veja [architecture.md](docs/architecture.md) e [decisions.md](docs/decisions.md).
 
 ## Documentação
 

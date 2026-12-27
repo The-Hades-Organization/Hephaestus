@@ -335,8 +335,8 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
 /// Harness com o app `loja` criado e os papéis dos tokens atribuídos.
 async fn with_app() -> Harness {
     let h = harness();
-    assign(&h, "mcp:operador", "operador").await;
-    assign(&h, "mcp:leitor", "leitor").await;
+    assign(&h, "mcp:operador", "operator").await;
+    assign(&h, "mcp:leitor", "reader").await;
     let created = call(
         &h,
         As::Root,
@@ -1035,7 +1035,7 @@ async fn history_routes_follow_the_env_permissions() {
 #[tokio::test]
 async fn retention_keeps_only_the_latest_versions() {
     let h = harness_with_retention(3);
-    assign(&h, "mcp:operador", "operador").await;
+    assign(&h, "mcp:operador", "operator").await;
     call(
         &h,
         As::Root,

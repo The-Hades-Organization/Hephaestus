@@ -11,7 +11,7 @@ Hephaestus exposes its operations to agents through the Model Context Protocol, 
 
 On HTTP, a panel token gets 403 and an invalid Bearer gets 401. The server is stateless and answers in JSON; the client sends `Accept: application/json, text/event-stream`.
 
-The token needs a role (`admin`, `operador` or `leitor`) assigned to the subject `mcp:<name>`. Without a role, calls are denied and the denial is recorded in the trail.
+The token needs a role (`admin`, `operator` or `reader`) assigned to the subject `mcp:<name>`. Without a role, calls are denied and the denial is recorded in the trail.
 
 ## Tools
 

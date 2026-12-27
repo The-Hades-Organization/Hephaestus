@@ -373,6 +373,28 @@ pub const MIGRATIONS: &[Migration] = &[
         down: "DROP TABLE app_deploy_overrides; perde o health_url, o drain_secs e a fonte GitHub \
                definidos pela API (cada app volta ao `[deploy.apps.<app>]` do arquivo do daemon).",
     },
+    Migration {
+        version: 18,
+        name: "role_names_in_english",
+        up: "
+            UPDATE OR REPLACE role_assignments SET role = 'operator' WHERE role = 'operador';
+            UPDATE OR REPLACE role_assignments SET role = 'reader' WHERE role = 'leitor';
+            UPDATE grants SET grant_json = json_set(grant_json, '$.subject.id', 'operator')
+                WHERE json_extract(grant_json, '$.subject.kind') = 'role'
+                  AND json_extract(grant_json, '$.subject.id') = 'operador';
+            UPDATE grants SET grant_json = json_set(grant_json, '$.subject.id', 'reader')
+                WHERE json_extract(grant_json, '$.subject.kind') = 'role'
+                  AND json_extract(grant_json, '$.subject.id') = 'leitor';
+            UPDATE OR IGNORE grants SET id = 'seed-operator-' || substr(id, 15)
+                WHERE id GLOB 'seed-operador-*';
+            UPDATE OR IGNORE grants SET id = 'seed-reader-' || substr(id, 13)
+                WHERE id GLOB 'seed-leitor-*';
+            UPDATE grants SET grant_json = json_set(grant_json, '$.id', id)
+                WHERE json_extract(grant_json, '$.id') <> id;
+        ",
+        down: "The same updates the other way round: 'operator' to 'operador' and 'reader' to 'leitor', in \
+               role_assignments, in the subject of the grants and in the ids that start with 'seed-'.",
+    },
 ];
 
 /// Conexão única, compartilhada entre threads.
@@ -1054,6 +1076,58 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(count, i64::try_from(MIGRATIONS.len()).unwrap());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn roles_saved_by_an_older_version_get_the_current_names() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        for migration in MIGRATIONS.iter().filter(|m| m.version < 18) {
+            conn.execute_batch(migration.up).unwrap();
+        }
+        let grant = |id: &str, kind: &str, subject: &str| {
+            format!(
+                r#"INSERT INTO grants VALUES ('{id}', '{{"id":"{id}","subject":{{"kind":"{kind}","id":"{subject}"}}}}', 0);"#
+            )
+        };
+        conn.execute_batch(&format!(
+            "INSERT INTO role_assignments VALUES ('cli:ana', 'leitor'), ('cli:bia', 'operador'),
+                 ('cli:root', 'admin');
+             {}{}{}{}",
+            grant("seed-leitor-app.read", "role", "leitor"),
+            grant("seed-operador-app.manage", "role", "operador"),
+            grant("mine", "role", "leitor"),
+            grant("person", "user", "leitor"),
+        ))
+        .unwrap();
+        conn.execute_batch(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL,
+                 applied_at_ms INTEGER NOT NULL) STRICT;
+             INSERT INTO schema_migrations VALUES (17, 'x', 0);",
+        )
+        .unwrap();
+        migrate(&mut conn, &fixed_clock()).unwrap();
+
+        let rows = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).unwrap();
+            let rows = statement.query_map([], |row| row.get(0)).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        assert_eq!(
+            rows("SELECT subject || ' ' || role FROM role_assignments ORDER BY subject"),
+            ["cli:ana reader", "cli:bia operator", "cli:root admin"]
+        );
+        assert_eq!(
+            rows(
+                "SELECT id || ' ' || json_extract(grant_json, '$.id') || ' ' \
+                 || json_extract(grant_json, '$.subject.id') FROM grants ORDER BY rowid"
+            ),
+            [
+                "seed-reader-app.read seed-reader-app.read reader",
+                "seed-operator-app.manage seed-operator-app.manage operator",
+                "mine mine reader",
+                "person person leitor",
+            ]
+        );
     }
 
     #[test]

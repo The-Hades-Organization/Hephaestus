@@ -398,8 +398,8 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
 /// App `loja` criada, com operador e leitor, mas sem banco ainda.
 async fn with_app() -> Harness {
     let h = harness();
-    assign(&h, "mcp:operador", "operador").await;
-    assign(&h, "mcp:leitor", "leitor").await;
+    assign(&h, "mcp:operador", "operator").await;
+    assign(&h, "mcp:leitor", "reader").await;
     let reply = post(&h, root(), "/v1/apps", &new_app(APP, 9001)).await;
     assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
     h

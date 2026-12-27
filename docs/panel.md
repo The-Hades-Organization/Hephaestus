@@ -132,7 +132,7 @@ With `[[peers]]` configured, the bar gains a host selector and the `/hosts` rout
 
 ### Databases through a peer
 
-Databases (the list and an app's Banco tab) are read through the peer. The remote daemon decides by the role of the peer token (`leitor` can only read). With a peer selected, the tab shows "Host remoto: só leitura" and offers no backup, restore, or database creation. Those actions stay in the host's own panel.
+Databases (the list and an app's Banco tab) are read through the peer. The remote daemon decides by the role of the peer token (`reader` can only read). With a peer selected, the tab shows "Host remoto: só leitura" and offers no backup, restore, or database creation. Those actions stay in the host's own panel.
 
 ### Local host only
 

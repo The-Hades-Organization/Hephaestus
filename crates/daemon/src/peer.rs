@@ -1,7 +1,7 @@
 //! Rota de par: um painel de outro host opera esta API por `/peer/v1/...`, com token nomeado de par.
 //!
-//! O token resolve duas coisas no servidor: o nome do host de origem e o papel (`leitor` ou
-//! `operador`). O usuário do painel de origem vem num cabeçalho e só complementa o ator
+//! O token resolve duas coisas no servidor: o nome do host de origem e o papel (`reader` ou
+//! `operator`). O usuário do painel de origem vem num cabeçalho e só complementa o ator
 //! (`peer:<host>/<usuário>`); ele nunca altera o papel. A decisão de acesso continua sendo do Strig,
 //! no `Manager`, e a trilha deste host registra quem agiu e de onde.
 
@@ -313,7 +313,7 @@ mod tests {
         let table = PeerTable::from_config(&[peer_token(
             "vps-b",
             "s1",
-            Some(crate::config::PeerRoleConfig::Operador),
+            Some(crate::config::PeerRoleConfig::Operator),
         )]);
         let actor = table.authenticate("s1", "x").unwrap();
         assert!(matches!(
