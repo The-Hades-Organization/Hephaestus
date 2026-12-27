@@ -415,6 +415,12 @@ pub fn deploy_report(report: &DeployReport) -> String {
     if let Some(warning) = &report.migration_warning {
         lines.push(format!("aviso de migração: {warning}"));
     }
+    if !report.migration_check.is_empty() {
+        lines.push(format!(
+            "checagem da migração:\n{}",
+            report.migration_check.join("\n")
+        ));
+    }
     if let Some(output) = &report.migration_output {
         lines.push(format!("migração:\n{output}"));
     }

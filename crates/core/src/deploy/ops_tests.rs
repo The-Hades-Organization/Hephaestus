@@ -14,7 +14,9 @@ use sha2::{Digest, Sha256};
 
 use super::elf::fake_elf;
 use super::http::{HealthProbe, LoopbackUrl};
-use super::migrate::{MigrationReport, MigrationRun, MigrationRunner};
+use super::migrate::{
+    CheckOutcome, MigrationCheck, MigrationReport, MigrationRun, MigrationRunner,
+};
 use super::ops::{ReleaseHeaders, UploadTicket};
 use super::upload::{UploadError, UploadSession, hex};
 use super::{AppDeployConfig, AppLocks, DeployRuntime, DeploySettings, HealthPolicy};
@@ -153,6 +155,7 @@ impl HealthProbe for ScriptedProbe {
 struct FakeMigration {
     next: Mutex<Option<Result<MigrationReport, CoreError>>>,
     runs: Mutex<u32>,
+    check: Mutex<Option<CheckOutcome>>,
 }
 
 impl MigrationRunner for FakeMigration {
@@ -165,6 +168,14 @@ impl MigrationRunner for FakeMigration {
                 reason: None,
             })
         })
+    }
+
+    fn check(&self, _run: &MigrationRun, _check: &MigrationCheck) -> CheckOutcome {
+        self.check
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap_or(CheckOutcome::Checked(Vec::new()))
     }
 }
 
@@ -793,6 +804,57 @@ fn a_successful_migration_runs_before_the_switch_and_reports_its_output() {
     assert!(audited.contains("deploy.release") && !audited.contains("3 tabelas"));
     assert_eq!(*fx.migration.runs.lock().unwrap(), 1);
     assert_eq!(report.outcome, DeployOutcome::Activated);
+}
+
+fn checked_fixture(block: bool) -> Fixture {
+    let mut settings = settings();
+    let app = settings.apps.get_mut("loja").unwrap();
+    app.migrate = Some(vec!["migrar".to_string()]);
+    app.migration_lint = Some(super::MigrationLint {
+        check: MigrationCheck {
+            sql: vec!["migrar".to_string(), "--print".to_string()],
+            eugene: "/usr/local/bin/eugene".into(),
+            ignore: Vec::new(),
+        },
+        block,
+    });
+    fixture_with(settings)
+}
+
+#[test]
+fn a_finding_is_reported_and_the_deploy_goes_on_in_warn() {
+    let fx = checked_fixture(false);
+    let finding = "line 1: E6 index".to_string();
+    *fx.migration.check.lock().unwrap() = Some(CheckOutcome::Checked(vec![finding.clone()]));
+    let report = publish(&fx, "1");
+    assert_eq!(report.migration_check, [finding]);
+    assert_eq!(report.outcome, DeployOutcome::Activated);
+    *fx.migration.check.lock().unwrap() = Some(CheckOutcome::Failed("no eugene".to_string()));
+    let report = publish(&fx, "2");
+    assert!(report.migration_check[0].contains("no eugene"));
+    assert_eq!(*fx.migration.runs.lock().unwrap(), 2);
+}
+
+#[test]
+fn a_finding_or_a_check_that_cannot_run_refuses_the_deploy_in_block() {
+    let fx = checked_fixture(true);
+    assert!(publish(&fx, "1").migration_check.is_empty());
+    for outcome in [
+        CheckOutcome::Checked(vec!["line 1: E6 index".to_string()]),
+        CheckOutcome::Failed("no eugene".to_string()),
+    ] {
+        *fx.migration.check.lock().unwrap() = Some(outcome);
+        let error = publish_bytes(&fx, "2", &binary("2")).unwrap_err();
+        assert!(matches!(error, CoreError::Conflict(_)));
+        assert_eq!(versions(&fx), ["1"]);
+        assert!(!release_dir_exists(&fx, "2"));
+    }
+    assert_eq!(
+        *fx.migration.runs.lock().unwrap(),
+        1,
+        "the migration never ran"
+    );
+    assert_eq!(current_of(&fx).as_deref(), Some("1"));
 }
 
 #[test]

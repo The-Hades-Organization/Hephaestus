@@ -17,7 +17,7 @@ use super::install::{
     ReleaseMeta, SwitchUndo, ensure_incoming_dir, install_release, point_links, previous_link,
     read_meta, read_undo, remove_release, restore_links, retention_victims,
 };
-use super::migrate::MigrationRun;
+use super::migrate::{CheckOutcome, MigrationRun};
 use super::staged::Stage;
 use super::upload::Received;
 use super::{AppDeployConfig, AppGuard, DeployRuntime};
@@ -117,6 +117,7 @@ pub(crate) struct Activation {
 #[derive(Default)]
 struct DeployExtras {
     migration_output: Option<String>,
+    migration_check: Vec<String>,
     audit_rollback: bool,
     /// Etapas da troca de slot, para a auditoria.
     stages: Vec<String>,
@@ -247,6 +248,7 @@ impl Manager {
         }
         Ok(DeployReport {
             migration_output: extras.migration_output,
+            migration_check: extras.migration_check,
             ..report
         })
     }
@@ -288,8 +290,7 @@ impl Manager {
         let layout = self.apps_root.layout(&app.name)?;
         let release = self.install_new_release(ticket, received, &layout)?;
         let config = self.deploy_config(&app.name)?;
-        extras.migration_output =
-            self.migrate_or_remove(&runtime, &config, &app, &layout, &release)?;
+        self.migrate_or_remove(&runtime, &config, &app, &layout, &release, extras)?;
         let plan = self.plan_deploy(&runtime, &config, &app, &layout)?;
         let mut notice = None;
         let mut migration_warning = None;
@@ -324,6 +325,7 @@ impl Manager {
             health_ok: activation.health_ok,
             reason: activation.reason,
             migration_output: None,
+            migration_check: Vec::new(),
             strategy: Some(plan.strategy()),
             notice,
             drain: activation.drain,
@@ -369,9 +371,10 @@ impl Manager {
         app: &App,
         layout: &AppLayout,
         release: &Release,
-    ) -> Result<Option<String>, CoreError> {
+        extras: &mut DeployExtras,
+    ) -> Result<(), CoreError> {
         let Some(argv) = &config.migrate else {
-            return Ok(None);
+            return Ok(());
         };
         let run_as = match self.app_credentials(app) {
             Ok(ids) => ids,
@@ -387,7 +390,15 @@ impl Manager {
             port: app.port,
             timeout: runtime.settings.migration_timeout_for(config),
             run_as,
+            lock_timeout: runtime.settings.migration_lock_timeout_for(config),
         };
+        match check_migration(runtime, config, app, &run) {
+            Ok(findings) => extras.migration_check = findings,
+            Err(error) => {
+                self.discard_release(layout, &app.name, &release.version);
+                return Err(error);
+            }
+        }
         let report = match runtime.migrations.run(&run) {
             Ok(report) => report,
             Err(error) => {
@@ -403,7 +414,8 @@ impl Manager {
             let reason = report.reason.as_deref().unwrap_or("falhou");
             return Err(CoreError::Conflict(format!("migração {reason}")));
         }
-        Ok((!report.output.is_empty()).then_some(report.output))
+        extras.migration_output = (!report.output.is_empty()).then_some(report.output);
+        Ok(())
     }
 
     fn discard_release(&self, layout: &AppLayout, app: &AppName, version: &Version) {
@@ -745,6 +757,7 @@ impl Manager {
                 health_ok: activation.health_ok,
                 reason: activation.reason,
                 migration_output: None,
+                migration_check: Vec::new(),
                 strategy: Some(DeployStrategy::BlueGreen),
                 notice: None,
                 drain: activation.drain,
@@ -760,6 +773,7 @@ impl Manager {
             health_ok: health.is_ok(),
             reason: health.err(),
             migration_output: None,
+            migration_check: Vec::new(),
             strategy: Some(DeployStrategy::Restart),
             notice: None,
             drain: None,
@@ -933,6 +947,40 @@ impl Manager {
             return Err(error);
         }
         Ok(())
+    }
+}
+
+/// What Eugene says about the pending SQL. In `block`, a finding refuses the deploy, and so does a
+/// check that could not run: silence would read as approval.
+fn check_migration(
+    runtime: &DeployRuntime,
+    config: &AppDeployConfig,
+    app: &App,
+    run: &MigrationRun,
+) -> Result<Vec<String>, CoreError> {
+    let Some(lint) = &config.migration_lint else {
+        return Ok(Vec::new());
+    };
+    match runtime.migrations.check(run, &lint.check) {
+        CheckOutcome::Checked(findings) => {
+            if findings.is_empty() || !lint.block {
+                return Ok(findings);
+            }
+            tracing::warn!(app = %app.name, ?findings, "the migration check refused the deploy");
+            Err(CoreError::Conflict(format!(
+                "the migration check refused the deploy: {}",
+                findings.join("; ")
+            )))
+        }
+        CheckOutcome::Failed(reason) => {
+            tracing::warn!(app = %app.name, %reason, "the migration was not checked");
+            let text = format!("the migration was not checked: {reason}");
+            if lint.block {
+                Err(CoreError::Conflict(text))
+            } else {
+                Ok(vec![text])
+            }
+        }
     }
 }
 

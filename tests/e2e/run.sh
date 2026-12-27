@@ -325,6 +325,33 @@ saida="$(hephaestus --json deploy "${MIGRA}" "${APPS_DIR}/ola-v1" --version v1)"
 printf 'ok: migração rodou como hph-%s\n' "${MIGRA}"
 hephaestus apps remove "${MIGRA}" --confirm "${MIGRA}"
 
+step_safe_migration() {
+  local app=safe out
+  cat >>/etc/hephaestus/config.toml <<'TOML'
+
+[deploy.apps.safe]
+migrate = ["/bin/sh", "-c", "psql \"$DATABASE_URL\" -qtAc 'SHOW lock_timeout'"]
+migration_lock_timeout_ms = 1500
+migration_sql = ["/bin/sh", "-c", "printf '%s' \"$PENDING_SQL\""]
+migration_lint = "block"
+TOML
+  systemctl restart hephaestus.service
+  espera_ate 30 hephaestus status || falha "the daemon did not come back with the migration check"
+  hephaestus apps create "${app}" --port 19005
+  hephaestus db provision "${app}"
+  hephaestus env set "${app}" 'PENDING_SQL=CREATE INDEX i ON existing(x);'
+  afirma_nao "block refuses an index without CONCURRENTLY" hephaestus deploy "${app}" "${APPS_DIR}/ola-v1" --version v1
+  hephaestus --json releases "${app}" | jq -e '(.releases // .) | length == 0' >/dev/null || falha "the refused release stayed"
+  hephaestus env set "${app}" 'PENDING_SQL=CREATE INDEX CONCURRENTLY i ON existing(x);'
+  out="$(hephaestus --json deploy "${app}" "${APPS_DIR}/ola-v1" --version v1)"
+  jq -e '.migration_output == "1500ms" and (.migration_check // [] | length == 0)' <<<"${out}" >/dev/null \
+    || falha "unexpected deploy report: ${out}"
+  hephaestus apps remove "${app}" --confirm "${app}" --drop-database
+}
+passo "Eugene checks the migration, and the lock timeout reaches Postgres"
+step_safe_migration
+printf 'ok: safe migration\n'
+
 passo "env do app da migração contra o hephaestus real"
 bash "${AQUI}/migracao-env.sh"
 

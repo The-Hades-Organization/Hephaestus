@@ -69,6 +69,10 @@ pub struct DeployReport {
     /// Resumo da saída do comando de migração, se o app declara um.
     #[serde(default)]
     pub migration_output: Option<String>,
+    /// Findings of the check that runs before the migration, one per item. Empty when nothing was
+    /// found or the app has no check.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub migration_check: Vec<String>,
     /// Como a release foi posta no ar. Ausente em servidor anterior à estratégia de deploy.
     #[serde(default)]
     pub strategy: Option<DeployStrategy>,
