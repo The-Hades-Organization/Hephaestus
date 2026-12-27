@@ -44,7 +44,7 @@ pub enum ConfigError {
     #[error(
         "{}", hephaestus_api::tr!("could not read {}: {}; create the file (it can be empty to use the \
          defaults)", "não consegui ler {}: {}; crie o arquivo (ele pode ser vazio para usar \
-         os padrões)", .path, .reason)
+         os padrões)", .path.display(), .reason)
     )]
     Read { path: PathBuf, reason: String },
     #[error("{}", hephaestus_api::tr!("invalid configuration: {}", "configuração inválida: {}", .0))]

@@ -452,7 +452,7 @@ fn problem_labels(classes: &[RowClass]) -> Vec<Problem> {
         let word = if stopped == 1 {
             tr("stopped", "parada")
         } else {
-            "paradas"
+            tr("stopped", "paradas")
         };
         out.push(Problem {
             text: format!("{stopped} {word}"),

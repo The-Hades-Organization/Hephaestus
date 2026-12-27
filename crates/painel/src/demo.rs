@@ -280,7 +280,7 @@ pub fn audit() -> Vec<AuditEntryView> {
             58,
             "panel:ana",
             "grant",
-            "operator para ci",
+            "operator to ci",
             "applied",
             "grant.change",
         ),

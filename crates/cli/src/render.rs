@@ -125,7 +125,7 @@ pub fn app_table(apps: &[AppView]) -> String {
         .collect();
     table(
         [
-            "NOME",
+            tr("NAME", "NOME"),
             tr("STATE", "ESTADO"),
             tr("DESIRED", "DESEJADO"),
             "INST.",
