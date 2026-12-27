@@ -1,44 +1,63 @@
-# Upgrading to 0.3.2
+# Upgrading to 1.0.0-rc.1
+
+1.0.0-rc.1 is a release candidate. It is published to be tested before 1.0.0, and `latest` on GitHub is still 0.3.2. What it
+changes since 0.3.2 is in the [changelog](../CHANGELOG.md).
+
+- [From 0.3.x](#from-03x): replace the binary, and the unit file too if you come from 0.3.0 or 0.3.1.
+- [From 0.2.0](#from-020): copy the state first, because the database changes.
 
 Coming from 0.3.0 or 0.2.0, read [what to check](#after-the-upgrade-check-the-response-headers) after the upgrade: 0.3.1
 was a security release.
 
-- [From 0.3.0 or 0.3.1](#from-030-or-031): replace the binary and the unit file.
-- [From 0.2.0](#from-020): copy the state first, because the database changes.
+## From 0.3.x
 
-## From 0.3.0 or 0.3.1
+The database and the config file are the same in every 0.3.x and in 1.0.0-rc.1. The unit file is the one of 0.3.2.
 
-The database and the config file did not change. In the unit file, `/srv/apps` can now be missing when the daemon starts,
-as on a new machine. Your install works with either unit file, but the old one fails if that directory is ever missing, for
-example on a host that you rebuild from your copy.
+1. In an empty directory, because the files have the same names in every release, download the binary and `SHA256SUMS`
+   from the [1.0.0-rc.1 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.1), and check
+   the binary. On ARM, use the `aarch64` file here and below. Go on only if the answer is `OK`:
 
-Download the binary and `SHA256SUMS` from the
-[0.3.2 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.2). On ARM, use the `aarch64`
-file. Then check it, get the unit file, and compare it with yours:
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS
+   ```
 
-```sh
-sha256sum --check --ignore-missing SHA256SUMS
-curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.2/packaging/hephaestus.service
-diff /etc/systemd/system/hephaestus.service hephaestus.service
-```
+2. Only from 0.3.0 or 0.3.1: get the unit file and compare it with yours.
 
-Only the comment about `/srv/apps` and the `ReadWritePaths` line differ, unless you edited the file. If you did, move your
-changes to a drop-in first (`sudo systemctl edit hephaestus.service`), because the next step replaces the file. Go on only
-if the check of the binary said `OK`:
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0-rc.1/packaging/hephaestus.service
+   diff /etc/systemd/system/hephaestus.service hephaestus.service
+   ```
 
-```sh
-sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
-sudo install -m 0644 hephaestus.service /etc/systemd/system/hephaestus.service
-hephaestus --version          # hephaestus 0.3.2
-sudo systemctl daemon-reload
-sudo systemctl restart hephaestus.service
-sudo hephaestus status         # the daemon block shows 0.3.2
-```
+   Only the comment about `/srv/apps` and the `ReadWritePaths` line differ, unless you edited the file. If you did, move
+   your changes to a drop-in first (`sudo systemctl edit hephaestus.service`). Then replace it:
 
-Panel users have to log in again, and the apps keep running. If a script uses `logs --follow` or the exit code 9, read
-[what breaks, and when](compatibility.md#what-breaks-and-when). Coming from 0.3.0, check the response headers, below, and do
-not go back: it has the flaws that 0.3.1 fixed. To go back to 0.3.1, install its binary and restart the daemon; the new
-unit file can stay.
+   ```sh
+   sudo install -m 0644 hephaestus.service /etc/systemd/system/hephaestus.service
+   sudo systemctl daemon-reload
+   ```
+
+3. Replace the binary and restart the daemon. The apps keep running.
+
+   ```sh
+   sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
+   hephaestus --version          # hephaestus 1.0.0-rc.1
+   sudo systemctl restart hephaestus.service
+   sudo hephaestus status         # the daemon block shows 1.0.0-rc.1
+   sudo hephaestus audit verify
+   ```
+
+Panel users have to log in again. Restart any `hephaestus mcp` process that an agent keeps open. With several hosts, repeat
+the steps on each one, the host with the panel first. Coming from 0.3.0 or 0.3.1, if a script uses `logs --follow` or the
+exit code 9, read [what breaks, and when](compatibility.md#what-breaks-and-when).
+
+### Going back to 0.3.2
+
+No copy is needed: 0.3.2 opens the state of 1.0.0-rc.1, with the changes you made since. Download the binary of the
+[0.3.2 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.2) into another empty directory,
+check it as in step 1, and repeat step 3 with it: `--version` and `status` then show 0.3.2. The unit file stays. The CI goes from 0.3.2 to the new version and back in every
+end-to-end run ([e2e.md](e2e.md)).
+
+Go back to 0.3.2 even if you came from an earlier version. 0.3.0 has the flaws that 0.3.1 fixed.
 
 ## After the upgrade: check the response headers
 
@@ -85,7 +104,7 @@ The upgrade replaces the binary and the daemon's unit file, and restarts the dae
 its own systemd unit, and the daemon's restart does not touch it. While the daemon is stopped there is no CLI, panel,
 MCP, webhook or health check.
 
-On its first start, 0.3.2 changes the database (schema migration 18, which renames two roles). **0.2.0 refuses to open
+On its first start, 1.0.0-rc.1 changes the database (schema migration 18, which renames two roles). **0.2.0 refuses to open
 the changed database, so the copy in step 2 is the only way back.** The config file of 0.2.0 works as it is. The CI
 upgrades a 0.2.0 install, and goes back with the copy, in every end-to-end run ([e2e.md](e2e.md)).
 
@@ -105,7 +124,7 @@ checks and its changes of behavior apply to you too.
 ### Steps
 
 1. Download the binary for your architecture and `SHA256SUMS` from the
-   [0.3.2 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.2), and check it:
+   [1.0.0-rc.1 release](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0-rc.1), and check it:
 
    ```sh
    sha256sum --check --ignore-missing SHA256SUMS
@@ -114,7 +133,7 @@ checks and its changes of behavior apply to you too.
    Then get the unit file of the same version:
 
    ```sh
-   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v0.3.2/packaging/hephaestus.service
+   curl -fsSLO https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0-rc.1/packaging/hephaestus.service
    ```
 
 2. Stop the daemon and copy its state, config and binary. Stopping first matters: a copy of a SQLite file in use
@@ -145,7 +164,7 @@ checks and its changes of behavior apply to you too.
    ```sh
    sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
    sudo install -m 0644 hephaestus.service /etc/systemd/system/hephaestus.service
-   hephaestus --version          # hephaestus 0.3.2
+   hephaestus --version          # hephaestus 1.0.0-rc.1
    ```
 
    `--version` is new: an answer with "unexpected argument" means that the old binary is still the installed one.
@@ -166,7 +185,7 @@ checks and its changes of behavior apply to you too.
    ```sh
    sudo systemctl daemon-reload
    sudo systemctl start hephaestus.service
-   sudo hephaestus status         # the daemon block shows 0.3.2
+   sudo hephaestus status         # the daemon block shows 1.0.0-rc.1
    sudo hephaestus apps list
    sudo hephaestus grants list    # the roles are admin, operator and reader
    sudo hephaestus audit verify
@@ -176,7 +195,7 @@ Then do the [check of the response headers](#after-the-upgrade-check-the-respons
 
 Panel users have to log in again, because sessions live in memory. Restart any `hephaestus mcp` process that an
 agent keeps open, so that it uses the new binary. With several hosts, repeat the steps on each one, in any order: a
-0.3 host and a 0.2.0 host can read each other, but the Domains page needs 0.3.0 or later on both sides.
+host on 0.3.0 or later and a 0.2.0 host can read each other, but the Domains page needs 0.3.0 or later on both sides.
 
 ### What behaves differently
 
@@ -214,7 +233,7 @@ Going back drops every change made in Hephaestus since the copy: roles, audit re
 The apps' files under `/srv/apps`, their databases, their systemd units and the routes in Caddy are not in the copy and
 stay as they are. The daemon would then disagree with the host, so go back only if, since the copy, you did not create,
 remove, deploy (by the GitHub webhook too), roll back, start or stop an app and did not
-change domains, headers, instances, limits or the deploy strategy. Undo what you can with 0.3.2 first; a removal or a
+change domains, headers, instances, limits or the deploy strategy. Undo what you can with 1.0.0-rc.1 first; a removal or a
 deploy cannot be fully undone.
 
 Environment variables keep their current values, because they live in `/srv/apps`. Only the history loses the versions
@@ -223,8 +242,8 @@ made since the copy.
 ```sh
 sudo test -d /root/hephaestus-0.2.0/state &&
 sudo systemctl stop hephaestus.service &&
-sudo mv /var/lib/hephaestus /root/hephaestus-0.3.2-state &&
-sudo mv /etc/hephaestus /root/hephaestus-0.3.2-config &&
+sudo mv /var/lib/hephaestus /root/hephaestus-1.0.0-rc.1-state &&
+sudo mv /etc/hephaestus /root/hephaestus-1.0.0-rc.1-config &&
 sudo cp -a /root/hephaestus-0.2.0/state /var/lib/hephaestus &&
 sudo cp -a /root/hephaestus-0.2.0/config /etc/hephaestus &&
 sudo install -m 0755 /root/hephaestus-0.2.0/hephaestus /usr/local/bin/hephaestus &&
@@ -234,4 +253,4 @@ sudo systemctl start hephaestus.service
 The new unit file also works with 0.2.0, so it can stay. The config comes back too, because 0.2.0 refuses keys that it
 does not know, such as `language`. Before you upgrade again, rename or delete the copies under `/root`.
 
-Once 0.3.2 has run well for a while, delete `/root/hephaestus-0.2.0`: it holds secrets.
+Once 1.0.0-rc.1 has run well for a while, delete `/root/hephaestus-0.2.0`: it holds secrets.

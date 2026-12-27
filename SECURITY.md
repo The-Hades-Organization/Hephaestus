@@ -22,7 +22,7 @@ What to expect:
 
 ## Supported versions
 
-Hephaestus is pre-1.0: only the latest release receives security fixes. A fix can come with a breaking change when keeping the old behavior would be unsafe; the release notes say so.
+The latest stable release receives security fixes. While 1.0.0 is a release candidate, the latest candidate does too, in the next candidate or in 1.0.0. A fix can come with a breaking change when keeping the old behavior would be unsafe; the release notes say so.
 
 ## What is in scope
 
@@ -80,7 +80,7 @@ O que esperar:
 
 ## Versões suportadas
 
-O Hephaestus está antes da 1.0: só a última release recebe correções de segurança. Uma correção pode vir com uma quebra de compatibilidade quando manter o comportamento antigo for inseguro; as notas da release dizem.
+A última release estável recebe correções de segurança. Enquanto a 1.0.0 é uma versão candidata, a última candidata também recebe, na candidata seguinte ou na 1.0.0. Uma correção pode vir com uma quebra de compatibilidade quando manter o comportamento antigo for inseguro; as notas da release dizem.
 
 ## O que está no escopo
 

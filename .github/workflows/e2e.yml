@@ -25,10 +25,12 @@ jobs:
         include:
           - arch: x86_64
             os: ubuntu-24.04
+            stable: 9dc819e3ffda0d667552a259cd65a0634905b15b795f06e79a3ab7da0c0011fb
             previous: 25039fa9a336704f8821fae7b6e5155c8990e723e270ed0a4cb3b362f5150f10
             eugene: ee38a487717de9e83555b1716741f18ecd7bb7023e91da6bc1985da2adae9122
           - arch: aarch64
             os: ubuntu-24.04-arm
+            stable: 8043d5123a698f4b9dbb1aedd9901d3e24a1d9a2152b8be01834dc9257dd34b9
             previous: d5a33d22bd6960d1c44a308583050ab56aac275a8ea2c618d64f8c1b3cb19169
             eugene: 8057ff4119f8f26dae0ea04923ccb20d60add315af31e39673acda200c153025
     runs-on: ${{ matrix.os }}
@@ -58,6 +60,12 @@ jobs:
           git fetch --depth 1 origin refs/tags/v0.2.0:refs/tags/v0.2.0
           git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
           echo "88836c3004af9b30d927f1539197dd4c76fe267f5482ed955017e6579292ab7d  target/hephaestus-previous.service" | sha256sum --check
+      - name: Download the stable release
+        run: |
+          curl -fsSL --retry 3 -o target/hephaestus-stable \
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.3.2/hephaestus-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.stable }}  target/hephaestus-stable" | sha256sum --check
+          chmod +x target/hephaestus-stable
       - name: Install Eugene
         run: |
           curl -fsSL --retry 3 -o target/eugene \
@@ -67,6 +75,12 @@ jobs:
       - name: Install on a clean machine, by the README
         run: sudo --preserve-env=HEPH_BIN,APPS_DIR tests/e2e/clean_install.sh
         env:
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Upgrade the stable release to this build, and go back
+        run: sudo --preserve-env=HEPH_STABLE,HEPH_BIN,APPS_DIR tests/e2e/from_stable.sh
+        env:
+          HEPH_STABLE: ${{ github.workspace }}/target/hephaestus-stable
           HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Install Postgres, Caddy and the daemon of the previous release
