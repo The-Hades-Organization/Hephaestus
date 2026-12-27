@@ -4,6 +4,26 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
+The API refuses what it does not know, instead of ignoring it. Only the binary changes since 1.0.1: the database, the config file and the unit file are the same, and going back needs no copy. [The upgrade guide](docs/upgrade.md) has the steps, also directly from 0.1.0 and 0.2.0.
+
+**Before the upgrade**, look at the scripts of your own that call the API, and at `socket_path` if you changed it.
+
+### Changed
+
+- **Unknown fields and query parameters.** A request with a field or a parameter that the route does not have now gets a 400 `invalid_request`, and the message names it and the ones that the route accepts. Before, most of them were ignored, so a typo in `memory_max_mb`, for example, changed nothing and gave no error. 1.0.0 announced this ([compatibility](docs/compatibility.md#unknown-fields-and-parameters-in-a-request)). The CLI, the panel and MCP of 1.0.0 and 1.0.1 send nothing that 1.1.0 refuses, and the GitHub webhook still takes extra fields.
+- **The directory of the socket.** Every directory in `socket_path` has to belong to root, or to the user of the daemon, without write permission for others. The daemon checks it before it opens anything and does not start otherwise. The message names the directory. The default path is not affected ([daemon.md](docs/daemon.md#the-directory-of-the-socket)).
+
+### Added
+
+- The upgrade guide has one route from 0.1.0 or 0.2.0, and says what works between hosts while their versions differ.
+- The end-to-end test upgrades a 0.1.0 install directly, and runs the CLI, MCP, peers and panel of 1.0.0, 1.0.1 and this version against each other.
+
+### Known limits
+
+- The known limits of 1.0.1 still apply, except for the socket: with a directory that others can write to, the daemon no longer starts.
+
 ## [1.0.1] - 2026-12-27
 
 Fixes for blue/green and for the API socket. Only the binary changes: the database, the config file and the unit file are the ones of 1.0.0, and going back to 1.0.0 needs no copy. [The upgrade guide](docs/upgrade.md) has the steps.
@@ -226,7 +246,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.1...v1.0.0-rc.2

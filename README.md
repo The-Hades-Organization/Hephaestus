@@ -17,7 +17,7 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 [Website](https://hephaestus-hades.vercel.app) · [Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> The latest release is [v1.0.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.1). Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md). Read the [limits](#limits) before you put it on a server that matters.
+> The latest release is [v1.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.1.0). Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md). Read the [limits](#limits) before you put it on a server that matters.
 
 ## What it does
 
@@ -38,9 +38,9 @@ You need a Linux host with systemd, a native PostgreSQL if you want managed data
 The release has two static binaries, for x86_64 and aarch64, and a `SHA256SUMS` file. In an empty directory, download the binary, the checksums and the service file, check the binary and install it. On aarch64, replace `x86_64` with `aarch64`:
 
 ```sh
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/hephaestus-x86_64-unknown-linux-musl
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/SHA256SUMS
-curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.1/packaging/hephaestus.service
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.1.0/hephaestus-x86_64-unknown-linux-musl
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.1.0/SHA256SUMS
+curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.1.0/packaging/hephaestus.service
 sha256sum --check --ignore-missing SHA256SUMS &&
 sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus &&
 hephaestus --version
@@ -172,7 +172,7 @@ Someone with root can still rewrite the whole trail, hashes included.
 
 ## Compatibility
 
-In 1.x, what [compatibility.md](docs/compatibility.md) lists as stable (commands, exit codes, `--json` fields, the `/v1` API, MCP tools, config keys and the layout on disk) is only removed or renamed in a new major version, or when keeping it would be unsafe. One thing is not settled: today the API ignores most unknown fields in a request, and a 1.x version can begin to refuse them. Send only the fields of your version.
+In 1.x, what [compatibility.md](docs/compatibility.md) lists as stable (commands, exit codes, `--json` fields, the `/v1` API, MCP tools, config keys and the layout on disk) is only removed or renamed in a new major version, or when keeping it would be unsafe. The API refuses a field or a query parameter that it does not know, and the error names it, so send only the ones of your version.
 
 ## Documentation
 
@@ -189,7 +189,7 @@ In 1.x, what [compatibility.md](docs/compatibility.md) lists as stable (commands
 | [Panel](docs/panel.md) | Screens, login, sessions |
 | [PostgreSQL](docs/postgres.md) | Managed databases and backups |
 | [Health](docs/health.md) | Continuous availability checks |
-| [Upgrade](docs/upgrade.md) | From 0.3.x and from 0.2.0: copy, steps, what to check, going back |
+| [Upgrade](docs/upgrade.md) | From 1.0.x, 0.3.x, 0.2.0 and 0.1.0: copy, steps, what to check, going back |
 | [Compatibility](docs/compatibility.md) | What stays stable from 1.0 on, former names, what breaks and when |
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |

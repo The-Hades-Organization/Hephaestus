@@ -75,6 +75,26 @@ as_listed apps create intruder --port 19051 || code=$?
 printf 'ok: the user acts as cli:%s, with its role only\n' "${LISTED}"
 hephaestus grants remove role "cli:${LISTED}" reader
 
+passo "the directory of the socket has to belong to root"
+MOVED="${WORK}/moved"
+sed "s|^socket_allowed_uids|socket_path = \"${MOVED}/deep/api.sock\"\nstate_db = \"${WORK}/moved-state/state.db\"\n&|" \
+  "${WORK}/config.toml" >"${WORK}/moved.toml"
+mkdir -p "${MOVED}/deep"
+# not_started <directory that the message names>
+not_started() {
+  local code=0
+  timeout 20 hephaestus daemon --config "${WORK}/moved.toml" >"${WORK}/moved.log" 2>&1 || code=$?
+  [[ "${code}" != 0 && "${code}" != 124 ]] || falha "the daemon started (exit ${code}): $(cat "${WORK}/moved.log")"
+  grep -F "socket_path: $1 has to belong to root" "${WORK}/moved.log" >/dev/null || falha "$(cat "${WORK}/moved.log")"
+  [[ ! -e "${WORK}/moved-state" && ! -e "${MOVED}/deep/api.sock" ]] || falha "the daemon wrote something before the check"
+  printf 'ok: refused, and nothing was written\n'
+}
+chown "${OTHER}" "${MOVED}"
+not_started "${MOVED}"
+chown root "${MOVED}"
+chmod 0775 "${MOVED}/deep"
+not_started "${MOVED}/deep"
+
 passo "taking the user off the list closes the socket again"
 install -m 0600 "${WORK}/config.toml" "${CONFIG}"
 restart_daemon

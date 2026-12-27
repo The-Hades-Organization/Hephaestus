@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Calls every tool of `hephaestus mcp` against the real daemon.
 
-Usage: mcp_tools.py <app> <docs/mcp.md>. The app is on release v2 (v1 is installed too), has a
+Usage: mcp_tools.py <app> <docs/mcp.md>. HEPH_CLI is the binary that serves MCP (default: the installed one). The app is on release v2 (v1 is installed too), has a
 database, and is removed at the end. Exits with 1 at the first failed assertion, or if the server
 has a tool that was not called.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import sys
 app, docs = sys.argv[1:]
 HOST = "mcp.e2e.test"
 SECRET = "value-that-must-not-come-back"
-server = subprocess.Popen(["hephaestus", "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+server = subprocess.Popen([os.environ.get("HEPH_CLI", "hephaestus"), "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 last_id = 0
 # What no answer may have. The password of the database joins it below.
 secrets = {SECRET}

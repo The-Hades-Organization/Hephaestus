@@ -26,17 +26,21 @@ jobs:
           - arch: x86_64
             os: ubuntu-24.04
             stable: cbe4b751767ca09b9e10d543f000a9c04360f8b48975a0a35522315d3f3c4693
+            first: 84156e01aa55b5078d59906877a6379ddb58a165ee60b5f2f778d434d63f76ad
+            patched: 56cff1075344876df3a4287f38058a32314382a1341d64f1d1277c5886e17fab
             latest: 856c03926c8477f26c1a4054e95c9f6724cb4b1a023ca06f4f8eb821f09386e1
             previous: 25039fa9a336704f8821fae7b6e5155c8990e723e270ed0a4cb3b362f5150f10
             eugene: ee38a487717de9e83555b1716741f18ecd7bb7023e91da6bc1985da2adae9122
           - arch: aarch64
             os: ubuntu-24.04-arm
             stable: 96d7650cef281835161f350c0af1d153fae318d6307c18be6cb80a842d953a3c
+            first: bcd10200a8a339d4c6a14c5d912431440c5ac754935d5eb7f85a152ff318545a
+            patched: 718573d13b7c800dfe212d2d33e2b39e5c9d29f51032b4d0959441bf9e643180
             latest: a4b98e3df5f8167ffd03d52ac72d783490bd5c0dd99f76a4ef0f01b38ae0ed2a
             previous: d5a33d22bd6960d1c44a308583050ab56aac275a8ea2c618d64f8c1b3cb19169
             eugene: 8057ff4119f8f26dae0ea04923ccb20d60add315af31e39673acda200c153025
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - name: Install the toolchain from rust-toolchain.toml
@@ -68,10 +72,23 @@ jobs:
             https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/hephaestus-${{ matrix.arch }}-unknown-linux-musl
           echo "${{ matrix.latest }}  target/hephaestus-latest" | sha256sum --check
           chmod +x target/hephaestus-latest
+          curl -fsSL --retry 3 -o target/hephaestus-patched \
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/hephaestus-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.patched }}  target/hephaestus-patched" | sha256sum --check
+          chmod +x target/hephaestus-patched
           curl -fsSL --retry 3 -o target/hephaestus-stable \
             https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.3.3/hephaestus-${{ matrix.arch }}-unknown-linux-musl
           echo "${{ matrix.stable }}  target/hephaestus-stable" | sha256sum --check
           chmod +x target/hephaestus-stable
+      - name: Download the first release
+        run: |
+          curl -fsSL --retry 3 -o target/hephaestus-first \
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.1.0/hephaestus-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.first }}  target/hephaestus-first" | sha256sum --check
+          chmod +x target/hephaestus-first
+          git fetch --depth 1 origin refs/tags/v0.1.0:refs/tags/v0.1.0
+          git show v0.1.0:packaging/hephaestus.service >target/hephaestus-first.service
+          echo "8d195891cd3fc40fd874578a6b89dcae06ee7b4c53acebe2db3065a56723a9ec  target/hephaestus-first.service" | sha256sum --check
       - name: Install Eugene
         run: |
           curl -fsSL --retry 3 -o target/eugene \
@@ -81,6 +98,19 @@ jobs:
       - name: Install on a clean machine, by the README
         run: sudo --preserve-env=HEPH_BIN,APPS_DIR tests/e2e/clean_install.sh
         env:
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Upgrade 0.1.0 to this build, with panels and peers on both versions, and go back
+        run: sudo --preserve-env=HEPH_FIRST,HEPH_FIRST_UNIT,HEPH_BIN,APPS_DIR tests/e2e/from_first.sh
+        env:
+          HEPH_FIRST: ${{ github.workspace }}/target/hephaestus-first
+          HEPH_FIRST_UNIT: ${{ github.workspace }}/target/hephaestus-first.service
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Upgrade 1.0.1 to this build, and go back
+        run: sudo --preserve-env=HEPH_STABLE,HEPH_BIN,APPS_DIR tests/e2e/from_stable.sh
+        env:
+          HEPH_STABLE: ${{ github.workspace }}/target/hephaestus-patched
           HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Upgrade 1.0.0 to this build, and go back
@@ -121,6 +151,13 @@ jobs:
         if: ${{ !cancelled() }}
         run: sudo --preserve-env=APPS_DIR tests/e2e/slots.sh
         env:
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
+      - name: Run clients and daemons of different 1.x versions together
+        if: ${{ !cancelled() }}
+        run: sudo --preserve-env=HEPH_OLDER,HEPH_BIN,APPS_DIR tests/e2e/mixed_versions.sh
+        env:
+          HEPH_OLDER: ${{ github.workspace }}/target/hephaestus-latest ${{ github.workspace }}/target/hephaestus-patched
+          HEPH_BIN: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Collect diagnostics
         if: failure()
