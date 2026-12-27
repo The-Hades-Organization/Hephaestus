@@ -1585,6 +1585,11 @@ async fn confirmed_control<G: Gateway>(
     if args.confirm.as_deref() == Some(app) {
         return control(gateway, origin, app, verb).await;
     }
+    // Only the HTTP transport has an origin. Over stdio the actor is the user of the socket, for whom
+    // the daemon does not record refusals: this one stays here.
+    if origin.is_none() {
+        return Err(control_refused(app, verb));
+    }
     let refusal = McpRefusal {
         app: app.to_string(),
         action,
@@ -1595,12 +1600,16 @@ async fn confirmed_control<G: Gateway>(
     // Só uma recusa gravada na trilha chega ao agente como recusa; se a app não é visível ou a
     // auditoria falhou, o agente recebe o erro real da API.
     fetch(gateway, origin, ApiRequest::post(REFUSAL_PATH, Some(body))).await?;
-    Err(Failure::Failed(tr!(
+    Err(control_refused(app, verb))
+}
+
+fn control_refused(app: &str, verb: &str) -> Failure {
+    Failure::Failed(tr!(
         "refused: {verb} is destructive and requires confirm equal to the app name. Send \
          it again with confirm: \"{app}\".",
         "recusado: {verb} é destrutivo e exige confirm igual ao nome da app. Reenvie com \
          confirm: \"{app}\"."
-    )))
+    ))
 }
 
 /// Um valor de query só com caracteres que não precisam de escape (sem `+`, `&`, `#`, espaço).

@@ -18,48 +18,72 @@ env:
 
 jobs:
   e2e:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    name: e2e (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+            previous: 25039fa9a336704f8821fae7b6e5155c8990e723e270ed0a4cb3b362f5150f10
+            eugene: ee38a487717de9e83555b1716741f18ecd7bb7023e91da6bc1985da2adae9122
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+            previous: d5a33d22bd6960d1c44a308583050ab56aac275a8ea2c618d64f8c1b3cb19169
+            eugene: 8057ff4119f8f26dae0ea04923ccb20d60add315af31e39673acda200c153025
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Build hephaestus
-        run: cargo build --release --locked -p hephaestus
-      - name: Build the test app in three releases
+      - name: Install musl-gcc
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build hephaestus, for the same target as the release
+        run: cargo build --release --locked --target ${{ matrix.arch }}-unknown-linux-musl -p hephaestus
+      - name: Build the releases of the test app
         run: |
           mkdir -p target/e2e-apps
           E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
           E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
           E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento
+          E2E_VERSAO=broken E2E_BROKEN=1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-broken
       - name: Download the previous release
         run: |
           curl -fsSL --retry 3 -o target/hephaestus-previous \
-            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.2.0/hephaestus-x86_64-unknown-linux-musl
-          echo "25039fa9a336704f8821fae7b6e5155c8990e723e270ed0a4cb3b362f5150f10  target/hephaestus-previous" | sha256sum --check
+            https://github.com/The-Hades-Organization/Hephaestus/releases/download/v0.2.0/hephaestus-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.previous }}  target/hephaestus-previous" | sha256sum --check
           chmod +x target/hephaestus-previous
+          git fetch --depth 1 origin refs/tags/v0.2.0:refs/tags/v0.2.0
+          git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
+          echo "88836c3004af9b30d927f1539197dd4c76fe267f5482ed955017e6579292ab7d  target/hephaestus-previous.service" | sha256sum --check
       - name: Install Eugene
         run: |
           curl -fsSL --retry 3 -o target/eugene \
-            https://github.com/kaaveland/eugene/releases/download/0.8.5/eugene-x86_64-unknown-linux-musl
-          echo "ee38a487717de9e83555b1716741f18ecd7bb7023e91da6bc1985da2adae9122  target/eugene" | sha256sum --check
+            https://github.com/kaaveland/eugene/releases/download/0.8.5/eugene-${{ matrix.arch }}-unknown-linux-musl
+          echo "${{ matrix.eugene }}  target/eugene" | sha256sum --check
           sudo install -m 0755 target/eugene /usr/local/bin/eugene
       - name: Install Postgres, Caddy and the daemon of the previous release
-        run: sudo --preserve-env=HEPH_BIN tests/e2e/setup.sh
+        run: sudo --preserve-env=HEPH_BIN,HEPH_UNIT tests/e2e/setup.sh
         env:
           HEPH_BIN: ${{ github.workspace }}/target/hephaestus-previous
+          HEPH_UNIT: ${{ github.workspace }}/target/hephaestus-previous.service
       - name: Upgrade to this build
         run: sudo --preserve-env=HEPH_ANTIGO,HEPH_NOVO,APPS_DIR tests/e2e/upgrade.sh
         env:
           HEPH_ANTIGO: ${{ github.workspace }}/target/hephaestus-previous
-          HEPH_NOVO: ${{ github.workspace }}/target/release/hephaestus
+          HEPH_NOVO: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Run the script
         run: sudo --preserve-env=APPS_DIR,RESUMO tests/e2e/run.sh
         env:
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
           RESUMO: ${{ github.step_summary }}
+      - name: Prove what needs a real host
+        run: sudo --preserve-env=APPS_DIR tests/e2e/proofs.sh
+        env:
+          APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Collect diagnostics
         if: failure()
         run: sudo tests/e2e/coleta.sh "${RUNNER_TEMP}/e2e-diagnostico"
@@ -67,6 +91,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: e2e-diagnostico
+          name: e2e-diagnostico-${{ matrix.arch }}
           path: ${{ runner.temp }}/e2e-diagnostico
           if-no-files-found: warn

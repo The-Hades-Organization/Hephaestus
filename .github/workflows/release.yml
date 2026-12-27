@@ -78,6 +78,10 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --target ${{ matrix.target }} -p hephaestus
+      - name: Run the binary on its own architecture
+        run: |
+          crate="$(sed -n '/^\[workspace.package\]/,/^\[/{s/^version = "\(.*\)"/\1/p}' Cargo.toml)"
+          test "$("target/${{ matrix.target }}/release/hephaestus" --version)" = "hephaestus $crate"
       - name: Package the binary with SHA256SUMS
         run: |
           mkdir dist

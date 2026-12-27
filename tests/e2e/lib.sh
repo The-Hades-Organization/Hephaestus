@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Helpers do roteiro: cada passo imprime o nome e falha alto com a saída do comando.
+# Helpers of the scripts: each step prints its name, and a failure is loud, with the output of the command.
 # shellcheck shell=bash
 
 TOTAL=0
@@ -14,7 +14,7 @@ falha() {
   exit 1
 }
 
-# afirma <descrição> <comando...>: o comando tem de sair com 0.
+# afirma <description> <command...>: the command has to exit with 0.
 afirma() {
   local descricao="$1"
   shift
@@ -25,7 +25,7 @@ afirma() {
   fi
 }
 
-# afirma_nao <descrição> <comando...>: o comando tem de sair diferente de 0.
+# afirma_nao <description> <command...>: the command has to exit with something other than 0.
 afirma_nao() {
   local descricao="$1"
   shift
@@ -35,7 +35,7 @@ afirma_nao() {
   printf 'ok: %s\n' "${descricao}"
 }
 
-# http_imediato <porta> <trecho esperado> [host]: UMA tentativa, sem retry, com 200 e o trecho no corpo.
+# http_imediato <port> <expected text> [host]: ONE try, no retry, with 200 and the text in the body.
 http_imediato() {
   local porta="$1" trecho="$2" host="${3:-}" corpo codigo saida
   local -a opcoes=(--silent --show-error --max-time 3 --write-out '\n%{http_code}')
@@ -48,7 +48,7 @@ http_imediato() {
   printf 'ok: HTTP 200 em %s com "%s"\n' "${porta}" "${trecho}"
 }
 
-# espera_ate <segundos> <comando...>: repete a cada 0,5 s até o comando passar (só para estados assíncronos do SO).
+# espera_ate <seconds> <command...>: repeats every 0.5 s until the command passes (only for asynchronous state of the OS).
 espera_ate() {
   local limite="$1"
   shift

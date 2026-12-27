@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Reúne o diagnóstico de uma falha do e2e em uma pasta: journal do daemon e das apps, e a trilha.
-# Uso: coleta.sh <pasta>. Roda como root; não falha se algo faltar.
+# Gathers the diagnostics of an e2e failure in a directory: the journal of the daemon and of the apps, and the trail.
+# Usage: coleta.sh <directory>. Runs as root; does not fail if something is missing.
 set -uo pipefail
 DESTINO="${1:?pasta de destino}"
 mkdir -p "${DESTINO}"

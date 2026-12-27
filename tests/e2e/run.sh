@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Roteiro do e2e: cada passo tem asserção e a primeira falha encerra com código 1.
-# Entradas: APPS_DIR (binários de teste: ola-v1, ola-v2, ola-lento). Roda como root, depois de setup.sh.
+# The e2e script: every step has an assertion, and the first failure ends it with code 1.
+# Inputs: APPS_DIR (test binaries: ola-v1, ola-v2, ola-lento). Runs as root, after setup.sh.
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -46,8 +46,8 @@ hephaestus restart "${APP}"
 http_imediato "${PORTA}" "e2e v2"
 
 passo "rajada de restarts sem pausa"
-# Sete restarts seguidos passam dos 5 inícios em 10 s do limite do systemd: antes disso a unit ia para
-# start-limit-hit e o restart seguinte falhava. O daemon limpa o estado antes de cada início.
+# Seven restarts in a row go past the systemd limit of 5 starts in 10 s: the unit used to go to
+# start-limit-hit and the next restart failed. The daemon clears that state before each start.
 for i in 1 2 3 4 5 6 7; do
   hephaestus restart "${APP}"
 done
@@ -88,7 +88,7 @@ passo "banco: provision, backup, backups, restore"
 hephaestus db provision "${APP}"
 hephaestus db show "${APP}"
 BANCO="app_${APP}"
-# A URL tem de funcionar para clientes que ignoram a query: o socket vai codificado no host.
+# The URL has to work for clients that ignore the query: the socket goes encoded in the host.
 url_banco="$(grep -m1 '^DATABASE_URL=' "/srv/apps/${APP}/env" | cut -d= -f2- | sed 's/^"//; s/"$//')"
 [[ -n "${url_banco}" ]] || falha "DATABASE_URL ausente no env do app"
 [[ "${url_banco}" != *\?* ]] || falha "DATABASE_URL não deve depender de parâmetro de query"
@@ -121,7 +121,7 @@ hephaestus db restore "${APP}" "${backup_id}" --confirm "${APP}"
 linhas="$(psql -U hephaestus -d "${BANCO}" -qtAc 'SELECT count(*) FROM e2e')"
 [[ "${linhas}" == "1" ]] || falha "depois do restore esperava 1 linha, veio ${linhas}"
 printf 'ok: restore devolveu o estado do backup\n'
-# O app escreve no próprio banco uma função que o restore executa: ela não pode virar superusuário.
+# The app writes in its own database a function that the restore runs: it must not become superuser.
 url_banco="$(grep -m1 '^DATABASE_URL=' "/srv/apps/${APP}/env" | cut -d= -f2- | sed 's/^"//; s/"$//')"
 psql "${url_banco}" -v ON_ERROR_STOP=1 -q <<SQL
 CREATE FUNCTION escala(i int) RETURNS boolean LANGUAGE plpgsql AS \$\$ BEGIN
@@ -143,14 +143,14 @@ hephaestus db restore "${APP}" "${backup_hostil}" --confirm "${APP}"
 [[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'restore_%'")" == "0" ]] \
   || falha "o papel temporário do restore sobrou"
 psql "${url_banco}" -qc 'DROP TABLE armadilha; DROP FUNCTION escala(int);'
-# Permissão repassada por um terceiro papel: recusada antes de parar o app.
+# A permission passed on by a third role: refused before the app stops.
 psql -U hephaestus -d "${BANCO}" -v ON_ERROR_STOP=1 -q <<SQL
 CREATE ROLE repassa; CREATE ROLE recebe;
 CREATE TABLE repassada(x int);
 GRANT SELECT ON repassada TO repassa WITH GRANT OPTION;
 SET ROLE repassa; GRANT SELECT ON repassada TO recebe;
 SQL
-# A retenção já pode ter apagado os backups anteriores do mesmo dia.
+# The retention may already have deleted the earlier backups of the same day.
 backup_atual="$(hephaestus --json db backups "${APP}" | jq -r '(.backups // .)[0].id')"
 set +e
 saida="$(hephaestus db restore "${APP}" "${backup_atual}" --confirm "${APP}" 2>&1)"
@@ -223,11 +223,11 @@ passo "boot: unit habilitada, ordem do Postgres e reconciliação no start do da
 UNIT="hephaestus-${APP}.service"
 [[ "$(systemctl is-enabled "${UNIT}")" == "enabled" ]] || falha "unit ${UNIT} deveria estar enabled (app running)"
 printf 'ok: %s enabled\n' "${UNIT}"
-# O app tem banco gerenciado (db provision acima): a unit espera o PostgreSQL do host no boot.
+# The app has a managed database (db provision above): at boot, the unit waits for the PostgreSQL of the host.
 grep -q '^After=network.target postgresql.service$' "/etc/systemd/system/${UNIT}" || falha "unit sem After= do postgresql.service"
 grep -q '^Wants=postgresql.service$' "/etc/systemd/system/${UNIT}" || falha "unit sem Wants= do postgresql.service"
 printf 'ok: unit ordena depois do postgresql.service\n'
-# Simula o reboot: a unit do app para por fora do daemon e o daemon reinicia. Ao subir, ele tem de religar o app.
+# Simulates a reboot: the unit of the app stops behind the daemon, and the daemon restarts. It has to start the app again.
 systemctl stop "${UNIT}"
 afirma_nao "unit parada à mão" systemctl is-active --quiet "${UNIT}"
 systemctl restart hephaestus.service

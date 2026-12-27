@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Atualização de uma instalação da versão publicada anterior para o binário novo, na ordem do docs/upgrade.md.
-# Roda como root, depois de setup.sh com o binário antigo; no fim o binário novo fica instalado e o app do
-# teste some, então o run.sh segue sobre um estado que veio da versão antiga.
-# Entradas: HEPH_ANTIGO, HEPH_NOVO (binários) e APPS_DIR (ola-v1, ola-v2).
+# Upgrade of an install of 0.2.0 (binary and unit file) to the new build, in the order of docs/upgrade.md.
+# Runs as root, after setup.sh with the old binary and unit; at the end the new ones are installed and the
+# test app is gone, so run.sh goes on over a state that came from the old version.
+# Inputs: HEPH_ANTIGO, HEPH_NOVO (binaries) and APPS_DIR (ola-v1, ola-v2).
 set -euo pipefail
 
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,6 +19,8 @@ COPIA=/root/hephaestus-backup
 SEGREDO=valor-que-a-migracao-imprimiu
 BANCO="app_${APP}"
 
+UNIT_FILE=/etc/systemd/system/hephaestus.service
+daemon_prop() { systemctl show hephaestus.service -p "$1" --value; }
 no_ar() { espera_ate 30 hephaestus status || falha "o daemon não respondeu"; }
 versao_do() { "$1" version | awk '{print $NF}'; }
 pid_do_app() { systemctl show "${UNIT}" -p MainPID --value; }
@@ -52,12 +54,13 @@ troca_binario() {
     || falha "o daemon não está na versão instalada"
 }
 
-# The unit file is the new one since the setup; the guide says that it also works with the previous version.
 passo "estado criado pela versão anterior ($(versao_do "${HEPH_ANTIGO}"))"
 [[ "$(versao_do "${HEPH_ANTIGO}")" != "$(versao_do "${HEPH_NOVO}")" ]] || falha "as duas versões são iguais"
 [[ "$(versao_do hephaestus)" == "$(versao_do "${HEPH_ANTIGO}")" ]] || falha "o setup não instalou a versão anterior"
+if cmp -s "${UNIT_FILE}" "${RAIZ}/packaging/hephaestus.service"; then falha "the setup did not install the unit file of the previous version"; fi
+[[ "$(daemon_prop OOMPolicy)" == stop ]] || falha "the previous unit file should have the default OOMPolicy"
 cp -a /etc/hephaestus/config.toml "${APPS_DIR}/config.original"
-# O hash é o de crates/painel/src/state.rs (senha de teste).
+# The hash is the one of crates/painel/src/state.rs (test password).
 cat >>/etc/hephaestus/config.toml <<'TOML'
 
 [deploy.apps.antiga]
@@ -98,9 +101,12 @@ mkdir -m 0700 "${COPIA}"
 cp -a /var/lib/hephaestus "${COPIA}/state"
 cp -a /etc/hephaestus "${COPIA}/config"
 cp -a /usr/local/bin/hephaestus "${COPIA}/hephaestus"
-install -m 0644 "${RAIZ}/packaging/hephaestus.service" /etc/systemd/system/hephaestus.service
+cp -a "${UNIT_FILE}" "${COPIA}/hephaestus.service"
+install -m 0644 "${RAIZ}/packaging/hephaestus.service" "${UNIT_FILE}"
 systemctl daemon-reload
 troca_binario "${HEPH_NOVO}"
+[[ "$(daemon_prop OOMPolicy)" == continue && "$(daemon_prop NeedDaemonReload)" == no ]] || falha "the new unit file is not in use"
+printf 'ok: new unit file in use\n'
 confere_estado reader
 espera_ate 30 rota_sem_chaves || falha "the route still has the value"
 hephaestus domain header list "${APP}" | grep 'not applied' >/dev/null || falha "the list does not mark the value"
@@ -155,9 +161,20 @@ cp -a "${COPIA}/state" /var/lib/hephaestus
 cp -a "${COPIA}/config" /etc/hephaestus
 troca_binario "${COPIA}/hephaestus"
 confere_estado leitor
+printf 'ok: the previous version runs with the new unit file\n'
+# The former unit file, from the copy, also has to work: the way back must not depend on the new one.
+systemctl stop hephaestus.service
+cp -a "${COPIA}/hephaestus.service" "${UNIT_FILE}"
+systemctl daemon-reload
+troca_binario "${COPIA}/hephaestus"
+[[ "$(daemon_prop OOMPolicy)" == stop ]] || falha "the former unit file is not in use"
+confere_estado leitor
+printf 'ok: the previous version runs with its own unit file\n'
 
 passo "atualiza de novo e limpa"
 systemctl stop hephaestus.service
+install -m 0644 "${RAIZ}/packaging/hephaestus.service" "${UNIT_FILE}"
+systemctl daemon-reload
 troca_binario "${HEPH_NOVO}"
 confere_estado reader
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v3
@@ -166,7 +183,7 @@ trilha="$(hephaestus audit export --format jsonl)"
 grep 'deploy.release' <<<"${trilha}" >/dev/null || falha "the exported trail has no deploy"
 if grep "${SEGREDO}" <<<"${trilha}" >/dev/null; then falha "the trail holds a secret"; fi
 unset trilha
-# Backup feito pela versão anterior, restaurado pela nova.
+# A backup that the previous version made, restored by the new one.
 sql 'INSERT INTO e2e VALUES (2);'
 hephaestus db restore "${APP}" "${backup_antigo}" --confirm "${APP}"
 [[ "$(sql 'SELECT count(*) FROM e2e')" == 1 ]] || falha "o backup da versão anterior não voltou"
