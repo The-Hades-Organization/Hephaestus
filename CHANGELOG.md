@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-24
+## [0.2.0] - 2026-12-27
 
 Security fixes and dependency updates. The database schema and the config file format did not change. Read [the upgrade guide](docs/upgrade.md) first: the unit file changed, and some of the fixes need you to check roles and rotate secrets.
 
