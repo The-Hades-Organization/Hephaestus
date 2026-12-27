@@ -65,7 +65,7 @@
 <p class="legend">{{ options.drain_source }}.</p>
 <label>{{ crate::tr("GitHub repository", "Repositório GitHub") }} <input name="github_repo" value="{{ options.github_repo }}" maxlength="140" placeholder="{{ crate::tr("owner/name", "dono/nome") }}" autocapitalize="none"></label>
 <label>{{ crate::tr("Asset pattern", "Padrão do asset") }} <input name="github_asset_pattern" value="{{ options.github_asset_pattern }}" maxlength="200" autocapitalize="none"></label>
-<label>{{ crate::tr("Checksums file", "Arquivo de checksums") }} <input name="github_checksums_name" value="{{ options.github_checksums_name }}" maxlength="100" placeholder="checksums.txt" autocapitalize="none"></label>
+<label>{{ crate::tr("Checksums file", "Arquivo de checksums") }} <input name="github_checksums_name" value="{{ options.github_checksums_name }}" maxlength="100" placeholder="SHA256SUMS" autocapitalize="none"></label>
 <p class="legend">{{ crate::tr!("{}. An empty field deletes the choice and goes back to the daemon's file; the token and the minisign key stay only there.", "{}. Campo vazio apaga a escolha e volta ao arquivo do daemon; token e chave minisign ficam só nele.", options.github_source) }}</p>
 <button class="btn" type="submit">{{ crate::tr("Save", "Salvar") }}</button>
 </form></div></details>

@@ -52,6 +52,9 @@ pub enum HealthResult {
     Unhealthy,
     /// The unit was not active: there was nothing to check.
     NotRunning,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

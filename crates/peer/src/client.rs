@@ -368,6 +368,33 @@ mod tests {
     }
 
     #[test]
+    fn answers_of_a_newer_peer_are_still_read() {
+        let (url, handle) = fake_peer(
+            "409 Conflict",
+            r#"{"code":"from_the_future","message":"wait for the other deploy","extra":1}"#,
+        );
+        let dir = tmp("newer");
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let error = client.get::<DaemonStatus>("/v1/daemon").unwrap_err();
+        handle.join().unwrap();
+        assert!(
+            matches!(&error, PeerError::Api { status: 409, message, .. }
+                if message == "wait for the other deploy"),
+            "{error:?}"
+        );
+        let (url, handle) = fake_peer(
+            "200 OK",
+            r#"{"events":[{"id":1,"app":"shop","kind":"from_the_future","at":"2026-01-01T00:00:00Z"}]}"#,
+        );
+        let client = PeerClient::new(&config(&dir, &url, 0o600), "ana").unwrap();
+        let page = client
+            .get::<hephaestus_api::EventPage>("/v1/events")
+            .unwrap();
+        handle.join().unwrap();
+        assert_eq!(page.events[0].kind, hephaestus_api::EventKind::Unknown);
+    }
+
+    #[test]
     fn redirects_are_not_followed() {
         let (url, handle) = fake_peer("302 Found", "{}");
         let dir = tmp("redirect");

@@ -13,6 +13,9 @@ pub enum BackupKind {
     Manual,
     /// Safety dump made before a restore.
     PreRestore,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl BackupKind {
@@ -24,6 +27,7 @@ impl BackupKind {
             Self::Scheduled => "scheduled",
             Self::Manual => "manual",
             Self::PreRestore => "pre-restore",
+            Self::Unknown => "unknown",
         }
     }
 }

@@ -37,6 +37,7 @@ pub struct EnvChange {
 /// Where a version of the env history came from. The enum only gains variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum EnvOrigin {
     /// First version of an app: the `env` that already existed when the history began.
     Baseline,
@@ -46,6 +47,9 @@ pub enum EnvOrigin {
     Rollback,
     /// The database provisioning wrote `DATABASE_URL`.
     Provision,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl EnvOrigin {
@@ -57,6 +61,7 @@ impl EnvOrigin {
             Self::Import => "import",
             Self::Rollback => "rollback",
             Self::Provision => "provision",
+            Self::Unknown => "unknown",
         }
     }
 

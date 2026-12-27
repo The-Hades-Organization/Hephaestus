@@ -135,11 +135,11 @@ Exit codes are stable: a code's meaning never changes, and new codes are only ad
 | 1 | Unreadable local file (`plan`, `apply`): missing, too large or not UTF-8. Nothing was sent to the daemon. |
 | 2 | Invalid usage. |
 | 3 | Daemon unreachable (socket missing, no permission, dropped midway). |
-| 4 | Invalid or too-large request (`invalid_request`, `payload_too_large`). |
+| 4 | Invalid or too-large request (`invalid_request`, `payload_too_large`, `header_not_allowed`, `header_value_invalid`). |
 | 5 | Denied (`unauthorized`, `forbidden`). |
-| 6 | Not found, including an app you cannot see. |
+| 6 | Not found (`not_found`, `release_not_found`), including an app you cannot see. |
 | 7 | Conflict (`conflict`, `grant_rejected`). |
-| 8 | Unavailable (`timeout`, `systemd_unavailable`). |
+| 8 | Unavailable (`timeout`, `systemd_unavailable`, `upstream_unavailable`, `rate_limited`). |
 | 9 | Internal daemon error. |
 | 10 | Response outside the contract. |
 | 11 | `audit verify` found the trail tampered with. |

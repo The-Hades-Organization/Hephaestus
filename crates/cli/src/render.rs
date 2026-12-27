@@ -621,7 +621,7 @@ pub fn deploy_options_view(view: &hephaestus_api::DeployOptionsView) -> String {
             "{} ({}, checksums {})",
             github.repo,
             github.asset_pattern,
-            github.checksums_name.as_deref().unwrap_or("checksums.txt")
+            github.checksums_name.as_deref().unwrap_or("SHA256SUMS")
         ),
         None => tr("not set", "não definida").to_string(),
     };

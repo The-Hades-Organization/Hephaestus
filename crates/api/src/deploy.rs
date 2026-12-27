@@ -49,6 +49,9 @@ pub enum DeployOutcome {
     Activated,
     /// The new release did not come up: `current` went back to the previous one (see `reason`).
     RolledBack,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// Result of `POST .../releases` and of `POST .../rollback`.
@@ -143,6 +146,9 @@ pub enum StrategySource {
     Config,
     /// Default: `blue_green` with `health_url`, otherwise `restart`.
     Default,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// `GET` and `PUT /v1/apps/{name}/deploy-strategy`.

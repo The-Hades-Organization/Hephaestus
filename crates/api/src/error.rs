@@ -32,6 +32,9 @@ pub enum ErrorCode {
     HeaderNotAllowed,
     /// The value of the response header is invalid (empty, too large, CR/LF or outside ASCII).
     HeaderValueInvalid,
+    /// A value from a newer version, which this one does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 impl ErrorCode {
@@ -56,6 +59,7 @@ impl ErrorCode {
             Self::RateLimited => "rate_limited",
             Self::HeaderNotAllowed => "header_not_allowed",
             Self::HeaderValueInvalid => "header_value_invalid",
+            Self::Unknown => "unknown",
         }
     }
 }

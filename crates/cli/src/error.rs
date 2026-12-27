@@ -151,7 +151,10 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
         Some(ErrorCode::ChecksumMismatch | ErrorCode::SignatureInvalid) => EXIT_VERIFICATION_FAILED,
         Some(ErrorCode::Conflict | ErrorCode::GrantRejected) => EXIT_CONFLICT,
         Some(
-            ErrorCode::Timeout | ErrorCode::SystemdUnavailable | ErrorCode::UpstreamUnavailable,
+            ErrorCode::Timeout
+            | ErrorCode::SystemdUnavailable
+            | ErrorCode::UpstreamUnavailable
+            | ErrorCode::RateLimited,
         ) => EXIT_UNAVAILABLE,
         Some(ErrorCode::StartLimitHit) => EXIT_START_LIMIT,
         Some(ErrorCode::Internal) => EXIT_INTERNAL,
@@ -162,7 +165,7 @@ fn server_exit_code(status: u16, code: &str) -> u8 {
             401 | 403 => EXIT_DENIED,
             404 => EXIT_NOT_FOUND,
             409 => EXIT_CONFLICT,
-            408 | 503 => EXIT_UNAVAILABLE,
+            408 | 429 | 503 => EXIT_UNAVAILABLE,
             _ => EXIT_INTERNAL,
         },
     }
