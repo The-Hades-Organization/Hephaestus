@@ -528,7 +528,7 @@ async fn control_runs_through_the_manager_and_unknown_actions_are_404() {
         StatusCode::SEE_OTHER
     );
     let page = get(&h, Some(&cookie), "/apps/loja").await;
-    assert!(page.body.contains("Ativa"), "{}", page.body);
+    assert!(page.body.contains("Active"), "{}", page.body);
     assert_eq!(
         post(&h, &cookie, Some(&csrf), "/apps/loja/apagar")
             .await
@@ -1933,7 +1933,7 @@ async fn config_apply_creates_the_app_and_shows_the_steps() {
     let csrf = csrf_of(&h, &admin).await;
     let reply = post_form(&h, &admin, &csrf, "/declarativo/aplicar", DIARIO_FORM).await;
     assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
-    assert!(reply.body.contains("aplicado"), "{}", reply.body);
+    assert!(reply.body.contains("Applied"), "{}", reply.body);
     let app = get(&h, Some(&admin), "/apps/diario").await;
     assert_eq!(app.status, StatusCode::OK, "{}", app.body);
 }

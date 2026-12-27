@@ -147,8 +147,8 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "workdir_data",
         up: "ALTER TABLE apps ADD COLUMN workdir_data INTEGER NOT NULL DEFAULT 0 \
              CHECK (workdir_data IN (0, 1));",
-        down: "ALTER TABLE apps DROP COLUMN workdir_data; o app volta a rodar em current/ \
-               (perde só a escolha; data/ no disco fica).",
+        down: "ALTER TABLE apps DROP COLUMN workdir_data; the app runs in current/ again \
+               (loses only the choice; data/ on the disk stays).",
     },
     Migration {
         version: 7,

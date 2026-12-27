@@ -261,6 +261,6 @@ mod tests {
             .iter()
             .find(|m| m.name == "metricas")
             .unwrap();
-        assert!(migration.down.contains("perde"));
+        assert!(migration.down.contains("loses"));
     }
 }

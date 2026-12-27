@@ -393,7 +393,7 @@ fn availability_migration_is_reversible_with_a_warning() {
         .iter()
         .find(|migration| migration.name == "disponibilidade")
         .unwrap();
-    assert!(migration.down.contains("perde"));
+    assert!(migration.down.contains("loses"));
 }
 
 // --- check_app ---
