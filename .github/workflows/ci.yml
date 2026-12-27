@@ -20,6 +20,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Check the links of the changelog
+        # The release workflow turns only `docs/` links into full ones, and refuses the tag if another relative one is left.
+        run: |
+          if grep -noE '\]\([^)]*' CHANGELOG.md | grep -vE ':\]\((https?://|#|docs/)'; then
+            echo "::error file=CHANGELOG.md::use a full link: these would not work on the release page"
+            exit 1
+          fi
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
