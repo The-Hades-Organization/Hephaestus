@@ -17,7 +17,7 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 [Website](https://hephaestus-hades.vercel.app) · [Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> The latest release is [v1.0.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0). Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md). Read the [limits](#limits) before you put it on a server that matters.
+> The latest release is [v1.0.1](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.1). Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md). Read the [limits](#limits) before you put it on a server that matters.
 
 ## What it does
 
@@ -38,9 +38,9 @@ You need a Linux host with systemd, a native PostgreSQL if you want managed data
 The release has two static binaries, for x86_64 and aarch64, and a `SHA256SUMS` file. In an empty directory, download the binary, the checksums and the service file, check the binary and install it. On aarch64, replace `x86_64` with `aarch64`:
 
 ```sh
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/hephaestus-x86_64-unknown-linux-musl
-curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/SHA256SUMS
-curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0/packaging/hephaestus.service
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/hephaestus-x86_64-unknown-linux-musl
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.1/SHA256SUMS
+curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.1/packaging/hephaestus.service
 sha256sum --check --ignore-missing SHA256SUMS &&
 sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus &&
 hephaestus --version
@@ -49,7 +49,7 @@ hephaestus --version
 Then save this as `config.toml` in the same directory. It is enough to start; [daemon.md](docs/daemon.md#paths-and-limits) lists the basic keys and says which page has the others:
 
 ```toml
-socket_allowed_uids = [0]   # uids the daemon accepts; the socket file is root's
+socket_allowed_uids = [0]   # users that can open the API socket, by uid
 http_port = 8787            # loopback only
 ```
 
@@ -71,7 +71,7 @@ cargo build --release --locked -p hephaestus   # target/release/hephaestus
 
 ## Quick start
 
-Run these as root, which the default `socket_allowed_uids` allows. The CLI talks to the daemon through `/run/hephaestus/api.sock`; `cli:root` is `admin` from the first start.
+Run these as root, the only user that the default `socket_allowed_uids` lets in. To let another one in, add its uid and give `cli:<user>` a role: see [daemon.md](docs/daemon.md#who-can-open-the-socket). The CLI talks to the daemon through `/run/hephaestus/api.sock`; `cli:root` is `admin` from the first start.
 
 The example is an app called shop. It has to listen on the port that Hephaestus puts in the `PORT` variable, here 9010. Its other variables go in `shop.env`, one `NAME=value` per line; without any, skip that command. `shop-binary` is a Linux binary built for the processor of the server. An app starts with 128 MB of memory and 50% of one CPU; `--memory-mb` and `--cpu-percent` change that.
 
@@ -116,7 +116,7 @@ All three call the same `/v1` API. The daemon decides access and writes the audi
 | Panel | Web UI on `127.0.0.1`, with a password login | `panel:<user>` |
 
 - **CLI.** Every operation, with `--json` for machine output and `--host` to act on a configured peer host. See [cli.md](docs/cli.md).
-- **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. An agent on the server can start `hephaestus mcp`, but the socket belongs to root, so it runs as `cli:root`, which is `admin` unless you changed its role. To give an agent fewer permissions, use HTTP, with a token and a role: see [mcp.md](docs/mcp.md) and [the example below](#give-an-agent-access-over-http).
+- **MCP.** An MCP server for AI agents. Destructive tools require a `confirm` argument, and what an agent does shows up in the same audit trail. An agent on the server can start `hephaestus mcp`, which acts as the Linux user that runs it. By default only root can open the socket, and `cli:root` is `admin` unless you changed its role. To give an agent fewer permissions, use HTTP, with a token and a role: see [mcp.md](docs/mcp.md) and [the example below](#give-an-agent-access-over-http).
 - **Panel.** Server-rendered HTML with htmx, embedded in the binary, with no JavaScript build. It lists the fleet and shows per-app state, domains and certificates, logs, metrics, health, events, environment, releases, databases and the audit trail. It is off until you [add a user](docs/panel.md#configuration), and it listens only on loopback; reach it from elsewhere through an SSH tunnel. See [panel.md](docs/panel.md).
 
 ### Give an agent access over HTTP
@@ -163,7 +163,7 @@ Someone with root can still rewrite the whole trail, hashes included.
 
 - **No alerts.** If an app goes down, you find out by looking.
 - **Any app on the server can reach Caddy's admin API** and change the routes of the others, until you [install the firewall rule yourself](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). The end-to-end test checks the rule with Caddy running as root. It was not tested after a reboot, nor with Caddy running as the `caddy` account, so run the check in the guide after you install it and after the next reboot. The other known limits are in [SECURITY.md](SECURITY.md#known-limits).
-- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. That counts the memory limits of all apps against `memory_ceiling_mb`, 640 MB by default, whatever the machine has: with five apps of 128 MB, deploys go back to a restart. Raise it under [`[instances]`](docs/deploy.md#multiple-instances) in `config.toml` and restart the daemon. A database migration that already ran is not undone, so it has to work with both releases.
+- **Blue/green needs** a running app with one instance, a domain, a health URL and memory for two releases. That counts the memory limits of all apps against `memory_ceiling_mb`, 640 MB by default, whatever the machine has: with five apps of 128 MB, deploys go back to a restart. `hephaestus plan` and the result of the deploy say so. Raise it under [`[instances]`](docs/deploy.md#multiple-instances) in `config.toml` and restart the daemon. A database migration that already ran is not undone, so it has to work with both releases.
 - **During a deploy**, most other changes to that app are refused with a 409 error and change nothing. Repeat them when it ends.
 - **An app name cannot end in `-b`**, which is reserved for the second slot of blue/green.
 - **Live logs have few places:** 3 `logs --follow` at a time, 2 for one caller, and 4 pages in the panel, 3 for one user.

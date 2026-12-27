@@ -4,9 +4,28 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-27
+
+Fixes for blue/green and for the API socket. Only the binary changes: the database, the config file and the unit file are the ones of 1.0.0, and going back to 1.0.0 needs no copy. [The upgrade guide](docs/upgrade.md) has the steps.
+
+**Before the upgrade**, look at `socket_allowed_uids` in the daemon's config. A uid other than 0 had no effect until now, and with this version that user can open the API socket, with the roles that `cli:<user>` has.
+
+### Fixed
+
+- **Health checks after a blue/green deploy.** The app moves to the port of the other slot, and `health_url` still has the first one. The continuous check then dropped the URL and only looked at whether the port was open, so an app that answered with errors counted as healthy until the next switch. It now asks the same path on the slot in use, also after a rollback and a restart of the daemon ([#41](https://github.com/The-Hades-Organization/Hephaestus/issues/41)).
+- **Deploys by restart after a blue/green deploy.** For the same reason, a deploy that fell back to a restart, or an app changed to the `restart` strategy, was checked on the port of the stopped slot: a good release failed the check and was rolled back.
+- **`socket_allowed_uids`.** The users on the list can now open the socket, each one through its own entry in the access list of the file. With the default, only root opens it, as before ([#42](https://github.com/The-Hades-Organization/Hephaestus/issues/42), [who can open the socket](docs/daemon.md#who-can-open-the-socket)).
+- **The memory ceiling says its name.** With the default `memory_ceiling_mb` of 640, five apps of 128 MB leave no room for two releases, and a deploy becomes a restart. The notice of the deploy now names the key and says what to do, a rollback has the same notice, and `hephaestus plan` warns before the deploy. The default did not change ([#43](https://github.com/The-Hades-Organization/Hephaestus/issues/43), [when the daemon falls back to restart](docs/deploy.md#when-the-daemon-falls-back-to-restart)).
+
 ### Changed
 
 - The READMEs have install commands to copy, a first deploy that sets the variables before the app starts, how to give an agent access over HTTP, what each role can do, and the known limits.
+
+### Known limits
+
+- A `health_url` on a port that is of neither slot of the app is not used by the continuous check, which then only looks at the app's own port. [Health](docs/health.md#what-a-check-does) says why.
+- On a file system without POSIX access lists, only root can open the socket. The journal says so when the daemon starts.
+- The known limits of 1.0.0 still apply.
 
 ## [1.0.0] - 2026-12-27
 
@@ -207,7 +226,8 @@ First release. The binary `hephaestus` manages Rust apps on a small VPS, without
 - **Several hosts.** One CLI, panel or MCP can read, and with the operator role operate, another VPS over HTTPS with a peer token.
 - **Delivery.** CI (format, clippy and tests), an end-to-end run against real systemd, Postgres and Caddy, a release workflow that builds static musl binaries for x86_64 and aarch64 with `SHA256SUMS`, and migration scripts for moving a Docker Compose app.
 
-[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.2...v1.0.0
 [1.0.0-rc.2]: https://github.com/The-Hades-Organization/Hephaestus/compare/v1.0.0-rc.1...v1.0.0-rc.2
 [1.0.0-rc.1]: https://github.com/The-Hades-Organization/Hephaestus/compare/v0.3.2...v1.0.0-rc.1

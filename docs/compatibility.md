@@ -41,7 +41,7 @@ Not covered: the Rust crates of this repository, which are not published, the te
 ## State database
 
 The daemon keeps its state in SQLite (`state_db`) and brings the schema up to date when it starts. Each version has a list
-of numbered migrations, and 1.0.0 is at migration 18, the same as 0.3.x.
+of numbered migrations, and 1.0.1 is at migration 18, the same as 1.0.0 and 0.3.x.
 
 - **Forward:** a new version opens the database of every earlier one, without skipping steps. The end-to-end test starts
   from a real 0.2.0 install.
@@ -104,5 +104,6 @@ They keep working in every 1.x version. The earliest version that can remove the
 | 1.0.0 | Pulling from the repository of the config file when another one is stored with `deploy-options`: the stored one is used, without the token of the file | [deploy.md](deploy.md#deploy-pulled-from-github-releases) |
 | 1.0.0 | A webhook with `webhook_workflow_run` that deployed pre-releases | Deploy them with `--from-release` |
 | 1.0.0 | `db provision` on an app without its managed role or database, over a `DATABASE_URL` of another one | Remove the variable first |
+| 1.0.1 | Nothing. But a uid in `socket_allowed_uids`, which had no effect, now lets that user open the socket | [Look at the list before the upgrade](upgrade.md#from-100-03x-or-a-release-candidate) |
 | Not decided, maybe in 1.x | Unknown fields in the body of an API request, or unknown query parameters | [Send only known ones](#not-settled-in-the-http-api) |
 | 2.0.0, at the earliest | The former names above | Use the current names |
