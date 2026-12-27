@@ -39,9 +39,31 @@ pub const PERM_GRANTS_READ: &str = "system.grants.read";
 pub const PERM_GRANTS_MANAGE: &str = "system.grants.manage";
 
 pub const ROLE_ADMIN: &str = "admin";
-pub const ROLE_OPERATOR: &str = "operador";
-pub const ROLE_READER: &str = "leitor";
+pub const ROLE_OPERATOR: &str = "operator";
+pub const ROLE_READER: &str = "reader";
 pub const ROLES: [&str; 3] = [ROLE_ADMIN, ROLE_OPERATOR, ROLE_READER];
+
+/// Names that the roles had up to 0.2, still accepted as input. The store renames the saved ones
+/// (migration 18); the audit trail keeps the names of its time.
+const FORMER_ROLES: [(&str, &str); 2] = [("operador", ROLE_OPERATOR), ("leitor", ROLE_READER)];
+
+/// The current name of a role given by its current or former name.
+fn role_named(name: &str) -> Result<&'static str, CoreError> {
+    let former = FORMER_ROLES.iter().find(|(old, _)| *old == name);
+    former
+        .map(|(_, current)| *current)
+        .or_else(|| ROLES.into_iter().find(|role| *role == name))
+        .ok_or_else(|| CoreError::invalid("papel desconhecido"))
+}
+
+/// The current id of an initial grant given by the id it had up to 0.2 (`seed-leitor-app.read`).
+fn renamed_seed(id: &str) -> Option<String> {
+    let rest = id.strip_prefix("seed-")?;
+    FORMER_ROLES.iter().find_map(|(old, current)| {
+        let permission = rest.strip_prefix(old)?.strip_prefix('-')?;
+        Some(format!("seed-{current}-{permission}"))
+    })
+}
 
 /// Quem nasce `admin` na primeira subida: o root local, identificado por `SO_PEERCRED`.
 pub const BOOTSTRAP_ADMIN: &str = "cli:root";
@@ -425,10 +447,19 @@ impl Authz {
         let access = self.access(&caller.actor)?;
         match change {
             GrantChange::AddGrant { grant } => {
-                self.govern(&access, &Mutation::Add(grant_from_view(grant)?), meta)
+                let mut grant = grant_from_view(grant)?;
+                // Otherwise a script that repeats the old id would add a copy of the initial grant.
+                if let Some(id) = renamed_seed(&grant.id) {
+                    grant.id = id;
+                }
+                self.govern(&access, &Mutation::Add(grant), meta)
             }
             GrantChange::RemoveGrant { id } => {
-                self.govern(&access, &Mutation::Remove { id: id.clone() }, meta)
+                let exists = self.load_grants()?.iter().any(|grant| grant.id == *id);
+                let id = renamed_seed(id)
+                    .filter(|_| !exists)
+                    .unwrap_or_else(|| id.clone());
+                self.govern(&access, &Mutation::Remove { id }, meta)
             }
             GrantChange::AssignRole { subject, role } => {
                 let mutation = self.role_mutation(subject, role, true)?;
@@ -603,9 +634,7 @@ impl Authz {
         role: &str,
         assign: bool,
     ) -> Result<Mutation, CoreError> {
-        if !ROLES.contains(&role) {
-            return Err(CoreError::invalid("papel desconhecido"));
-        }
+        let role = role_named(role)?;
         let id = match Actor::parse(subject)? {
             Actor::System => return Err(CoreError::invalid("o ator system não recebe papel")),
             parsed => parsed.to_string(),
@@ -633,7 +662,7 @@ impl Authz {
 }
 
 /// Ninguém atribui nem revoga papel de si mesmo. O `NoSelfManagement` do Strig também recusa
-/// mudança de grant que valha para o ator, e como `admin` herda `operador` e `leitor`, um admin
+/// mudança de grant que valha para o ator, e como `admin` herda `operator` e `reader`, um admin
 /// ficaria sem poder mexer nos grants desses papéis; por isso o Hephaestus só usa a parte de papel.
 struct NoSelfRoleChange;
 
@@ -682,10 +711,7 @@ fn grant_from_view(view: &GrantView) -> Result<Grant, CoreError> {
             Actor::System => return Err(CoreError::invalid("o ator system não recebe grant")),
             parsed => SubjectMatcher::user(parsed.to_string()),
         },
-        GrantSubject::Role { id } if ROLES.contains(&id.as_str()) => {
-            SubjectMatcher::role(id.clone())
-        }
-        GrantSubject::Role { .. } => return Err(CoreError::invalid("papel desconhecido")),
+        GrantSubject::Role { id } => SubjectMatcher::role(role_named(id)?),
         GrantSubject::Any => SubjectMatcher::Any,
     };
     let target = match (view.target.kind.as_str(), &view.target.id) {
@@ -1001,13 +1027,74 @@ mod tests {
         let authz = setup();
         assign(&authz, "cli:op", ROLE_OPERATOR);
         let change = GrantChange::RemoveGrant {
-            id: "seed-leitor-app.read".to_string(),
+            id: "seed-reader-app.read".to_string(),
         };
         let error = authz
             .change(&caller("cli:op"), &change, &Attributes::new())
             .unwrap_err();
         assert!(matches!(error, CoreError::GrantRejected(_)), "{error:?}");
         assert_eq!(authz.list().unwrap().grants.len(), seed_grants().len());
+    }
+
+    #[test]
+    fn the_former_role_names_are_still_accepted() {
+        let authz = setup();
+        assign(&authz, "cli:adm", ROLE_ADMIN);
+        let change = |change: &GrantChange| {
+            authz
+                .change(&caller("cli:adm"), change, &Attributes::new())
+                .unwrap();
+        };
+        change(&GrantChange::AssignRole {
+            subject: "cli:ana".to_string(),
+            role: "leitor".to_string(),
+        });
+        assert_eq!(authz.roles_of("cli:ana").unwrap(), [ROLE_READER]);
+        change(&GrantChange::RevokeRole {
+            subject: "cli:ana".to_string(),
+            role: "leitor".to_string(),
+        });
+        assert!(authz.roles_of("cli:ana").unwrap().is_empty());
+
+        change(&GrantChange::AddGrant {
+            grant: GrantView {
+                id: "g1".to_string(),
+                subject: GrantSubject::Role {
+                    id: "operador".to_string(),
+                },
+                permission: PERM_APP_ENV.to_string(),
+                target: GrantTarget {
+                    kind: strig::GLOBAL.to_string(),
+                    id: None,
+                },
+                effect: EffectView::Allow,
+            },
+        });
+        assign(&authz, "cli:op", ROLE_OPERATOR);
+        assert!(can(&authz, "cli:op", PERM_APP_ENV, &app_resource("loja")));
+
+        let repeated = GrantChange::AddGrant {
+            grant: GrantView {
+                id: "seed-leitor-system.read".to_string(),
+                subject: GrantSubject::Role {
+                    id: "leitor".to_string(),
+                },
+                permission: PERM_SYSTEM_READ.to_string(),
+                target: GrantTarget {
+                    kind: strig::GLOBAL.to_string(),
+                    id: None,
+                },
+                effect: EffectView::Allow,
+            },
+        };
+        let refused = authz.change(&caller("cli:adm"), &repeated, &Attributes::new());
+        assert!(refused.is_err(), "the grant exists under its new id");
+
+        change(&GrantChange::RemoveGrant {
+            id: "seed-leitor-system.read".to_string(),
+        });
+        let grants = authz.list().unwrap().grants;
+        assert!(!grants.iter().any(|g| g.id == "seed-reader-system.read"));
     }
 
     #[test]

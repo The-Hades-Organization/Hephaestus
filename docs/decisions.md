@@ -99,7 +99,8 @@ There is no engine of our own: the permission model is Strig's. Routes decide th
 loading the resource. A resource out of reach answers as nonexistent, with a body identical to that of an app
 that does not exist, so names do not leak. A decision that cannot be evaluated denies.
 
-- **Subjects** are the audit actors. Roles are `admin`, `operador` (operator) and `leitor` (reader). `cli:root`
+- **Subjects** are the audit actors. Roles are `admin`, `operator` and `reader` (`operador` and `leitor` up to 0.2; the old names
+  are still accepted as input, and migration 18 renames the stored ones). `cli:root`
   becomes `admin` exactly once, recorded in the `bootstrapped` meta.
 - **Permissions per route:**
   - `POST /v1/apps` requires `app.create` on `system:hephaestus`.
@@ -113,7 +114,7 @@ that does not exist, so names do not leak. A decision that cannot be evaluated d
   `Governance`, with `CatalogConformance`, `RequirePermission`, `NoLockout` (the last `admin` keeps the role,
   even from themself) and the `role_assign`/`role_revoke` audit records, refusals included.
 - **Self-management.** Strig's `NoSelfManagement` also refuses to change any grant that applies to the actor.
-  Because `admin` inherits `operador` and `leitor`, an admin could not touch those roles' grants. Hephaestus
+  Because `admin` inherits `operator` and `reader`, an admin could not touch those roles' grants. Hephaestus
   uses an invariant of its own, `NoSelfRoleChange`, which refuses only changes to the actor's own roles and
   matches `Mutation` exhaustively: a new variant in Strig breaks the build instead of passing unchecked.
 - **Dependency.** Strig comes from the published `strig` crate. Role governance was not tagged yet when it was
@@ -303,7 +304,7 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
 
 ## 18. Daemon observability
 
-- **Its own permission.** `system.read` (admin, operador, leitor); seed revision 2, which applies by itself on
+- **Its own permission.** `system.read` (admin, operator, reader); seed revision 2, which applies by itself on
   existing installations.
 - **Its own series.** `daemon_samples`, one per minute, 7-day retention, separate from `metric_samples`.
 - **Watchdog without a crate.** `sd_notify` written by hand on the datagram socket: it is three messages, and
@@ -341,7 +342,7 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
   the configured repo is the scope. The `Manager` builds an `Allow` decision with the
   `hephaestus-github-webhook` override for `app.deploy` on that app, and the trail records the actor
   `github:<repo>`. Creating a role per repository just for this would spread state around for no gain.
-- **No new permission.** Pulling and listing remote releases reuse `app.deploy` (the `leitor` can do neither).
+- **No new permission.** Pulling and listing remote releases reuse `app.deploy` (the `reader` can do neither).
 - **Idempotency in SQLite.** `webhook_deliveries` (migration 10, reversible) keeps the delivery id for 7 days
   and up to 5000 rows; a delivery that failed can be redelivered.
 - **Timeouts.** `github_api_timeout_secs` applies per API call and `github_download_timeout_secs` per
@@ -381,7 +382,7 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
   authenticated `/v1` routes. SSH was left out: it needs an extra process and key, has no rate limit and no
   per-peer named token, and adds moving parts to a 1 GB VPS.
 - **Its own token, never admin.** The route accepts only `[[tokens]]` with `kind = "peer"`, stored as `sha256`,
-  with `role` `leitor` (default) or `operador`. A panel or MCP token does not open `/peer/*`, and a peer token
+  with `role` `reader` (default) or `operator`. A panel or MCP token does not open `/peer/*`, and a peer token
   does not open `/v1`. With no peer token, the route does not exist.
 - **Actor `peer:<token>/<user>`.** The user comes from the `x-hephaestus-origin-user` header and only adds to
   the actor in the audit trail; it grants nothing.
@@ -484,7 +485,7 @@ Product gaps that blocked moving the app off the `vps-b` VPS. The walkthrough is
 ## Limits and deploy options by declaration (ev10, part 3)
 
 - **Permission `app.limits`, `admin` only** (Strig seed 4). Changing `MemoryMax` and `CPUQuota` rewrites the
-  unit and restarts the app, and the memory ceiling protects the 1 GB VPS. `operador` scales and restarts but
+  unit and restarts the app, and the memory ceiling protects the 1 GB VPS. `operator` scales and restarts but
   does not raise the ceiling.
 - **`app.limits.set` restarts through the deploy flow** (blue/green when it applies), not through a direct
   `systemctl restart`.

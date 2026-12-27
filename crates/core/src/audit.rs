@@ -582,7 +582,7 @@ mod tests {
 
     fn emit(auditor: &Auditor, count: usize) {
         for n in 0..count {
-            let change = unscoped_role(&format!("cli:u{n}"), "leitor").unwrap();
+            let change = unscoped_role(&format!("cli:u{n}"), "reader").unwrap();
             auditor
                 .role_change(
                     &Subject::of_kind("system", "system"),
@@ -617,7 +617,7 @@ mod tests {
     }
 
     fn emit_with(auditor: &Auditor, outcome: AuditOutcome, op: &str) {
-        let change = unscoped_role("cli:u", "leitor").unwrap();
+        let change = unscoped_role("cli:u", "reader").unwrap();
         let mut meta = Attributes::new();
         meta.insert(META_OPERATION.into(), op.into());
         auditor

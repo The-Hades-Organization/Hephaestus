@@ -31,12 +31,13 @@ login() {
 }
 trilha_integra() { hephaestus --json audit verify | jq -e '.ok == true' >/dev/null || falha "a trilha não confere"; }
 
+# $1: the name that this version gives to the role of cli:ana.
 confere_estado() {
   [[ "$(pid_do_app)" == "${PID}" ]] || falha "o app reiniciou com o daemon"
   http_imediato "${PORTA}" "segunda v2"
   [[ "$(hephaestus --json releases "${APP}" | jq -r '[(.releases // .)[].version] | sort | join(",")')" == "v1,v2" ]] \
     || falha "faltam releases"
-  [[ "$(papeis_de cli:ana)" == "leitor" ]] || falha "o papel de cli:ana mudou"
+  [[ "$(papeis_de cli:ana)" == "$1" ]] || falha "o papel de cli:ana mudou"
   hephaestus --json grants list | jq -e 'any(.grants[]; .id == "bia-antiga")' >/dev/null || falha "o grant sumiu"
   trilha_integra
 }
@@ -99,9 +100,15 @@ cp -a /usr/local/bin/hephaestus "${COPIA}/hephaestus"
 install -m 0644 "${RAIZ}/packaging/hephaestus.service" /etc/systemd/system/hephaestus.service
 systemctl daemon-reload
 troca_binario "${HEPH_NOVO}"
-confere_estado
+confere_estado reader
 [[ -z "$(papeis_de panel:revogado)" ]] || falha "o papel revogado na versão anterior voltou"
 printf 'ok: papel revogado não voltou\n'
+hephaestus --json grants list | jq -e '[.grants[] | tostring | select(test("leitor|operador"))] == []' >/dev/null \
+  || falha "a grant still has a former role name"
+hephaestus grants add role cli:caio operador
+[[ "$(papeis_de cli:caio)" == "operator" ]] || falha "the former name of the role was not accepted"
+hephaestus grants remove role cli:caio operador
+printf 'ok: role names\n'
 
 passo "o login do painel aceita o hash antigo"
 [[ "$(login password)" == 303 ]] || falha "a senha certa não entrou"
@@ -120,12 +127,12 @@ rm -rf /var/lib/hephaestus /etc/hephaestus
 cp -a "${COPIA}/state" /var/lib/hephaestus
 cp -a "${COPIA}/config" /etc/hephaestus
 troca_binario "${COPIA}/hephaestus"
-confere_estado
+confere_estado leitor
 
 passo "atualiza de novo e limpa"
 systemctl stop hephaestus.service
 troca_binario "${HEPH_NOVO}"
-confere_estado
+confere_estado reader
 hephaestus deploy "${APP}" "${APPS_DIR}/ola-v1" --version v3
 http_imediato "${PORTA}" "segunda v1"
 [[ "$(hephaestus audit export --format jsonl | grep -c migration_output)" == 2 ]] \

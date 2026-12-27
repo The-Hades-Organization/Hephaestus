@@ -264,8 +264,8 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
 /// Papéis atribuídos aos tokens que a maioria dos testes usa.
 async fn with_roles() -> Harness {
     let h = harness();
-    assign(&h, "mcp:operador", "operador").await;
-    assign(&h, "mcp:leitor", "leitor").await;
+    assign(&h, "mcp:operador", "operator").await;
+    assign(&h, "mcp:leitor", "reader").await;
     h
 }
 
@@ -920,7 +920,7 @@ async fn admin_lists_grants_and_the_assignments_it_made() {
     assert!(
         assignments
             .iter()
-            .any(|a| a["subject"] == "mcp:operador" && a["role"] == "operador")
+            .any(|a| a["subject"] == "mcp:operador" && a["role"] == "operator")
     );
     assert!(
         assignments

@@ -257,8 +257,8 @@ async fn assign(h: &Harness, subject: &str, role: &str) {
 /// Papéis atribuídos aos tokens que a maioria dos testes usa.
 async fn with_roles() -> Harness {
     let h = harness();
-    assign(&h, "mcp:operador", "operador").await;
-    assign(&h, "mcp:leitor", "leitor").await;
+    assign(&h, "mcp:operador", "operator").await;
+    assign(&h, "mcp:leitor", "reader").await;
     h
 }
 

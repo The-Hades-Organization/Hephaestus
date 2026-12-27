@@ -73,8 +73,8 @@ The initial roles:
 | Role | Can |
 | --- | --- |
 | `admin` | Everything. |
-| `operador` (operator) | Manage, deploy and logs. No env, no grants. |
-| `leitor` (reader) | Read, including `audit.read`. |
+| `operator` | Manage, deploy and logs. No env, no grants. |
+| `reader` | Read, including `audit.read`. |
 
 The first `cli:root` is born `admin`, once only. Grants and role assignments live in SQLite and change only
 through Strig's `Governance`, which prevents the last `admin` from being removed.

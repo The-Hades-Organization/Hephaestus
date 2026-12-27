@@ -38,7 +38,7 @@ pub enum Actor {
     Mcp(String),
     /// `peer:<host de origem>/<usuário do painel>`. O host é o nome do token de par (decidido pelo
     /// servidor); o usuário é o que o painel de origem declara. O papel vem do token, nunca do
-    /// SQLite, e nunca passa de `operador`.
+    /// SQLite, e nunca passa de `operator`.
     Peer {
         host: String,
         user: String,

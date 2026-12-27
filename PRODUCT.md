@@ -14,7 +14,7 @@ escrita à mão (sem etapa de build). Tudo embutido no binário; nada de SPA nem
 ## Users
 
 Uma pessoa: o dono da VPS, que opera sozinho as próprias aplicações Rust (pelo menos cinco) numa máquina pequena. Os
-papéis admin, operador e leitor existem no modelo de autorização, mas no dia a dia só ele entra. Abre o painel no
+papéis admin, operator e reader existem no modelo de autorização, mas no dia a dia só ele entra. Abre o painel no
 notebook, pelo túnel SSH, e também no celular, para conferir o estado e reiniciar uma app de onde estiver.
 
 ## Product Purpose

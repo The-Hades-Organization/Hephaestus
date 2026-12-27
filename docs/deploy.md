@@ -23,8 +23,8 @@ translate HTTP (`crates/daemon/src/routes/deploy.rs`).
 | `PUT /v1/apps/{name}/headers` | `app.manage` | `HeaderList`. Body `{ "host", "name", "value" }`; without `value`, it removes the response header. Repeating `host` and `name` replaces the value. |
 | `DELETE /v1/apps/{name}/headers/{host}/{name}` | `app.manage` | `HeaderList`. Drops the rule; removing one that does not exist changes nothing. |
 
-Callers who cannot see the app get 404. Callers who can see it but lack the permission get 403. The `leitor`
-(reader) role can only list; `operador` (operator) and `admin` do everything else.
+Callers who cannot see the app get 404. Callers who can see it but lack the permission get 403. The `reader`
+role can only list; `operator` and `admin` do everything else.
 
 ## Upload flow
 
@@ -663,7 +663,7 @@ memory_ceiling_mb = 640
 
 ## Second VPS
 
-A panel or CLI can read another VPS (and, with `role = "operador"`, operate it). None of this turns on by
+A panel or CLI can read another VPS (and, with `role = "operator"`, operate it). None of this turns on by
 itself: without `[[peers]]` on the local host and without a peer token on the other, nothing changes.
 
 On the **peer** (the VPS being queried):
@@ -680,9 +680,11 @@ On the **peer** (the VPS being queried):
    [[tokens]]
    name = "vps-b-panel"
    kind = "peer"
-   role = "leitor"        # or "operador"; a peer is never admin
+   role = "reader"        # or "operator"; a peer is never admin
    sha256 = "<hash>"
    ```
+
+   A peer on 0.2 or older only knows the former names, `leitor` and `operador`.
 
 3. In Caddy, expose only `/peer/*` and close the rest, without stripping the prefix, then restart the daemon:
 

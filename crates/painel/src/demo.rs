@@ -274,7 +274,7 @@ pub fn audit() -> Vec<AuditEntryView> {
             58,
             "panel:ana",
             "grant",
-            "operador para ci",
+            "operator para ci",
             "applied",
             "grant.change",
         ),
@@ -452,7 +452,7 @@ pub fn grants() -> GrantList {
         grants: vec![GrantView {
             id: "g-1".to_string(),
             subject: GrantSubject::Role {
-                id: "operador".to_string(),
+                id: "operator".to_string(),
             },
             permission: "app.restart".to_string(),
             target: GrantTarget {
@@ -472,7 +472,7 @@ pub fn grants() -> GrantList {
             },
             RoleAssignmentView {
                 subject: "mcp:assistente".to_string(),
-                role: "operador".to_string(),
+                role: "operator".to_string(),
             },
         ],
     }

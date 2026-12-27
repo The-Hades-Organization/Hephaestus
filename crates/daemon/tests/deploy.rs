@@ -262,7 +262,7 @@ async fn upload(h: &Harness, who: As, version: &str, bytes: Vec<u8>, declare: bo
 
 async fn with_app() -> Harness {
     let h = harness();
-    for (subject, role) in [("mcp:operador", "operador"), ("mcp:leitor", "leitor")] {
+    for (subject, role) in [("mcp:operador", "operator"), ("mcp:leitor", "reader")] {
         let reply = json_call(
             &h,
             As::Root,

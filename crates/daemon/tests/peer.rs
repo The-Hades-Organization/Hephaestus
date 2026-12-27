@@ -134,7 +134,7 @@ fn harness(rate: u32, with_peers: bool) -> Harness {
             "par-operador",
             TokenKind::Peer,
             "segredo-operador",
-            Some(PeerRoleConfig::Operador),
+            Some(PeerRoleConfig::Operator),
         ),
         token("ci", TokenKind::Mcp, "segredo-mcp", None),
     ];
