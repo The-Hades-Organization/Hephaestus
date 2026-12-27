@@ -17,7 +17,7 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 [Website](https://hephaestus-hades.vercel.app) · [Architecture](docs/architecture.md) · [CLI](docs/cli.md) · [Panel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> Hephaestus is pre-1.0. The latest release is [v0.2.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.2.0), and nothing promises API stability yet. Coming from 0.1.0, follow the [upgrade guide](docs/upgrade.md).
+> Hephaestus is pre-1.0. The latest release is [v0.3.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v0.3.0), and nothing promises API stability yet. Coming from 0.2.0, follow the [upgrade guide](docs/upgrade.md).
 >
 > - **Works today, with tests:** apps on one host, or on several hosts from one panel, with systemd, Caddy and a native PostgreSQL; the audit trail; per-app declarative config; blue/green deploys; a check of the pending SQL before a migration, with [Eugene](https://github.com/kaaveland/eugene); domains with the state of their TLS certificates; continuous health checks; the event timeline. CI also runs an end-to-end test against real systemd.
 > - **Still open:** metrics beyond the 7 days of samples that the daemon keeps.
@@ -108,11 +108,11 @@ Roles are `admin`, `operator` and `reader`. A resource the caller cannot see ans
 | [Panel](docs/panel.md) | Screens, login, sessions |
 | [PostgreSQL](docs/postgres.md) | Managed databases and backups |
 | [Health](docs/health.md) | Continuous availability checks |
-| [Upgrade](docs/upgrade.md) | From 0.1.0 to 0.2.0: copy, steps, what to check, going back |
+| [Upgrade](docs/upgrade.md) | From 0.2.0 to 0.3.0: copy, steps, what to check, going back |
 | [End-to-end test](docs/e2e.md) | The CI run against real systemd |
 | [Decisions](docs/decisions.md) | Why the design is the way it is |
 
-The documentation, the CLI, the panel and the MCP tools are in English. The CLI, the panel and MCP also speak Brazilian Portuguese: `language = "pt-BR"` in `config.toml` for the daemon and the panel, `HEPHAESTUS_LANG=pt-BR` or `--lang pt-BR` for the CLI.
+The documentation, the CLI, the panel and the MCP tools are in English. The CLI, the panel and MCP also speak Brazilian Portuguese: `language = "pt-BR"` in `config.toml` for the daemon, the panel and MCP over HTTP, `HEPHAESTUS_LANG=pt-BR` or `--lang pt-BR` for the CLI and `hephaestus mcp`.
 
 ## Contributing
 
