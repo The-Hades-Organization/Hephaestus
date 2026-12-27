@@ -53,7 +53,7 @@ check() {
 cli_reads() {
   local peer=("$1" --json --host installed --peers-config "${PANEL_DIR}/config.toml")
   "${peer[@]}" apps list | jq -e '.apps | length == 2' >/dev/null || falha "apps list from the peer"
-  "${peer[@]}" status | jq -e '.whoami.actor | startswith("peer:other-host/")' >/dev/null || falha "status from the peer"
+  "${peer[@]}" whoami | jq -e '.actor | startswith("peer:other-host/")' >/dev/null || falha "whoami from the peer"
   "${peer[@]}" health first --range 7d >/dev/null
   "${peer[@]}" events first --since 1h --type deploy -n 5 | jq -e '.events | length > 0' >/dev/null || falha "events from the peer"
   "${peer[@]}" audit list --limit 5 >/dev/null

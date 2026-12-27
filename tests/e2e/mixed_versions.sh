@@ -132,7 +132,7 @@ every_command() {
 peer_commands() {
   local c=("$1" --host installed --peers-config "${WORK}/peers.toml")
   "$1" --peers-config "${WORK}/peers.toml" peers status
-  "${c[@]}" status
+  "${c[@]}" whoami
   "${c[@]}" apps list
   "${c[@]}" apps show "${APP}"
   "${c[@]}" stop "${APP}"
