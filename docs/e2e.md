@@ -8,7 +8,7 @@ The workflow `.github/workflows/e2e.yml` installs Hephaestus on two runners with
 
 ### Setup
 
-- **Install:** the previous release's binary, downloaded and checked against a fixed SHA-256, then upgraded to the
+- **Install:** the binary of 0.2.0, downloaded and checked against a fixed SHA-256, then upgraded to the
   build under test (see "Upgrade" below); the unit file of that release (with `MemoryMax=64M`),
   Postgres 16 over a socket only (role `hephaestus` SUPERUSER, `root` mapped by peer), and Caddy with a JSON
   config (admin on `127.0.0.1:2019`, server on `:18080` without TLS, server on `127.0.0.1:18443` with a
@@ -88,13 +88,14 @@ that:
 - **Env history.** No value is on disk in the clear, in the database or its journal, with the daemon running or stopped.
   Another key does not open a version, and neither does the content of one version put in the place of another.
 - **journald.** `logs` has the lines of that app only, `--since` cuts, and a line that another process forged with the
-  name of the unit stays out. `--follow` delivers new lines, refuses a third stream of one caller and gives the place
+  name of the unit stays out, although `journalctl --unit` shows it. `--follow` delivers new lines, refuses a third stream of one caller and gives the place
   back.
 - **TLS.** The app answers over HTTPS with a certificate from Caddy's internal authority, which `curl` checks against
   that authority and refuses without it. `domain list` gives the expiry of the certificate that is served.
 - **Database restore.** Rows, a view, indexes, a sequence and the owner come back from a backup. A cut backup file
-  changes nothing, and the app comes back.
-- **MCP.** `tests/e2e/mcp_tools.py` calls every tool over stdio, and checks that the list matches [mcp.md](mcp.md). The
+  fails halfway: the data from right before the restore comes back, and so does the app.
+- **MCP.** `tests/e2e/mcp_tools.py` calls every tool over stdio, looks for secret values in every
+  answer, and checks that the list matches [mcp.md](mcp.md). The
   two GitHub tools are only called on an app without a source, which they refuse.
 
 ## Running locally
@@ -105,6 +106,8 @@ The setup installs packages, masks services and creates users. **Run it only on 
 ```sh
 cargo build --release --locked -p hephaestus
 mkdir -p target/e2e-apps
+# Also needed: the binary of 0.2.0 in target/hephaestus-previous, and Eugene 0.8.5 in /usr/local/bin/eugene.
+# The workflow has the addresses and the hashes of both.
 E2E_VERSAO=v1 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v1
 E2E_VERSAO=v2 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-v2
 E2E_VERSAO=v3-lento E2E_ESPERA_SEGUNDOS=5 rustc --edition 2021 -O tests/e2e/app/ola.rs -o target/e2e-apps/ola-lento

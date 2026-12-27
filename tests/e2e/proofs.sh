@@ -127,21 +127,27 @@ shows() {
   local out
   out="$(hephaestus logs "$1" "${@:3}")" && [[ "${out}" == *"$2"* ]]
 }
+# lacks <app> <text> [options]: the reading works, and the text is not there.
+lacks() {
+  local out
+  out="$(hephaestus logs "$1" "${@:3}")" && [[ "${out}" != *"$2"* ]]
+}
 visit "${PORT}" "${mark}"
 espera_ate 10 shows "${APP}" "${mark}" || falha "the request is not in the logs"
 hephaestus --json logs "${APP}" -n 50 | jq -e '[.lines[].at] | length > 1 and . == sort' >/dev/null \
   || falha "the lines are not from the oldest to the newest"
 afirma "the neighbor has its own logs" shows "${OTHER}" "${OTHER_PORT}"
-afirma_nao "the logs of one app do not show another" shows "${OTHER}" "${mark}"
+afirma "the logs of one app do not show another" lacks "${OTHER}" "${mark}"
 afirma "--since keeps recent lines" shows "${APP}" "${mark}" --since 10m
 sleep 3
-afirma_nao "--since drops older lines" shows "${APP}" "${mark}" --since 1s
-# Another process can write any field but the trusted ones, such as _SYSTEMD_UNIT.
+afirma "--since drops older lines" lacks "${APP}" "${mark}" --since 1s
+# Another process can write any field but the trusted ones, such as _SYSTEMD_UNIT. With OBJECT_SYSTEMD_UNIT,
+# `journalctl --unit` shows the line of a root process as if it were of the unit.
 forged="forged-$(openssl rand -hex 6)"
-printf 'MESSAGE=%s\n_SYSTEMD_UNIT=%s\nUNIT=%s\n' "${forged}" "${UNIT}" "${UNIT}" | logger --journald
-in_journal() { [[ "$(journalctl --since -2min --no-pager)" == *"${forged}"* ]]; }
-espera_ate 10 in_journal || falha "the forged line is not in the journal (invalid test)"
-afirma_nao "a line of another process does not enter the logs" shows "${APP}" "${forged}"
+printf 'MESSAGE=%s\n_SYSTEMD_UNIT=%s\nOBJECT_SYSTEMD_UNIT=%s\n' "${forged}" "${UNIT}" "${UNIT}" | logger --journald
+in_journal() { [[ "$(journalctl --unit "${UNIT}" --since -2min --no-pager)" == *"${forged}"* ]]; }
+espera_ate 10 in_journal || falha "the forged line is not in the journal of the unit (invalid test)"
+afirma "a line of another process does not enter the logs" lacks "${APP}" "${forged}"
 
 passo "logs --follow"
 for name in one two; do
@@ -230,13 +236,17 @@ jq -e '.healthy == true and (.safety_backup | length > 0)' <<<"${report}" >/dev/
 as_app -c 'DELETE FROM orders WHERE id = 5001'
 http_imediato "${PORT}" "v2"
 printf 'ok: rows, view, indexes, sequence and owner are back, and the app is up\n'
-# A cut backup fails halfway: the data from before the restore has to stay.
+# A cut backup fails halfway: the data from right before the restore has to come back, not that of a backup.
 hephaestus db backup "${APP}"
 cut_backup="$(newest)"
 file="$(find "${STATE}/backups/${APP}" -name '*.dump' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)"
 [[ "${file}" == *"${cut_backup}"* ]] || falha "the newest file is not backup ${cut_backup}: ${file}"
 truncate -s "$(($(stat -c %s "${file}") / 2))" "${file}"
-if hephaestus db restore "${APP}" "${cut_backup}" --confirm "${APP}"; then falha "a cut backup was restored"; fi
+as_app -c "UPDATE customers SET name = 'after the backup' WHERE id = 1"
+[[ "$(digest)" != "${before}" ]] || falha "the data did not change after the backup (invalid test)"
+before="$(digest)"
+if out="$(hephaestus db restore "${APP}" "${cut_backup}" --confirm "${APP}" 2>&1)"; then falha "a cut backup was restored"; fi
+[[ "${out}" == *"the previous state of the database was restored"* ]] || falha "the restore failed for another reason: ${out}"
 [[ "$(digest)" == "${before}" ]] || falha "a failed restore changed the data"
 espera_ate 20 answers "${PORT}" v2 || falha "the app did not come back after the failed restore"
 [[ "$(psql -U hephaestus -d postgres -qtAc "SELECT count(*) FROM pg_roles WHERE rolname LIKE 'restore_%'")" == 0 ]] \
@@ -245,7 +255,7 @@ unset url
 printf 'ok: a cut backup changes nothing\n'
 
 passo "every MCP tool over stdio"
-python3 -I "${HERE}/mcp_tools.py" "${APP}" "${HERE}/../../docs/mcp.md"
+timeout 300 python3 -I "${HERE}/mcp_tools.py" "${APP}" "${HERE}/../../docs/mcp.md"
 afirma_nao "remove_app removed the app" hephaestus apps show "${APP}"
 
 hephaestus apps remove "${OTHER}" --confirm "${OTHER}"

@@ -38,8 +38,10 @@ jobs:
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Build hephaestus
-        run: cargo build --release --locked -p hephaestus
+      - name: Install musl-gcc
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build hephaestus, for the same target as the release
+        run: cargo build --release --locked --target ${{ matrix.arch }}-unknown-linux-musl -p hephaestus
       - name: Build the releases of the test app
         run: |
           mkdir -p target/e2e-apps
@@ -55,6 +57,7 @@ jobs:
           chmod +x target/hephaestus-previous
           git fetch --depth 1 origin refs/tags/v0.2.0:refs/tags/v0.2.0
           git show v0.2.0:packaging/hephaestus.service >target/hephaestus-previous.service
+          echo "88836c3004af9b30d927f1539197dd4c76fe267f5482ed955017e6579292ab7d  target/hephaestus-previous.service" | sha256sum --check
       - name: Install Eugene
         run: |
           curl -fsSL --retry 3 -o target/eugene \
@@ -70,7 +73,7 @@ jobs:
         run: sudo --preserve-env=HEPH_ANTIGO,HEPH_NOVO,APPS_DIR tests/e2e/upgrade.sh
         env:
           HEPH_ANTIGO: ${{ github.workspace }}/target/hephaestus-previous
-          HEPH_NOVO: ${{ github.workspace }}/target/release/hephaestus
+          HEPH_NOVO: ${{ github.workspace }}/target/${{ matrix.arch }}-unknown-linux-musl/release/hephaestus
           APPS_DIR: ${{ github.workspace }}/target/e2e-apps
       - name: Run the script
         run: sudo --preserve-env=APPS_DIR,RESUMO tests/e2e/run.sh
