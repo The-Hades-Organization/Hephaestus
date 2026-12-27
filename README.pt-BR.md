@@ -12,39 +12,50 @@
 
 O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e um banco PostgreSQL cada) numa VPS pequena, sem Docker. Ele cria apps, faz deploy de releases, inicia, para e reinicia os apps, lê os logs e o uso de recursos, cuida das variáveis de ambiente e dos bancos e registra toda mudança numa trilha de auditoria que dá para verificar.
 
-É para quem opera sozinho os próprios apps Rust numa máquina, ou em poucas, e quer saber em segundos se tudo está de pé e resolver uma falha sem abrir um terminal. A CLI, um servidor MCP para agentes de IA e um painel web chamam a mesma API do daemon, então as permissões são as mesmas nas três. A CLI tem todas as operações; o painel e o MCP têm a maioria.
+É para quem opera sozinho os próprios apps Rust numa máquina, ou em poucas, e quer ver se tudo está no ar e resolver uma falha sem abrir um terminal. A CLI, um servidor MCP para agentes de IA e um painel web chamam a mesma API do daemon, então as permissões são as mesmas nos três. A CLI tem todas as operações; o painel e o MCP têm a maioria.
 
 [Site](https://hephaestus-hades.vercel.app/pt-br/) · [Arquitetura](docs/architecture.md) · [CLI](docs/cli.md) · [Painel](docs/panel.md) · [MCP](docs/mcp.md) · [Changelog](CHANGELOG.md)
 
 > [!NOTE]
-> A release mais recente é a [v1.0.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0). A partir da 1.0.0, o [compatibility.md](docs/compatibility.md) diz o que não muda entre as versões. Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md).
->
-> - **Funciona hoje, com testes:** apps num host, ou em vários hosts a partir de um painel, com systemd, Caddy e um PostgreSQL nativo; a trilha de auditoria; a config declarativa por app; o deploy azul/verde; a checagem do SQL pendente antes de uma migração, com o [Eugene](https://github.com/kaaveland/eugene); os domínios com o estado do certificado TLS de cada um; a checagem contínua de saúde; a linha do tempo de eventos. O CI também roda um teste ponta a ponta em x86_64 e aarch64, com systemd, PostgreSQL e Caddy de verdade.
-> - **Em aberto:** métricas além dos 7 dias de amostras que o daemon guarda.
+> A release mais recente é a [v1.0.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.0.0). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
+
+## O que ele faz
+
+- **Apps.** Cada app é um serviço do systemd com usuário Linux próprio e limites próprios de memória e CPU. Ele pode rodar em várias instâncias atrás do Caddy.
+- **Deploy.** Com uma instância, um domínio e uma URL de saúde, a release nova sobe ao lado da antiga e só recebe os visitantes depois de passar na checagem de saúde (azul/verde). Nos outros casos, o app reinicia na release nova. Se a release nova não sobe, a anterior volta. O binário vem da sua máquina ou de uma release do GitHub, que um [webhook](docs/deploy.md#ci-webhook) pode disparar, e o `rollback` volta a uma release anterior.
+- **Migrações de banco.** Um comando que você configura roda antes da troca. O limite de espera por lock e a checagem do SQL pendente com o [Eugene](https://github.com/kaaveland/eugene), que você instala, são opcionais.
+- **PostgreSQL.** Um banco e um papel do banco por app, backup diário com retenção, cópia opcional para outro lugar e uma restauração que antes guarda uma cópia de segurança. Fica desligado até você [configurar](docs/postgres.md).
+- **Domínios.** Rotas do Caddy com aliases e cabeçalhos de resposta, e o estado e o vencimento de cada certificado TLS.
+- **Observação.** Logs ao vivo, 7 dias de memória e CPU, uma checagem de saúde de cada app a cada 30 segundos por padrão, com 30 dias de histórico, e uma linha do tempo de deploys, quedas e reinícios.
+- **Variáveis de ambiente.** Histórico cifrado, com volta a uma versão anterior. A API, a trilha de auditoria e o painel nunca mostram um valor.
+- **Config declarativa.** Um `hephaestus.toml` por app: o `plan` compara com o servidor, o `apply` aplica e o `export` gera o arquivo. Ela nunca faz deploy de uma release.
+- **Vários hosts.** O painel e a CLI também leem [outro host](docs/deploy.md#second-vps) com o Hephaestus e, se você permitir, operam nele. Algumas operações, como os logs, o envio de um binário, o `plan` e o `apply`, só funcionam no próprio host.
 
 ## Instalação
 
 Você precisa de um host Linux com systemd, de um PostgreSQL nativo se quiser bancos gerenciados e do Caddy se quiser domínios públicos. O daemon roda como root porque cria usuários Linux e instala units do systemd para cada app.
 
-O [workflow de release](.github/workflows/release.yml) gera dois binários musl estáticos, `hephaestus-x86_64-unknown-linux-musl` e `hephaestus-aarch64-unknown-linux-musl`, com um arquivo `SHA256SUMS`. Uma tag `v*` também cria a release no GitHub, com os dois arquivos.
+A release traz dois binários estáticos, para x86_64 e aarch64, e um arquivo `SHA256SUMS`. Num diretório vazio, baixe o binário, os checksums e o arquivo do serviço, confira o binário e instale. Em aarch64, troque `x86_64` por `aarch64`:
 
 ```sh
-# Baixe o binário da sua arquitetura e o SHA256SUMS da última release, e então:
-sha256sum --check --ignore-missing SHA256SUMS
-sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/hephaestus-x86_64-unknown-linux-musl
+curl -fLO https://github.com/The-Hades-Organization/Hephaestus/releases/download/v1.0.0/SHA256SUMS
+curl -fL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0/packaging/hephaestus.service
+sha256sum --check --ignore-missing SHA256SUMS &&
+sudo install -m 0755 hephaestus-x86_64-unknown-linux-musl /usr/local/bin/hephaestus &&
+hephaestus --version
 ```
 
-Para compilar do código-fonte, você precisa do Rust 1.93 ou mais novo (o `rust-toolchain.toml` fixa a 1.93.0):
+Depois salve isto como `config.toml` no mesmo diretório. Basta para começar; o [daemon.md](docs/daemon.md#paths-and-limits) lista as chaves básicas e diz em que página estão as outras:
 
-```sh
-cargo build --release --locked -p hephaestus
+```toml
+socket_allowed_uids = [0]   # quem pode usar o socket unix (padrão: root)
+http_port = 8787            # só em loopback
 ```
 
-Configure o daemon:
+Leia o `packaging/hephaestus.service`, que vai rodar como root, e inicie o daemon:
 
 ```sh
-# Fora de um clone deste repositório, baixe antes o arquivo da unit da sua versão:
-# curl -fsSL --create-dirs -o packaging/hephaestus.service https://raw.githubusercontent.com/The-Hades-Organization/Hephaestus/v1.0.0/packaging/hephaestus.service
 sudo install -d -m 0700 /etc/hephaestus /var/lib/hephaestus
 sudo install -m 0600 config.toml /etc/hephaestus/config.toml
 sudo install -m 0644 packaging/hephaestus.service /etc/systemd/system/hephaestus.service
@@ -52,28 +63,36 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now hephaestus.service
 ```
 
-Um `config.toml` mínimo; o [daemon.md](docs/daemon.md#paths-and-limits) lista as chaves básicas e diz em que página estão as outras:
+Para compilar do código-fonte, você precisa do Rust 1.93 ou mais novo (o `rust-toolchain.toml` fixa a 1.93.0):
 
-```toml
-socket_allowed_uids = [0]   # quem pode usar o socket unix (padrão: root)
-http_port = 8787            # só em loopback
+```sh
+cargo build --release --locked -p hephaestus   # target/release/hephaestus
 ```
 
 ## Primeiros passos
 
 Rode como root, o que o `socket_allowed_uids` padrão permite. A CLI fala com o daemon pelo `/run/hephaestus/api.sock`; o `cli:root` é `admin` desde a primeira subida.
 
+O exemplo é um app chamado loja. Ele precisa escutar na porta que o Hephaestus põe na variável `PORT`, aqui 9010. As outras variáveis vão no `loja.env`, uma `NOME=valor` por linha; se não houver nenhuma, pule esse comando.
+
 ```sh
 hephaestus status                              # saúde e identidade
 hephaestus apps create loja --port 9010        # unit, usuário e diretórios do app
+hephaestus env set loja --stdin < loja.env
 hephaestus deploy loja ./loja-binario --version v1
-hephaestus env set loja --stdin < loja.env --restart
 hephaestus logs loja -n 50
 hephaestus health loja                         # disponibilidade e incidentes
 hephaestus audit verify                        # confere a cadeia de hashes
 ```
 
-O `hephaestus deploy` instala o binário como uma release em `/srv/apps/loja/releases/v1/` e aponta o `current` para ela. Com uma URL de saúde configurada, uma release que falha volta sozinha. Outros comandos: `rollback`, `releases`, `domain`, `db`, `scale`, `events`, `plan`, `apply`, `export`, `grants` e `peers`; o [cli.md](docs/cli.md) lista todos.
+O `hephaestus deploy` instala o binário como uma release em `/srv/apps/loja/releases/v1/` e aponta o `current` para ela. Se o primeiro deploy falha, o app fica parado, porque não há release anterior. Sem uma URL de saúde, a checagem só vê se o serviço está rodando e a porta está aberta, então [defina uma](docs/deploy.md#health-and-automatic-rollback) nos apps que importam:
+
+```sh
+hephaestus domain set loja loja.example.com    # precisa do Caddy
+hephaestus deploy-options loja --health-url http://127.0.0.1:9010/health
+```
+
+O [cli.md](docs/cli.md) lista todos os comandos.
 
 ## Três interfaces
 
@@ -86,14 +105,63 @@ As três chamam a mesma API `/v1`. O daemon decide o acesso e grava o registro d
 | Painel | Interface web em `127.0.0.1`, com login por senha | `panel:<usuário>` |
 
 - **CLI.** Todas as operações, com `--json` para saída de máquina e `--host` para agir num par configurado. Veja [cli.md](docs/cli.md).
-- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Veja [mcp.md](docs/mcp.md).
-- **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, domínios e certificados, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
+- **MCP.** Um servidor MCP para agentes de IA. As ferramentas destrutivas exigem o argumento `confirm`, e o que o agente faz aparece na mesma trilha de auditoria. Um agente no servidor pode iniciar o `hephaestus mcp`, com as permissões do usuário que o roda. Por HTTP, cada agente tem um token e um papel: veja [mcp.md](docs/mcp.md) e [o exemplo abaixo](#dê-acesso-a-um-agente-por-http).
+- **Painel.** HTML renderizado no servidor com htmx, embutido no binário, sem build de JavaScript. Lista a frota e mostra, por app, estado, domínios e certificados, logs, métricas, saúde, eventos, ambiente, releases, bancos e a trilha de auditoria. Fica desligado até você [cadastrar um usuário](docs/panel.md#configuration) e escuta só em loopback; de fora, o acesso é por túnel SSH. Veja [panel.md](docs/panel.md).
+
+### Dê acesso a um agente por HTTP
+
+Crie um token. O comando guarda o token em `token.txt` e imprime o hash dele:
+
+```sh
+openssl rand -hex 32 | tee token.txt | tr -d '\n' | sha256sum
+```
+
+Acrescente no fim do `/etc/hephaestus/config.toml`:
+
+```toml
+[[tokens]]
+name = "ci-agent"
+kind = "mcp"
+sha256 = "cole o hash aqui, sem o traço"
+```
+
+Reinicie o daemon e dê um papel ao token. Sem papel, toda chamada é negada:
+
+```sh
+sudo systemctl restart hephaestus.service
+sudo hephaestus grants add role mcp:ci-agent reader
+```
+
+O agente então chama `POST /mcp` em `127.0.0.1:8787` com o cabeçalho `Authorization: Bearer <token>`.
 
 ## Trilha de auditoria
 
 Toda mudança é autorizada e registrada pela [Strig](https://github.com/The-Hades-Organization/Strig), a biblioteca de autorização da mesma organização. A trilha só cresce e é encadeada por hashes SHA-256 no nível `forensic` da Strig, então um registro alterado ou removido quebra a cadeia. O `hephaestus audit verify` (e o `GET /v1/audit/verify`) reconfere a cadeia e diz o tipo de quebra.
 
-Os papéis são `admin`, `operator` (operador) e `reader` (leitor). Um recurso que o chamador não pode ver responde como se não existisse, e uma decisão que não pode ser avaliada nega. Os valores das variáveis de ambiente nunca aparecem na API, na trilha nem no painel. Veja [architecture.md](docs/architecture.md) e [decisions.md](docs/decisions.md).
+Quem tem root ainda pode reescrever a trilha inteira, com os hashes.
+
+| Papel | Pode |
+|---|---|
+| `admin` | Tudo |
+| `operator` (operador) | Ler, iniciar e parar, escalar, fazer deploy, ver logs, cuidar dos domínios e dos bancos. Não mexe em variáveis de ambiente, limites de memória e CPU, criação e remoção de apps nem em grants |
+| `reader` (leitor) | Ler os apps, a trilha de auditoria e o estado do daemon. Não vê logs |
+
+O `grants` também concede ou nega uma permissão só, em todos os apps ou em um. Um recurso que o chamador não pode ver responde como se não existisse, e uma decisão que não pode ser avaliada nega. Veja [architecture.md](docs/architecture.md) e [decisions.md](docs/decisions.md).
+
+## Limites
+
+- **Não há alertas.** Se um app cair, você descobre olhando.
+- **Qualquer app do servidor alcança a API de administração do Caddy** e pode mudar as rotas dos outros, até você mesmo [instalar a regra de firewall](docs/deploy.md#keep-the-apps-away-from-caddys-admin-api). O teste ponta a ponta confere a regra com o Caddy rodando como root. Ela não foi testada depois de reiniciar a máquina, nem com o Caddy rodando na conta `caddy`, então faça a checagem do guia depois de instalar e depois do próximo reinício. Os outros limites conhecidos estão no [SECURITY.md](SECURITY.md#limites-conhecidos).
+- **O azul/verde exige** um app em execução com uma instância, um domínio, uma URL de saúde e memória para duas releases. Uma migração de banco que já rodou não é desfeita, então ela precisa servir às duas releases.
+- **Durante um deploy**, quase todas as outras mudanças naquele app são recusadas com um erro 409 e não mudam nada. Repita quando ele terminar.
+- **O nome de um app não pode terminar em `-b`**, reservado para o segundo slot do azul/verde.
+- **Os logs ao vivo têm poucas vagas:** 3 `logs --follow` ao mesmo tempo, 2 por quem chama, e 4 telas no painel, 3 por usuário.
+- **As métricas** voltam até 7 dias.
+- **Testado no Ubuntu 24.04**, em x86_64 e aarch64, com PostgreSQL 16 e Caddy: o CI instala o Hephaestus ali e percorre o ciclo de vida de um app de teste ([e2e.md](docs/e2e.md)). Outras distribuições não foram testadas.
+
+## Compatibilidade
+
+Na 1.x, o que o [compatibility.md](docs/compatibility.md) lista como estável (comandos, códigos de saída, campos do `--json`, a API `/v1`, ferramentas MCP, chaves da config e o layout no disco) só sai ou muda de nome numa nova versão principal, ou quando manter seria inseguro. Um ponto está em aberto: hoje a API ignora a maioria dos campos desconhecidos de uma requisição, e uma versão 1.x pode passar a recusá-los. Envie só os campos da sua versão.
 
 ## Documentação
 
@@ -129,6 +197,6 @@ cargo test --workspace --locked
 
 ## Segurança e licença
 
-Reporte vulnerabilidades de forma privada, como diz o [SECURITY.md](SECURITY.md). Nunca descreva uma em issue pública.
+Reporte vulnerabilidades de forma privada, como diz o [SECURITY.md](SECURITY.md). Nunca descreva uma em issue pública. Só a última release 1.x recebe correções de segurança.
 
 O Hephaestus é distribuído sob a [licença MIT](LICENSE).

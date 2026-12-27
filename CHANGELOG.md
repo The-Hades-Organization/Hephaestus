@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Changed
+
+- The READMEs have install commands to copy, a first deploy that sets the variables before the app starts, how to give an agent access over HTTP, what each role can do, and the known limits.
+
 ## [1.0.0] - 2026-12-27
 
 First stable version. From here on, [what is listed as stable](docs/compatibility.md) only changes in a major version. The code is the one of 1.0.0-rc.2. The database schema, the config file and the unit file did not change since 0.3.2, so coming from there only the binary changes. [The upgrade guide](docs/upgrade.md) has the steps for every version, and the way back.
