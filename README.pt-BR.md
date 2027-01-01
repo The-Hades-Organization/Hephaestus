@@ -19,6 +19,8 @@ O Hephaestus é um único binário Rust que gerencia apps Rust (uma API HTTP e u
 > [!NOTE]
 > A release mais recente é a [v1.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.1.0). Quem vem de uma versão anterior segue o [guia de atualização](docs/upgrade.md). Leia os [limites](#limites) antes de pôr o Hephaestus num servidor importante.
 
+Se esta ferramenta foi útil para você, considere deixar uma ⭐: ajuda outras pessoas a encontrá-la.
+
 ## O que ele faz
 
 - **Apps.** Cada app é um serviço do systemd com usuário Linux próprio e limites próprios de memória e CPU. Ele pode rodar em várias instâncias atrás do Caddy.

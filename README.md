@@ -19,6 +19,8 @@ It is for one person who runs their own Rust apps on one machine, or a few, and 
 > [!NOTE]
 > The latest release is [v1.1.0](https://github.com/The-Hades-Organization/Hephaestus/releases/tag/v1.1.0). Coming from an earlier version, follow the [upgrade guide](docs/upgrade.md). Read the [limits](#limits) before you put it on a server that matters.
 
+If this tool is useful to you, consider leaving a ⭐: it helps other people find it.
+
 ## What it does
 
 - **Apps.** Each app is a systemd service with its own Linux user and its own limits on memory and CPU. It can run several instances behind Caddy.
